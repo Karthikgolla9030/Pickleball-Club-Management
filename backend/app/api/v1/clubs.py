@@ -449,6 +449,8 @@ async def add_club_member(
         role=payload.role,
         custom_role_id=payload.custom_role_id,
         full_name=payload.full_name,
+        phone=payload.phone,
+        phone_country_code=payload.phone_country_code,
         temporary_password=payload.password or payload.temporary_password,
         actor_id=current_user.id,
         actor_email=current_user.email,

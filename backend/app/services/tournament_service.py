@@ -2002,7 +2002,16 @@ class TournamentService:
                     )
                 partner_user = partner_membership.user
             elif payload.partner_email and payload.partner_email.strip():
-                target_email = payload.partner_email.strip().lower()
+                from app.core.identity import normalize_email_address, raise_friendly_identity_conflict
+                from sqlalchemy.exc import IntegrityError
+
+                try:
+                    target_email = normalize_email_address(payload.partner_email) or payload.partner_email.strip().lower()
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=str(exc),
+                    ) from exc
                 if user and user.email and target_email == user.email.strip().lower():
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
@@ -2025,17 +2034,27 @@ class TournamentService:
                     from app.core.security import hash_password
                     from uuid import uuid4
                     partner_name = payload.partner_name or "Partner"
-                    partner_user = await self.user_repo.create(
-                        email=target_email,
-                        hashed_password=hash_password(str(uuid4())),
-                        full_name=partner_name,
+                    try:
+                        async with self.db.begin_nested():
+                            partner_user = await self.user_repo.create(
+                                email=target_email,
+                                hashed_password=hash_password(str(uuid4())),
+                                full_name=partner_name,
+                            )
+                    except IntegrityError as exc:
+                        partner_user = await self.user_repo.get_by_email(target_email)
+                        if not partner_user:
+                            raise_friendly_identity_conflict(exc)
+                    pm = await self.player_membership_repo.get_by_user_and_club(
+                        partner_user.id, tournament.club_id
                     )
-                    pm = await self.player_membership_repo.create(
-                        user_id=partner_user.id,
-                        club_id=tournament.club_id,
-                        status=PlayerMembershipStatus.ACTIVE,
-                    )
-                    await self.db.flush()
+                    if not pm:
+                        pm = await self.player_membership_repo.create(
+                            user_id=partner_user.id,
+                            club_id=tournament.club_id,
+                            status=PlayerMembershipStatus.ACTIVE,
+                        )
+                        await self.db.flush()
                     partner_membership = pm
             partner_profile = None
             payload_partner_skill_num: float | None = None

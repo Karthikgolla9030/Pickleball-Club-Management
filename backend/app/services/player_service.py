@@ -8,9 +8,13 @@ from datetime import date, datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sqlalchemy import and_, func, or_, select
+
+from app.core.identity import DUPLICATE_PHONE_MESSAGE, raise_friendly_identity_conflict
+from app.core.phone import parse_phone_components
 from sqlalchemy.orm import selectinload
 
 from app.models.club import Club
@@ -287,6 +291,23 @@ class PlayerService:
             )
 
         user = await self.user_repo.get_by_id(user_id)
+        parsed_phone = None
+        if payload.phone and payload.phone.strip():
+            parsed_phone = parse_phone_components(
+                payload.phone,
+                country_code=payload.phone_country_code,
+                default_region="US" if (not payload.phone_country_code and payload.phone.strip().startswith("(")) else None,
+            )
+            if parsed_phone:
+                owner = await self.user_repo.get_by_phone_e164(
+                    parsed_phone.e164, exclude_user_id=user_id
+                )
+                if owner:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=DUPLICATE_PHONE_MESSAGE,
+                    )
+
         if user and (payload.full_name or payload.first_name or payload.last_name):
             name_parts = [p for p in (payload.first_name, payload.last_name) if p]
             if payload.full_name:
@@ -294,23 +315,35 @@ class PlayerService:
             elif name_parts:
                 user.full_name = " ".join(name_parts)
 
-        profile = await self.profile_repo.create(
-            user_id=user_id,
-            display_name=payload.display_name,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-            phone_country_code=payload.phone_country_code,
-            phone=payload.phone,
-            date_of_birth=payload.date_of_birth,
-            gender=payload.gender,
-            profile_image_url=payload.profile_image_url,
-            bio=payload.bio,
-            play_style=payload.play_style,
-            preferred_format=payload.preferred_format,
-            dominant_hand=payload.dominant_hand,
-            skill_rating=payload.skill_rating,
-        )
-        await self.db.commit()
+        if user and parsed_phone:
+            if user.phone_e164 != parsed_phone.e164:
+                user.phone_e164 = parsed_phone.e164
+                user.phone_country_code = parsed_phone.country_code
+                user.phone_subscriber_number = parsed_phone.subscriber_number
+                user.phone_verified = False
+                user.phone_verified_at = None
+
+        try:
+            profile = await self.profile_repo.create(
+                user_id=user_id,
+                display_name=payload.display_name,
+                first_name=payload.first_name,
+                last_name=payload.last_name,
+                phone_country_code=parsed_phone.country_code if parsed_phone else payload.phone_country_code,
+                phone=parsed_phone.e164 if parsed_phone else payload.phone,
+                date_of_birth=payload.date_of_birth,
+                gender=payload.gender,
+                profile_image_url=payload.profile_image_url,
+                bio=payload.bio,
+                play_style=payload.play_style,
+                preferred_format=payload.preferred_format,
+                dominant_hand=payload.dominant_hand,
+                skill_rating=payload.skill_rating,
+            )
+            await self.db.commit()
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise_friendly_identity_conflict(exc)
         if user:
             await self.db.refresh(user)
         return self._build_profile_response(profile, user)
@@ -341,46 +374,83 @@ class PlayerService:
             if f in fields_set and getattr(payload, f) is None:
                 clear_fields.add(f)
 
-        if not profile:
-            profile = await self.profile_repo.create(
-                user_id=user_id,
-                display_name=payload.display_name,
-                first_name=payload.first_name,
-                last_name=payload.last_name,
-                phone_country_code=payload.phone_country_code,
-                phone=payload.phone,
-                date_of_birth=payload.date_of_birth,
-                gender=payload.gender,
-                profile_image_url=payload.profile_image_url,
-                bio=payload.bio,
-                play_style=payload.play_style,
-                preferred_format=payload.preferred_format,
-                dominant_hand=payload.dominant_hand,
-                skill_rating=payload.skill_rating,
+        parsed_phone = None
+        if payload.phone and payload.phone.strip():
+            parsed_phone = parse_phone_components(
+                payload.phone,
+                country_code=payload.phone_country_code,
+                default_region="US" if (not payload.phone_country_code and payload.phone.strip().startswith("(")) else None,
             )
-            await self.db.commit()
-            await self.db.refresh(profile)
-            updated = profile
-        else:
-            updated = await self.profile_repo.update(
-                profile=profile,
-                display_name=payload.display_name,
-                first_name=payload.first_name,
-                last_name=payload.last_name,
-                phone_country_code=payload.phone_country_code,
-                phone=payload.phone,
-                date_of_birth=payload.date_of_birth,
-                gender=payload.gender,
-                profile_image_url=payload.profile_image_url,
-                bio=payload.bio,
-                play_style=payload.play_style,
-                preferred_format=payload.preferred_format,
-                dominant_hand=payload.dominant_hand,
-                skill_rating=payload.skill_rating,
-                clear_fields=clear_fields,
-            )
-            await self.db.commit()
-            await self.db.refresh(updated)
+            if parsed_phone:
+                owner = await self.user_repo.get_by_phone_e164(
+                    parsed_phone.e164, exclude_user_id=user_id
+                )
+                if owner:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=DUPLICATE_PHONE_MESSAGE,
+                    )
+
+        if user:
+            if "phone" in clear_fields:
+                user.phone_e164 = None
+                user.phone_country_code = None
+                user.phone_subscriber_number = None
+                user.phone_verified = False
+                user.phone_verified_at = None
+                user.is_verified = bool(user.email_verified)
+            elif parsed_phone and user.phone_e164 != parsed_phone.e164:
+                user.phone_e164 = parsed_phone.e164
+                user.phone_country_code = parsed_phone.country_code
+                user.phone_subscriber_number = parsed_phone.subscriber_number
+                user.phone_verified = False
+                user.phone_verified_at = None
+                user.is_verified = bool(user.email_verified)
+
+        try:
+            if not profile:
+                profile = await self.profile_repo.create(
+                    user_id=user_id,
+                    display_name=payload.display_name,
+                    first_name=payload.first_name,
+                    last_name=payload.last_name,
+                    phone_country_code=parsed_phone.country_code if parsed_phone else payload.phone_country_code,
+                    phone=parsed_phone.e164 if parsed_phone else payload.phone,
+                    date_of_birth=payload.date_of_birth,
+                    gender=payload.gender,
+                    profile_image_url=payload.profile_image_url,
+                    bio=payload.bio,
+                    play_style=payload.play_style,
+                    preferred_format=payload.preferred_format,
+                    dominant_hand=payload.dominant_hand,
+                    skill_rating=payload.skill_rating,
+                )
+                await self.db.commit()
+                await self.db.refresh(profile)
+                updated = profile
+            else:
+                updated = await self.profile_repo.update(
+                    profile=profile,
+                    display_name=payload.display_name,
+                    first_name=payload.first_name,
+                    last_name=payload.last_name,
+                    phone_country_code=parsed_phone.country_code if parsed_phone else payload.phone_country_code,
+                    phone=parsed_phone.e164 if parsed_phone else payload.phone,
+                    date_of_birth=payload.date_of_birth,
+                    gender=payload.gender,
+                    profile_image_url=payload.profile_image_url,
+                    bio=payload.bio,
+                    play_style=payload.play_style,
+                    preferred_format=payload.preferred_format,
+                    dominant_hand=payload.dominant_hand,
+                    skill_rating=payload.skill_rating,
+                    clear_fields=clear_fields,
+                )
+                await self.db.commit()
+                await self.db.refresh(updated)
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise_friendly_identity_conflict(exc)
 
         # Synchronize User.full_name ONLY when full_name/first_name/last_name changed (NEVER overwrite full_name with display_name!)
         if user and (fields_set & {"full_name", "first_name", "last_name"}):

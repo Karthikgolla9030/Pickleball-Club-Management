@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, computed_field, field_validator
 
-_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+from app.core.identity import normalize_email_address
 
 
 class UserBase(BaseModel):
@@ -17,17 +17,21 @@ class UserBase(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, v: str) -> str:
-        v = v.strip().lower()
-        if not _EMAIL_REGEX.match(v):
-            raise ValueError("Invalid email address format")
-        return v
+        res = normalize_email_address(v)
+        assert res is not None
+        return res
 
 
 class UserResponse(UserBase):
     """Public user response — no password hash ever exposed."""
     id: UUID
+    phone_e164: str | None = None
+    phone_country_code: str | None = None
+    phone_subscriber_number: str | None = None
     is_active: bool
     is_verified: bool
+    email_verified: bool = False
+    phone_verified: bool = False
     created_at: datetime
     updated_at: datetime
 

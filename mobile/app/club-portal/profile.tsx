@@ -52,6 +52,7 @@ import {
   InternationalPhoneInput,
   ModalSheet,
   Screen,
+  validateInternationalPhone,
 } from '@/components';
 import { useActiveClub, useAuth, usePlayerProfile } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing, getBottomNavPadding } from '@/theme';
@@ -226,6 +227,10 @@ export default function ClubProfileScreen() {
       Alert.alert('Validation Error', 'Display name cannot be empty.');
       return;
     }
+    if (editPhone.trim() && !validateInternationalPhone(editPhone)) {
+      Alert.alert('Validation Error', 'Please enter a valid mobile number.');
+      return;
+    }
 
     try {
       await updateProfile({
@@ -239,7 +244,7 @@ export default function ClubProfileScreen() {
       setIsEditModalVisible(false);
       Alert.alert('Success', 'Profile information updated successfully.');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not save profile changes.';
+      const msg = (err as any)?.response?.data?.detail || (err instanceof Error ? err.message : 'Could not save profile changes.');
       Alert.alert('Update Failed', msg);
     }
   };

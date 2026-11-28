@@ -340,7 +340,7 @@ async def test_player_self_registration(async_client: AsyncClient, db_session: A
         },
     )
     assert dup_resp.status_code == 400
-    assert "already exists" in dup_resp.json()["detail"]
+    assert "already registered" in dup_resp.json()["detail"].lower()
 
     # Player login succeeds
     login_resp = await async_client.post(

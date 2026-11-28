@@ -44,6 +44,7 @@ import {
   InternationalPhoneInput,
   TimePickerInput,
   Screen,
+  validateInternationalPhone,
 } from '@/components';
 import { clubApplicationsApi, type SubmitClubApplicationPayload } from '@/services/api';
 import { Colors, Radius, Spacing } from '@/theme';
@@ -125,8 +126,14 @@ export default function PublicRegisterClubScreen() {
     }
     if (!applicantEmail.trim()) {
       nextErrors.applicantEmail = 'Applicant email is required';
-    } else if (!applicantEmail.includes('@') || !applicantEmail.includes('.')) {
+    } else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(applicantEmail.trim().toLowerCase())) {
       nextErrors.applicantEmail = 'Enter a valid email address';
+    }
+    if (applicantPhone.trim() && !validateInternationalPhone(applicantPhone)) {
+      nextErrors.applicantPhone = 'Please enter a valid mobile number.';
+    }
+    if (contactPhone.trim() && !validateInternationalPhone(contactPhone)) {
+      nextErrors.contactPhone = 'Please enter a valid mobile number.';
     }
     if (!applicantPassword) {
       nextErrors.applicantPassword = 'Password is required to create your account';
@@ -210,6 +217,12 @@ export default function PublicRegisterClubScreen() {
       } as any);
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.message || 'Failed to submit club application.';
+      const lower = String(msg).toLowerCase();
+      if (lower.includes('mobile') || lower.includes('phone')) {
+        setErrors((prev) => ({ ...prev, applicantPhone: msg }));
+      } else if (lower.includes('email')) {
+        setErrors((prev) => ({ ...prev, applicantEmail: msg }));
+      }
       Alert.alert('Submission Error', msg);
     } finally {
       setIsSubmitting(false);

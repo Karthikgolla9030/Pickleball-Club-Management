@@ -7,10 +7,9 @@ from __future__ import annotations
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
-
-from app.core.phone import normalize_phone_number
+from app.core.phone import normalize_phone_number, parse_phone_components
 
 PLAY_STYLE_OPTIONS = ("Recreational", "Competitive", "Intermediate", "Advanced")
 PREFERRED_FORMAT_OPTIONS = ("Doubles", "Singles", "Mixed Doubles", "All Formats")
@@ -141,8 +140,31 @@ class PlayerProfileValidatorsMixin:
 
     @field_validator("phone", mode="before", check_fields=False)
     @classmethod
-    def validate_and_normalize_phone(cls, v: str | None) -> str | None:
-        return normalize_phone_number(v)
+    def clean_phone_input(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if isinstance(v, str):
+            cleaned = v.strip()
+            return cleaned if cleaned else None
+        return v
+
+    @model_validator(mode="after")
+    def validate_and_normalize_phone_with_country(self):
+        raw_phone = getattr(self, "phone", None)
+        if not raw_phone:
+            return self
+        cc = getattr(self, "phone_country_code", None)
+        # Allow explicit E.164 (+...), explicit country_code, or legacy parenthesized US national format
+        default_reg = "US" if (not cc and isinstance(raw_phone, str) and raw_phone.strip().startswith("(")) else None
+        parsed = parse_phone_components(
+            raw_phone,
+            country_code=cc,
+            default_region=default_reg,
+        )
+        if parsed:
+            self.phone = parsed.e164
+            self.phone_country_code = parsed.country_code
+        return self
 
     @field_validator("date_of_birth", check_fields=False)
     @classmethod

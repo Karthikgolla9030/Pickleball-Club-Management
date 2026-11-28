@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
+from app.core.rate_limit import rate_limiter
 from app.core.security import create_access_token
 from app.main import app
 
@@ -56,7 +57,9 @@ async def db_session(test_engine) -> AsyncSession:
         expire_on_commit=False,
     )
     async with session_factory() as session:
+        rate_limiter.clear()
         yield session
+        rate_limiter.clear()
         # Clean up database tables after each test
         for table in reversed(Base.metadata.sorted_tables):
             await session.execute(table.delete())

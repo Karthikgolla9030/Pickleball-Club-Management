@@ -61,9 +61,12 @@ import {
   AppText,
   EmptyState,
   ErrorState,
+  InternationalPhoneInput,
   LoadingState,
   Screen,
+  validateInternationalPhone,
 } from '@/components';
+import { extractCallingCode } from '@/utils/playerProfile';
 import { useDrawerStore } from '@/navigation';
 import {
   useActiveClub,
@@ -473,6 +476,7 @@ export default function ClubMembersScreen() {
   const [addStaffModalVisible, setAddStaffModalVisible] = useState(false);
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
+  const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffPassword, setNewStaffPassword] = useState('');
   const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
   const [selectedRoleChoice, setSelectedRoleChoice] = useState<
@@ -734,12 +738,12 @@ export default function ClubMembersScreen() {
       setStaffActionError('Full Name is required.');
       return;
     }
-    if (!trimmedEmail) {
-      setStaffActionError('User Email is required.');
+    if (!trimmedEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
+      setStaffActionError('Please enter a valid email address.');
       return;
     }
-    if (!trimmedEmail.includes('@') || !trimmedEmail.includes('.')) {
-      setStaffActionError('Please enter a valid email address.');
+    if (newStaffPhone.trim() && !validateInternationalPhone(newStaffPhone)) {
+      setStaffActionError('Please enter a valid mobile number.');
       return;
     }
     if (!password) {
@@ -752,6 +756,8 @@ export default function ClubMembersScreen() {
     }
 
     try {
+      const cleanPhone = newStaffPhone.trim() || undefined;
+      const cleanCc = cleanPhone ? extractCallingCode(cleanPhone) || undefined : undefined;
       if (selectedRoleChoice.type === 'custom') {
         if (!selectedRoleChoice.roleId) {
           setStaffActionError('Please select a valid custom role.');
@@ -762,6 +768,8 @@ export default function ClubMembersScreen() {
           role: 'staff_member',
           custom_role_id: selectedRoleChoice.roleId,
           full_name: trimmedName,
+          phone: cleanPhone,
+          phone_country_code: cleanCc,
           password: password,
         });
       } else {
@@ -770,6 +778,8 @@ export default function ClubMembersScreen() {
           email: trimmedEmail,
           role: builtinRole,
           full_name: trimmedName,
+          phone: cleanPhone,
+          phone_country_code: cleanCc,
           password: password,
         });
       }
@@ -777,11 +787,13 @@ export default function ClubMembersScreen() {
       setAddStaffModalVisible(false);
       setNewStaffEmail('');
       setNewStaffName('');
+      setNewStaffPhone('');
       setNewStaffPassword('');
       setShowNewStaffPassword(false);
       setSelectedRoleChoice({ type: 'builtin', role: 'club_manager' });
     } catch (err: unknown) {
-      setStaffActionError(err instanceof Error ? err.message : 'Failed to add staff member');
+      const msg = (err as any)?.response?.data?.detail || (err instanceof Error ? err.message : 'Failed to add staff member');
+      setStaffActionError(String(msg));
     }
   };
 
@@ -1685,6 +1697,14 @@ export default function ClubMembersScreen() {
                   autoCapitalize="none"
                   value={newStaffEmail}
                   onChangeText={setNewStaffEmail}
+                />
+              </View>
+
+              <View style={styles.formGroup}>
+                <InternationalPhoneInput
+                  label="Mobile Number (Optional)"
+                  value={newStaffPhone}
+                  onChangeText={setNewStaffPhone}
                 />
               </View>
 

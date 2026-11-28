@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import Boolean, DateTime, Index, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,6 +30,12 @@ class User(Base):
         nullable=False,
         index=True,
     )
+    phone_e164: Mapped[str | None] = mapped_column(
+        String(32),
+        nullable=True,
+    )
+    phone_country_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    phone_subscriber_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
     hashed_password: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
@@ -37,6 +43,19 @@ class User(Base):
     full_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    phone_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    phone_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        Index("uq_users_email_lower", func.lower(func.trim(email)), unique=True),
+        Index("uq_users_phone_e164", phone_e164, unique=True),
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

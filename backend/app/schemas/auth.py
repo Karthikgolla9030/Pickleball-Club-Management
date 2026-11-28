@@ -16,11 +16,12 @@ import re
 from datetime import date
 from pydantic import BaseModel, field_validator, model_validator
 
+from app.core.identity import normalize_email_address
+from app.core.phone import parse_phone_components
 from app.schemas.club_membership import MembershipInfo
 from app.schemas.player_profile import PlayerProfileValidatorsMixin
 from app.schemas.user import UserResponse
 
-_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Require at least one letter and one digit for new player registrations
 _HAS_LETTER = re.compile(r"[a-zA-Z]")
 _HAS_DIGIT = re.compile(r"[0-9]")
@@ -39,12 +40,9 @@ class LoginRequest(BaseModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, v: str) -> str:
-        v = v.strip().lower()
-        if not v:
-            raise ValueError("Email is required")
-        if not _EMAIL_REGEX.match(v):
-            raise ValueError("Invalid email address format")
-        return v
+        res = normalize_email_address(v)
+        assert res is not None
+        return res
 
     @field_validator("password")
     @classmethod
@@ -96,12 +94,9 @@ class PlayerRegisterRequest(BaseModel, PlayerProfileValidatorsMixin):
     @field_validator("email")
     @classmethod
     def validate_email(cls, v: str) -> str:
-        v = v.strip().lower()
-        if not v:
-            raise ValueError("Email is required")
-        if not _EMAIL_REGEX.match(v):
-            raise ValueError("Invalid email address format")
-        return v
+        res = normalize_email_address(v)
+        assert res is not None
+        return res
 
     @field_validator("password")
     @classmethod
@@ -127,7 +122,7 @@ class PlayerRegisterRequest(BaseModel, PlayerProfileValidatorsMixin):
         return v
 
     @model_validator(mode="after")
-    def ensure_consistent_full_name(self) -> PlayerRegisterRequest:
+    def ensure_consistent_full_name_and_phone(self) -> PlayerRegisterRequest:
         fn = self.first_name.strip() if self.first_name else None
         ln = self.last_name.strip() if self.last_name else None
         composed = " ".join([p for p in (fn, ln) if p]).strip() if (fn or ln) else None
@@ -138,6 +133,16 @@ class PlayerRegisterRequest(BaseModel, PlayerProfileValidatorsMixin):
         if len(resolved_full) > 255:
             raise ValueError("Full name is too long")
         self.full_name = resolved_full
+
+        if self.phone:
+            parsed = parse_phone_components(
+                self.phone,
+                country_code=self.phone_country_code,
+                default_region=None,
+            )
+            if parsed:
+                self.phone = parsed.e164
+                self.phone_country_code = parsed.country_code
         return self
 
 

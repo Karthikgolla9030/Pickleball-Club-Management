@@ -11,9 +11,16 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.identity import (
+    DUPLICATE_PHONE_MESSAGE,
+    normalize_email_address,
+    raise_friendly_identity_conflict,
+)
+from app.core.phone import parse_phone_components
 from app.core.security import hash_password
 from app.models.booking import Booking, BookingStatus
 from app.models.club import Club
@@ -1016,19 +1023,16 @@ class ClubService:
         role: ClubRole | None = None,
         custom_role_id: UUID | None = None,
         full_name: str | None = None,
+        phone: str | None = None,
+        phone_country_code: str | None = None,
         temporary_password: str | None = None,
         actor_id: UUID | None = None,
         actor_email: str | None = None,
     ) -> MemberResponse:
         """
         Add or invite a staff member to the club with a designated built-in or custom role.
-        Enforces:
-        - Only TWO built-in roles: Club Manager and Tournament Director.
-        - Staff Member cannot be selected as a built-in role.
-        - Custom roles must belong to club_id.
-        - Full name and initial password are required.
-        - Safe password hashing (never stored plaintext).
-        - User is not already an active member of this club.
+        Enforces global email & phone uniqueness and never overwrites an existing user's
+        password or verified contact details.
         """
         custom_role = None
         if custom_role_id:
@@ -1047,32 +1051,83 @@ class ClubService:
                     detail="Only Club Manager and Tournament Director are available as built-in staff roles. Please select a built-in role or assign a custom role.",
                 )
 
+        try:
+            norm_email = normalize_email_address(email)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        assert norm_email is not None
+
+        parsed_phone = None
+        if phone and str(phone).strip():
+            try:
+                parsed_phone = parse_phone_components(
+                    phone,
+                    country_code=phone_country_code,
+                    default_region=None,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+
         if not full_name or not full_name.strip():
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Full name is required for staff account creation.",
             )
 
-        pwd = (temporary_password or "").strip()
-        if not pwd or len(pwd) < 6:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Password is required and must be at least 6 characters.",
-            )
-
-        user = await self.user_repo.get_by_email(email)
+        user = await self.user_repo.get_by_email(norm_email)
         if not user:
+            pwd = (temporary_password or "").strip()
+            if not pwd or len(pwd) < 6:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Password is required and must be at least 6 characters.",
+                )
+            if parsed_phone:
+                phone_owner = await self.user_repo.get_by_phone_e164(parsed_phone.e164)
+                if phone_owner:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=DUPLICATE_PHONE_MESSAGE,
+                    )
             hashed = hash_password(pwd)
-            user = await self.user_repo.create(
-                email=email,
-                hashed_password=hashed,
-                full_name=full_name.strip(),
-            )
+            try:
+                user = await self.user_repo.create(
+                    email=norm_email,
+                    hashed_password=hashed,
+                    full_name=full_name.strip(),
+                    phone_e164=parsed_phone.e164 if parsed_phone else None,
+                    phone_country_code=parsed_phone.country_code if parsed_phone else None,
+                    phone_subscriber_number=parsed_phone.subscriber_number if parsed_phone else None,
+                    email_verified=False,
+                    phone_verified=False,
+                    is_verified=False,
+                )
+            except IntegrityError as exc:
+                await self.db.rollback()
+                raise_friendly_identity_conflict(exc)
         else:
-            if full_name and full_name.strip():
+            # Existing user: preserve password and verified contact details!
+            if parsed_phone:
+                phone_owner = await self.user_repo.get_by_phone_e164(
+                    parsed_phone.e164, exclude_user_id=user.id
+                )
+                if phone_owner:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=DUPLICATE_PHONE_MESSAGE,
+                    )
+                if not user.phone_e164:
+                    user.phone_e164 = parsed_phone.e164
+                    user.phone_country_code = parsed_phone.country_code
+                    user.phone_subscriber_number = parsed_phone.subscriber_number
+            if not user.full_name and full_name and full_name.strip():
                 user.full_name = full_name.strip()
-            user.hashed_password = hash_password(pwd)
-            user.is_active = True
 
         existing = await self.membership_repo.get_by_user_and_club(
             user_id=user.id,

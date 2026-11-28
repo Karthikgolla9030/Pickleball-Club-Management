@@ -7,12 +7,11 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
+from app.core.identity import normalize_email_address
+from app.core.phone import parse_phone_components
 from app.models.club_application import ClubApplicationStatus
-
-
-from app.core.phone import normalize_phone_number
 
 
 class ClubApplicationSubmitRequest(BaseModel):
@@ -21,6 +20,7 @@ class ClubApplicationSubmitRequest(BaseModel):
 
     applicant_name: str = Field(..., min_length=2, max_length=255, description="Full name of applicant")
     applicant_email: EmailStr = Field(..., description="Email address for notifications and account access")
+    applicant_phone_country_code: str | None = Field(default=None, max_length=16)
     applicant_phone: str | None = Field(default=None, max_length=50, description="Phone number of applicant")
     applicant_gender: str | None = Field(default=None, max_length=30, description="Gender of applicant")
     applicant_password: str = Field(..., min_length=8, max_length=128, description="Password to create or verify account")
@@ -47,10 +47,37 @@ class ClubApplicationSubmitRequest(BaseModel):
     timezone: str = Field(default="UTC", max_length=50)
     facilities_summary: str | None = Field(default=None, max_length=500)
 
-    @field_validator("applicant_phone", "contact_phone", mode="before")
+    @field_validator("applicant_email", mode="before")
     @classmethod
-    def validate_phones(cls, v: str | None) -> str | None:
-        return normalize_phone_number(v)
+    def normalize_app_email(cls, v: str) -> str:
+        res = normalize_email_address(v)
+        assert res is not None
+        return res
+
+    @model_validator(mode="after")
+    def validate_phones(self) -> ClubApplicationSubmitRequest:
+        if self.applicant_phone and self.applicant_phone.strip():
+            parsed_app = parse_phone_components(
+                self.applicant_phone,
+                country_code=self.applicant_phone_country_code,
+                default_region=None,
+            )
+            if parsed_app:
+                self.applicant_phone = parsed_app.e164
+                self.applicant_phone_country_code = parsed_app.country_code
+        else:
+            self.applicant_phone = None
+
+        if self.contact_phone and self.contact_phone.strip():
+            parsed_contact = parse_phone_components(
+                self.contact_phone,
+                default_region=None,
+            )
+            if parsed_contact:
+                self.contact_phone = parsed_contact.e164
+        else:
+            self.contact_phone = None
+        return self
 
     @field_validator("applicant_gender", mode="before")
     @classmethod

@@ -19,9 +19,14 @@ export const CLUB_ROLE_LABELS: Record<ClubRole, string> = {
 export interface User {
   id: string;
   email: string;
+  phone_e164?: string | null;
+  phone_country_code?: string | null;
+  phone_subscriber_number?: string | null;
   full_name: string | null;
   is_active: boolean;
   is_verified: boolean;
+  email_verified?: boolean;
+  phone_verified?: boolean;
   is_platform_admin?: boolean;
   created_at: string;
   updated_at: string;
@@ -294,6 +299,8 @@ export interface AddMemberPayload {
   role?: ClubRole;
   custom_role_id?: string | null;
   full_name?: string;
+  phone_country_code?: string;
+  phone?: string;
   temporary_password?: string;
   password?: string;
 }

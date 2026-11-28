@@ -15,31 +15,50 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Screen, AppText, Button, Card, Input } from '@/components';
+import { authApi } from '@/services/api';
 import { Spacing } from '@/theme';
 
 export default function ResetPasswordScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ identifier?: string }>();
+  const [identifier, setIdentifier] = useState(
+    Array.isArray(params.identifier) ? params.identifier[0] : params.identifier || ''
+  );
+  const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleReset = () => {
+  const handleReset = async () => {
     setError('');
-    if (!password) {
-      setError('Password is required.');
+    if (!identifier.trim()) {
+      setError('Email or mobile number is required.');
       return;
     }
-    if (password.length < 8) {
-      setError('Password must be at least 8 characters.');
+    if (!code.trim() || code.trim().length < 6) {
+      setError('Please enter your 6-digit verification code.');
+      return;
+    }
+    if (!password || password.length < 8 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
+      setError('Password must be at least 8 characters and include a letter and a number.');
       return;
     }
     if (password !== confirm) {
       setError('Passwords do not match.');
       return;
     }
-    // Placeholder — actual implementation requires backend token flow
+    setIsSubmitting(true);
+    try {
+      await authApi.resetPassword(identifier.trim(), code.trim(), password);
+      router.replace('/(auth)/login');
+    } catch (err: any) {
+      setError(err?.response?.data?.detail || err?.message || 'Password reset failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -55,18 +74,33 @@ export default function ResetPasswordScreen() {
         >
           <View style={styles.contentContainer}>
             <View style={styles.header}>
-              <AppText variant="heading2">New Password</AppText>
+              <AppText variant="heading2">Reset Password</AppText>
               <AppText variant="body" color="secondary" center style={styles.subtitle}>
-                Enter your new password below.
+                Enter your 6-digit verification code and choose a new password.
               </AppText>
             </View>
 
             <Card style={styles.card}>
               <Input
+                label="Email or Mobile"
+                value={identifier}
+                onChangeText={setIdentifier}
+                placeholder="you@example.com or +14155550132"
+                autoCapitalize="none"
+              />
+              <Input
+                label="Verification Code"
+                value={code}
+                onChangeText={setCode}
+                placeholder="6-digit OTP"
+                keyboardType="number-pad"
+                maxLength={12}
+              />
+              <Input
                 label="New Password"
                 value={password}
                 onChangeText={setPassword}
-                placeholder="At least 8 characters"
+                placeholder="At least 8 chars (letter + number)"
                 secureTextEntry
                 textContentType="newPassword"
               />
@@ -78,7 +112,12 @@ export default function ResetPasswordScreen() {
                 secureTextEntry
                 error={error}
               />
-              <Button label="Set New Password" onPress={handleReset} />
+              <Button
+                label={isSubmitting ? 'Resetting...' : 'Set New Password'}
+                onPress={handleReset}
+                loading={isSubmitting}
+                disabled={isSubmitting}
+              />
               <Button
                 label="Back to Sign In"
                 onPress={() => router.replace('/(auth)/login')}

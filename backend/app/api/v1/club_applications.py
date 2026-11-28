@@ -8,11 +8,12 @@ Public entry points for:
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user, get_optional_current_user
 from app.core.database import get_db
+from app.core.rate_limit import extract_client_ip, rate_limiter
 from app.models.user import User
 from app.schemas.club_application import (
     ClubApplicationResponse,
@@ -36,11 +37,14 @@ router = APIRouter(prefix="/club-applications", tags=["Club Applications"])
     },
 )
 async def submit_club_application(
+    http_request: Request,
     payload: ClubApplicationSubmitRequest,
     current_user: User | None = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ClubApplicationResponse:
     """Submit a club registration application for platform owner review."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="club_app_submit", key=ip, limit=15, window_seconds=60)
     from app.services.platform_settings_service import PlatformSettingsService
     if not await PlatformSettingsService.is_club_registration_allowed(db):
         from fastapi import HTTPException

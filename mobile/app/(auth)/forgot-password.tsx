@@ -18,12 +18,30 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Screen, AppText, Button, Card, Input } from '@/components';
+import { authApi } from '@/services/api';
 import { Colors, Spacing } from '@/theme';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [sent, setSent] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const handleRequestReset = async () => {
+    const clean = identifier.trim();
+    if (!clean) return;
+    setErrorMsg('');
+    setIsSubmitting(true);
+    try {
+      await authApi.forgotPassword(clean);
+      setSent(true);
+    } catch (err: any) {
+      setErrorMsg(err?.response?.data?.detail || err?.message || 'Could not process request. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   return (
     <Screen>
@@ -60,33 +78,43 @@ export default function ForgotPasswordScreen() {
 
             {sent ? (
               <Card style={styles.successCard}>
-                <AppText variant="heading3" center>📬 Check Your Email</AppText>
+                <AppText variant="heading3" center>📬 Check Your Messages</AppText>
                 <AppText variant="body" color="secondary" center style={styles.sentText}>
-                  If an account exists for {email}, a reset link has been sent. Check your inbox and spam folder.
+                  If an active account matches {identifier.trim()}, a 6-digit verification code has been sent.
                 </AppText>
+                <Button
+                  label="Enter Verification Code"
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(auth)/reset-password',
+                      params: { identifier: identifier.trim() },
+                    } as any)
+                  }
+                  variant="primary"
+                />
                 <Button
                   label="Back to Sign In"
                   onPress={() => router.replace('/(auth)/login')}
-                  variant="primary"
+                  variant="ghost"
                 />
               </Card>
             ) : (
               <Card style={styles.card}>
                 <Input
-                  label="Email Address"
-                  value={email}
-                  onChangeText={setEmail}
-                  placeholder="you@example.com"
+                  label="Email or E.164 Mobile"
+                  value={identifier}
+                  onChangeText={setIdentifier}
+                  placeholder="you@example.com or +14155550132"
                   keyboardType="email-address"
+                  autoCapitalize="none"
                   autoComplete="email"
-                  textContentType="emailAddress"
+                  error={errorMsg}
                 />
                 <Button
-                  label="Send Reset Link"
-                  onPress={() => {
-                    if (email.trim()) setSent(true);
-                  }}
-                  disabled={!email.trim()}
+                  label={isSubmitting ? 'Sending...' : 'Send Verification Code'}
+                  onPress={handleRequestReset}
+                  loading={isSubmitting}
+                  disabled={!identifier.trim() || isSubmitting}
                 />
                 <Button
                   label="Cancel"

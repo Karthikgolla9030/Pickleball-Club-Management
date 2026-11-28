@@ -106,7 +106,7 @@ async def test_01_public_applicant_submits_valid_application(
     payload = {
         "applicant_name": f"Alice Applicant {uid}",
         "applicant_email": f"alice_{uid}@newclub.local",
-        "applicant_phone": "555-0199",
+        "applicant_phone": "+1 512 555 0199",
         "applicant_password": "SecurePassword2026!",
         "club_name": f"Austin Hills Pickleball {uid}",
         "slug": f"austin-hills-{uid}",

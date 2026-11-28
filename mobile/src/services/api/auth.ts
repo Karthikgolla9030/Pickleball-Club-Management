@@ -93,4 +93,68 @@ export const authApi = {
       true
     );
   },
+
+  sendVerification(channel: 'email' | 'sms'): Promise<{ status: string; message: string; expires_in_seconds?: number; resend_after_seconds?: number }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/verification/send`,
+      { channel },
+      true
+    );
+  },
+
+  verifyContact(channel: 'email' | 'sms', code: string): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/verification/verify`,
+      { channel, code },
+      true
+    );
+  },
+
+  requestEmailChange(newEmail: string): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/verification/request-email-change`,
+      { new_email: newEmail.trim().toLowerCase() },
+      true
+    );
+  },
+
+  confirmEmailChange(newEmail: string, code: string): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/verification/confirm-email-change`,
+      { new_email: newEmail.trim().toLowerCase(), code },
+      true
+    );
+  },
+
+  requestPhoneChange(newPhone: string, phoneCountryCode?: string | null): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/verification/request-phone-change`,
+      { new_phone: newPhone.trim(), phone_country_code: phoneCountryCode || undefined },
+      true
+    );
+  },
+
+  confirmPhoneChange(newPhone: string, code: string, phoneCountryCode?: string | null): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/verification/confirm-phone-change`,
+      { new_phone: newPhone.trim(), phone_country_code: phoneCountryCode || undefined, code },
+      true
+    );
+  },
+
+  forgotPassword(identifier: string): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/forgot-password`,
+      { identifier: identifier.trim() },
+      false
+    );
+  },
+
+  resetPassword(identifier: string, code: string, newPassword: string): Promise<{ status: string; message: string }> {
+    return apiClient.post(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/reset-password`,
+      { identifier: identifier.trim(), code: code.trim(), new_password: newPassword },
+      false
+    );
+  },
 };

@@ -95,6 +95,7 @@ from app.models.legal_and_help import (
     LegalDocumentVersion,
 )
 from app.models.user import User
+from app.models.verification import IdentityAuditConflict, VerificationChallenge
 
 __all__ = [
     "Booking",
@@ -177,4 +178,6 @@ __all__ = [
     "TournamentStatus",
     "TournamentVisibility",
     "User",
+    "VerificationChallenge",
+    "IdentityAuditConflict",
 ]

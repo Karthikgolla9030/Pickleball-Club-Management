@@ -7,9 +7,17 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.identity import (
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_PHONE_MESSAGE,
+    normalize_email_address,
+    raise_friendly_identity_conflict,
+)
+from app.core.phone import parse_phone_components
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -235,43 +243,83 @@ class AuthService:
         """
         Self-register a new player account.
         Creates User + PlayerProfile with distinct identity fields and playing details.
-        Never copies full_name into display_name automatically.
-        No club management permissions granted.
+        Enforces global email and E.164 mobile uniqueness across all accounts.
         """
-        existing = await self.user_repo.get_by_email(email)
+        try:
+            norm_email = normalize_email_address(email)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        assert norm_email is not None
+
+        parsed_phone = None
+        if phone and str(phone).strip():
+            try:
+                parsed_phone = parse_phone_components(
+                    phone,
+                    country_code=phone_country_code,
+                    default_region=None,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
+
+        existing = await self.user_repo.get_by_email(norm_email)
         if existing:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="An account with this email already exists.",
+                detail=DUPLICATE_EMAIL_MESSAGE,
             )
+
+        if parsed_phone:
+            existing_phone = await self.user_repo.get_by_phone_e164(parsed_phone.e164)
+            if existing_phone:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=DUPLICATE_PHONE_MESSAGE,
+                )
 
         clean_first = first_name.strip() if first_name and first_name.strip() else None
         clean_last = last_name.strip() if last_name and last_name.strip() else None
         resolved_full = (full_name or "").strip() or " ".join([p for p in (clean_first, clean_last) if p]).strip()
 
         hashed = hash_password(password)
-        user = await self.user_repo.create(
-            email=email,
-            hashed_password=hashed,
-            full_name=resolved_full,
-        )
-        await self.player_profile_repo.create(
-            user_id=user.id,
-            display_name=display_name.strip() if display_name and display_name.strip() else None,
-            first_name=clean_first,
-            last_name=clean_last,
-            phone_country_code=phone_country_code,
-            phone=phone,
-            date_of_birth=date_of_birth,
-            gender=gender,
-            bio=bio,
-            play_style=play_style,
-            preferred_format=preferred_format,
-            dominant_hand=dominant_hand,
-            skill_rating=skill_rating,
-        )
-        await self.db.commit()
-        await self.db.refresh(user)
+        try:
+            user = await self.user_repo.create(
+                email=norm_email,
+                hashed_password=hashed,
+                full_name=resolved_full,
+                phone_e164=parsed_phone.e164 if parsed_phone else None,
+                phone_country_code=parsed_phone.country_code if parsed_phone else None,
+                phone_subscriber_number=parsed_phone.subscriber_number if parsed_phone else None,
+                email_verified=False,
+                phone_verified=False,
+                is_verified=False,
+            )
+            await self.player_profile_repo.create(
+                user_id=user.id,
+                display_name=display_name.strip() if display_name and display_name.strip() else None,
+                first_name=clean_first,
+                last_name=clean_last,
+                phone_country_code=parsed_phone.country_code if parsed_phone else phone_country_code,
+                phone=parsed_phone.e164 if parsed_phone else None,
+                date_of_birth=date_of_birth,
+                gender=gender,
+                bio=bio,
+                play_style=play_style,
+                preferred_format=preferred_format,
+                dominant_hand=dominant_hand,
+                skill_rating=skill_rating,
+            )
+            await self.db.commit()
+            await self.db.refresh(user)
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise_friendly_identity_conflict(exc)
 
         # Record initial legal document acceptances for registered player
         try:

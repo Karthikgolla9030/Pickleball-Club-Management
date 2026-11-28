@@ -29,6 +29,7 @@ import {
   Input,
   InternationalPhoneInput,
   Screen,
+  validateInternationalPhone,
 } from '@/components';
 import { useAuth } from '@/hooks';
 import { Colors, Radius, Spacing } from '@/theme';
@@ -158,8 +159,8 @@ export default function RegisterScreen() {
 
   function validateStep2(): boolean {
     const errs: Record<string, string> = {};
-    if (!phone.trim() || phone.replace(/\D/g, '').length < 7) {
-      errs.phone = 'Valid phone number with country code is required';
+    if (!validateInternationalPhone(phone)) {
+      errs.phone = 'Please enter a valid mobile number.';
     }
     if (!gender) {
       errs.gender = 'Please select your gender';
@@ -225,8 +226,24 @@ export default function RegisterScreen() {
         skill_rating: Number(skillRating),
       });
       router.replace('/player' as any);
-    } catch {
-      // Error state is stored in useAuthStore and displayed in banner
+    } catch (err: unknown) {
+      const msg =
+        (err as any)?.response?.data?.detail ||
+        (err instanceof Error ? err.message : '');
+      const lower = String(msg).toLowerCase();
+      if (lower.includes('mobile') || lower.includes('phone')) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          phone: typeof msg === 'string' && msg ? msg : 'This mobile number is already registered. Please use another number.',
+        }));
+        setStep(2);
+      } else if (lower.includes('email')) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          email: typeof msg === 'string' && msg ? msg : 'This email address is already registered. Please log in or use another email.',
+        }));
+        setStep(1);
+      }
     }
   }
 

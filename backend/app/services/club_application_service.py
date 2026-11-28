@@ -10,8 +10,16 @@ from datetime import datetime, time, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.identity import (
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_PHONE_MESSAGE,
+    normalize_email_address,
+    raise_friendly_identity_conflict,
+)
+from app.core.phone import parse_phone_components
 from app.core.security import hash_password, verify_password
 from app.models.club import Club
 from app.models.club_application import ClubApplication, ClubApplicationStatus
@@ -146,7 +154,20 @@ class ClubApplicationService:
         Public applicant submission to register a club facility.
         Creates a pending application and associates applicant identity without granting club permissions.
         """
-        email = payload.applicant_email.strip().lower()
+        email = normalize_email_address(payload.applicant_email) or ""
+        parsed_app_phone = None
+        if payload.applicant_phone and str(payload.applicant_phone).strip():
+            try:
+                parsed_app_phone = parse_phone_components(
+                    payload.applicant_phone,
+                    country_code=getattr(payload, "applicant_phone_country_code", None),
+                    default_region=None,
+                )
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=str(exc),
+                ) from exc
 
         # 1. Determine unique slug
         if payload.slug and payload.slug.strip():
@@ -183,26 +204,68 @@ class ClubApplicationService:
         if current_user_id:
             user_id = current_user_id
             applicant_user = await self.user_repo.get_by_id(current_user_id)
+            if applicant_user and parsed_app_phone:
+                owner = await self.user_repo.get_by_phone_e164(
+                    parsed_app_phone.e164, exclude_user_id=applicant_user.id
+                )
+                if owner:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=DUPLICATE_PHONE_MESSAGE,
+                    )
+                if not applicant_user.phone_e164:
+                    applicant_user.phone_e164 = parsed_app_phone.e164
+                    applicant_user.phone_country_code = parsed_app_phone.country_code
+                    applicant_user.phone_subscriber_number = parsed_app_phone.subscriber_number
         else:
             existing_user = await self.user_repo.get_by_email(email)
             if existing_user:
                 if not verify_password(payload.applicant_password, existing_user.hashed_password):
                     raise HTTPException(
                         status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="An account with this email already exists. Please verify your password.",
+                        detail=DUPLICATE_EMAIL_MESSAGE,
                     )
+                if parsed_app_phone:
+                    owner = await self.user_repo.get_by_phone_e164(
+                        parsed_app_phone.e164, exclude_user_id=existing_user.id
+                    )
+                    if owner:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=DUPLICATE_PHONE_MESSAGE,
+                        )
+                    if not existing_user.phone_e164:
+                        existing_user.phone_e164 = parsed_app_phone.e164
+                        existing_user.phone_country_code = parsed_app_phone.country_code
+                        existing_user.phone_subscriber_number = parsed_app_phone.subscriber_number
                 user_id = existing_user.id
                 applicant_user = existing_user
             else:
+                if parsed_app_phone:
+                    existing_phone = await self.user_repo.get_by_phone_e164(parsed_app_phone.e164)
+                    if existing_phone:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=DUPLICATE_PHONE_MESSAGE,
+                        )
                 new_user = User(
                     email=email,
+                    phone_e164=parsed_app_phone.e164 if parsed_app_phone else None,
+                    phone_country_code=parsed_app_phone.country_code if parsed_app_phone else None,
+                    phone_subscriber_number=parsed_app_phone.subscriber_number if parsed_app_phone else None,
                     hashed_password=hash_password(payload.applicant_password),
                     full_name=payload.applicant_name.strip(),
                     is_active=True,
                     is_verified=False,
+                    email_verified=False,
+                    phone_verified=False,
                 )
                 self.db.add(new_user)
-                await self.db.flush()
+                try:
+                    await self.db.flush()
+                except IntegrityError as exc:
+                    await self.db.rollback()
+                    raise_friendly_identity_conflict(exc)
                 user_id = new_user.id
                 applicant_user = new_user
 
@@ -389,17 +452,42 @@ class ClubApplicationService:
         user_id = app.user_id
         owner_user: User | None = None
         if not user_id:
-            owner_user = await self.user_repo.get_by_email(app.applicant_email)
+            norm_app_email = normalize_email_address(app.applicant_email) or app.applicant_email.strip().lower()
+            owner_user = await self.user_repo.get_by_email(norm_app_email)
             if not owner_user:
+                parsed_owner_phone = None
+                if app.applicant_phone and str(app.applicant_phone).strip():
+                    try:
+                        parsed_owner_phone = parse_phone_components(
+                            app.applicant_phone, default_region=None
+                        )
+                    except ValueError:
+                        parsed_owner_phone = None
+                if parsed_owner_phone:
+                    conflict = await self.user_repo.get_by_phone_e164(parsed_owner_phone.e164)
+                    if conflict:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=DUPLICATE_PHONE_MESSAGE,
+                        )
                 owner_user = User(
-                    email=app.applicant_email,
+                    email=norm_app_email,
+                    phone_e164=parsed_owner_phone.e164 if parsed_owner_phone else None,
+                    phone_country_code=parsed_owner_phone.country_code if parsed_owner_phone else None,
+                    phone_subscriber_number=parsed_owner_phone.subscriber_number if parsed_owner_phone else None,
                     hashed_password=hash_password("TemporaryPass123!"),
                     full_name=app.applicant_name,
                     is_active=True,
-                    is_verified=True,
+                    is_verified=False,
+                    email_verified=False,
+                    phone_verified=False,
                 )
                 self.db.add(owner_user)
-                await self.db.flush()
+                try:
+                    await self.db.flush()
+                except IntegrityError as exc:
+                    await self.db.rollback()
+                    raise_friendly_identity_conflict(exc)
             user_id = owner_user.id
             app.user_id = user_id
         else:

@@ -37,6 +37,23 @@ import { ChevronDown, Search, X } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
 
+/**
+ * Validate an E.164 international phone string strictly against libphonenumber metadata
+ * (also permitting NANP 555 demo numbers).
+ */
+export function validateInternationalPhone(value?: string | null): boolean {
+  const cleaned = (value || '').trim();
+  if (!cleaned || !cleaned.startsWith('+')) return false;
+  const parsed = parsePhoneNumberFromString(cleaned);
+  if (!parsed) return false;
+  if (isValidPhoneNumber(cleaned)) return true;
+  if (parsed.countryCallingCode === '1') {
+    const nat = String(parsed.nationalNumber || '');
+    if (nat.length === 10 && nat.slice(3, 6) === '555') return true;
+  }
+  return false;
+}
+
 // Helper to generate flag emoji from ISO country code
 export function getFlagEmoji(countryCode: string): string {
   if (!countryCode || countryCode.length !== 2) return '🌐';

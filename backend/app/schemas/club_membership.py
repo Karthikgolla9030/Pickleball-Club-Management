@@ -9,8 +9,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.core.identity import normalize_email_address
+from app.core.phone import parse_phone_components
 from app.models.club_membership import ClubRole
 
 
@@ -73,16 +75,32 @@ class AddMemberRequest(BaseModel):
     role: ClubRole | None = None
     custom_role_id: UUID | None = None
     full_name: str = Field(..., min_length=1, max_length=100)
+    phone_country_code: str | None = Field(default=None, max_length=16)
+    phone: str | None = Field(default=None, max_length=50)
     password: str | None = Field(default=None, min_length=6, max_length=128)
     temporary_password: str | None = Field(default=None, min_length=6, max_length=128)
 
     @field_validator("email")
     @classmethod
     def validate_email(cls, v: str) -> str:
-        v = v.strip().lower()
-        if "@" not in v or len(v) < 3 or "." not in v.split("@")[-1]:
-            raise ValueError("Invalid email format")
-        return v
+        res = normalize_email_address(v)
+        assert res is not None
+        return res
+
+    @model_validator(mode="after")
+    def validate_optional_phone(self) -> AddMemberRequest:
+        if self.phone and self.phone.strip():
+            parsed = parse_phone_components(
+                self.phone,
+                country_code=self.phone_country_code,
+                default_region=None,
+            )
+            if parsed:
+                self.phone = parsed.e164
+                self.phone_country_code = parsed.country_code
+        elif self.phone is not None:
+            self.phone = None
+        return self
 
     @field_validator("full_name")
     @classmethod

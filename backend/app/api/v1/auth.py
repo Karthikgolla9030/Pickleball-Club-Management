@@ -1,11 +1,12 @@
 """Authentication API routes — Phase 1 foundation."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_active_user, get_current_user
 from app.core.database import get_db
+from app.core.rate_limit import extract_client_ip, rate_limiter
 from app.models.user import User
 from app.schemas.auth import (
     AuthResponse,
@@ -18,13 +19,26 @@ from app.schemas.auth import (
     TokenRefreshRequest,
     TokenRefreshResponse,
 )
+from app.schemas.verification import (
+    ConfirmEmailChangeRequest,
+    ConfirmPhoneChangeRequest,
+    ForgotPasswordRequest,
+    RequestEmailChangeRequest,
+    RequestPhoneChangeRequest,
+    ResetPasswordRequest,
+    SendVerificationRequest,
+    VerificationActionResponse,
+    VerifyCodeRequest,
+)
 from app.services.auth_service import AuthService
+from app.services.verification_service import VerificationService
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
 @router.post("/club/login", response_model=AuthResponse)
 async def club_login(
+    http_request: Request,
     request: ClubLoginRequest,
     db: AsyncSession = Depends(get_db),
 ) -> AuthResponse:
@@ -33,12 +47,15 @@ async def club_login(
     Determines role from backend ClubMembership.
     Rejects non-staff users or disabled accounts with 403.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=20, window_seconds=60)
     service = AuthService(db)
     return await service.login_club(email=request.email, password=request.password)
 
 
 @router.post("/player/login", response_model=AuthResponse)
 async def player_login(
+    http_request: Request,
     request: PlayerLoginRequest,
     db: AsyncSession = Depends(get_db),
 ) -> AuthResponse:
@@ -46,12 +63,15 @@ async def player_login(
     Authenticate a player account by email and password.
     Routes to the Player experience only.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=20, window_seconds=60)
     service = AuthService(db)
     return await service.login_player(email=request.email, password=request.password)
 
 
 @router.post("/platform/login", response_model=AuthResponse)
 async def platform_login(
+    http_request: Request,
     request: PlatformLoginRequest,
     db: AsyncSession = Depends(get_db),
 ) -> AuthResponse:
@@ -60,6 +80,8 @@ async def platform_login(
     Dedicated administrative authentication entry point.
     Rejects non-platform owners with 403.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=15, window_seconds=60)
     service = AuthService(db)
     return await service.login_platform(email=request.email, password=request.password)
 
@@ -70,6 +92,7 @@ async def platform_login(
     status_code=status.HTTP_201_CREATED,
 )
 async def player_register(
+    http_request: Request,
     request: PlayerRegisterRequest,
     db: AsyncSession = Depends(get_db),
 ) -> AuthResponse:
@@ -77,6 +100,14 @@ async def player_register(
     Self-register a player account.
     Creates User and PlayerProfile. Grants no club staff permissions.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="player_register",
+        key=ip,
+        limit=30,
+        window_seconds=60,
+        detail="Too many registration attempts. Please try again later.",
+    )
     from app.services.platform_settings_service import PlatformSettingsService
     if not await PlatformSettingsService.is_user_registration_allowed(db):
         from fastapi import HTTPException
@@ -107,6 +138,7 @@ async def player_register(
 
 @router.post("/login", response_model=AuthResponse)
 async def login(
+    http_request: Request,
     request: LoginRequest,
     db: AsyncSession = Depends(get_db),
 ) -> AuthResponse:
@@ -115,6 +147,8 @@ async def login(
     Returns access token, refresh token, user info, and club memberships.
     The client never provides a role — backend determines it from ClubMembership.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=20, window_seconds=60)
     service = AuthService(db)
     return await service.login(email=request.email, password=request.password)
 
@@ -159,3 +193,154 @@ async def change_password(
         new_password=request.new_password,
     )
     return {"status": "ok", "message": "Password changed successfully"}
+
+
+@router.post("/verification/send", response_model=VerificationActionResponse)
+async def send_verification_code(
+    http_request: Request,
+    payload: SendVerificationRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Send a single-use OTP to the authenticated user's registered email or mobile number."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="otp_send",
+        key=f"{ip}:{current_user.id}:{payload.channel}",
+        limit=10,
+        window_seconds=60,
+    )
+    res = await VerificationService(db).send_current_contact_verification(
+        current_user, channel=payload.channel
+    )
+    return VerificationActionResponse(**res)
+
+
+@router.post("/verification/verify", response_model=VerificationActionResponse)
+async def verify_contact_code(
+    http_request: Request,
+    payload: VerifyCodeRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Verify the authenticated user's current email or mobile number using their OTP."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="otp_verify",
+        key=f"{ip}:{current_user.id}",
+        limit=15,
+        window_seconds=60,
+    )
+    res = await VerificationService(db).confirm_current_contact_verification(
+        current_user, channel=payload.channel, code=payload.code
+    )
+    return VerificationActionResponse(**res)
+
+
+@router.post("/verification/request-email-change", response_model=VerificationActionResponse)
+async def request_email_change(
+    http_request: Request,
+    payload: RequestEmailChangeRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Request a staged email change; preserves old email until new address is OTP-verified."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="otp_send", key=f"{ip}:{current_user.id}:email_chg", limit=10, window_seconds=60)
+    res = await VerificationService(db).request_email_change(current_user, new_email=payload.new_email)
+    return VerificationActionResponse(**res)
+
+
+@router.post("/verification/confirm-email-change", response_model=VerificationActionResponse)
+async def confirm_email_change(
+    http_request: Request,
+    payload: ConfirmEmailChangeRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Confirm email change after validating OTP; atomically switches email on User."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="otp_verify", key=f"{ip}:{current_user.id}", limit=15, window_seconds=60)
+    res = await VerificationService(db).confirm_email_change(
+        current_user, new_email=payload.new_email, code=payload.code
+    )
+    return VerificationActionResponse(**res)
+
+
+@router.post("/verification/request-phone-change", response_model=VerificationActionResponse)
+async def request_phone_change(
+    http_request: Request,
+    payload: RequestPhoneChangeRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Request a staged mobile change; checks global uniqueness and sends OTP before updating."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="otp_send", key=f"{ip}:{current_user.id}:phone_chg", limit=10, window_seconds=60)
+    res = await VerificationService(db).request_phone_change(
+        current_user,
+        new_phone=payload.new_phone,
+        country_code=payload.phone_country_code,
+    )
+    return VerificationActionResponse(**res)
+
+
+@router.post("/verification/confirm-phone-change", response_model=VerificationActionResponse)
+async def confirm_phone_change(
+    http_request: Request,
+    payload: ConfirmPhoneChangeRequest,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Confirm mobile change after validating OTP; updates User & PlayerProfile atomically."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="otp_verify", key=f"{ip}:{current_user.id}", limit=15, window_seconds=60)
+    res = await VerificationService(db).confirm_phone_change(
+        current_user,
+        new_phone=payload.new_phone,
+        country_code=payload.phone_country_code,
+        code=payload.code,
+    )
+    return VerificationActionResponse(**res)
+
+
+@router.post("/forgot-password", response_model=VerificationActionResponse)
+async def forgot_password(
+    http_request: Request,
+    payload: ForgotPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Enumeration-safe password reset OTP request (accepts email or E.164 mobile number)."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="forgot_pwd",
+        key=ip,
+        limit=10,
+        window_seconds=60,
+        detail="Too many password reset requests. Please try again shortly.",
+    )
+    res = await VerificationService(db).request_password_reset(identifier=payload.identifier)
+    return VerificationActionResponse(**res)
+
+
+@router.post("/reset-password", response_model=VerificationActionResponse)
+async def reset_password(
+    http_request: Request,
+    payload: ResetPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+) -> VerificationActionResponse:
+    """Complete password reset using a valid single-use OTP."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="reset_pwd",
+        key=ip,
+        limit=15,
+        window_seconds=60,
+        detail="Too many reset attempts. Please try again later.",
+    )
+    res = await VerificationService(db).confirm_password_reset(
+        identifier=payload.identifier,
+        code=payload.code,
+        new_password=payload.new_password,
+    )
+    return VerificationActionResponse(**res)

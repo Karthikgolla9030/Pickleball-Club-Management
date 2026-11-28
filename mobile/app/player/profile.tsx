@@ -50,8 +50,10 @@ import {
   InternationalPhoneInput,
   ModalSheet,
   Screen,
+  validateInternationalPhone,
 } from '@/components';
 import { API_ENDPOINTS } from '@/constants';
+import { authApi } from '@/services/api';
 import { useAuth, usePlayerProfile } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing, getBottomNavPadding } from '@/theme';
 import {
@@ -110,6 +112,10 @@ export default function PlayerProfileScreen() {
   const [isEditingPlaying, setIsEditingPlaying] = useState(false);
   const [personalSaveBanner, setPersonalSaveBanner] = useState(false);
   const [playingSaveBanner, setPlayingSaveBanner] = useState(false);
+  const [verifyChannel, setVerifyChannel] = useState<'email' | 'sms' | null>(null);
+  const [verifyOtp, setVerifyOtp] = useState('');
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
 
   // Personal Information Draft State
   const [editFirstName, setEditFirstName] = useState('');
@@ -285,8 +291,8 @@ export default function PlayerProfileScreen() {
     if (!editLastName.trim()) errs.lastName = 'Last name is required';
     if (!editFullName.trim()) errs.fullName = 'Full name is required';
     if (!editDisplayName.trim()) errs.displayName = 'Display name is required';
-    if (!editPhone.trim() || editPhone.replace(/\D/g, '').length < 7) {
-      errs.phone = 'Valid phone number with country code is required';
+    if (!validateInternationalPhone(editPhone)) {
+      errs.phone = 'Please enter a valid mobile number.';
     }
     if (!editGender) errs.gender = 'Gender is required';
     if (!editDob.trim()) {
@@ -318,9 +324,45 @@ export default function PlayerProfileScreen() {
       setIsEditingPersonal(false);
       setPersonalSaveBanner(true);
     } catch (err: unknown) {
-      setPersonalSubmitError(
-        err instanceof Error ? err.message : 'Could not save personal information.',
-      );
+      const msg =
+        (err as any)?.response?.data?.detail ||
+        (err instanceof Error ? err.message : 'Could not save personal information.');
+      if (String(msg).toLowerCase().includes('mobile') || String(msg).toLowerCase().includes('phone')) {
+        setPersonalErrors((p) => ({ ...p, phone: String(msg) }));
+      }
+      setPersonalSubmitError(String(msg));
+    }
+  };
+
+  const handleSendVerifyOtp = async (channel: 'email' | 'sms') => {
+    setVerifyMsg(null);
+    setIsVerifying(true);
+    try {
+      const res = await authApi.sendVerification(channel);
+      setVerifyChannel(channel);
+      setVerifyOtp('');
+      setVerifyMsg(res.message);
+    } catch (err: any) {
+      Alert.alert('Verification Error', err?.response?.data?.detail || err?.message || 'Could not send verification code.');
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleConfirmVerifyOtp = async () => {
+    if (!verifyChannel || !verifyOtp.trim()) return;
+    setIsVerifying(true);
+    setVerifyMsg(null);
+    try {
+      const res = await authApi.verifyContact(verifyChannel, verifyOtp.trim());
+      setVerifyChannel(null);
+      setVerifyOtp('');
+      await refetchProfile();
+      Alert.alert('Verified', res.message);
+    } catch (err: any) {
+      setVerifyMsg(err?.response?.data?.detail || err?.message || 'Invalid verification code.');
+    } finally {
+      setIsVerifying(false);
     }
   };
 
@@ -538,21 +580,84 @@ export default function PlayerProfileScreen() {
                   <AppText style={styles.infoFieldLabel}>Email Address</AppText>
                   <View style={styles.emailValueRow}>
                     <AppText style={styles.infoFieldValue}>{email}</AppText>
-                    <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                    {Boolean(user?.email_verified ?? user?.is_verified) ? (
+                      <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                    ) : (
+                      <TouchableOpacity
+                        onPress={() => handleSendVerifyOtp('email')}
+                        disabled={isVerifying}
+                      >
+                        <AppText style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
+                          Verify
+                        </AppText>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 </View>
                 <View style={styles.infoRowDivider} />
 
                 <View style={styles.infoFieldRow}>
                   <AppText style={styles.infoFieldLabel}>Phone Number</AppText>
-                  <AppText style={styles.infoFieldValue}>
-                    {profile?.phone
-                      ? savedPhoneCountry && !profile.phone.startsWith(savedPhoneCountry)
-                        ? `${savedPhoneCountry} ${profile.phone}`
-                        : profile.phone
-                      : 'Not set'}
-                  </AppText>
+                  <View style={styles.emailValueRow}>
+                    <AppText style={styles.infoFieldValue}>
+                      {profile?.phone
+                        ? savedPhoneCountry && !profile.phone.startsWith(savedPhoneCountry)
+                          ? `${savedPhoneCountry} ${profile.phone}`
+                          : profile.phone
+                        : 'Not set'}
+                    </AppText>
+                    {profile?.phone ? (
+                      Boolean(user?.phone_verified) ? (
+                        <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                      ) : (
+                        <TouchableOpacity
+                          onPress={() => handleSendVerifyOtp('sms')}
+                          disabled={isVerifying}
+                        >
+                          <AppText style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
+                            Verify
+                          </AppText>
+                        </TouchableOpacity>
+                      )
+                    ) : null}
+                  </View>
                 </View>
+
+                {verifyChannel ? (
+                  <View style={{ backgroundColor: '#F0FDF4', padding: 12, borderRadius: 10, marginTop: 8, gap: 8 }}>
+                    <AppText style={{ fontSize: 12, fontWeight: '700', color: '#064E3B' }}>
+                      Verify {verifyChannel === 'email' ? 'Email Address' : 'Mobile Number'}
+                    </AppText>
+                    {verifyMsg ? (
+                      <AppText style={{ fontSize: 11.5, color: '#475569' }}>{verifyMsg}</AppText>
+                    ) : null}
+                    <Input
+                      label="6-Digit Verification Code"
+                      value={verifyOtp}
+                      onChangeText={setVerifyOtp}
+                      placeholder="Enter OTP"
+                      keyboardType="number-pad"
+                      maxLength={12}
+                    />
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <Button
+                        label={isVerifying ? 'Verifying...' : 'Confirm Code'}
+                        onPress={handleConfirmVerifyOtp}
+                        loading={isVerifying}
+                        disabled={isVerifying || verifyOtp.trim().length < 6}
+                      />
+                      <Button
+                        label="Cancel"
+                        variant="ghost"
+                        onPress={() => {
+                          setVerifyChannel(null);
+                          setVerifyOtp('');
+                          setVerifyMsg(null);
+                        }}
+                      />
+                    </View>
+                  </View>
+                ) : null}
                 <View style={styles.infoRowDivider} />
 
                 <View style={styles.infoFieldRow}>
