@@ -110,8 +110,6 @@ export default function PlayerProfileScreen() {
 
   const [isEditingPersonal, setIsEditingPersonal] = useState(false);
   const [isEditingPlaying, setIsEditingPlaying] = useState(false);
-  const [personalSaveBanner, setPersonalSaveBanner] = useState(false);
-  const [playingSaveBanner, setPlayingSaveBanner] = useState(false);
   const [verifyChannel, setVerifyChannel] = useState<'email' | 'sms' | null>(null);
   const [verifyOtp, setVerifyOtp] = useState('');
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
@@ -322,7 +320,6 @@ export default function PlayerProfileScreen() {
       });
       await refetchProfile();
       setIsEditingPersonal(false);
-      setPersonalSaveBanner(true);
     } catch (err: unknown) {
       const msg =
         (err as any)?.response?.data?.detail ||
@@ -397,7 +394,6 @@ export default function PlayerProfileScreen() {
       });
       await refetchProfile();
       setIsEditingPlaying(false);
-      setPlayingSaveBanner(true);
     } catch (err: unknown) {
       setPlayingSubmitError(
         err instanceof Error ? err.message : 'Could not save playing details.',
@@ -530,15 +526,6 @@ export default function PlayerProfileScreen() {
                 </View>
               ) : null}
             </View>
-
-            {personalSaveBanner && !personalFormVisible ? (
-              <View style={styles.successBanner}>
-                <CheckCircle2 size={15} color="#15803D" />
-                <AppText style={styles.successBannerText}>
-                  Personal Information Saved
-                </AppText>
-              </View>
-            ) : null}
 
             <View style={styles.infoDivider} />
 
@@ -691,7 +678,6 @@ export default function PlayerProfileScreen() {
                   variant="secondary"
                   onPress={() => {
                     syncPersonalDraftFromBackend();
-                    setPersonalSaveBanner(false);
                     setIsEditingPersonal(true);
                   }}
                   style={styles.sectionActionBtn}
@@ -894,15 +880,6 @@ export default function PlayerProfileScreen() {
               ) : null}
             </View>
 
-            {playingSaveBanner && !playingFormVisible ? (
-              <View style={styles.successBanner}>
-                <CheckCircle2 size={15} color="#15803D" />
-                <AppText style={styles.successBannerText}>
-                  Playing Details Saved
-                </AppText>
-              </View>
-            ) : null}
-
             <View style={styles.infoDivider} />
 
             {!playingFormVisible ? (
@@ -946,7 +923,6 @@ export default function PlayerProfileScreen() {
                   variant="secondary"
                   onPress={() => {
                     syncPlayingDraftFromBackend();
-                    setPlayingSaveBanner(false);
                     setIsEditingPlaying(true);
                   }}
                   style={styles.sectionActionBtn}
@@ -1405,23 +1381,6 @@ const styles = StyleSheet.create({
   },
   savedStatusText: {
     fontSize: 11.5,
-    fontWeight: '700',
-    color: '#15803D',
-  },
-  successBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: '#F0FDF4',
-    borderColor: '#BBF7D0',
-    borderWidth: 1,
-    borderRadius: 10,
-  },
-  successBannerText: {
-    fontSize: 12.5,
     fontWeight: '700',
     color: '#15803D',
   },
