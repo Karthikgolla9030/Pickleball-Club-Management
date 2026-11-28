@@ -188,9 +188,11 @@ export default function PlayerEventsScreen() {
   // Auto-refresh when screen gains focus
   useFocusEffect(
     useCallback(() => {
-      refetchDiscover();
+      if (effectiveClubId) {
+        refetchDiscover();
+      }
       refetchMyEvents();
-    }, [refetchDiscover, refetchMyEvents])
+    }, [effectiveClubId, refetchDiscover, refetchMyEvents])
   );
 
   // Quick lookup to check if current player is registered for an event

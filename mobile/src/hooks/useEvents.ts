@@ -254,7 +254,7 @@ export function useStaffPromoteWaitlisted(clubId: string, eventId: string) {
 export function useDiscoverClubEvents(clubId: string) {
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_DISCOVER_EVENTS(clubId),
-    queryFn: () => eventApi.discoverClubEvents(clubId),
+    queryFn: () => (clubId ? eventApi.discoverClubEvents(clubId) : Promise.resolve([])),
     enabled: !!clubId,
     staleTime: 60 * 1000,
   });

@@ -157,9 +157,11 @@ export default function PlayerLessonsScreen() {
   // Auto-refresh when screen gains focus
   useFocusEffect(
     useCallback(() => {
-      refetchDiscover();
+      if (effectiveClubId) {
+        refetchDiscover();
+      }
       refetchMyLessons();
-    }, [refetchDiscover, refetchMyLessons])
+    }, [effectiveClubId, refetchDiscover, refetchMyLessons])
   );
 
   // Selected lesson for detail / registration modal

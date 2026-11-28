@@ -384,7 +384,7 @@ export function useStaffResetLessonAttendance(clubId: string, lessonId: string) 
 export function useDiscoverLessons(clubId: string) {
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_DISCOVER_LESSONS(clubId),
-    queryFn: () => lessonApi.discoverLessons(clubId),
+    queryFn: () => (clubId ? lessonApi.discoverLessons(clubId) : Promise.resolve([])),
     enabled: !!clubId,
     staleTime: 15 * 1000,
   });
