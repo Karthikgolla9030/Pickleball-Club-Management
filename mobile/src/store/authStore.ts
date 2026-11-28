@@ -19,7 +19,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import { SECURE_STORE_KEYS, isPlatformAdminEmail } from '@/constants';
 import { authApi, isJwtExpired, setTokenProvider, setTokenRefreshHandler } from '@/services/api';
-import type { AuthPortal, AuthSession, MembershipInfo } from '@/types';
+import type { AuthPortal, AuthSession, MembershipInfo, PlayerSignupPayload } from '@/types';
 
 interface AuthStoreState extends AuthSession {
   // Actions
@@ -28,7 +28,7 @@ interface AuthStoreState extends AuthSession {
   loginClub: (email: string, password: string) => Promise<void>;
   loginPlayer: (email: string, password: string) => Promise<void>;
   loginPlatform: (email: string, password: string) => Promise<void>;
-  registerPlayer: (fullName: string, email: string, password: string) => Promise<void>;
+  registerPlayer: (payload: PlayerSignupPayload) => Promise<void>;
   logout: () => Promise<void>;
   setActiveMembership: (membership: MembershipInfo) => void;
   setActivePortal: (portal: AuthPortal) => void;
@@ -684,12 +684,12 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
   },
 
   /**
-   * Player Self-Registration.
+   * Player Self-Registration with complete Personal Info & Playing Details.
    */
-  registerPlayer: async (fullName: string, email: string, password: string) => {
+  registerPlayer: async (payload: PlayerSignupPayload) => {
     set({ isLoading: true, error: null });
     try {
-      const response = await authApi.registerPlayer(email, password, fullName);
+      const response = await authApi.registerPlayer(payload);
       await saveTokens(response.access_token, response.refresh_token);
       await saveActivePortal('player');
       await saveUserCache(response.user, []);

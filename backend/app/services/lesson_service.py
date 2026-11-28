@@ -909,12 +909,22 @@ class LessonService:
                 detail="Lesson is full",
             )
 
+        from app.repositories.player_profile_repository import PlayerProfileRepository
+        from app.repositories.user_repository import UserRepository
+        from app.schemas.player_profile import build_player_registration_snapshot
+
+        u_obj = await UserRepository(self.db).get_by_id(user_id)
+        p_obj = await PlayerProfileRepository(self.db).get_by_user_id(user_id)
+        snapshot = build_player_registration_snapshot(u_obj, p_obj)
+
         registration = await self.registration_repo.create(
             lesson_id=lesson_id,
             user_id=user_id,
             notes=notes,
             status=LessonRegistrationStatus.REGISTERED,
         )
+        registration.registration_snapshot = snapshot
+        await self.db.flush()
 
         pmt = None
         # Record canonical payment (paid or $0.00 free) when payment creation is not skipped
@@ -1463,14 +1473,15 @@ class LessonService:
         user: User | None = None,
         payment: Any | None = None,
     ) -> LessonRegistrationResponse:
+        snap = getattr(reg, "registration_snapshot", None) or {}
         u = user or getattr(reg, "user", None)
-        user_name = None
-        user_email = None
-        user_full_name = None
+        user_name = snap.get("full_name") or snap.get("display_name")
+        user_email = snap.get("email")
+        user_full_name = snap.get("full_name")
         if u:
-            user_full_name = getattr(u, "full_name", None)
-            user_name = user_full_name or getattr(u, "email", None)
-            user_email = getattr(u, "email", None)
+            user_full_name = user_full_name or getattr(u, "full_name", None)
+            user_name = user_name or user_full_name or getattr(u, "email", None)
+            user_email = user_email or getattr(u, "email", None)
 
         target_lesson = lesson or getattr(reg, "lesson", None)
         ltitle = getattr(target_lesson, "title", None) or lesson_title

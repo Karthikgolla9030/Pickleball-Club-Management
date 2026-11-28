@@ -65,13 +65,16 @@ import { AppHeader, AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, Banner
 import { lessonApi } from '@/services/api';
 import {
   useActiveClub,
+  useAuth,
   useClubBranding,
   useDiscoverLessons,
   useMyLessons,
   usePlatformBanners,
   usePlayerCancelLessonRegistration,
+  usePlayerProfile,
   usePlayerRegisterLesson,
 } from '@/hooks';
+import { composeFullName } from '@/utils/playerProfile';
 import { useDrawerStore } from '@/navigation';
 import { Colors } from '@/theme';
 import { formatCurrency, resolveMediaUrl } from '@/utils';
@@ -163,6 +166,9 @@ export default function PlayerLessonsScreen() {
       refetchMyLessons();
     }, [effectiveClubId, refetchDiscover, refetchMyLessons])
   );
+
+  const { user } = useAuth();
+  const { profile } = usePlayerProfile();
 
   // Selected lesson for detail / registration modal
   const [selectedLesson, setSelectedLesson] = useState<PlayerLessonDetail | null>(null);
@@ -880,6 +886,17 @@ export default function PlayerLessonsScreen() {
           endAt={checkoutLesson.end_at}
           durationMinutes={checkoutLesson.duration_minutes}
           summaryDetails={[
+            {
+              key: 'player',
+              label: 'Player',
+              value:
+                profile?.full_name?.trim() ||
+                user?.full_name?.trim() ||
+                composeFullName(profile?.first_name, profile?.last_name) ||
+                profile?.display_name ||
+                'Player',
+              icon: 'users',
+            },
             {
               key: 'coach',
               label: 'Coach',

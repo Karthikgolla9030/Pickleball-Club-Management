@@ -63,6 +63,7 @@ from app.schemas.player_profile import (
     PlayerProfileCreate,
     PlayerProfileResponse,
     PlayerProfileUpdate,
+    calculate_age_from_dob,
 )
 from app.core.events import EventType, dispatch_event
 from app.services.notification_service import NotificationService
@@ -157,6 +158,56 @@ class PlayerService:
         self.club_repo = ClubRepository(db)
         self.user_repo = UserRepository(db)
 
+    @staticmethod
+    def _build_profile_response(profile: PlayerProfile, user: User | None) -> PlayerProfileResponse:
+        full_name = (
+            user.full_name.strip()
+            if user and user.full_name and user.full_name.strip()
+            else (
+                " ".join([p for p in (profile.first_name, profile.last_name) if p]).strip() or None
+            )
+        )
+        dob = profile.date_of_birth
+        has_personal = bool(
+            profile.display_name
+            and profile.first_name
+            and profile.last_name
+            and full_name
+            and profile.phone
+            and profile.gender
+            and dob is not None
+        )
+        has_playing = bool(
+            profile.play_style
+            and profile.preferred_format
+            and profile.dominant_hand
+            and profile.skill_rating is not None
+        )
+        return PlayerProfileResponse(
+            id=profile.id,
+            user_id=profile.user_id,
+            display_name=profile.display_name,
+            first_name=profile.first_name,
+            last_name=profile.last_name,
+            full_name=full_name,
+            email=user.email if user else None,
+            phone_country_code=profile.phone_country_code,
+            phone=profile.phone,
+            date_of_birth=dob,
+            age=calculate_age_from_dob(dob),
+            gender=profile.gender,
+            profile_image_url=profile.profile_image_url,
+            bio=profile.bio,
+            play_style=profile.play_style,
+            preferred_format=profile.preferred_format,
+            dominant_hand=profile.dominant_hand,
+            skill_rating=float(profile.skill_rating) if profile.skill_rating is not None else None,
+            personal_info_saved=has_personal,
+            playing_details_saved=has_playing,
+            created_at=profile.created_at,
+            updated_at=profile.updated_at,
+        )
+
     # ─── Player Profile ──────────────────────────────────────────────────────────
 
     async def get_profile(self, user_id: UUID) -> PlayerProfileResponse:
@@ -167,11 +218,11 @@ class PlayerService:
         create and return the hydrated PlayerProfile without duplicating owner records.
         """
         profile = await self.profile_repo.get_by_user_id(user_id)
+        user = await self.user_repo.get_by_id(user_id)
         if not profile:
             from app.repositories.club_application_repository import ClubApplicationRepository
 
             app_repo = ClubApplicationRepository(self.db)
-            user = await self.user_repo.get_by_id(user_id)
             apps = await app_repo.get_by_user_id(user_id)
             if not apps and user and user.email:
                 apps = await app_repo.get_by_email(user.email)
@@ -222,7 +273,7 @@ class PlayerService:
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail="Player profile not found",
                     )
-        return PlayerProfileResponse.model_validate(profile)
+        return self._build_profile_response(profile, user)
 
     async def create_profile(
         self, user_id: UUID, payload: PlayerProfileCreate
@@ -235,51 +286,80 @@ class PlayerService:
                 detail="Player profile already exists for this user",
             )
 
+        user = await self.user_repo.get_by_id(user_id)
+        if user and (payload.full_name or payload.first_name or payload.last_name):
+            name_parts = [p for p in (payload.first_name, payload.last_name) if p]
+            if payload.full_name:
+                user.full_name = payload.full_name.strip()
+            elif name_parts:
+                user.full_name = " ".join(name_parts)
+
         profile = await self.profile_repo.create(
             user_id=user_id,
             display_name=payload.display_name,
             first_name=payload.first_name,
             last_name=payload.last_name,
+            phone_country_code=payload.phone_country_code,
             phone=payload.phone,
             date_of_birth=payload.date_of_birth,
             gender=payload.gender,
             profile_image_url=payload.profile_image_url,
             bio=payload.bio,
+            play_style=payload.play_style,
+            preferred_format=payload.preferred_format,
+            dominant_hand=payload.dominant_hand,
+            skill_rating=payload.skill_rating,
         )
         await self.db.commit()
-        return PlayerProfileResponse.model_validate(profile)
+        if user:
+            await self.db.refresh(user)
+        return self._build_profile_response(profile, user)
 
     async def update_profile(
         self, user_id: UUID, payload: PlayerProfileUpdate
     ) -> PlayerProfileResponse:
         """Update authenticated user's player profile with authoritative persistence."""
         profile = await self.profile_repo.get_by_user_id(user_id)
+        user = await self.user_repo.get_by_id(user_id)
         fields_set = payload.model_fields_set
         clear_fields: set[str] = set()
-        for f in ("first_name", "last_name", "phone", "date_of_birth", "gender", "profile_image_url", "bio"):
+        for f in (
+            "display_name",
+            "first_name",
+            "last_name",
+            "phone_country_code",
+            "phone",
+            "date_of_birth",
+            "gender",
+            "profile_image_url",
+            "bio",
+            "play_style",
+            "preferred_format",
+            "dominant_hand",
+            "skill_rating",
+        ):
             if f in fields_set and getattr(payload, f) is None:
                 clear_fields.add(f)
 
         if not profile:
-            user = await self.user_repo.get_by_id(user_id)
-            display_name = (
-                payload.display_name
-                or (user.full_name if user and user.full_name else "Player")
-            )
             profile = await self.profile_repo.create(
                 user_id=user_id,
-                display_name=display_name,
+                display_name=payload.display_name,
                 first_name=payload.first_name,
                 last_name=payload.last_name,
+                phone_country_code=payload.phone_country_code,
                 phone=payload.phone,
                 date_of_birth=payload.date_of_birth,
                 gender=payload.gender,
                 profile_image_url=payload.profile_image_url,
                 bio=payload.bio,
+                play_style=payload.play_style,
+                preferred_format=payload.preferred_format,
+                dominant_hand=payload.dominant_hand,
+                skill_rating=payload.skill_rating,
             )
             await self.db.commit()
             await self.db.refresh(profile)
-            resp = PlayerProfileResponse.model_validate(profile)
             updated = profile
         else:
             updated = await self.profile_repo.update(
@@ -287,30 +367,37 @@ class PlayerService:
                 display_name=payload.display_name,
                 first_name=payload.first_name,
                 last_name=payload.last_name,
+                phone_country_code=payload.phone_country_code,
                 phone=payload.phone,
                 date_of_birth=payload.date_of_birth,
                 gender=payload.gender,
                 profile_image_url=payload.profile_image_url,
                 bio=payload.bio,
+                play_style=payload.play_style,
+                preferred_format=payload.preferred_format,
+                dominant_hand=payload.dominant_hand,
+                skill_rating=payload.skill_rating,
                 clear_fields=clear_fields,
             )
             await self.db.commit()
             await self.db.refresh(updated)
-            resp = PlayerProfileResponse.model_validate(updated)
 
-        # Synchronize User.full_name only when name fields were modified
-        if fields_set & {"display_name", "first_name", "last_name"}:
+        # Synchronize User.full_name ONLY when full_name/first_name/last_name changed (NEVER overwrite full_name with display_name!)
+        if user and (fields_set & {"full_name", "first_name", "last_name"}):
             try:
-                user = await self.user_repo.get_by_id(user_id)
-                if user:
+                if "full_name" in fields_set and payload.full_name:
+                    user.full_name = payload.full_name.strip()
+                else:
                     name_parts = [p for p in (updated.first_name, updated.last_name) if p]
                     if name_parts:
                         user.full_name = " ".join(name_parts)
-                    elif updated.display_name:
-                        user.full_name = updated.display_name
-                    await self.db.commit()
+                await self.db.commit()
+                await self.db.refresh(user)
+                await self.db.refresh(updated)
             except Exception:
                 pass
+
+        resp = self._build_profile_response(updated, user)
 
         # Dispatch real-time profile update to user and all associated clubs (staff & player)
         try:
@@ -325,9 +412,17 @@ class PlayerService:
                 "display_name": updated.display_name,
                 "first_name": updated.first_name,
                 "last_name": updated.last_name,
+                "full_name": resp.full_name,
                 "profile_image_url": updated.profile_image_url,
+                "phone_country_code": updated.phone_country_code,
                 "phone": updated.phone,
+                "date_of_birth": updated.date_of_birth.isoformat() if updated.date_of_birth else None,
+                "age": resp.age,
                 "gender": updated.gender,
+                "play_style": updated.play_style,
+                "preferred_format": updated.preferred_format,
+                "dominant_hand": updated.dominant_hand,
+                "skill_rating": resp.skill_rating,
             }
             await dispatch_event(
                 event_type=EventType.PLAYER_PROFILE_UPDATED,

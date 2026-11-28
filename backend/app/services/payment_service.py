@@ -1132,11 +1132,14 @@ class PaymentService:
                 "partner_email": p_meta.get("partner_email"),
                 "partner_membership_id": p_meta.get("partner_membership_id"),
                 "partner_phone": p_meta.get("partner_phone"),
+                "partner_gender": p_meta.get("partner_gender"),
                 "partner_skill_level": p_meta.get("partner_skill_level"),
                 "team_name": p_meta.get("team_name"),
                 "skill_level": p_meta.get("skill_level"),
                 "gender": p_meta.get("gender"),
                 "age": p_meta.get("age"),
+                "phone": p_meta.get("phone"),
+                "phone_country_code": p_meta.get("phone_country_code"),
                 "notes": payload.notes or p_meta.get("notes"),
             })
 
@@ -1382,11 +1385,13 @@ class PaymentService:
         breakdown.currency = target_currency
         summary["currency"] = target_currency
 
+        from app.repositories.player_profile_repository import PlayerProfileRepository
+        caller_profile = await PlayerProfileRepository(self.db).get_by_user_id(user_id)
         customer_details = {
             "customer_id": str(user_id),
-            "customer_name": user.full_name or "Player",
+            "customer_name": user.full_name or (caller_profile.display_name if caller_profile and caller_profile.display_name else "Player"),
             "customer_email": user.email or "player@example.com",
-            "customer_phone": getattr(user, "phone", None) or "9999999999",
+            "customer_phone": (caller_profile.phone if caller_profile and caller_profile.phone else None) or "9999999999",
         }
 
         order_res = gateway.create_order(
@@ -1747,11 +1752,14 @@ class PaymentService:
                         partner_name=meta.get("partner_name"),
                         partner_email=meta.get("partner_email"),
                         partner_membership_id=partner_mem_id,
+                        partner_gender=meta.get("partner_gender"),
                         team_name=meta.get("team_name"),
                         skill_level=meta.get("skill_level"),
                         partner_skill_level=meta.get("partner_skill_level"),
                         gender=meta.get("gender"),
                         age=age_val,
+                        phone=meta.get("phone"),
+                        phone_country_code=meta.get("phone_country_code"),
                         notes=meta.get("notes"),
                         payment_method="online",
                     )

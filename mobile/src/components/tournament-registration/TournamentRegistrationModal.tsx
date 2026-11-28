@@ -37,6 +37,13 @@ import {
 import { QUERY_KEYS } from '@/constants';
 import type { PlayerRegistrationResponse } from '@/types';
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
+import {
+  calculateAgeFromDob,
+  composeFullName,
+  extractCallingCode,
+  formatSkillRatingValue,
+  normalizeGenderOption,
+} from '@/utils/playerProfile';
 import { RegistrationDetailsModal } from './RegistrationDetailsModal';
 import { RegistrationHeader } from './RegistrationHeader';
 import { RegistrationSuccessView } from './RegistrationSuccessView';
@@ -63,7 +70,7 @@ export function TournamentRegistrationModal({
   onSuccess,
 }: TournamentRegistrationModalProps) {
   const { user } = useAuth();
-  const { profile, updateProfile } = usePlayerProfile();
+  const { profile, updateProfile, refetch: refetchProfile } = usePlayerProfile();
 
   // Load fresh full tournament configuration by tournament ID (single source of truth)
   const { tournament: detailedTournament } = useTournamentDetails(
@@ -129,21 +136,21 @@ export function TournamentRegistrationModal({
   const isDoubles = parsed ? !parsed.isSingles : false;
   const isScramble = activeTournament?.format === 'scramble';
 
-  // Initial Form State with smart prefilling from user profile
+  // Initial Form State with empty neutral defaults (hydrated from authoritative player profile)
   const [formState, setFormState] = useState<RegistrationFormState>({
     fullName: '',
     email: '',
     phone: '',
-    skillLevel: '3.5',
-    gender: 'Male',
-    age: '28',
+    skillLevel: '',
+    gender: '',
+    age: '',
     teamName: '',
     partnerFullName: '',
     partnerEmail: '',
     partnerPhone: '',
-    partnerSkillLevel: '3.5',
-    partnerGender: 'Male',
-    partnerAge: '26',
+    partnerSkillLevel: '',
+    partnerGender: '',
+    partnerAge: '',
     selectedPartner: null,
     partnerSearchQuery: '',
     confirmEligibility: true,
@@ -159,8 +166,17 @@ export function TournamentRegistrationModal({
     notes: '',
   });
 
-  // Track initialization to avoid resetting formState when profile/user queries update in background
+  // Track initialization to avoid resetting user edits when background queries settle
   const initializedTournamentIdRef = useRef<string | null>(null);
+  const derivedDobAge = profile?.age ?? calculateAgeFromDob(profile?.date_of_birth);
+  const isAgeDerivedFromDob = Boolean(profile?.date_of_birth && derivedDobAge !== null && derivedDobAge !== undefined);
+
+  // Refetch latest profile whenever modal opens so cross-screen profile edits propagate immediately
+  useEffect(() => {
+    if (visible) {
+      void refetchProfile();
+    }
+  }, [visible, refetchProfile]);
 
   // Re-initialize only when modal opens or tournament changes
   useEffect(() => {
@@ -175,31 +191,15 @@ export function TournamentRegistrationModal({
         setAlreadyRegisteredOverride(false);
         setOverrideRegistration(null);
 
-        const userFull = user?.full_name || profile?.display_name || 'Player';
-        const userEmail = user?.email || (profile as any)?.email || '';
+        const userFull =
+          profile?.full_name?.trim() ||
+          user?.full_name?.trim() ||
+          composeFullName(profile?.first_name, profile?.last_name);
+        const userEmail = profile?.email || user?.email || '';
         const userPhone = profile?.phone || '';
-        const categoryName = parsed?.category || '';
-        let defaultGender: 'Male' | 'Female' | 'Other' = 'Male';
-        if (profile?.gender) {
-          const norm = normalizeGender(profile.gender);
-          defaultGender = (norm === 'Female' ? 'Female' : norm === 'Other' ? 'Other' : 'Male');
-        } else if (categoryName.includes("Women's")) {
-          defaultGender = 'Female';
-        } else {
-          defaultGender = 'Male';
-        }
-        const userGender = defaultGender;
-        const userSkill = parsed?.skillLevel || '3.5';
-
-        let defaultTeam = '';
-
-        // Default partner gender based on category
-        let defaultPartnerGender: 'Male' | 'Female' | 'Other' = 'Male';
-        if (parsed?.category === "Women's Doubles") {
-          defaultPartnerGender = 'Female';
-        } else if (parsed?.category === 'Mixed Doubles') {
-          defaultPartnerGender = userGender === 'Male' ? 'Female' : 'Male';
-        }
+        const userGender = normalizeGenderOption(profile?.gender);
+        const userSkill = formatSkillRatingValue(profile?.skill_rating);
+        const userAge = derivedDobAge !== null && derivedDobAge !== undefined ? String(derivedDobAge) : '';
 
         setFormState({
           fullName: userFull,
@@ -207,14 +207,14 @@ export function TournamentRegistrationModal({
           phone: userPhone,
           skillLevel: userSkill,
           gender: userGender,
-          age: (profile as any)?.age ? String((profile as any).age) : '28',
-          teamName: defaultTeam,
+          age: userAge,
+          teamName: '',
           partnerFullName: '',
           partnerEmail: '',
           partnerPhone: '',
-          partnerSkillLevel: '3.5',
-          partnerGender: defaultPartnerGender,
-          partnerAge: '26',
+          partnerSkillLevel: '',
+          partnerGender: '',
+          partnerAge: '',
           selectedPartner: null,
           partnerSearchQuery: '',
           confirmEligibility: true,
@@ -229,6 +229,24 @@ export function TournamentRegistrationModal({
           agreeRulesAndCancellation: false,
           notes: '',
         });
+      } else if (profile) {
+        // Sync any profile fields that arrive asynchronously or update without overwriting partner data
+        setFormState((prev) => ({
+          ...prev,
+          fullName:
+            prev.fullName ||
+            profile.full_name?.trim() ||
+            user?.full_name?.trim() ||
+            composeFullName(profile.first_name, profile.last_name),
+          email: prev.email || profile.email || user?.email || '',
+          phone: prev.phone || profile.phone || '',
+          skillLevel: prev.skillLevel || formatSkillRatingValue(profile.skill_rating),
+          gender: prev.gender || normalizeGenderOption(profile.gender),
+          age:
+            isAgeDerivedFromDob && derivedDobAge !== null && derivedDobAge !== undefined
+              ? String(derivedDobAge)
+              : prev.age,
+        }));
       }
     } else if (!visible) {
       initializedTournamentIdRef.current = null;
@@ -324,17 +342,22 @@ export function TournamentRegistrationModal({
       errs.skillLevel = 'Skill rating is required.';
     } else if (parsed && (parsed.isSingles || isScramble)) {
       const p1Rating = parseFloat(formState.skillLevel);
-      const minRating = parseFloat(parsed.minSkillLevel || '3.5');
-      const maxRating = parseFloat(parsed.maxSkillLevel || '4.5');
-      const isSingleMode = parsed.skillLevelMode !== 'range';
+      const minRating = parseFloat(parsed.minSkillLevel || '');
+      const maxRating = parseFloat(parsed.maxSkillLevel || '');
+      const hasDivSkill = !isNaN(minRating) && !isNaN(maxRating);
 
-      if (isSingleMode) {
-        if (p1Rating !== minRating) {
-          errs.skillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your current rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
-        }
-      } else {
-        if (p1Rating < minRating || p1Rating > maxRating) {
-          errs.skillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Your current rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
+      if (isNaN(p1Rating)) {
+        errs.skillLevel = 'Please select a valid numerical skill rating.';
+      } else if (hasDivSkill) {
+        const isSingleMode = parsed.skillLevelMode !== 'range';
+        if (isSingleMode) {
+          if (p1Rating !== minRating) {
+            errs.skillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your current rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
+          }
+        } else {
+          if (p1Rating < minRating || p1Rating > maxRating) {
+            errs.skillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Your current rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
+          }
         }
       }
     }
@@ -433,34 +456,40 @@ export function TournamentRegistrationModal({
 
       // Doubles Skill Eligibility Check
       if (parsed) {
-        const p1Rating = parseFloat(formState.skillLevel) || 3.5;
+        const p1Rating = parseFloat(formState.skillLevel);
         const partnerRating = formState.selectedPartner?.skill_rating != null
           ? Number(formState.selectedPartner.skill_rating)
-          : parseFloat(formState.partnerSkillLevel) || 3.5;
-        const teamRating = Math.round(((p1Rating + partnerRating) / 2) * 100) / 100;
-        const minRating = parseFloat(parsed.minSkillLevel || '3.5');
-        const maxRating = parseFloat(parsed.maxSkillLevel || '4.5');
-        const isSingleMode = parsed.skillLevelMode !== 'range';
+          : parseFloat(formState.partnerSkillLevel);
+        const minRating = parseFloat(parsed.minSkillLevel || '');
+        const maxRating = parseFloat(parsed.maxSkillLevel || '');
+        const hasDivSkill = !isNaN(minRating) && !isNaN(maxRating);
 
-        if (isSingleMode) {
-          if (p1Rating !== minRating) {
-            errs.skillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
-          }
-          if (partnerRating !== minRating) {
-            errs.partnerSkillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Partner's rating (${partnerRating.toFixed(1)}) does not meet eligibility.`;
-          }
-          if (teamRating !== minRating) {
-            errs.partnerSkillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your team's average rating (${teamRating.toFixed(2)}) does not meet eligibility.`;
-          }
-        } else {
-          if (p1Rating < minRating || p1Rating > maxRating) {
-            errs.skillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Your rating (${p1Rating.toFixed(1)}) is outside this range.`;
-          }
-          if (partnerRating < minRating || partnerRating > maxRating) {
-            errs.partnerSkillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Partner's rating (${partnerRating.toFixed(1)}) is outside this range.`;
-          }
-          if (teamRating < minRating || teamRating > maxRating) {
-            errs.partnerSkillLevel = `This tournament requires team rating between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Team average (${teamRating.toFixed(2)}) is outside this range.`;
+        if (isNaN(partnerRating)) {
+          errs.partnerSkillLevel = 'Partner skill rating is required.';
+        } else if (!isNaN(p1Rating) && hasDivSkill) {
+          const teamRating = Math.round(((p1Rating + partnerRating) / 2) * 100) / 100;
+          const isSingleMode = parsed.skillLevelMode !== 'range';
+
+          if (isSingleMode) {
+            if (p1Rating !== minRating) {
+              errs.skillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
+            }
+            if (partnerRating !== minRating) {
+              errs.partnerSkillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Partner's rating (${partnerRating.toFixed(1)}) does not meet eligibility.`;
+            }
+            if (teamRating !== minRating) {
+              errs.partnerSkillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your team's average rating (${teamRating.toFixed(2)}) does not meet eligibility.`;
+            }
+          } else {
+            if (p1Rating < minRating || p1Rating > maxRating) {
+              errs.skillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Your rating (${p1Rating.toFixed(1)}) is outside this range.`;
+            }
+            if (partnerRating < minRating || partnerRating > maxRating) {
+              errs.partnerSkillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Partner's rating (${partnerRating.toFixed(1)}) is outside this range.`;
+            }
+            if (teamRating < minRating || teamRating > maxRating) {
+              errs.partnerSkillLevel = `This tournament requires team rating between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Team average (${teamRating.toFixed(2)}) is outside this range.`;
+            }
           }
         }
       }
@@ -504,15 +533,31 @@ export function TournamentRegistrationModal({
   const handleNextFromStep1 = async () => {
     if (!validateStep1()) return;
 
-    // Persist player gender and phone to backend profile if available
-    if (formState.gender) {
+    // Persist genuinely missing profile fields back to PlayerProfile (never overwrite saved values)
+    const missingPatch: Record<string, any> = {};
+    if (formState.gender && (!profile?.gender || !profile.gender.trim())) {
+      missingPatch.gender = formState.gender;
+    }
+    if (formState.phone?.trim() && (!profile?.phone || !profile.phone.trim())) {
+      missingPatch.phone = formState.phone.trim();
+      const cc = extractCallingCode(formState.phone);
+      if (cc && !profile?.phone_country_code) {
+        missingPatch.phone_country_code = cc;
+      }
+    }
+    const parsedSkill = Number(formState.skillLevel);
+    if (
+      formState.skillLevel &&
+      Number.isFinite(parsedSkill) &&
+      (profile?.skill_rating === null || profile?.skill_rating === undefined)
+    ) {
+      missingPatch.skill_rating = parsedSkill;
+    }
+    if (Object.keys(missingPatch).length > 0) {
       try {
-        await updateProfile({
-          gender: formState.gender,
-          phone: formState.phone?.trim() || undefined,
-        });
+        await updateProfile(missingPatch);
       } catch {
-        // Silently tolerate if offline or server restarting; backend tournament self_register endpoint also persists profile gender and phone
+        // Backend tournament registration endpoint also persists genuinely missing fields
       }
     }
 
@@ -583,6 +628,8 @@ export function TournamentRegistrationModal({
         partner_skill_level: isDoubles ? formState.partnerSkillLevel : null,
         gender: formState.gender,
         age: formState.age ? parseInt(formState.age, 10) : null,
+        phone: formState.phone?.trim() || null,
+        phone_country_code: extractCallingCode(formState.phone, profile?.phone_country_code),
         payment_method: isFree ? 'free' : 'other',
         payment_collected: isFree || gatewayReady,
         notes: [formState.notes.trim(), partnerNotes].filter(Boolean).join(' | ') || null,
@@ -746,6 +793,7 @@ export function TournamentRegistrationModal({
                 tournament={activeTournament}
                 formState={formState}
                 errors={errors}
+                ageDerivedFromDob={isAgeDerivedFromDob}
                 onChange={handleFormChange}
                 onNext={handleNextFromStep1}
               />

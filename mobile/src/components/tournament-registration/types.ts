@@ -22,7 +22,7 @@ export interface RegistrationFormState {
   email: string;
   phone: string;
   skillLevel: string;
-  gender: 'Male' | 'Female' | 'Other';
+  gender: 'Male' | 'Female' | 'Other' | '';
   age: string;
 
   // Team (for doubles)
@@ -33,7 +33,7 @@ export interface RegistrationFormState {
   partnerEmail: string;
   partnerPhone: string;
   partnerSkillLevel: string;
-  partnerGender: 'Male' | 'Female' | 'Other';
+  partnerGender: 'Male' | 'Female' | 'Other' | '';
   partnerAge: string;
   selectedPartner: EligiblePartnerItem | null;
   partnerSearchQuery: string;

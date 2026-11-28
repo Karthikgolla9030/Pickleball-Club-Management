@@ -13,9 +13,11 @@ The auth response includes:
 from __future__ import annotations
 
 import re
-from pydantic import BaseModel, field_validator
+from datetime import date
+from pydantic import BaseModel, field_validator, model_validator
 
 from app.schemas.club_membership import MembershipInfo
+from app.schemas.player_profile import PlayerProfileValidatorsMixin
 from app.schemas.user import UserResponse
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -67,16 +69,29 @@ class PlatformLoginRequest(LoginRequest):
     pass
 
 
-class PlayerRegisterRequest(BaseModel):
+class PlayerRegisterRequest(BaseModel, PlayerProfileValidatorsMixin):
     """
     Player self-registration request.
+    Supports complete personal identity and playing details while staying backward-compatible
+    with minimal API clients. Never copies full_name into display_name automatically.
     Password policy: minimum 8 characters, must contain at least one
-    letter and one digit.  This mirrors typical platform security
-    guidelines without requiring special characters that frustrate users.
+    letter and one digit.
     """
     email: str
     password: str
-    full_name: str
+    full_name: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    display_name: str | None = None
+    phone_country_code: str | None = None
+    phone: str | None = None
+    gender: str | None = None
+    date_of_birth: date | None = None
+    bio: str | None = None
+    play_style: str | None = None
+    preferred_format: str | None = None
+    dominant_hand: str | None = None
+    skill_rating: float | None = None
 
     @field_validator("email")
     @classmethod
@@ -99,15 +114,31 @@ class PlayerRegisterRequest(BaseModel):
             raise ValueError("Password must contain at least one number")
         return v
 
-    @field_validator("full_name")
+    @field_validator("display_name")
     @classmethod
-    def validate_full_name(cls, v: str) -> str:
-        v = v.strip()
-        if not v:
-            raise ValueError("Full name cannot be empty")
-        if len(v) > 255:
-            raise ValueError("Full name is too long")
+    def validate_display_name_if_present(cls, v: str | None) -> str | None:
+        if v is not None:
+            cleaned = v.strip()
+            if not cleaned:
+                raise ValueError("Display name cannot be empty")
+            if len(cleaned) > 255:
+                raise ValueError("Display name is too long")
+            return cleaned
         return v
+
+    @model_validator(mode="after")
+    def ensure_consistent_full_name(self) -> PlayerRegisterRequest:
+        fn = self.first_name.strip() if self.first_name else None
+        ln = self.last_name.strip() if self.last_name else None
+        composed = " ".join([p for p in (fn, ln) if p]).strip() if (fn or ln) else None
+        raw_full = self.full_name.strip() if self.full_name else None
+        resolved_full = raw_full or composed
+        if not resolved_full:
+            raise ValueError("Full name or first and last name are required")
+        if len(resolved_full) > 255:
+            raise ValueError("Full name is too long")
+        self.full_name = resolved_full
+        return self
 
 
 class TokenRefreshRequest(BaseModel):

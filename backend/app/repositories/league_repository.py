@@ -222,6 +222,7 @@ class LeagueRepository:
                         team_id=team.id,
                         player_membership_id=md.get("player_membership_id"),
                         guest_name=md.get("guest_name"),
+                        registration_snapshot=md.get("registration_snapshot"),
                     )
                 )
         elif member_membership_ids:

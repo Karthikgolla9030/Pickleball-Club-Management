@@ -459,39 +459,78 @@ export const PLAYER_MEMBERSHIP_STATUS_LABELS: Record<PlayerMembershipStatus, str
 export interface PlayerProfile {
   id: string;
   user_id: string;
-  display_name: string;
+  display_name: string | null;
   first_name: string | null;
   last_name: string | null;
+  full_name?: string | null;
+  email?: string | null;
+  phone_country_code?: string | null;
   phone: string | null;
   date_of_birth: string | null;
+  age?: number | null;
   gender?: string | null;
   profile_image_url: string | null;
   bio: string | null;
+  play_style?: string | null;
+  preferred_format?: string | null;
+  dominant_hand?: string | null;
   skill_rating?: number | null;
+  personal_info_saved?: boolean;
+  playing_details_saved?: boolean;
   created_at: string;
   updated_at: string;
 }
 
 export interface CreatePlayerProfilePayload {
-  display_name: string;
+  display_name?: string | null;
   first_name?: string | null;
   last_name?: string | null;
+  full_name?: string | null;
+  phone_country_code?: string | null;
   phone?: string | null;
   date_of_birth?: string | null;
   gender?: string | null;
   profile_image_url?: string | null;
   bio?: string | null;
+  play_style?: string | null;
+  preferred_format?: string | null;
+  dominant_hand?: string | null;
+  skill_rating?: number | null;
 }
 
 export interface UpdatePlayerProfilePayload {
-  display_name?: string;
+  display_name?: string | null;
   first_name?: string | null;
   last_name?: string | null;
+  full_name?: string | null;
+  phone_country_code?: string | null;
   phone?: string | null;
   date_of_birth?: string | null;
   gender?: string | null;
   profile_image_url?: string | null;
   bio?: string | null;
+  play_style?: string | null;
+  preferred_format?: string | null;
+  dominant_hand?: string | null;
+  skill_rating?: number | null;
+}
+
+export interface PlayerSignupPayload {
+  email: string;
+  password: string;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  display_name: string;
+  phone_country_code?: string | null;
+  phone: string;
+  gender: string;
+  date_of_birth: string;
+  bio: string;
+  play_style: string;
+  preferred_format: string;
+  dominant_hand: string;
+  skill_rating: number;
 }
 
 export interface PlayerClub {

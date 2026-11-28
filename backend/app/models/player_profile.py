@@ -35,15 +35,19 @@ class PlayerProfile(Base):
         index=True,
     )
 
-    display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     first_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     last_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    phone_country_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str | None] = mapped_column(String(50), nullable=True)
     profile_image_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     bio: Mapped[str | None] = mapped_column(String(2000), nullable=True)
-    skill_rating: Mapped[float | None] = mapped_column(nullable=True, default=3.5)
+    play_style: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    preferred_format: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    dominant_hand: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    skill_rating: Mapped[float | None] = mapped_column(nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

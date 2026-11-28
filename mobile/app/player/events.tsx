@@ -44,13 +44,16 @@ import { AppHeader, AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, Banner
 import { eventApi } from '@/services/api';
 import {
   useActiveClub,
+  useAuth,
   useClubBranding,
   useCancelEventRegistration,
   useDiscoverClubEvents,
   useMyEvents,
   usePlatformBanners,
+  usePlayerProfile,
   useRegisterForEvent,
 } from '@/hooks';
+import { composeFullName } from '@/utils/playerProfile';
 import { useDrawerStore } from '@/navigation';
 import { Colors } from '@/theme';
 import { formatCurrency, formatDateTime, resolveMediaUrl } from '@/utils';
@@ -65,6 +68,8 @@ export default function PlayerEventsScreen() {
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
   const { clubId, role } = useActiveClub();
+  const { user } = useAuth();
+  const { profile } = usePlayerProfile();
   const { clubId: paramClubId, id: paramEventId } = useLocalSearchParams<{ clubId?: string; id?: string }>();
   const effectiveClubId = paramClubId || clubId || '';
   const { data: clubBranding } = useClubBranding(effectiveClubId);
@@ -880,6 +885,17 @@ export default function PlayerEventsScreen() {
           startAt={checkoutEvent.start_at}
           endAt={checkoutEvent.end_at}
           summaryDetails={[
+            {
+              key: 'player',
+              label: 'Player',
+              value:
+                profile?.full_name?.trim() ||
+                user?.full_name?.trim() ||
+                composeFullName(profile?.first_name, profile?.last_name) ||
+                profile?.display_name ||
+                'Player',
+              icon: 'users',
+            },
             {
               key: 'date',
               label: 'Date',

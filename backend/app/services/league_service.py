@@ -810,20 +810,27 @@ class LeagueService:
         members = []
         skill_ratings: list[float] = []
         for m in team.members:
-            disp_name = None
-            rating: float | None = None
+            snap = getattr(m, "registration_snapshot", None) or {}
+            disp_name = snap.get("display_name") or snap.get("full_name")
+            rating: float | None = (
+                float(snap["skill_rating"]) if snap.get("skill_rating") is not None else None
+            )
             if m.player_membership and m.player_membership.user:
-                if m.player_membership.user.player_profile:
-                    disp_name = m.player_membership.user.player_profile.display_name or m.player_membership.user.full_name
+                if not disp_name and m.player_membership.user.player_profile:
+                    disp_name = (
+                        m.player_membership.user.player_profile.display_name
+                        or m.player_membership.user.full_name
+                    )
+                if rating is None and m.player_membership.user.player_profile:
                     if m.player_membership.user.player_profile.skill_rating is not None:
                         rating = float(m.player_membership.user.player_profile.skill_rating)
                 if not disp_name:
                     disp_name = m.player_membership.user.full_name
             elif m.guest_name:
-                disp_name = m.guest_name
+                disp_name = disp_name or m.guest_name
 
-            member_rating = rating if rating is not None else 3.5
-            skill_ratings.append(member_rating)
+            if rating is not None:
+                skill_ratings.append(rating)
 
             members.append(
                 LeagueTeamMemberResponse(
@@ -831,11 +838,11 @@ class LeagueService:
                     player_membership_id=m.player_membership_id,
                     display_name=disp_name,
                     is_guest=m.player_membership_id is None,
-                    skill_rating=round(member_rating, 1),
+                    skill_rating=round(rating, 1) if rating is not None else None,
                 )
             )
 
-        avg_skill = round(sum(skill_ratings) / len(skill_ratings), 1) if skill_ratings else 3.5
+        avg_skill = round(sum(skill_ratings) / len(skill_ratings), 1) if skill_ratings else None
         return LeagueTeamResponse(
             id=team.id,
             league_id=team.league_id,
@@ -1741,10 +1748,27 @@ class LeagueService:
                 detail=f"You are already registered for this league in team '{caller_existing_team.name}'.",
             )
 
+        from app.repositories.player_profile_repository import PlayerProfileRepository
+        from app.schemas.player_profile import build_player_registration_snapshot
+
+        profile_repo = PlayerProfileRepository(self.db)
+        caller_profile = await profile_repo.get_by_user_id(user.id)
+        caller_snapshot = build_player_registration_snapshot(
+            user,
+            caller_profile,
+            skill_rating=payload.skill_rating,
+        )
+
         # 3. Format-specific member list
         if league.team_size == 1:
             clean_name = payload.team_name.strip() if payload.team_name else (user.full_name or "Player")
-            members_data = [{"player_membership_id": caller_pm.id, "guest_name": None}]
+            members_data = [
+                {
+                    "player_membership_id": caller_pm.id,
+                    "guest_name": None,
+                    "registration_snapshot": caller_snapshot,
+                }
+            ]
         else:
             # Doubles: validate partner (either member or manual guest name)
             partner_member_data: dict[str, Any]
@@ -1770,19 +1794,30 @@ class LeagueService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"Selected partner is already registered in team '{partner_existing_team.name}'.",
                     )
-                partner_member_data = {"player_membership_id": partner_pm.id, "guest_name": None}
+                partner_user = getattr(partner_pm, "user", None)
+                partner_profile = await profile_repo.get_by_user_id(partner_pm.user_id)
+                partner_snapshot = build_player_registration_snapshot(partner_user, partner_profile)
+                partner_member_data = {
+                    "player_membership_id": partner_pm.id,
+                    "guest_name": None,
+                    "registration_snapshot": partner_snapshot,
+                }
             elif payload.partner_name and payload.partner_name.strip():
                 clean_partner_name = payload.partner_name.strip()
                 # Prevent registering player from entering themselves as partner
                 caller_names = [user.full_name.lower().strip() if user.full_name else ""]
-                if hasattr(user, "player_profile") and user.player_profile and user.player_profile.display_name:
-                    caller_names.append(user.player_profile.display_name.lower().strip())
+                if caller_profile and caller_profile.display_name:
+                    caller_names.append(caller_profile.display_name.lower().strip())
                 if clean_partner_name.lower() in [n for n in caller_names if n]:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="You cannot enter yourself as your doubles partner.",
                     )
-                partner_member_data = {"player_membership_id": None, "guest_name": clean_partner_name}
+                partner_member_data = {
+                    "player_membership_id": None,
+                    "guest_name": clean_partner_name,
+                    "registration_snapshot": {"full_name": clean_partner_name, "display_name": clean_partner_name},
+                }
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -1790,7 +1825,11 @@ class LeagueService:
                 )
             clean_name = payload.team_name.strip()
             members_data = [
-                {"player_membership_id": caller_pm.id, "guest_name": None},
+                {
+                    "player_membership_id": caller_pm.id,
+                    "guest_name": None,
+                    "registration_snapshot": caller_snapshot,
+                },
                 partner_member_data,
             ]
 
@@ -1807,8 +1846,8 @@ class LeagueService:
             name=clean_name,
             members_data=members_data,
         )
-        if payload.skill_rating is not None and getattr(user, "player_profile", None):
-            user.player_profile.skill_rating = payload.skill_rating
+        if payload.skill_rating is not None and caller_profile and caller_profile.skill_rating is None:
+            caller_profile.skill_rating = payload.skill_rating
 
         # Always record canonical payment (paid or $0.00 free) when not handled by checkout
         created_payment = None

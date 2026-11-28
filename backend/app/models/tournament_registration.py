@@ -11,7 +11,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, JSON, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -78,6 +78,7 @@ class TournamentRegistration(Base):
 
     seed: Mapped[int | None] = mapped_column(Integer, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    registration_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     registered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

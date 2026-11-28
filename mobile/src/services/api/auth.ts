@@ -4,7 +4,7 @@
  */
 
 import { API_ENDPOINTS } from '@/constants';
-import type { AuthResponse, TokenRefreshResponse } from '@/types';
+import type { AuthResponse, PlayerSignupPayload, TokenRefreshResponse } from '@/types';
 import { apiClient } from './client';
 
 export const authApi = {
@@ -43,12 +43,12 @@ export const authApi = {
   },
 
   /**
-   * Player Self-Registration.
+   * Player Self-Registration with complete identity and playing details.
    */
-  registerPlayer(email: string, password: string, fullName: string): Promise<AuthResponse> {
+  registerPlayer(payload: PlayerSignupPayload): Promise<AuthResponse> {
     return apiClient.post<AuthResponse>(
       API_ENDPOINTS.AUTH_PLAYER_REGISTER,
-      { email, password, full_name: fullName },
+      payload,
       false,
     );
   },

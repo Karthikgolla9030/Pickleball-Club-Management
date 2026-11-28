@@ -4,6 +4,8 @@ Separates auth logic from HTTP concerns.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -212,11 +214,29 @@ class AuthService:
         )
 
     async def register_player(
-        self, email: str, password: str, full_name: str
+        self,
+        email: str,
+        password: str,
+        full_name: str,
+        *,
+        first_name: str | None = None,
+        last_name: str | None = None,
+        display_name: str | None = None,
+        phone_country_code: str | None = None,
+        phone: str | None = None,
+        gender: str | None = None,
+        date_of_birth: Any = None,
+        bio: str | None = None,
+        play_style: str | None = None,
+        preferred_format: str | None = None,
+        dominant_hand: str | None = None,
+        skill_rating: float | None = None,
     ) -> AuthResponse:
         """
         Self-register a new player account.
-        Creates User + PlayerProfile. No club management permissions granted.
+        Creates User + PlayerProfile with distinct identity fields and playing details.
+        Never copies full_name into display_name automatically.
+        No club management permissions granted.
         """
         existing = await self.user_repo.get_by_email(email)
         if existing:
@@ -225,15 +245,30 @@ class AuthService:
                 detail="An account with this email already exists.",
             )
 
+        clean_first = first_name.strip() if first_name and first_name.strip() else None
+        clean_last = last_name.strip() if last_name and last_name.strip() else None
+        resolved_full = (full_name or "").strip() or " ".join([p for p in (clean_first, clean_last) if p]).strip()
+
         hashed = hash_password(password)
         user = await self.user_repo.create(
             email=email,
             hashed_password=hashed,
-            full_name=full_name,
+            full_name=resolved_full,
         )
         await self.player_profile_repo.create(
             user_id=user.id,
-            display_name=full_name,
+            display_name=display_name.strip() if display_name and display_name.strip() else None,
+            first_name=clean_first,
+            last_name=clean_last,
+            phone_country_code=phone_country_code,
+            phone=phone,
+            date_of_birth=date_of_birth,
+            gender=gender,
+            bio=bio,
+            play_style=play_style,
+            preferred_format=preferred_format,
+            dominant_hand=dominant_hand,
+            skill_rating=skill_rating,
         )
         await self.db.commit()
         await self.db.refresh(user)

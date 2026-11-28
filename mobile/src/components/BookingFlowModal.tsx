@@ -10,10 +10,11 @@ import { FilterChips } from './FilterChips';
 import { DateCalendar } from './DateCalendar';
 import { Input } from './Input';
 import { useQueryClient } from '@tanstack/react-query';
-import { useClubCourtAvailability, useClubPlayerMembers, useClubStaffBookings } from '@/hooks';
+import { useAuth, useClubCourtAvailability, useClubPlayerMembers, useClubStaffBookings, usePlayerProfile } from '@/hooks';
 import { bookingApi } from '@/services/api';
 import { Colors, Radius, Spacing, Typography } from '@/theme';
 import { formatCurrency, formatSlotLabel, parseSlotTime } from '@/utils';
+import { composeFullName } from '@/utils/playerProfile';
 import type { Booking, BookingPriceCalculation, PlayerActivityItem, PlayerBookingItem } from '@/types';
 import { QUERY_KEYS } from '@/constants';
 import { CheckoutModal } from './checkout/CheckoutModal';
@@ -40,6 +41,8 @@ export function BookingFlowModal({
   initialSlot,
 }: BookingFlowModalProps) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const { profile, refetch: refetchProfile } = usePlayerProfile();
   const [stage, setStage] = useState<1 | 2 | 3 | 4>(1);
 
   // Stage 1 Form State
@@ -93,6 +96,7 @@ export function BookingFlowModal({
         setCustomerText('');
       } else {
         setPlayerId('self');
+        void refetchProfile();
       }
     }
     prevVisibleRef.current = visible;
@@ -483,9 +487,15 @@ export function BookingFlowModal({
     const slot = selectedCourtSlots.find(
       s => s.start_at === slotIso || new Date(s.start_at).getTime() === new Date(slotIso).getTime()
     );
+    const selfPlayerName =
+      profile?.full_name?.trim() ||
+      user?.full_name?.trim() ||
+      composeFullName(profile?.first_name, profile?.last_name) ||
+      profile?.display_name ||
+      'Player';
     const pName = mode === 'staff' 
       ? (playerId ? playerMembers.find(m => m.user_id === playerId)?.user_full_name : customerText.trim())
-      : 'You';
+      : selfPlayerName;
 
     const rateText = serverPrice != null
       ? `${formatCurrency(serverPrice.price_per_hour)}/hour`
@@ -576,9 +586,15 @@ export function BookingFlowModal({
     const slot = selectedCourtSlots.find(
       s => s.start_at === slotIso || new Date(s.start_at).getTime() === new Date(slotIso).getTime()
     );
+    const selfPlayerName =
+      profile?.full_name?.trim() ||
+      user?.full_name?.trim() ||
+      composeFullName(profile?.first_name, profile?.last_name) ||
+      profile?.display_name ||
+      'Player';
     const pName = mode === 'staff' 
       ? (playerId ? playerMembers.find(m => m.user_id === playerId)?.user_full_name : customerText.trim())
-      : 'You';
+      : selfPlayerName;
 
     const confirmedCourtName = confirmedBooking?.court?.name || serverPrice?.court_name || court?.display_name || court?.court_name || 'Court';
     const confirmedStartIso = confirmedBooking?.start_at || slot?.start_at || slotIso;

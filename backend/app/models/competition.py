@@ -22,6 +22,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     SmallInteger,
     String,
     UniqueConstraint,
@@ -334,6 +335,7 @@ class TeamMember(Base):
         String(255),
         nullable=True,
     )
+    registration_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

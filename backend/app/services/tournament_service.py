@@ -267,25 +267,28 @@ build_tournament_response = _build_tournament_response
 def _build_registration_response(
     r: TournamentRegistration,
 ) -> TournamentRegistrationResponse:
+    snap = getattr(r, "registration_snapshot", None) or {}
     user = r.player_membership.user if r.player_membership else None
     profile = user.player_profile if user else None
+    snap_skill = snap.get("skill_rating")
+    resolved_skill = (
+        float(snap_skill)
+        if snap_skill is not None
+        else (float(profile.skill_rating) if profile and profile.skill_rating is not None else None)
+    )
     return TournamentRegistrationResponse(
         id=r.id,
         tournament_id=r.tournament_id,
         player_membership_id=r.player_membership_id,
         user_id=r.player_membership.user_id if r.player_membership else user.id,  # type: ignore
-        user_email=user.email if user else "",
-        user_full_name=user.full_name if user else None,
-        display_name=profile.display_name if profile else (user.full_name if user else None),
+        user_email=snap.get("email") or (user.email if user else ""),
+        user_full_name=snap.get("full_name") or (user.full_name if user else None),
+        display_name=snap.get("display_name") or (profile.display_name if profile and profile.display_name else None) or (user.full_name if user else None),
         membership_number=r.player_membership.membership_number if r.player_membership else None,
         status=r.status,
         status_label=r.status.display_label,
         seed=r.seed,
-        skill_rating=(
-            float(profile.skill_rating)
-            if profile and profile.skill_rating is not None
-            else 3.5
-        ),
+        skill_rating=resolved_skill,
         notes=r.notes,
         registered_at=r.registered_at,
         cancelled_at=r.cancelled_at,
@@ -1457,8 +1460,8 @@ class TournamentService:
 
         format_config = tournament.format_configuration or {}
         category = format_config.get("category", "")
-        skill_level = format_config.get("skill_level", "3.5")
-        division = category or (f"{skill_level} Division")
+        division_skill = format_config.get("skill_level")
+        division = category or (f"{division_skill} Division" if division_skill else "Open Division")
         is_scramble = tournament.format == TournamentFormat.SCRAMBLE
         is_singles = category == "Singles" or "singles" in category.lower()
 
@@ -1511,8 +1514,13 @@ class TournamentService:
             user = player_membership.user
         if not user:
             user = await self.user_repo.get_by_id(user_id)
-        player_name = user.full_name if user and user.full_name else "Player"
-        player_email = user.email if user and user.email else None
+        profile = await self.profile_repo.get_by_user_id(user_id)
+        snap = getattr(existing, "registration_snapshot", None) or {}
+        player_name = snap.get("full_name") or (user.full_name if user and user.full_name else "Player")
+        player_email = snap.get("email") or (user.email if user and user.email else None)
+        snap_skill = snap.get("skill_rating")
+        resolved_skill = snap_skill if snap_skill is not None else (profile.skill_rating if profile else None)
+        skill_level = f"{float(resolved_skill):g}" if resolved_skill is not None else None
 
         payment_status = "FREE" if calc_fee == 0 else "NOT_COLLECTED"
         try:
@@ -1671,7 +1679,7 @@ class TournamentService:
                 if q not in full_name.lower() and q not in email.lower() and q not in mem_num.lower():
                     continue
 
-            partner_skill_rating = float(profile.skill_rating) if profile and profile.skill_rating is not None else 3.5
+            partner_skill_rating = float(profile.skill_rating) if profile and profile.skill_rating is not None else None
 
             results.append(
                 EligiblePartnerResponse(
@@ -1773,29 +1781,83 @@ class TournamentService:
             user = await self.user_repo.get_by_id(user_id)
 
         # Authoritative profile retrieval directly from repository
+        from app.schemas.player_profile import (
+            build_player_registration_snapshot,
+            calculate_age_from_dob,
+        )
+
         profile = await self.profile_repo.get_by_user_id(user_id)
         norm_payload_gender = (
             payload.gender.strip().capitalize()
             if payload and payload.gender and isinstance(payload.gender, str) and payload.gender.strip()
             else None
         )
+        payload_skill_num: float | None = None
+        if payload and payload.skill_level:
+            try:
+                payload_skill_num = round(float(payload.skill_level.rstrip("+").strip()), 2)
+            except (ValueError, TypeError):
+                payload_skill_num = None
+        payload_phone = payload.phone.strip() if payload and getattr(payload, "phone", None) and payload.phone.strip() else None
+        payload_cc = (
+            payload.phone_country_code.strip()
+            if payload and getattr(payload, "phone_country_code", None) and payload.phone_country_code.strip()
+            else None
+        )
+
         if not profile:
-            user_full = user.full_name if user and user.full_name else "Player"
             profile = await self.profile_repo.create(
                 user_id=user_id,
-                display_name=user_full,
+                display_name=None,
                 gender=norm_payload_gender,
+                phone_country_code=payload_cc,
+                phone=payload_phone,
+                skill_rating=payload_skill_num,
             )
             self.db.add(profile)
             await self.db.flush()
-        elif norm_payload_gender and (not getattr(profile, "gender", None) or not str(profile.gender).strip()):
-            profile.gender = norm_payload_gender
-            self.db.add(profile)
-            await self.db.flush()
+        else:
+            profile_changed = False
+            if norm_payload_gender and (not getattr(profile, "gender", None) or not str(profile.gender).strip()):
+                profile.gender = norm_payload_gender
+                profile_changed = True
+            if payload_phone and (not getattr(profile, "phone", None) or not str(profile.phone).strip()):
+                profile.phone = payload_phone
+                if payload_cc and not getattr(profile, "phone_country_code", None):
+                    profile.phone_country_code = payload_cc
+                profile_changed = True
+            if payload_skill_num is not None and getattr(profile, "skill_rating", None) is None:
+                profile.skill_rating = payload_skill_num
+                profile_changed = True
+            if profile_changed:
+                self.db.add(profile)
+                await self.db.flush()
 
         # Effective player gender resolves authoritatively from profile or registration payload
         player_gender = getattr(profile, "gender", None) or norm_payload_gender
         norm_gender = player_gender.strip().capitalize() if player_gender and isinstance(player_gender, str) and player_gender.strip() else None
+
+        # Age validation: always derive age from Date of Birth when DOB exists
+        computed_age = calculate_age_from_dob(getattr(profile, "date_of_birth", None))
+        effective_age = computed_age if computed_age is not None else (payload.age if payload else None)
+        min_age_cfg = format_config.get("min_age")
+        max_age_cfg = format_config.get("max_age")
+        if min_age_cfg is not None or max_age_cfg is not None:
+            if effective_age is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Age or date of birth in your player profile is required for this age-restricted division.",
+                )
+            if min_age_cfg is not None and effective_age < int(min_age_cfg):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Minimum age for this tournament is {int(min_age_cfg)}.",
+                )
+            if max_age_cfg is not None and effective_age > int(max_age_cfg):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Maximum age for this tournament is {int(max_age_cfg)}.",
+                )
 
         # 1. Scramble specific rules
         if is_scramble:
@@ -1871,6 +1933,8 @@ class TournamentService:
         # 3. Doubles partner validation
         partner_membership = None
         partner_user = None
+        partner_profile = None
+        norm_partner_gender = None
         if not is_scramble and not is_singles and payload:
             if payload.partner_membership_id:
                 if payload.partner_membership_id == player_membership.id:
@@ -1935,10 +1999,9 @@ class TournamentService:
                     else None
                 )
                 if not partner_profile:
-                    partner_full = partner_user.full_name or "Partner"
                     partner_profile = await self.profile_repo.create(
                         user_id=partner_user.id,
-                        display_name=partner_full,
+                        display_name=None,
                         gender=norm_payload_partner_gender,
                     )
                     self.db.add(partner_profile)
@@ -2006,6 +2069,21 @@ class TournamentService:
                     )
 
         # 4. Skill Level Eligibility Validation
+        caller_rating: float | None = None
+        if payload_skill_num is not None:
+            caller_rating = payload_skill_num
+        elif profile and profile.skill_rating is not None:
+            caller_rating = float(profile.skill_rating)
+
+        partner_rating: float | None = None
+        if payload and getattr(payload, "partner_skill_level", None):
+            try:
+                partner_rating = round(float(payload.partner_skill_level.rstrip("+").strip()), 2)
+            except (ValueError, TypeError):
+                partner_rating = None
+        if partner_rating is None and partner_profile and partner_profile.skill_rating is not None:
+            partner_rating = float(partner_profile.skill_rating)
+
         skill_mode = format_config.get("skill_level_mode")
         min_skill_raw = format_config.get("min_skill_level")
         max_skill_raw = format_config.get("max_skill_level")
@@ -2038,15 +2116,11 @@ class TournamentService:
                 max_skill_val = None
 
             if min_skill_val is not None and max_skill_val is not None:
-                # Resolve caller rating
-                caller_rating = 3.5
-                if payload and payload.skill_level:
-                    try:
-                        caller_rating = float(payload.skill_level)
-                    except (ValueError, TypeError):
-                        pass
-                elif profile and profile.skill_rating is not None:
-                    caller_rating = float(profile.skill_rating)
+                if caller_rating is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Skill rating is required to register for this division. Please set your skill rating in Playing Details.",
+                    )
 
                 if is_scramble or is_singles or not partner_membership:
                     if skill_mode == "single":
@@ -2062,15 +2136,11 @@ class TournamentService:
                                 detail=f"Tournament requires skill level between {min_skill_val:.1f} and {max_skill_val:.1f}. Your rating ({caller_rating:.1f}) does not meet the eligibility requirement.",
                             )
                 else:
-                    # Doubles: resolve partner rating and calculate team average
-                    partner_rating = 3.5
-                    if payload and payload.partner_skill_level:
-                        try:
-                            partner_rating = float(payload.partner_skill_level)
-                        except (ValueError, TypeError):
-                            pass
-                    elif partner_profile and partner_profile.skill_rating is not None:
-                        partner_rating = float(partner_profile.skill_rating)
+                    if partner_rating is None:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Partner skill rating is required for doubles eligibility verification.",
+                        )
 
                     team_rating = round((caller_rating + partner_rating) / 2.0, 2)
 
@@ -2138,6 +2208,16 @@ class TournamentService:
 
         target_status = RegistrationStatus.WAITLISTED if is_full else RegistrationStatus.CONFIRMED
 
+        caller_snapshot = build_player_registration_snapshot(
+            user,
+            profile,
+            phone_country_code=payload_cc,
+            phone=payload_phone,
+            gender=norm_gender,
+            age=effective_age,
+            skill_rating=caller_rating,
+        )
+
         if existing:
             if existing.status in (
                 RegistrationStatus.CONFIRMED,
@@ -2157,6 +2237,8 @@ class TournamentService:
                 cancelled_at=None,
                 notes=payload.notes if payload else None,
             )
+            reg.registration_snapshot = caller_snapshot
+            await self.db.flush()
         else:
             # Create new registration (stay inside atomic transaction)
             reg = await self.registration_repo.create(
@@ -2166,11 +2248,18 @@ class TournamentService:
             )
             if payload and payload.notes:
                 reg.notes = payload.notes
+            reg.registration_snapshot = caller_snapshot
             await self.db.flush()
 
         # If partner provided, register partner and create Team atomically in the same transaction
         created_team = None
         if partner_membership:
+            partner_snapshot = build_player_registration_snapshot(
+                partner_user,
+                partner_profile,
+                gender=norm_partner_gender,
+                skill_rating=partner_rating,
+            )
             partner_existing = await self.registration_repo.get_by_tournament_and_player(
                 tournament_id=tournament.id,
                 player_membership_id=partner_membership.id,
@@ -2185,18 +2274,22 @@ class TournamentService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Selected partner is already registered for this tournament",
                     )
-                await self.registration_repo.update(
+                partner_reg = await self.registration_repo.update(
                     partner_existing,
                     status=target_status,
                     registered_at=datetime.now(timezone.utc),
                     cancelled_at=None,
                 )
+                partner_reg.registration_snapshot = partner_snapshot
+                await self.db.flush()
             else:
-                await self.registration_repo.create(
+                partner_reg = await self.registration_repo.create(
                     tournament_id=tournament.id,
                     player_membership_id=partner_membership.id,
                     status=target_status,
                 )
+                partner_reg.registration_snapshot = partner_snapshot
+                await self.db.flush()
 
             if target_status == RegistrationStatus.CONFIRMED:
                 caller_name = (user.full_name if user and user.full_name else "Player 1").strip()
@@ -2408,13 +2501,13 @@ class TournamentService:
             tournament_name=tournament.name,
             tournament_format=t_format_val,
             tournament_format_label=t_format_lbl,
-            division=category or "3.5 Division",
+            division=category or (f"{format_config.get('skill_level')} Division" if format_config.get("skill_level") else "Open Division"),
             location_name=loc_name,
             start_date=tournament.start_date,
             end_date=tournament.end_date,
             player_name=user.full_name if user else "Player",
             player_email=user.email if user else None,
-            skill_level=payload.skill_level if payload and payload.skill_level else "3.5",
+            skill_level=f"{caller_rating:g}" if caller_rating is not None else None,
             participant_count=counts.participant_count,
             teams_count=counts.teams_count,
             confirmed_players_count=counts.confirmed_players_count,

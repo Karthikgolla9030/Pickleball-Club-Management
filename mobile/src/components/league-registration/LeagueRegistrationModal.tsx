@@ -58,6 +58,11 @@ import type {
   LeagueTeam,
 } from '@/types';
 import { formatDate } from '@/utils/formatters';
+import {
+  calculateAgeFromDob,
+  composeFullName,
+  formatSkillRatingValue,
+} from '@/utils/playerProfile';
 
 export interface LeagueRegistrationModalProps {
   visible: boolean;
@@ -77,7 +82,7 @@ export function LeagueRegistrationModal({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const { profile } = usePlayerProfile();
+  const { profile, refetch: refetchProfile } = usePlayerProfile();
 
   const [step, setStep] = useState<1 | 2>(1);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -88,7 +93,7 @@ export function LeagueRegistrationModal({
   const [manualPartnerName, setManualPartnerName] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [skillRating, setSkillRating] = useState<number>(3.5);
+  const [skillRating, setSkillRating] = useState<number | null>(null);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -109,7 +114,13 @@ export function LeagueRegistrationModal({
     return () => clearTimeout(timer);
   }, [memberSearch]);
 
-  // Initialize defaults when modal opens
+  // Initialize from authoritative player profile when modal opens
+  useEffect(() => {
+    if (visible) {
+      void refetchProfile();
+    }
+  }, [visible, refetchProfile]);
+
   useEffect(() => {
     if (visible && league) {
       setStep(1);
@@ -117,11 +128,18 @@ export function LeagueRegistrationModal({
       setConfirmedTeam(null);
       setFormError(null);
       setAgreedToTerms(false);
-      const defaultRating = profile?.skill_rating ? Number(profile.skill_rating) : 3.5;
-      setSkillRating(Number.isFinite(defaultRating) ? defaultRating : 3.5);
+      const savedRating =
+        profile?.skill_rating != null && Number.isFinite(Number(profile.skill_rating))
+          ? Number(profile.skill_rating)
+          : null;
+      setSkillRating(savedRating);
 
+      const resolvedName =
+        profile?.full_name?.trim() ||
+        user?.full_name?.trim() ||
+        composeFullName(profile?.first_name, profile?.last_name);
       if (isSingles) {
-        setTeamName(user?.full_name ? `${user.full_name}` : 'Single Entry');
+        setTeamName(resolvedName || profile?.display_name || '');
       } else {
         setTeamName('');
         setSelectedPartner(null);
@@ -176,8 +194,8 @@ export function LeagueRegistrationModal({
   // Step 2 Validation
   const validateStep2 = () => {
     setFormError(null);
-    if (isNaN(skillRating) || skillRating < 1.0 || skillRating > 7.0) {
-      setFormError('Skill rating must be between 1.0 and 7.0.');
+    if (skillRating === null || isNaN(skillRating) || skillRating < 1.0 || skillRating > 7.0) {
+      setFormError('Please select your skill rating (1.0 – 7.0).');
       return false;
     }
     return true;
@@ -224,13 +242,14 @@ export function LeagueRegistrationModal({
       teamName: teamName.trim(),
       partnerMembershipId: isSingles ? null : (partnerType === 'club_member' ? selectedPartner?.membership_id : null),
       partnerName: isSingles ? null : (partnerType === 'guest' ? manualPartnerName.trim() : null),
-      skillRating: skillRating,
+      skillRating: skillRating as number,
       paymentCollected: isFree || gatewayReady,
     };
 
     try {
       const team = await registerTeam(payload);
       setConfirmedTeam(team);
+      queryClient.invalidateQueries({ queryKey: ['player', 'profile'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
@@ -374,23 +393,45 @@ export function LeagueRegistrationModal({
                 </View>
 
                 {/* Registering Player Card */}
-                <View style={styles.playerCard}>
-                  <View style={styles.avatarCircle}>
-                    <AppText style={styles.avatarInitial}>
-                      {(user?.full_name || 'U').charAt(0).toUpperCase()}
-                    </AppText>
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <AppText style={styles.playerName}>{user?.full_name || 'Player'}</AppText>
-                      <View style={styles.roleTag}>
-                        <AppText style={styles.roleTagText}>{isSingles ? 'Player' : 'Captain'}</AppText>
+                {(() => {
+                  const playerFull =
+                    profile?.full_name?.trim() ||
+                    user?.full_name?.trim() ||
+                    composeFullName(profile?.first_name, profile?.last_name) ||
+                    'Player';
+                  const playerDisplay = profile?.display_name?.trim();
+                  const playerAge = profile?.age ?? calculateAgeFromDob(profile?.date_of_birth);
+                  const metaParts = [
+                    profile?.email || user?.email || '',
+                    profile?.phone || '',
+                    profile?.gender || '',
+                    playerAge !== null && playerAge !== undefined ? `Age ${playerAge}` : '',
+                  ].filter(Boolean);
+                  return (
+                    <View style={styles.playerCard}>
+                      <View style={styles.avatarCircle}>
+                        <AppText style={styles.avatarInitial}>
+                          {playerFull.charAt(0).toUpperCase()}
+                        </AppText>
                       </View>
+                      <View style={{ flex: 1, marginLeft: 12 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                          <AppText style={styles.playerName}>{playerFull}</AppText>
+                          {playerDisplay && playerDisplay !== playerFull ? (
+                            <AppText style={{ fontSize: 11, color: '#64748B', fontWeight: '600' }}>
+                              ({playerDisplay})
+                            </AppText>
+                          ) : null}
+                          <View style={styles.roleTag}>
+                            <AppText style={styles.roleTagText}>{isSingles ? 'Player' : 'Captain'}</AppText>
+                          </View>
+                        </View>
+                        <AppText style={styles.playerSub}>{metaParts.join(' • ')}</AppText>
+                      </View>
+                      <UserCheck size={20} color="#16A34A" />
                     </View>
-                    <AppText style={styles.playerSub}>{user?.email || ''}</AppText>
-                  </View>
-                  <UserCheck size={20} color="#16A34A" />
-                </View>
+                  );
+                })()}
 
                 {/* Doubles Partner Section (Only if Doubles) */}
                 {!isSingles && (
@@ -456,7 +497,9 @@ export function LeagueRegistrationModal({
                               <AppText style={styles.playerName}>{selectedPartner.full_name}</AppText>
                               <AppText style={styles.playerSub}>
                                 {selectedPartner.membership_number ? `#${selectedPartner.membership_number} • ` : ''}
-                                Rating: {selectedPartner.skill_rating ?? '3.5'}
+                                {selectedPartner.skill_rating != null
+                                  ? `Rating: ${formatSkillRatingValue(selectedPartner.skill_rating)}`
+                                  : 'Rating: Not set'}
                               </AppText>
                             </View>
                             <TouchableOpacity
@@ -504,7 +547,7 @@ export function LeagueRegistrationModal({
                                       <AppText style={styles.optionName}>{p.full_name}</AppText>
                                       <AppText style={styles.optionSub}>
                                         {p.membership_number ? `#${p.membership_number} • ` : ''}
-                                        Rating {p.skill_rating ?? 3.5}
+                                        {p.skill_rating != null ? `Rating ${formatSkillRatingValue(p.skill_rating)}` : 'Rating not set'}
                                       </AppText>
                                     </View>
                                     <View style={styles.selectBtnPill}>
@@ -564,7 +607,9 @@ export function LeagueRegistrationModal({
 
                   <View style={styles.ratingDisplayRow}>
                     <View style={styles.ratingDisplayBadge}>
-                      <AppText style={styles.ratingDisplayNum}>{skillRating.toFixed(1)}</AppText>
+                      <AppText style={styles.ratingDisplayNum}>
+                        {skillRating !== null ? skillRating.toFixed(1) : '—'}
+                      </AppText>
                       <AppText style={styles.ratingDisplayUnit}>DUPR / Club Rating</AppText>
                     </View>
                   </View>
@@ -695,8 +740,8 @@ export function LeagueRegistrationModal({
                 key: 'players',
                 label: 'Player(s)',
                 value: isSingles
-                  ? user?.full_name || 'Player'
-                  : `${user?.full_name || 'Player'} & ${
+                  ? profile?.full_name || user?.full_name || 'Player'
+                  : `${profile?.full_name || user?.full_name || 'Player'} & ${
                       partnerType === 'club_member'
                         ? selectedPartner?.full_name || 'Partner'
                         : manualPartnerName.trim()
@@ -706,7 +751,7 @@ export function LeagueRegistrationModal({
               {
                 key: 'rating',
                 label: 'Declared Rating',
-                value: skillRating.toFixed(1),
+                value: skillRating !== null ? skillRating.toFixed(1) : '—',
                 icon: 'tag',
               },
             ] as CheckoutSummaryDetail[]}

@@ -1,14 +1,14 @@
 /**
  * Aught2 Pickleball — Player Profile Screen
  *
- * Premium personal identity and player profile screen matching Club Side Profile design:
- *   - Forest green curved header with Settings gear shortcut (`/player/settings`).
- *   - Circular profile avatar overlapping the bottom edge of the header with camera badge.
- *   - Real authenticated user details and dynamic role badge.
- *   - Personal Information card with in-place profile editing and email verified badge.
- *   - Dedicated Playing Details card (Skill level, play style, preferred format, dominant hand).
- *   - Visually separated Support & Legal section (Help & Support, Terms of Service, Privacy Policy).
- *   - Destructive styled Sign Out button.
+ * Implements backend-authoritative Save → Saved → Edit → Update workflows
+ * independently for both:
+ *   1. Personal Information (First Name, Last Name, Full Name, Display Name, Email,
+ *      Phone with Country Code, Gender, Date of Birth + Computed Age, Short Bio)
+ *   2. Playing Details (Play Style, Preferred Format, Dominant Hand, Numerical Skill Rating)
+ *
+ * Strictly preserves First Name, Last Name, Full Name, and Display Name separately,
+ * never invents placeholder values as saved data, and keeps unsaved state intact on errors.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -23,14 +23,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import {
   Camera,
   CheckCircle2,
   ChevronRight,
-  Edit3,
   FileText,
   HelpCircle,
   LogOut,
@@ -48,12 +47,28 @@ import {
   Card,
   DatePickerInput,
   Input,
+  InternationalPhoneInput,
   ModalSheet,
   Screen,
 } from '@/components';
 import { API_ENDPOINTS } from '@/constants';
 import { useAuth, usePlayerProfile } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing, getBottomNavPadding } from '@/theme';
+import {
+  calculateAgeFromDob,
+  composeFullName,
+  DOMINANT_HAND_OPTIONS,
+  extractCallingCode,
+  formatSkillRatingValue,
+  GENDER_OPTIONS,
+  isPersonalInfoSaved,
+  isPlayingDetailsSaved,
+  normalizeGenderOption,
+  PLAY_STYLE_OPTIONS,
+  PLAYER_SKILL_RATING_OPTIONS,
+  PREFERRED_FORMAT_OPTIONS,
+  resolvePlayingDetailsFromProfile,
+} from '@/utils/playerProfile';
 
 export default function PlayerProfileScreen() {
   const router = useRouter();
@@ -75,71 +90,98 @@ export default function PlayerProfileScreen() {
   useFocusEffect(
     useCallback(() => {
       refetchProfile();
-    }, [refetchProfile])
+    }, [refetchProfile]),
   );
 
   const [refreshing, setRefreshing] = useState(false);
-  const [isEditModalVisible, setIsEditModalVisible] = useState(false);
-  const [isPlayingModalVisible, setIsPlayingModalVisible] = useState(false);
   const [isPhotoMenuVisible, setIsPhotoMenuVisible] = useState(false);
 
-  // ─── Edit Personal Info Form State ─────────────────────────────────────────
-  const [editDisplayName, setEditDisplayName] = useState('');
+  // Saved vs Editing state driven strictly by backend data
+  const hasSavedPersonal = useMemo(
+    () => isPersonalInfoSaved(profile, user?.full_name),
+    [profile, user?.full_name],
+  );
+  const hasSavedPlaying = useMemo(
+    () => isPlayingDetailsSaved(profile),
+    [profile],
+  );
+
+  const [isEditingPersonal, setIsEditingPersonal] = useState(false);
+  const [isEditingPlaying, setIsEditingPlaying] = useState(false);
+  const [personalSaveBanner, setPersonalSaveBanner] = useState(false);
+  const [playingSaveBanner, setPlayingSaveBanner] = useState(false);
+
+  // Personal Information Draft State
   const [editFirstName, setEditFirstName] = useState('');
   const [editLastName, setEditLastName] = useState('');
+  const [editFullName, setEditFullName] = useState('');
+  const [fullNameTouched, setFullNameTouched] = useState(false);
+  const [editDisplayName, setEditDisplayName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editGender, setEditGender] = useState('');
   const [editDob, setEditDob] = useState('');
   const [editBio, setEditBio] = useState('');
+  const [personalErrors, setPersonalErrors] = useState<Record<string, string>>({});
+  const [personalSubmitError, setPersonalSubmitError] = useState<string | null>(null);
 
-  // ─── Playing Details State ─────────────────────────────────────────────────
-  const [editSkillLevel, setEditSkillLevel] = useState('3.5');
-  const [editPlayStyle, setEditPlayStyle] = useState('Recreational');
-  const [editPreferredFormat, setEditPreferredFormat] = useState('Doubles');
-  const [editDominantHand, setEditDominantHand] = useState('Right-handed');
+  // Playing Details Draft State
+  const resolvedPlaying = useMemo(
+    () => resolvePlayingDetailsFromProfile(profile),
+    [profile],
+  );
+  const [editSkillLevel, setEditSkillLevel] = useState('');
+  const [editPlayStyle, setEditPlayStyle] = useState('');
+  const [editPreferredFormat, setEditPreferredFormat] = useState('');
+  const [editDominantHand, setEditDominantHand] = useState('');
+  const [playingErrors, setPlayingErrors] = useState<Record<string, string>>({});
+  const [playingSubmitError, setPlayingSubmitError] = useState<string | null>(null);
 
-  // Parse structured playing details from bio or defaults
-  const parsedPlayingDetails = useMemo(() => {
-    const rawBio = profile?.bio || '';
-    
-    // Parse skill level (e.g. "3.5" or "Level: 3.5")
-    const levelMatch = rawBio.match(/(?:Level|Rating):\s*([1-5]\.[0-5])/i) || rawBio.match(/\b([1-5]\.[0-5])\b/);
-    const level = levelMatch ? levelMatch[1] : (profile?.skill_rating ? String(profile.skill_rating) : '3.5');
+  const todayStr = useMemo(() => {
+    const d = new Date();
+    const offset = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - offset).toISOString().split('T')[0];
+  }, []);
 
-    // Parse play style
-    const styleMatch = rawBio.match(/(?:Style):\s*([A-Za-z]+)/i) || rawBio.match(/(Recreational|Competitive|Intermediate|Advanced|Beginner)/i);
-    const style = styleMatch ? styleMatch[1] : 'Recreational';
+  const syncPersonalDraftFromBackend = useCallback(() => {
+    const first = profile?.first_name || '';
+    const last = profile?.last_name || '';
+    const full =
+      profile?.full_name?.trim() ||
+      user?.full_name?.trim() ||
+      composeFullName(first, last);
+    setEditFirstName(first);
+    setEditLastName(last);
+    setEditFullName(full);
+    setFullNameTouched(Boolean(full && full !== composeFullName(first, last)));
+    setEditDisplayName(profile?.display_name || '');
+    setEditPhone(profile?.phone || '');
+    setEditGender(normalizeGenderOption(profile?.gender) || '');
+    setEditDob(profile?.date_of_birth || '');
+    setEditBio(resolvedPlaying.cleanBio || profile?.bio || '');
+    setPersonalErrors({});
+    setPersonalSubmitError(null);
+  }, [profile, user?.full_name, resolvedPlaying.cleanBio]);
 
-    // Parse preferred format
-    const formatMatch = rawBio.match(/(?:Format):\s*([A-Za-z\s]+?)(?:\||\n|$)/i);
-    const format = formatMatch ? formatMatch[1].trim() : 'Doubles';
+  const syncPlayingDraftFromBackend = useCallback(() => {
+    setEditSkillLevel(formatSkillRatingValue(resolvedPlaying.skillRating));
+    setEditPlayStyle(resolvedPlaying.playStyle || '');
+    setEditPreferredFormat(resolvedPlaying.preferredFormat || '');
+    setEditDominantHand(resolvedPlaying.dominantHand || '');
+    setPlayingErrors({});
+    setPlayingSubmitError(null);
+  }, [resolvedPlaying]);
 
-    // Parse dominant hand
-    const handMatch = rawBio.match(/(?:Hand):\s*([A-Za-z\-]+?)(?:\||\n|$)/i);
-    const hand = handMatch ? handMatch[1].trim() : 'Right-handed';
-
-    return { level, style, format, hand };
-  }, [profile?.bio, profile?.skill_rating]);
-
-  // Sync state with profile
   useEffect(() => {
-    if (profile) {
-      setEditDisplayName(profile.display_name || user?.full_name || '');
-      setEditFirstName(profile.first_name || '');
-      setEditLastName(profile.last_name || '');
-      setEditPhone(profile.phone || '');
-      setEditGender(profile.gender || '');
-      setEditDob(profile.date_of_birth || '');
-      setEditBio(profile.bio || '');
-    } else if (user) {
-      setEditDisplayName(user.full_name || '');
+    if (!isEditingPersonal) {
+      syncPersonalDraftFromBackend();
     }
+  }, [profile, user?.full_name, isEditingPersonal, syncPersonalDraftFromBackend]);
 
-    setEditSkillLevel(parsedPlayingDetails.level);
-    setEditPlayStyle(parsedPlayingDetails.style);
-    setEditPreferredFormat(parsedPlayingDetails.format);
-    setEditDominantHand(parsedPlayingDetails.hand);
-  }, [profile, user, parsedPlayingDetails]);
+  useEffect(() => {
+    if (!isEditingPlaying) {
+      syncPlayingDraftFromBackend();
+    }
+  }, [resolvedPlaying, isEditingPlaying, syncPlayingDraftFromBackend]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -147,43 +189,43 @@ export default function PlayerProfileScreen() {
     setRefreshing(false);
   };
 
-  const displayName = profile?.display_name || user?.full_name || 'Player';
-  const email = user?.email || '—';
+  const savedFullName =
+    profile?.full_name?.trim() ||
+    user?.full_name?.trim() ||
+    composeFullName(profile?.first_name, profile?.last_name) ||
+    '';
+  const savedDisplayName = profile?.display_name?.trim() || '';
+  const headerName = savedDisplayName || savedFullName || 'Player';
+  const email = profile?.email || user?.email || '—';
+  const savedAge = useMemo(
+    () => profile?.age ?? calculateAgeFromDob(profile?.date_of_birth),
+    [profile?.age, profile?.date_of_birth],
+  );
+  const draftAge = useMemo(() => calculateAgeFromDob(editDob), [editDob]);
 
-  // Resolved Photo URL
   const resolvedPhotoUrl = useMemo(() => {
     if (!profile?.profile_image_url) return null;
     const url = profile.profile_image_url.trim();
     if (!url) return null;
-    if (url.startsWith('http') || url.startsWith('data:')) {
-      return url;
-    }
+    if (url.startsWith('http') || url.startsWith('data:')) return url;
     return `${API_ENDPOINTS.BASE}${url.startsWith('/') ? '' : '/'}${url}`;
   }, [profile?.profile_image_url]);
 
-  // Initials Fallback
   const initials = useMemo(() => {
-    if (!displayName) return 'PL';
-    const parts = displayName.trim().split(/\s+/);
-    if (parts.length >= 2) {
-      return (parts[0][0] + parts[1][0]).toUpperCase();
-    }
-    return displayName.slice(0, 2).toUpperCase();
-  }, [displayName]);
+    const parts = headerName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return (headerName.slice(0, 2) || 'PL').toUpperCase();
+  }, [headerName]);
 
-  // ─── Photo Actions ─────────────────────────────────────────────────────────
+  // ─── Photo Actions ──────────────────────────────────────────────────────────
   const handlePickImage = async () => {
     setIsPhotoMenuVisible(false);
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Permission Required',
-          'Please grant access to your photo library to update your avatar.'
-        );
+        Alert.alert('Permission Required', 'Please grant access to your photo library.');
         return;
       }
-
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -191,16 +233,14 @@ export default function PlayerProfileScreen() {
         quality: 0.8,
         base64: true,
       });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
+      if (!result.canceled && result.assets?.length) {
         const asset = result.assets[0];
         const mime = asset.mimeType || 'image/jpeg';
         const b64 = asset.base64 ? `data:${mime};base64,${asset.base64}` : asset.uri;
         await uploadPhoto(b64);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not upload photo.';
-      Alert.alert('Upload Error', msg);
+      Alert.alert('Upload Error', err instanceof Error ? err.message : 'Could not upload photo.');
     }
   };
 
@@ -209,29 +249,23 @@ export default function PlayerProfileScreen() {
     try {
       const { status } = await ImagePicker.requestCameraPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert(
-          'Permission Required',
-          'Please grant camera access to capture a profile photo.'
-        );
+        Alert.alert('Permission Required', 'Please grant camera access.');
         return;
       }
-
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
         base64: true,
       });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
+      if (!result.canceled && result.assets?.length) {
         const asset = result.assets[0];
         const mime = asset.mimeType || 'image/jpeg';
         const b64 = asset.base64 ? `data:${mime};base64,${asset.base64}` : asset.uri;
         await uploadPhoto(b64);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not take photo.';
-      Alert.alert('Camera Error', msg);
+      Alert.alert('Camera Error', err instanceof Error ? err.message : 'Could not take photo.');
     }
   };
 
@@ -240,67 +274,101 @@ export default function PlayerProfileScreen() {
     try {
       await deletePhoto();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not remove photo.';
-      Alert.alert('Error', msg);
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not remove photo.');
     }
   };
 
-  // ─── Save Personal Information ─────────────────────────────────────────────
-  const handleSaveProfile = async () => {
-    if (!editDisplayName.trim()) {
-      Alert.alert('Validation Error', 'Display name cannot be empty.');
-      return;
+  // ─── Personal Info Save / Edit / Cancel ─────────────────────────────────────
+  const validatePersonalInfo = (): boolean => {
+    const errs: Record<string, string> = {};
+    if (!editFirstName.trim()) errs.firstName = 'First name is required';
+    if (!editLastName.trim()) errs.lastName = 'Last name is required';
+    if (!editFullName.trim()) errs.fullName = 'Full name is required';
+    if (!editDisplayName.trim()) errs.displayName = 'Display name is required';
+    if (!editPhone.trim() || editPhone.replace(/\D/g, '').length < 7) {
+      errs.phone = 'Valid phone number with country code is required';
     }
+    if (!editGender) errs.gender = 'Gender is required';
+    if (!editDob.trim()) {
+      errs.dob = 'Date of birth is required';
+    } else if (editDob > todayStr) {
+      errs.dob = 'Date of birth cannot be in the future';
+    }
+    setPersonalErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
 
+  const handleSavePersonalInfo = async () => {
+    if (!validatePersonalInfo()) return;
+    setPersonalSubmitError(null);
     try {
+      const callingCode = extractCallingCode(editPhone);
       await updateProfile({
+        first_name: editFirstName.trim(),
+        last_name: editLastName.trim(),
+        full_name: editFullName.trim(),
         display_name: editDisplayName.trim(),
-        first_name: editFirstName.trim() || undefined,
-        last_name: editLastName.trim() || undefined,
-        phone: editPhone.trim() || undefined,
-        gender: editGender.trim() || undefined,
-        date_of_birth: editDob || undefined,
-        bio: editBio.trim() || undefined,
+        phone_country_code: callingCode,
+        phone: editPhone.trim(),
+        gender: editGender,
+        date_of_birth: editDob,
+        bio: editBio.trim() || null,
       });
-      setIsEditModalVisible(false);
       await refetchProfile();
-      Alert.alert('Success', 'Personal information updated successfully.');
+      setIsEditingPersonal(false);
+      setPersonalSaveBanner(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not save profile changes.';
-      Alert.alert('Update Failed', msg);
+      setPersonalSubmitError(
+        err instanceof Error ? err.message : 'Could not save personal information.',
+      );
     }
   };
 
-  // ─── Save Playing Details ──────────────────────────────────────────────────
+  const handleCancelPersonalEdit = () => {
+    syncPersonalDraftFromBackend();
+    setIsEditingPersonal(false);
+  };
+
+  // ─── Playing Details Save / Edit / Cancel ───────────────────────────────────
+  const validatePlayingDetails = (): boolean => {
+    const errs: Record<string, string> = {};
+    if (!editPlayStyle) errs.playStyle = 'Please select your play style';
+    if (!editPreferredFormat) errs.preferredFormat = 'Please select your preferred format';
+    if (!editDominantHand) errs.dominantHand = 'Please select your dominant hand';
+    const numericSkill = Number(editSkillLevel);
+    if (!editSkillLevel || !Number.isFinite(numericSkill) || numericSkill < 1.0 || numericSkill > 7.0) {
+      errs.skillLevel = 'Please select a valid skill rating';
+    }
+    setPlayingErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
   const handleSavePlayingDetails = async () => {
+    if (!validatePlayingDetails()) return;
+    setPlayingSubmitError(null);
     try {
-      // Build clean structured bio tags preserving any custom user bio lines
-      const tagsString = `Level: ${editSkillLevel} | Style: ${editPlayStyle} | Format: ${editPreferredFormat} | Hand: ${editDominantHand}`;
-      
-      // If user had existing custom bio text, preserve it
-      const currentBio = profile?.bio || '';
-      const customLines = currentBio
-        .split('\n')
-        .filter((line) => !line.includes('Level:') && !line.includes('Style:') && !line.includes('Format:'))
-        .join('\n')
-        .trim();
-
-      const finalBio = customLines ? `${tagsString}\n${customLines}` : tagsString;
-
       await updateProfile({
-        bio: finalBio,
+        play_style: editPlayStyle,
+        preferred_format: editPreferredFormat,
+        dominant_hand: editDominantHand,
+        skill_rating: Number(editSkillLevel),
       });
-
-      setIsPlayingModalVisible(false);
       await refetchProfile();
-      Alert.alert('Success', 'Playing details updated successfully.');
+      setIsEditingPlaying(false);
+      setPlayingSaveBanner(true);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Could not save playing details.';
-      Alert.alert('Update Failed', msg);
+      setPlayingSubmitError(
+        err instanceof Error ? err.message : 'Could not save playing details.',
+      );
     }
   };
 
-  // ─── Sign Out ─────────────────────────────────────────────────────────────
+  const handleCancelPlayingEdit = () => {
+    syncPlayingDraftFromBackend();
+    setIsEditingPlaying(false);
+  };
+
+  // ─── Sign Out ───────────────────────────────────────────────────────────────
   const handleSignOut = () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out of your player account?', [
       { text: 'Cancel', style: 'cancel' },
@@ -318,6 +386,10 @@ export default function PlayerProfileScreen() {
       },
     ]);
   };
+
+  const personalFormVisible = !hasSavedPersonal || isEditingPersonal;
+  const playingFormVisible = !hasSavedPlaying || isEditingPlaying;
+  const savedPhoneCountry = extractCallingCode(profile?.phone, profile?.phone_country_code);
 
   return (
     <Screen style={styles.screenWrapper}>
@@ -340,7 +412,9 @@ export default function PlayerProfileScreen() {
           <View style={styles.headerTopRow}>
             <View style={styles.headerTitleBlock}>
               <AppText style={styles.headerTitle}>My Profile</AppText>
-              <AppText style={styles.headerSubtitle}>Personal identity & player information</AppText>
+              <AppText style={styles.headerSubtitle}>
+                Personal identity & playing profile
+              </AppText>
             </View>
 
             <TouchableOpacity
@@ -387,140 +461,567 @@ export default function PlayerProfileScreen() {
             </TouchableOpacity>
           </View>
 
-          <AppText style={styles.userName}>{displayName}</AppText>
+          <AppText style={styles.userName}>{headerName}</AppText>
+          {savedFullName && savedDisplayName && savedDisplayName !== savedFullName ? (
+            <AppText style={styles.userLegalSub}>{savedFullName}</AppText>
+          ) : null}
           <AppText style={styles.userEmail}>{email}</AppText>
 
-          {/* Player Role Badge */}
           <View style={styles.roleBadge}>
             <User size={12} color="#18794E" strokeWidth={2.2} />
             <AppText style={styles.roleBadgeText}>Player</AppText>
           </View>
         </View>
 
-        {/* ─── 3. PERSONAL INFORMATION CARD ─── */}
         <View style={styles.contentPadding}>
+          {/* ─── 3. PERSONAL INFORMATION CARD (Save → Saved → Edit) ─── */}
           <Card style={styles.infoCard}>
             <View style={styles.cardHeaderRow}>
               <View style={styles.cardHeaderTitleGroup}>
                 <User size={18} color={Colors.brand.primary} strokeWidth={2.2} />
                 <AppText style={styles.cardHeading}>Personal Information</AppText>
               </View>
-              <TouchableOpacity
-                style={styles.editActionBtn}
-                onPress={() => setIsEditModalVisible(true)}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityLabel="Edit personal information"
-              >
-                <Edit3 size={13} color={Colors.brand.primary} strokeWidth={2.2} />
-                <AppText style={styles.editActionText}>Edit</AppText>
-              </TouchableOpacity>
+              {!personalFormVisible && hasSavedPersonal ? (
+                <View style={styles.savedStatusPill}>
+                  <CheckCircle2 size={13} color="#15803D" strokeWidth={2.3} />
+                  <AppText style={styles.savedStatusText}>Saved</AppText>
+                </View>
+              ) : null}
             </View>
+
+            {personalSaveBanner && !personalFormVisible ? (
+              <View style={styles.successBanner}>
+                <CheckCircle2 size={15} color="#15803D" />
+                <AppText style={styles.successBannerText}>
+                  Personal Information Saved
+                </AppText>
+              </View>
+            ) : null}
 
             <View style={styles.infoDivider} />
 
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Full Name</AppText>
-              <AppText style={styles.infoFieldValue}>
-                {profile?.first_name || profile?.last_name
-                  ? `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim()
-                  : displayName}
-              </AppText>
-            </View>
-
-            <View style={styles.infoRowDivider} />
-
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Email Address</AppText>
-              <View style={styles.emailValueRow}>
-                <AppText style={styles.infoFieldValue}>{email}</AppText>
-                <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
-              </View>
-            </View>
-
-            <View style={styles.infoRowDivider} />
-
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Phone Number</AppText>
-              <AppText style={styles.infoFieldValue}>
-                {profile?.phone || 'Not provided'}
-              </AppText>
-            </View>
-
-            <View style={styles.infoRowDivider} />
-
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Gender</AppText>
-              <AppText style={styles.infoFieldValue}>
-                {profile?.gender
-                  ? profile.gender.charAt(0).toUpperCase() + profile.gender.slice(1)
-                  : 'Not specified'}
-              </AppText>
-            </View>
-
-            {profile?.bio ? (
+            {!personalFormVisible ? (
               <>
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>First Name</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {profile?.first_name || 'Not set'}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Last Name</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {profile?.last_name || 'Not set'}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Full Name</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {savedFullName || 'Not set'}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Display Name</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {savedDisplayName || 'Not set'}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Email Address</AppText>
+                  <View style={styles.emailValueRow}>
+                    <AppText style={styles.infoFieldValue}>{email}</AppText>
+                    <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                  </View>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Phone Number</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {profile?.phone
+                      ? savedPhoneCountry && !profile.phone.startsWith(savedPhoneCountry)
+                        ? `${savedPhoneCountry} ${profile.phone}`
+                        : profile.phone
+                      : 'Not set'}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Gender</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {profile?.gender || 'Not set'}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
+
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Date of Birth</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {profile?.date_of_birth
+                      ? `${profile.date_of_birth}${savedAge !== null ? ` (Age ${savedAge})` : ''}`
+                      : 'Not set'}
+                  </AppText>
+                </View>
+
                 <View style={styles.infoRowDivider} />
                 <View style={styles.infoFieldCol}>
-                  <AppText style={styles.infoFieldLabel}>Bio</AppText>
-                  <AppText style={styles.bioText}>{profile.bio}</AppText>
+                  <AppText style={styles.infoFieldLabel}>Short Bio</AppText>
+                  <AppText style={styles.bioText}>
+                    {resolvedPlaying.cleanBio || profile?.bio || 'Not provided'}
+                  </AppText>
                 </View>
+
+                <Button
+                  testID="edit-personal-info-btn"
+                  label="Edit Information"
+                  variant="secondary"
+                  onPress={() => {
+                    syncPersonalDraftFromBackend();
+                    setPersonalSaveBanner(false);
+                    setIsEditingPersonal(true);
+                  }}
+                  style={styles.sectionActionBtn}
+                />
               </>
-            ) : null}
+            ) : (
+              <View style={styles.editFormBlock}>
+                {!hasSavedPersonal ? (
+                  <AppText style={styles.incompleteHint}>
+                    Complete your personal details and save once to lock in your verified player record.
+                  </AppText>
+                ) : null}
+
+                <View style={styles.formRow}>
+                  <View style={styles.formCol}>
+                    <Input
+                      label="First Name *"
+                      value={editFirstName}
+                      onChangeText={(val) => {
+                        setEditFirstName(val);
+                        if (!fullNameTouched) {
+                          setEditFullName(composeFullName(val, editLastName));
+                        }
+                        setPersonalErrors((p) => ({ ...p, firstName: '' }));
+                      }}
+                      placeholder="First name"
+                      error={personalErrors.firstName}
+                    />
+                  </View>
+                  <View style={styles.formCol}>
+                    <Input
+                      label="Last Name *"
+                      value={editLastName}
+                      onChangeText={(val) => {
+                        setEditLastName(val);
+                        if (!fullNameTouched) {
+                          setEditFullName(composeFullName(editFirstName, val));
+                        }
+                        setPersonalErrors((p) => ({ ...p, lastName: '' }));
+                      }}
+                      placeholder="Last name"
+                      error={personalErrors.lastName}
+                    />
+                  </View>
+                </View>
+
+                <Input
+                  label="Full Name *"
+                  value={editFullName}
+                  onChangeText={(val) => {
+                    setFullNameTouched(true);
+                    setEditFullName(val);
+                    setPersonalErrors((p) => ({ ...p, fullName: '' }));
+                  }}
+                  placeholder="Full legal name"
+                  error={personalErrors.fullName}
+                />
+
+                <Input
+                  label="Display Name *"
+                  value={editDisplayName}
+                  onChangeText={(val) => {
+                    setEditDisplayName(val);
+                    setPersonalErrors((p) => ({ ...p, displayName: '' }));
+                  }}
+                  placeholder="Public nickname / display name"
+                  hint="Kept independent from Full Name and shown publicly across matches"
+                  error={personalErrors.displayName}
+                />
+
+                <View style={styles.readOnlyEmailBox}>
+                  <AppText style={styles.readOnlyEmailLabel}>Email Address</AppText>
+                  <View style={styles.emailValueRow}>
+                    <AppText style={styles.infoFieldValue}>{email}</AppText>
+                    <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                  </View>
+                </View>
+
+                <InternationalPhoneInput
+                  label="Phone Number"
+                  required
+                  value={editPhone}
+                  onChangeText={(val) => {
+                    setEditPhone(val);
+                    setPersonalErrors((p) => ({ ...p, phone: '' }));
+                  }}
+                  error={personalErrors.phone}
+                />
+
+                <View style={styles.fieldGroup}>
+                  <AppText style={styles.modalSectionLabel}>Gender *</AppText>
+                  <View style={styles.pillSelectionGrid}>
+                    {GENDER_OPTIONS.map((opt) => {
+                      const isSelected = editGender === opt;
+                      return (
+                        <TouchableOpacity
+                          key={opt}
+                          style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
+                          onPress={() => {
+                            setEditGender(opt);
+                            setPersonalErrors((p) => ({ ...p, gender: '' }));
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <AppText
+                            style={[
+                              styles.selectionPillText,
+                              isSelected && styles.selectionPillTextActive,
+                            ]}
+                          >
+                            {opt}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {personalErrors.gender ? (
+                    <AppText style={styles.inlineError}>{personalErrors.gender}</AppText>
+                  ) : null}
+                </View>
+
+                <DatePickerInput
+                  label="Date of Birth"
+                  required
+                  value={editDob}
+                  onChange={(val) => {
+                    setEditDob(val);
+                    setPersonalErrors((p) => ({ ...p, dob: '' }));
+                  }}
+                  maxDate={todayStr}
+                  placeholder="Select date of birth"
+                  error={personalErrors.dob}
+                />
+
+                {draftAge !== null ? (
+                  <View style={styles.agePreviewChip}>
+                    <AppText style={styles.agePreviewText}>
+                      Calculated Age: {draftAge} years
+                    </AppText>
+                  </View>
+                ) : null}
+
+                <Input
+                  label="Short Bio"
+                  value={editBio}
+                  onChangeText={setEditBio}
+                  placeholder="Share a brief note about your pickleball game"
+                  multiline
+                  numberOfLines={3}
+                />
+
+                {personalSubmitError ? (
+                  <AppText style={styles.inlineError}>{personalSubmitError}</AppText>
+                ) : null}
+
+                {hasSavedPersonal && isEditingPersonal ? (
+                  <View style={styles.editActionRow}>
+                    <Button
+                      label="Cancel"
+                      variant="secondary"
+                      onPress={handleCancelPersonalEdit}
+                      disabled={isUpdatingProfile}
+                      style={styles.cancelBtn}
+                    />
+                    <Button
+                      testID="save-personal-changes-btn"
+                      label="Save Changes"
+                      variant="primary"
+                      loading={isUpdatingProfile}
+                      onPress={handleSavePersonalInfo}
+                      style={styles.saveChangesBtn}
+                    />
+                  </View>
+                ) : (
+                  <Button
+                    testID="save-personal-info-btn"
+                    label="Save Information"
+                    variant="primary"
+                    loading={isUpdatingProfile}
+                    onPress={handleSavePersonalInfo}
+                    style={styles.sectionActionBtn}
+                  />
+                )}
+              </View>
+            )}
           </Card>
 
-          {/* ─── 4. PLAYING DETAILS CARD ─── */}
+          {/* ─── 4. PLAYING DETAILS CARD (Save → Saved → Edit) ─── */}
           <Card style={styles.infoCard}>
             <View style={styles.cardHeaderRow}>
               <View style={styles.cardHeaderTitleGroup}>
                 <Trophy size={18} color={Colors.brand.primary} strokeWidth={2.2} />
                 <AppText style={styles.cardHeading}>Playing Details</AppText>
               </View>
-              <TouchableOpacity
-                style={styles.editActionBtn}
-                onPress={() => setIsPlayingModalVisible(true)}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityLabel="Edit playing details"
-              >
-                <Edit3 size={13} color={Colors.brand.primary} strokeWidth={2.2} />
-                <AppText style={styles.editActionText}>Edit</AppText>
-              </TouchableOpacity>
+              {!playingFormVisible && hasSavedPlaying ? (
+                <View style={styles.savedStatusPill}>
+                  <CheckCircle2 size={13} color="#15803D" strokeWidth={2.3} />
+                  <AppText style={styles.savedStatusText}>Saved</AppText>
+                </View>
+              ) : null}
             </View>
+
+            {playingSaveBanner && !playingFormVisible ? (
+              <View style={styles.successBanner}>
+                <CheckCircle2 size={15} color="#15803D" />
+                <AppText style={styles.successBannerText}>
+                  Playing Details Saved
+                </AppText>
+              </View>
+            ) : null}
 
             <View style={styles.infoDivider} />
 
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Player Level / Skill Rating</AppText>
-              <Badge label={`${parsedPlayingDetails.level} DUPR`} variant="success" size="sm" />
-            </View>
+            {!playingFormVisible ? (
+              <>
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Skill Rating</AppText>
+                  <Badge
+                    label={`${formatSkillRatingValue(resolvedPlaying.skillRating)} DUPR`}
+                    variant="success"
+                    size="sm"
+                  />
+                </View>
+                <View style={styles.infoRowDivider} />
 
-            <View style={styles.infoRowDivider} />
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Play Style</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {resolvedPlaying.playStyle}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
 
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Play Style</AppText>
-              <AppText style={styles.infoFieldValue}>{parsedPlayingDetails.style}</AppText>
-            </View>
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Preferred Format</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {resolvedPlaying.preferredFormat}
+                  </AppText>
+                </View>
+                <View style={styles.infoRowDivider} />
 
-            <View style={styles.infoRowDivider} />
+                <View style={styles.infoFieldRow}>
+                  <AppText style={styles.infoFieldLabel}>Dominant Hand</AppText>
+                  <AppText style={styles.infoFieldValue}>
+                    {resolvedPlaying.dominantHand}
+                  </AppText>
+                </View>
 
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Preferred Format</AppText>
-              <AppText style={styles.infoFieldValue}>{parsedPlayingDetails.format}</AppText>
-            </View>
+                <Button
+                  testID="edit-playing-details-btn"
+                  label="Edit Playing Details"
+                  variant="secondary"
+                  onPress={() => {
+                    syncPlayingDraftFromBackend();
+                    setPlayingSaveBanner(false);
+                    setIsEditingPlaying(true);
+                  }}
+                  style={styles.sectionActionBtn}
+                />
+              </>
+            ) : (
+              <View style={styles.editFormBlock}>
+                {!hasSavedPlaying ? (
+                  <AppText style={styles.incompleteHint}>
+                    Select your play preferences and numerical DUPR rating, then save to sync across registrations.
+                  </AppText>
+                ) : null}
 
-            <View style={styles.infoRowDivider} />
+                <View style={styles.fieldGroup}>
+                  <AppText style={styles.modalSectionLabel}>Skill Rating (DUPR Scale) *</AppText>
+                  <View style={styles.pillSelectionGrid}>
+                    {PLAYER_SKILL_RATING_OPTIONS.map((level) => {
+                      const isSelected = editSkillLevel === level;
+                      return (
+                        <TouchableOpacity
+                          key={level}
+                          style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
+                          onPress={() => {
+                            setEditSkillLevel(level);
+                            setPlayingErrors((p) => ({ ...p, skillLevel: '' }));
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <AppText
+                            style={[
+                              styles.selectionPillText,
+                              isSelected && styles.selectionPillTextActive,
+                            ]}
+                          >
+                            {level}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {playingErrors.skillLevel ? (
+                    <AppText style={styles.inlineError}>{playingErrors.skillLevel}</AppText>
+                  ) : null}
+                </View>
 
-            <View style={styles.infoFieldRow}>
-              <AppText style={styles.infoFieldLabel}>Dominant Hand</AppText>
-              <AppText style={styles.infoFieldValue}>{parsedPlayingDetails.hand}</AppText>
-            </View>
+                <View style={styles.fieldGroup}>
+                  <AppText style={styles.modalSectionLabel}>Play Style *</AppText>
+                  <View style={styles.pillSelectionGrid}>
+                    {PLAY_STYLE_OPTIONS.map((styleOpt) => {
+                      const isSelected = editPlayStyle === styleOpt;
+                      return (
+                        <TouchableOpacity
+                          key={styleOpt}
+                          style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
+                          onPress={() => {
+                            setEditPlayStyle(styleOpt);
+                            setPlayingErrors((p) => ({ ...p, playStyle: '' }));
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <AppText
+                            style={[
+                              styles.selectionPillText,
+                              isSelected && styles.selectionPillTextActive,
+                            ]}
+                          >
+                            {styleOpt}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {playingErrors.playStyle ? (
+                    <AppText style={styles.inlineError}>{playingErrors.playStyle}</AppText>
+                  ) : null}
+                </View>
+
+                <View style={styles.fieldGroup}>
+                  <AppText style={styles.modalSectionLabel}>Preferred Format *</AppText>
+                  <View style={styles.pillSelectionGrid}>
+                    {PREFERRED_FORMAT_OPTIONS.map((formatOpt) => {
+                      const isSelected = editPreferredFormat === formatOpt;
+                      return (
+                        <TouchableOpacity
+                          key={formatOpt}
+                          style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
+                          onPress={() => {
+                            setEditPreferredFormat(formatOpt);
+                            setPlayingErrors((p) => ({ ...p, preferredFormat: '' }));
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <AppText
+                            style={[
+                              styles.selectionPillText,
+                              isSelected && styles.selectionPillTextActive,
+                            ]}
+                          >
+                            {formatOpt}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {playingErrors.preferredFormat ? (
+                    <AppText style={styles.inlineError}>{playingErrors.preferredFormat}</AppText>
+                  ) : null}
+                </View>
+
+                <View style={styles.fieldGroup}>
+                  <AppText style={styles.modalSectionLabel}>Dominant Hand *</AppText>
+                  <View style={styles.pillSelectionGrid}>
+                    {DOMINANT_HAND_OPTIONS.map((handOpt) => {
+                      const isSelected = editDominantHand === handOpt;
+                      return (
+                        <TouchableOpacity
+                          key={handOpt}
+                          style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
+                          onPress={() => {
+                            setEditDominantHand(handOpt);
+                            setPlayingErrors((p) => ({ ...p, dominantHand: '' }));
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <AppText
+                            style={[
+                              styles.selectionPillText,
+                              isSelected && styles.selectionPillTextActive,
+                            ]}
+                          >
+                            {handOpt}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                  {playingErrors.dominantHand ? (
+                    <AppText style={styles.inlineError}>{playingErrors.dominantHand}</AppText>
+                  ) : null}
+                </View>
+
+                {playingSubmitError ? (
+                  <AppText style={styles.inlineError}>{playingSubmitError}</AppText>
+                ) : null}
+
+                {hasSavedPlaying && isEditingPlaying ? (
+                  <View style={styles.editActionRow}>
+                    <Button
+                      label="Cancel"
+                      variant="secondary"
+                      onPress={handleCancelPlayingEdit}
+                      disabled={isUpdatingProfile}
+                      style={styles.cancelBtn}
+                    />
+                    <Button
+                      testID="save-playing-changes-btn"
+                      label="Save Changes"
+                      variant="primary"
+                      loading={isUpdatingProfile}
+                      onPress={handleSavePlayingDetails}
+                      style={styles.saveChangesBtn}
+                    />
+                  </View>
+                ) : (
+                  <Button
+                    testID="save-playing-details-btn"
+                    label="Save Playing Details"
+                    variant="primary"
+                    loading={isUpdatingProfile}
+                    onPress={handleSavePlayingDetails}
+                    style={styles.sectionActionBtn}
+                  />
+                )}
+              </View>
+            )}
           </Card>
 
           {/* ─── 5. SUPPORT & LEGAL QUICK LINKS ─── */}
           <AppText style={styles.sectionHeaderTitle}>Support & Legal</AppText>
           <View style={styles.groupCard}>
-            {/* Help & Support */}
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/player/help-support' as any)}
@@ -537,7 +1038,6 @@ export default function PlayerProfileScreen() {
 
             <View style={styles.rowDivider} />
 
-            {/* Terms of Service */}
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/legal/player_terms' as any)}
@@ -554,7 +1054,6 @@ export default function PlayerProfileScreen() {
 
             <View style={styles.rowDivider} />
 
-            {/* Privacy Policy */}
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/legal/privacy_policy' as any)}
@@ -583,197 +1082,6 @@ export default function PlayerProfileScreen() {
           </TouchableOpacity>
         </View>
       </ScrollView>
-
-      {/* ─── EDIT PERSONAL INFORMATION MODAL ─── */}
-      <ModalSheet
-        visible={isEditModalVisible}
-        onClose={() => setIsEditModalVisible(false)}
-        title="Edit Personal Information"
-      >
-        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalContent}>
-          <Input
-            label="Display Name *"
-            value={editDisplayName}
-            onChangeText={setEditDisplayName}
-            placeholder="Alex Johnson"
-          />
-
-          <View style={styles.formRow}>
-            <View style={styles.formCol}>
-              <Input
-                label="First Name"
-                value={editFirstName}
-                onChangeText={setEditFirstName}
-                placeholder="Alex"
-              />
-            </View>
-            <View style={styles.formCol}>
-              <Input
-                label="Last Name"
-                value={editLastName}
-                onChangeText={setEditLastName}
-                placeholder="Johnson"
-              />
-            </View>
-          </View>
-
-          <Input
-            label="Phone Number"
-            value={editPhone}
-            onChangeText={setEditPhone}
-            placeholder="+1 (555) 000-0000"
-            keyboardType="phone-pad"
-          />
-
-          <Input
-            label="Gender"
-            value={editGender}
-            onChangeText={setEditGender}
-            placeholder="e.g. Male, Female, Other"
-          />
-
-          <DatePickerInput
-            label="Date of Birth"
-            value={editDob}
-            onChange={setEditDob}
-            placeholder="YYYY-MM-DD"
-          />
-
-          <Input
-            label="Short Bio"
-            value={editBio}
-            onChangeText={setEditBio}
-            placeholder="Tell fellow players about your pickleball journey."
-            multiline
-            numberOfLines={3}
-          />
-
-          <Button
-            label="Save Changes"
-            variant="primary"
-            loading={isUpdatingProfile}
-            onPress={handleSaveProfile}
-            style={styles.modalSaveBtn}
-          />
-        </ScrollView>
-      </ModalSheet>
-
-      {/* ─── EDIT PLAYING DETAILS MODAL ─── */}
-      <ModalSheet
-        visible={isPlayingModalVisible}
-        onClose={() => setIsPlayingModalVisible(false)}
-        title="Edit Playing Details"
-      >
-        <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalContent}>
-          {/* Skill Level Selection */}
-          <AppText style={styles.modalSectionLabel}>Skill Rating / Level (DUPR)</AppText>
-          <View style={styles.pillSelectionGrid}>
-            {['2.0', '2.5', '3.0', '3.5', '4.0', '4.5', '5.0+'].map((level) => {
-              const isSelected = editSkillLevel === level;
-              return (
-                <TouchableOpacity
-                  key={level}
-                  style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
-                  onPress={() => setEditSkillLevel(level)}
-                  activeOpacity={0.75}
-                >
-                  <AppText
-                    style={[
-                      styles.selectionPillText,
-                      isSelected && styles.selectionPillTextActive,
-                    ]}
-                  >
-                    {level}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Play Style Selection */}
-          <AppText style={styles.modalSectionLabel}>Play Style</AppText>
-          <View style={styles.pillSelectionGrid}>
-            {['Recreational', 'Competitive', 'Intermediate', 'Advanced'].map((style) => {
-              const isSelected = editPlayStyle === style;
-              return (
-                <TouchableOpacity
-                  key={style}
-                  style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
-                  onPress={() => setEditPlayStyle(style)}
-                  activeOpacity={0.75}
-                >
-                  <AppText
-                    style={[
-                      styles.selectionPillText,
-                      isSelected && styles.selectionPillTextActive,
-                    ]}
-                  >
-                    {style}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Preferred Format */}
-          <AppText style={styles.modalSectionLabel}>Preferred Format</AppText>
-          <View style={styles.pillSelectionGrid}>
-            {['Doubles', 'Singles', 'Mixed Doubles', 'All Formats'].map((format) => {
-              const isSelected = editPreferredFormat === format;
-              return (
-                <TouchableOpacity
-                  key={format}
-                  style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
-                  onPress={() => setEditPreferredFormat(format)}
-                  activeOpacity={0.75}
-                >
-                  <AppText
-                    style={[
-                      styles.selectionPillText,
-                      isSelected && styles.selectionPillTextActive,
-                    ]}
-                  >
-                    {format}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {/* Dominant Hand */}
-          <AppText style={styles.modalSectionLabel}>Dominant Hand</AppText>
-          <View style={styles.pillSelectionGrid}>
-            {['Right-handed', 'Left-handed', 'Ambidextrous'].map((hand) => {
-              const isSelected = editDominantHand === hand;
-              return (
-                <TouchableOpacity
-                  key={hand}
-                  style={[styles.selectionPill, isSelected && styles.selectionPillActive]}
-                  onPress={() => setEditDominantHand(hand)}
-                  activeOpacity={0.75}
-                >
-                  <AppText
-                    style={[
-                      styles.selectionPillText,
-                      isSelected && styles.selectionPillTextActive,
-                    ]}
-                  >
-                    {hand}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <Button
-            label="Save Playing Details"
-            variant="primary"
-            loading={isUpdatingProfile}
-            onPress={handleSavePlayingDetails}
-            style={styles.modalSaveBtn}
-          />
-        </ScrollView>
-      </ModalSheet>
 
       {/* ─── PHOTO OPTIONS MODAL ─── */}
       <ModalSheet
@@ -827,7 +1135,6 @@ const styles = StyleSheet.create({
     gap: 0,
   },
 
-  // 1. Top Green Curved Header
   headerContainer: {
     backgroundColor: '#176B57',
     paddingHorizontal: 20,
@@ -865,7 +1172,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // 2. Identity Section
   identitySection: {
     alignItems: 'center',
     marginTop: -46,
@@ -925,6 +1231,12 @@ const styles = StyleSheet.create({
     color: '#102B2A',
     textAlign: 'center',
   },
+  userLegalSub: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#3D5750',
+    textAlign: 'center',
+  },
   userEmail: {
     fontSize: 12.5,
     color: '#667776',
@@ -947,7 +1259,6 @@ const styles = StyleSheet.create({
     color: '#18794E',
   },
 
-  // 3. Content Area
   contentPadding: {
     paddingHorizontal: 16,
     gap: 14,
@@ -976,19 +1287,38 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.text.primary,
   },
-  editActionBtn: {
+  savedStatusPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: Colors.brand.primaryLight,
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+    borderWidth: 1,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: Radius.full,
   },
-  editActionText: {
-    fontSize: 11,
+  savedStatusText: {
+    fontSize: 11.5,
     fontWeight: '700',
-    color: Colors.brand.primary,
+    color: '#15803D',
+  },
+  successBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+    borderWidth: 1,
+    borderRadius: 10,
+  },
+  successBannerText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#15803D',
   },
   infoDivider: {
     height: 1,
@@ -1000,6 +1330,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 6,
+    gap: 12,
   },
   infoFieldCol: {
     paddingVertical: 6,
@@ -1019,6 +1350,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: Colors.text.primary,
+    flexShrink: 1,
+    textAlign: 'right',
   },
   emailValueRow: {
     flexDirection: 'row',
@@ -1030,8 +1363,110 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     lineHeight: 18,
   },
+  sectionActionBtn: {
+    marginTop: Spacing.sm,
+  },
+  editFormBlock: {
+    gap: Spacing.sm,
+  },
+  incompleteHint: {
+    fontSize: 12,
+    color: '#475569',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  formRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  formCol: {
+    flex: 1,
+  },
+  readOnlyEmailBox: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  readOnlyEmailLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  modalSectionLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: Colors.text.primary,
+    marginTop: 2,
+  },
+  pillSelectionGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  selectionPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.background.primary,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+  },
+  selectionPillActive: {
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: '#18794E',
+  },
+  selectionPillText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+  },
+  selectionPillTextActive: {
+    color: Colors.brand.primary,
+    fontWeight: '700',
+  },
+  agePreviewChip: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#E6F7EE',
+    borderColor: '#A7F3D0',
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  agePreviewText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#065F46',
+  },
+  inlineError: {
+    fontSize: 12,
+    color: Colors.status.error,
+    fontWeight: '600',
+  },
+  editActionRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+    marginTop: Spacing.xs,
+  },
+  cancelBtn: {
+    flex: 1,
+  },
+  saveChangesBtn: {
+    flex: 2,
+  },
 
-  // Support & Legal Group Card
   sectionHeaderTitle: {
     fontSize: 13,
     fontWeight: '700',
@@ -1072,7 +1507,6 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
   },
 
-  // Sign Out Button
   signOutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1091,60 +1525,6 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
 
-  // Modal Styles
-  modalScroll: {
-    maxHeight: 480,
-  },
-  modalContent: {
-    padding: Spacing.md,
-    gap: Spacing.sm,
-  },
-  formRow: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-  },
-  formCol: {
-    flex: 1,
-  },
-  modalSaveBtn: {
-    marginTop: Spacing.sm,
-  },
-  modalSectionLabel: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: Colors.text.primary,
-    marginTop: 6,
-    marginBottom: 4,
-  },
-  pillSelectionGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 6,
-  },
-  selectionPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radius.full,
-    backgroundColor: Colors.background.primary,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-  },
-  selectionPillActive: {
-    backgroundColor: Colors.brand.primaryLight,
-    borderColor: '#C3E7D2',
-  },
-  selectionPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.text.secondary,
-  },
-  selectionPillTextActive: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
-  },
-
-  // Photo Menu
   photoMenuContent: {
     padding: Spacing.md,
     gap: Spacing.sm,

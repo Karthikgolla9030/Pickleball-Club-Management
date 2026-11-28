@@ -5,7 +5,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiClientError, playerApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
-import { useAuthStore } from '@/store';
+import { saveUserCache, useAuthStore } from '@/store';
 import type {
   CreatePlayerProfilePayload,
   PlayerProfile,
@@ -16,17 +16,27 @@ function syncAuthUserFromProfile(profile: PlayerProfile) {
   const state = useAuthStore.getState();
   if (!state.user) return;
   const fullName =
+    profile.full_name?.trim() ||
     [profile.first_name, profile.last_name].filter(Boolean).join(' ').trim() ||
-    profile.display_name ||
     state.user.full_name;
-  if (fullName !== state.user.full_name) {
-    useAuthStore.setState({
-      user: {
-        ...state.user,
-        full_name: fullName,
-      },
-    });
+  if (fullName && fullName !== state.user.full_name) {
+    const nextUser = {
+      ...state.user,
+      full_name: fullName,
+    };
+    useAuthStore.setState({ user: nextUser });
+    void saveUserCache(nextUser, state.memberships);
   }
+}
+
+function invalidateProfileDependents(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_PROFILE });
+  queryClient.invalidateQueries({ queryKey: ['club-player-members'] });
+  queryClient.invalidateQueries({ queryKey: ['clubs'] });
+  queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+  queryClient.invalidateQueries({ queryKey: ['leagues'] });
+  queryClient.invalidateQueries({ queryKey: ['eligible-partners'] });
+  queryClient.invalidateQueries({ queryKey: ['player'] });
 }
 
 export function usePlayerProfile() {
@@ -53,9 +63,7 @@ export function usePlayerProfile() {
     onSuccess: (newProfile) => {
       syncAuthUserFromProfile(newProfile);
       queryClient.setQueryData(QUERY_KEYS.PLAYER_PROFILE, newProfile);
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_PROFILE });
-      queryClient.invalidateQueries({ queryKey: ['club-player-members'] });
-      queryClient.invalidateQueries({ queryKey: ['clubs'] });
+      invalidateProfileDependents(queryClient);
     },
   });
 
@@ -67,14 +75,20 @@ export function usePlayerProfile() {
         if (err instanceof ApiClientError && err.status === 404) {
           const authUser = useAuthStore.getState().user;
           return await playerApi.createProfile({
-            display_name: payload.display_name || authUser?.full_name || 'Club Owner',
+            display_name: payload.display_name ?? undefined,
             first_name: payload.first_name ?? undefined,
             last_name: payload.last_name ?? undefined,
+            full_name: payload.full_name ?? authUser?.full_name ?? undefined,
+            phone_country_code: payload.phone_country_code ?? undefined,
             phone: payload.phone ?? undefined,
             date_of_birth: payload.date_of_birth ?? undefined,
             gender: payload.gender ?? undefined,
             profile_image_url: payload.profile_image_url ?? undefined,
             bio: payload.bio ?? undefined,
+            play_style: payload.play_style ?? undefined,
+            preferred_format: payload.preferred_format ?? undefined,
+            dominant_hand: payload.dominant_hand ?? undefined,
+            skill_rating: payload.skill_rating ?? undefined,
           });
         }
         throw err;
@@ -83,9 +97,7 @@ export function usePlayerProfile() {
     onSuccess: (updatedProfile) => {
       syncAuthUserFromProfile(updatedProfile);
       queryClient.setQueryData(QUERY_KEYS.PLAYER_PROFILE, updatedProfile);
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_PROFILE });
-      queryClient.invalidateQueries({ queryKey: ['club-player-members'] });
-      queryClient.invalidateQueries({ queryKey: ['clubs'] });
+      invalidateProfileDependents(queryClient);
     },
   });
 
@@ -94,9 +106,7 @@ export function usePlayerProfile() {
     onSuccess: (updatedProfile) => {
       syncAuthUserFromProfile(updatedProfile);
       queryClient.setQueryData(QUERY_KEYS.PLAYER_PROFILE, updatedProfile);
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_PROFILE });
-      queryClient.invalidateQueries({ queryKey: ['club-player-members'] });
-      queryClient.invalidateQueries({ queryKey: ['clubs'] });
+      invalidateProfileDependents(queryClient);
     },
   });
 

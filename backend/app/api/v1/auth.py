@@ -89,7 +89,19 @@ async def player_register(
     return await service.register_player(
         email=request.email,
         password=request.password,
-        full_name=request.full_name,
+        full_name=request.full_name or "",
+        first_name=request.first_name,
+        last_name=request.last_name,
+        display_name=request.display_name,
+        phone_country_code=request.phone_country_code,
+        phone=request.phone,
+        gender=request.gender,
+        date_of_birth=request.date_of_birth,
+        bio=request.bio,
+        play_style=request.play_style,
+        preferred_format=request.preferred_format,
+        dominant_hand=request.dominant_hand,
+        skill_rating=request.skill_rating,
     )
 
 

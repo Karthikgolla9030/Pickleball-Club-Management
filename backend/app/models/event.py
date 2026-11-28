@@ -268,6 +268,7 @@ class EventRegistration(Base):
         Text,
         nullable=True,
     )
+    registration_snapshot: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

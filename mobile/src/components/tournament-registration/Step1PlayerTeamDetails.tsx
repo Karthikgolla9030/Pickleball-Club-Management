@@ -50,13 +50,19 @@ import type {
   TournamentDiscoveryItem,
   TournamentFormat,
 } from '@/types';
-import { parseTournamentConfig, SKILL_LEVEL_OPTIONS } from '@/utils/tournamentCapacity';
+import { parseTournamentConfig } from '@/utils/tournamentCapacity';
+import {
+  normalizeGenderOption,
+  PLAYER_SKILL_RATING_OPTIONS,
+  formatSkillRatingValue,
+} from '@/utils/playerProfile';
 import type { RegistrationErrors, RegistrationFormState } from './types';
 
 interface Step1Props {
   tournament: TournamentDiscoveryItem | Tournament;
   formState: RegistrationFormState;
   errors: RegistrationErrors;
+  ageDerivedFromDob?: boolean;
   onChange: (patch: Partial<RegistrationFormState>) => void;
   onNext: () => void;
 }
@@ -65,6 +71,7 @@ export function Step1PlayerTeamDetails({
   tournament,
   formState,
   errors,
+  ageDerivedFromDob = false,
   onChange,
   onNext,
 }: Step1Props) {
@@ -133,8 +140,9 @@ export function Step1PlayerTeamDetails({
       selectedPartner: p,
       partnerFullName: p.full_name,
       partnerEmail: p.email,
-      partnerGender: (p.gender === 'Female' ? 'Female' : 'Male') as any,
-      partnerSkillLevel: p.skill_rating != null ? String(p.skill_rating) : '3.5',
+      partnerGender: normalizeGenderOption(p.gender) as any,
+      partnerSkillLevel:
+        p.skill_rating != null ? formatSkillRatingValue(p.skill_rating) : '',
     });
     setShowPartnerSearchModal(false);
   };
@@ -315,7 +323,9 @@ export function Step1PlayerTeamDetails({
                 onPress={() => setActiveSkillTarget('player1')}
                 activeOpacity={0.8}
               >
-                <AppText style={styles.dropdownBtnText}>{formState.skillLevel || parsed.skillLevel}</AppText>
+                <AppText style={[styles.dropdownBtnText, !formState.skillLevel && { color: '#94A3B8' }]}>
+                  {formState.skillLevel || 'Select skill rating'}
+                </AppText>
                 <ChevronDown size={14} color="#64748B" />
               </TouchableOpacity>
               {errors.skillLevel && <AppText style={styles.errorText}>{errors.skillLevel}</AppText>}
@@ -323,14 +333,24 @@ export function Step1PlayerTeamDetails({
 
             <View style={styles.formCol}>
               <AppText style={styles.fieldLabel}>
-                Age <AppText style={styles.star}>*</AppText>
+                Age <AppText style={styles.star}>*</AppText>{' '}
+                {ageDerivedFromDob ? (
+                  <AppText style={{ fontSize: 10, color: '#15803D', fontWeight: '700' }}>
+                    (from DOB)
+                  </AppText>
+                ) : null}
               </AppText>
               <TextInput
-                style={[styles.textInput, errors.age && styles.inputError]}
+                style={[
+                  styles.textInput,
+                  ageDerivedFromDob && { backgroundColor: '#F1F5F9', color: '#475569' },
+                  errors.age && styles.inputError,
+                ]}
                 placeholder="Age"
                 placeholderTextColor="#94A3B8"
                 keyboardType="numeric"
                 maxLength={3}
+                editable={!ageDerivedFromDob}
                 value={formState.age}
                 onChangeText={(text) => onChange({ age: text })}
               />
@@ -461,7 +481,9 @@ export function Step1PlayerTeamDetails({
                   onPress={() => setActiveSkillTarget('player2')}
                   activeOpacity={0.8}
                 >
-                  <AppText style={styles.dropdownBtnText}>{formState.partnerSkillLevel || parsed.skillLevel}</AppText>
+                  <AppText style={[styles.dropdownBtnText, !formState.partnerSkillLevel && { color: '#94A3B8' }]}>
+                    {formState.partnerSkillLevel || 'Select partner rating'}
+                  </AppText>
                   <ChevronDown size={14} color="#64748B" />
                 </TouchableOpacity>
                 {errors.partnerSkillLevel && <AppText style={styles.errorText}>{errors.partnerSkillLevel}</AppText>}
@@ -584,13 +606,12 @@ export function Step1PlayerTeamDetails({
               </TouchableOpacity>
             </View>
 
-            {SKILL_LEVEL_OPTIONS.map((lvl) => {
+            {PLAYER_SKILL_RATING_OPTIONS.map((lvl) => {
               const currentVal =
                 activeSkillTarget === 'player1'
                   ? formState.skillLevel
                   : formState.partnerSkillLevel;
               const isSelected = currentVal === lvl;
-              const isTournamentLevel = parsed.skillLevel === lvl;
               return (
                 <TouchableOpacity
                   key={lvl}
@@ -605,7 +626,7 @@ export function Step1PlayerTeamDetails({
                   }}
                 >
                   <AppText style={[styles.dropdownItemText, isSelected && styles.dropdownItemTextActive]}>
-                    {lvl} Level
+                    {lvl} DUPR
                   </AppText>
                   {isSelected && <Check size={16} color="#064E3B" strokeWidth={2.5} />}
                 </TouchableOpacity>

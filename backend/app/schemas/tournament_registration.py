@@ -60,17 +60,47 @@ class PlayerSelfRegistrationRequest(BaseModel):
     partner_skill_level: str | None = Field(default=None, max_length=20)
     gender: str | None = Field(default=None, max_length=20)
     age: int | None = Field(default=None, ge=1, le=120)
+    phone_country_code: str | None = Field(default=None, max_length=16)
+    phone: str | None = Field(default=None, max_length=50)
     payment_method: str | None = Field(default=None, max_length=50)
     payment_collected: bool | None = None
     notes: str | None = Field(default=None, max_length=1000)
 
-    @field_validator("team_name", "partner_email", "partner_name", "partner_gender", "skill_level", "partner_skill_level", "gender", "notes", mode="before")
+    @field_validator(
+        "team_name",
+        "partner_email",
+        "partner_name",
+        "partner_gender",
+        "skill_level",
+        "partner_skill_level",
+        "gender",
+        "phone_country_code",
+        "phone",
+        "notes",
+        mode="before",
+    )
     @classmethod
     def strip_text(cls, v: str | None) -> str | None:
         if v is not None and isinstance(v, str):
             cleaned = v.strip()
             return cleaned if cleaned else None
         return v
+
+    @field_validator("skill_level", "partner_skill_level")
+    @classmethod
+    def validate_single_skill_rating(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if "-" in v or "–" in v:
+            raise ValueError("Skill rating must be an individual numerical rating, not a range.")
+        cleaned = v.rstrip("+").strip()
+        try:
+            rating = float(cleaned)
+        except ValueError as exc:
+            raise ValueError("Skill rating must be a valid number between 1.0 and 7.0.") from exc
+        if rating < 1.0 or rating > 7.0:
+            raise ValueError("Skill rating must be between 1.0 and 7.0.")
+        return f"{rating:g}"
 
 
 class EligiblePartnerResponse(BaseModel):

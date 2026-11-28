@@ -420,12 +420,21 @@ class EventService:
         else:
             initial_status = EventRegistrationStatus.WAITLISTED
 
+        from app.repositories.player_profile_repository import PlayerProfileRepository
+        from app.repositories.user_repository import UserRepository
+        from app.schemas.player_profile import build_player_registration_snapshot
+
+        u_obj = await UserRepository(self.db).get_by_id(user_id)
+        p_obj = await PlayerProfileRepository(self.db).get_by_user_id(user_id)
+        snapshot = build_player_registration_snapshot(u_obj, p_obj)
+
         registration = EventRegistration(
             event_id=event_id,
             user_id=user_id,
             status=initial_status,
             registered_at=now,
             notes=notes,
+            registration_snapshot=snapshot,
         )
 
         registration = await self.event_repo.create_registration(registration)
@@ -939,11 +948,12 @@ class EventService:
         self,
         reg: EventRegistration,
     ) -> EventRegistrationResponse:
-        user_name = None
-        user_email = None
+        snap = getattr(reg, "registration_snapshot", None) or {}
+        user_name = snap.get("full_name") or snap.get("display_name")
+        user_email = snap.get("email")
         if reg.user:
-            user_email = reg.user.email
-            user_name = reg.user.full_name or reg.user.email
+            user_email = user_email or reg.user.email
+            user_name = user_name or reg.user.full_name or reg.user.email
 
         event_title = reg.event.title if reg.event else None
         event_start_at = _ensure_utc(reg.event.start_at) if reg.event else None
