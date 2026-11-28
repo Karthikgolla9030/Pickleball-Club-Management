@@ -211,6 +211,7 @@ export function formatAgeRestriction(
 
 export interface ParsedTournamentConfig {
   category: string;
+  hasSkillRequirement: boolean;
   skillLevelMode: 'single' | 'range';
   skillLevel: string;
   minSkillLevel: string;
@@ -241,11 +242,12 @@ export function parseTournamentConfig(
     const defaultCap = calculateCapacity('Singles', 8);
     return {
       category: 'Singles',
+      hasSkillRequirement: false,
       skillLevelMode: 'single',
-      skillLevel: '3.5',
-      minSkillLevel: '3.5',
-      maxSkillLevel: '3.5',
-      skillLevelDisplay: '3.5',
+      skillLevel: 'Open',
+      minSkillLevel: '',
+      maxSkillLevel: '',
+      skillLevelDisplay: 'All Levels',
       genderEligibility: 'Any',
       minAge: null,
       maxAge: null,
@@ -329,6 +331,8 @@ export function parseTournamentConfig(
   let maxSkillLevel = (formatConfig.max_skill_level as string | undefined)?.trim();
   let skillLevel = (formatConfig.skill_level || (tournament as any)?.skill_level) as string | undefined;
 
+  let hasSkillRequirement = Boolean(rawMode || minSkillLevel || maxSkillLevel || skillLevel);
+
   let skillLevelMode: 'single' | 'range' = 'single';
   if (rawMode === 'range' || rawMode === 'RANGE') {
     skillLevelMode = 'range';
@@ -343,6 +347,7 @@ export function parseTournamentConfig(
       minSkillLevel = rangeMatch[1].trim();
       maxSkillLevel = rangeMatch[2].trim();
       skillLevel = `${minSkillLevel}-${maxSkillLevel}`;
+      hasSkillRequirement = true;
     }
   }
 
@@ -366,6 +371,7 @@ export function parseTournamentConfig(
       for (const lvl of SKILL_LEVEL_OPTIONS) {
         if (tournament.description.includes(lvl)) {
           skillLevel = lvl;
+          hasSkillRequirement = true;
           break;
         }
       }
@@ -374,20 +380,23 @@ export function parseTournamentConfig(
       for (const lvl of SKILL_LEVEL_OPTIONS) {
         if (tournament.name.includes(lvl)) {
           skillLevel = lvl;
+          hasSkillRequirement = true;
           break;
         }
       }
     }
     if (!skillLevel) {
-      skillLevel = '3.5';
+      skillLevel = '';
     }
     minSkillLevel = skillLevel;
     maxSkillLevel = skillLevel;
   }
 
-  const skillLevelDisplay = skillLevelMode === 'range'
-    ? `${minSkillLevel}–${maxSkillLevel}`
-    : skillLevel;
+  const skillLevelDisplay = !hasSkillRequirement
+    ? 'All Levels'
+    : skillLevelMode === 'range'
+      ? `${minSkillLevel}–${maxSkillLevel}`
+      : skillLevel;
 
   // Extract gender eligibility
   let genderEligibility = formatConfig.gender_eligibility as string | undefined;
@@ -459,6 +468,7 @@ export function parseTournamentConfig(
 
   return {
     category,
+    hasSkillRequirement,
     skillLevelMode,
     skillLevel,
     minSkillLevel,

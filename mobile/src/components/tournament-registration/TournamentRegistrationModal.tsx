@@ -40,6 +40,7 @@ import { parseTournamentConfig } from '@/utils/tournamentCapacity';
 import {
   calculateAgeFromDob,
   composeFullName,
+  evaluateIndividualSkillEligibility,
   extractCallingCode,
   formatSkillRatingValue,
   normalizeGenderOption,
@@ -231,6 +232,12 @@ export function TournamentRegistrationModal({
         });
       } else if (profile) {
         // Sync any profile fields that arrive asynchronously or update without overwriting partner data
+        const syncedSkill =
+          profile.skill_rating !== null && profile.skill_rating !== undefined
+            ? formatSkillRatingValue(profile.skill_rating)
+            : '';
+        const syncedAge =
+          derivedDobAge !== null && derivedDobAge !== undefined ? String(derivedDobAge) : '';
         setFormState((prev) => ({
           ...prev,
           fullName:
@@ -240,18 +247,18 @@ export function TournamentRegistrationModal({
             composeFullName(profile.first_name, profile.last_name),
           email: prev.email || profile.email || user?.email || '',
           phone: prev.phone || profile.phone || '',
-          skillLevel: prev.skillLevel || formatSkillRatingValue(profile.skill_rating),
+          skillLevel: syncedSkill || prev.skillLevel,
           gender: prev.gender || normalizeGenderOption(profile.gender),
           age:
-            isAgeDerivedFromDob && derivedDobAge !== null && derivedDobAge !== undefined
-              ? String(derivedDobAge)
-              : prev.age,
+            isAgeDerivedFromDob && syncedAge
+              ? syncedAge
+              : prev.age || syncedAge,
         }));
       }
     } else if (!visible) {
       initializedTournamentIdRef.current = null;
     }
-  }, [visible, activeTournament?.id]);
+  }, [visible, activeTournament?.id, profile, user, derivedDobAge, isAgeDerivedFromDob]);
 
   if (!visible || !activeTournament) return null;
 
@@ -291,12 +298,22 @@ export function TournamentRegistrationModal({
     );
   }
 
+  const isSkillLockedFromProfile =
+    profile?.skill_rating !== null && profile?.skill_rating !== undefined;
+  const isPartnerSkillLockedFromProfile =
+    formState.selectedPartner?.skill_rating !== null &&
+    formState.selectedPartner?.skill_rating !== undefined;
+
   const handleFormChange = (patch: Partial<RegistrationFormState>) => {
-    setFormState((prev) => ({ ...prev, ...patch }));
+    const safePatch: Partial<RegistrationFormState> = { ...patch };
+    if (isSkillLockedFromProfile && 'skillLevel' in safePatch) {
+      safePatch.skillLevel = formatSkillRatingValue(profile!.skill_rating);
+    }
+    setFormState((prev) => ({ ...prev, ...safePatch }));
     // Clear field-specific errors when user modifies that field
     if (errors && Object.keys(errors).length > 0) {
       const newErrors = { ...errors };
-      for (const k of Object.keys(patch) as (keyof RegistrationFormState)[]) {
+      for (const k of Object.keys(safePatch) as (keyof RegistrationFormState)[]) {
         if (k in newErrors) {
           delete newErrors[k as keyof RegistrationErrors];
         }
@@ -338,28 +355,25 @@ export function TournamentRegistrationModal({
     if (!formState.phone.trim()) {
       errs.phone = 'Phone number is required.';
     }
-    if (!formState.skillLevel) {
-      errs.skillLevel = 'Skill rating is required.';
-    } else if (parsed && (parsed.isSingles || isScramble)) {
-      const p1Rating = parseFloat(formState.skillLevel);
-      const minRating = parseFloat(parsed.minSkillLevel || '');
-      const maxRating = parseFloat(parsed.maxSkillLevel || '');
-      const hasDivSkill = !isNaN(minRating) && !isNaN(maxRating);
+    const p1Label =
+      formState.fullName.trim() ||
+      profile?.display_name?.trim() ||
+      profile?.full_name?.trim() ||
+      'Player 1';
+    const p1AuthoritativeRating =
+      profile?.skill_rating !== null && profile?.skill_rating !== undefined
+        ? profile.skill_rating
+        : formState.skillLevel;
 
-      if (isNaN(p1Rating)) {
-        errs.skillLevel = 'Please select a valid numerical skill rating.';
-      } else if (hasDivSkill) {
-        const isSingleMode = parsed.skillLevelMode !== 'range';
-        if (isSingleMode) {
-          if (p1Rating !== minRating) {
-            errs.skillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your current rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
-          }
-        } else {
-          if (p1Rating < minRating || p1Rating > maxRating) {
-            errs.skillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Your current rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
-          }
-        }
+    if (!p1AuthoritativeRating && !String(p1AuthoritativeRating).trim()) {
+      errs.skillLevel = `Please complete the skill rating for ${p1Label} before registering.`;
+    } else if (parsed?.hasSkillRequirement) {
+      const p1SkillCheck = evaluateIndividualSkillEligibility(p1Label, p1AuthoritativeRating, parsed);
+      if (!p1SkillCheck.valid && p1SkillCheck.reason) {
+        errs.skillLevel = p1SkillCheck.reason;
       }
+    } else if (isNaN(parseFloat(String(p1AuthoritativeRating)))) {
+      errs.skillLevel = 'Please select a valid numerical skill rating.';
     }
     if (!formState.age.trim()) {
       errs.age = 'Age is required.';
@@ -454,44 +468,31 @@ export function TournamentRegistrationModal({
         }
       }
 
-      // Doubles Skill Eligibility Check
-      if (parsed) {
-        const p1Rating = parseFloat(formState.skillLevel);
-        const partnerRating = formState.selectedPartner?.skill_rating != null
+      // Doubles Skill Eligibility Check (each partner evaluated individually; never use team average)
+      const partnerAuthoritativeRating =
+        formState.selectedPartner?.skill_rating != null
           ? Number(formState.selectedPartner.skill_rating)
-          : parseFloat(formState.partnerSkillLevel);
-        const minRating = parseFloat(parsed.minSkillLevel || '');
-        const maxRating = parseFloat(parsed.maxSkillLevel || '');
-        const hasDivSkill = !isNaN(minRating) && !isNaN(maxRating);
+          : formState.partnerSkillLevel;
+      const partnerLabel = partnerName ? `Partner (${partnerName})` : 'Partner';
 
-        if (isNaN(partnerRating)) {
-          errs.partnerSkillLevel = 'Partner skill rating is required.';
-        } else if (!isNaN(p1Rating) && hasDivSkill) {
-          const teamRating = Math.round(((p1Rating + partnerRating) / 2) * 100) / 100;
-          const isSingleMode = parsed.skillLevelMode !== 'range';
-
-          if (isSingleMode) {
-            if (p1Rating !== minRating) {
-              errs.skillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your rating (${p1Rating.toFixed(1)}) does not meet eligibility.`;
-            }
-            if (partnerRating !== minRating) {
-              errs.partnerSkillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Partner's rating (${partnerRating.toFixed(1)}) does not meet eligibility.`;
-            }
-            if (teamRating !== minRating) {
-              errs.partnerSkillLevel = `This tournament requires skill level ${parsed.skillLevelDisplay}. Your team's average rating (${teamRating.toFixed(2)}) does not meet eligibility.`;
-            }
-          } else {
-            if (p1Rating < minRating || p1Rating > maxRating) {
-              errs.skillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Your rating (${p1Rating.toFixed(1)}) is outside this range.`;
-            }
-            if (partnerRating < minRating || partnerRating > maxRating) {
-              errs.partnerSkillLevel = `This tournament requires skill level between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Partner's rating (${partnerRating.toFixed(1)}) is outside this range.`;
-            }
-            if (teamRating < minRating || teamRating > maxRating) {
-              errs.partnerSkillLevel = `This tournament requires team rating between ${parsed.minSkillLevel} and ${parsed.maxSkillLevel}. Team average (${teamRating.toFixed(2)}) is outside this range.`;
-            }
-          }
+      if (
+        (partnerAuthoritativeRating === null ||
+          partnerAuthoritativeRating === undefined ||
+          !String(partnerAuthoritativeRating).trim()) &&
+        !parsed?.hasSkillRequirement
+      ) {
+        errs.partnerSkillLevel = `Please complete the skill rating for ${partnerLabel} before registering.`;
+      } else if (parsed?.hasSkillRequirement) {
+        const p2SkillCheck = evaluateIndividualSkillEligibility(
+          partnerLabel,
+          partnerAuthoritativeRating,
+          parsed
+        );
+        if (!p2SkillCheck.valid && p2SkillCheck.reason) {
+          errs.partnerSkillLevel = p2SkillCheck.reason;
         }
+      } else if (isNaN(parseFloat(String(partnerAuthoritativeRating)))) {
+        errs.partnerSkillLevel = 'Please select a valid numerical partner skill rating.';
       }
     }
 
@@ -618,14 +619,21 @@ export function TournamentRegistrationModal({
         ? (formState.selectedPartner?.gender || formState.partnerGender || null)
         : null;
 
+      const authoritativeSkillLevel = isSkillLockedFromProfile
+        ? formatSkillRatingValue(profile!.skill_rating)
+        : formState.skillLevel;
+      const authoritativePartnerSkillLevel = isPartnerSkillLockedFromProfile
+        ? formatSkillRatingValue(formState.selectedPartner!.skill_rating)
+        : formState.partnerSkillLevel;
+
       const payload: any = {
         team_name: teamName,
         partner_membership_id: isDoubles ? formState.selectedPartner?.membership_id : null,
         partner_email: partnerEmail,
         partner_name: partnerName,
         partner_gender: partnerGender,
-        skill_level: formState.skillLevel,
-        partner_skill_level: isDoubles ? formState.partnerSkillLevel : null,
+        skill_level: authoritativeSkillLevel,
+        partner_skill_level: isDoubles ? authoritativePartnerSkillLevel : null,
         gender: formState.gender,
         age: formState.age ? parseInt(formState.age, 10) : null,
         phone: formState.phone?.trim() || null,
@@ -794,6 +802,8 @@ export function TournamentRegistrationModal({
                 formState={formState}
                 errors={errors}
                 ageDerivedFromDob={isAgeDerivedFromDob}
+                isSkillLockedFromProfile={isSkillLockedFromProfile}
+                isPartnerSkillLockedFromProfile={isPartnerSkillLockedFromProfile}
                 onChange={handleFormChange}
                 onNext={handleNextFromStep1}
               />

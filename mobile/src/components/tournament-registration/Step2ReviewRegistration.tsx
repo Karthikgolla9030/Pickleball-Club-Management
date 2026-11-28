@@ -111,7 +111,7 @@ export function Step2ReviewRegistration({
           <View style={styles.infoRow}>
             <AppText style={styles.infoLabel}>Required Skill</AppText>
             <AppText style={[styles.infoValue, { color: '#064E3B', fontWeight: '700' }]}>
-              {parsed.skillLevel} Level
+              {parsed.skillLevelDisplay}
             </AppText>
           </View>
 
@@ -261,9 +261,11 @@ export function Step2ReviewRegistration({
           <View style={styles.verifiedRow}>
             <CheckCircle2 size={16} color="#16A34A" />
             <AppText style={styles.verifiedText}>
-              {isDoubles
-                ? `Both players meet the ${parsed.skillLevel} skill level division criteria.`
-                : `Player meets the ${parsed.skillLevel} skill level division criteria.`}
+              {!parsed.hasSkillRequirement
+                ? 'Open division: all player skill levels are eligible.'
+                : isDoubles
+                ? `Every participant independently meets the ${parsed.skillLevelDisplay} skill requirement.`
+                : `Player meets the ${parsed.skillLevelDisplay} skill requirement.`}
             </AppText>
           </View>
 

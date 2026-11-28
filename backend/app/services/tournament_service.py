@@ -19,6 +19,53 @@ _TOURNAMENT_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[UUI
 )
 
 
+def _format_skill_num(val: float) -> str:
+    """Format a skill rating cleanly (e.g. 3.0, 3.5, 3.25)."""
+    return f"{val:.1f}" if round(val, 1) == val else f"{val:g}"
+
+
+def _validate_individual_skill_rating(
+    player_label: str,
+    rating: float | None,
+    *,
+    skill_mode: str,
+    min_val: float,
+    max_val: float,
+) -> None:
+    """Validate one player's individual skill rating against tournament eligibility rules."""
+    if rating is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Please complete the skill rating for {player_label} before registering.",
+        )
+    rating_str = _format_skill_num(rating)
+    min_str = _format_skill_num(min_val)
+    max_str = _format_skill_num(max_val)
+    if skill_mode == "single":
+        if rating < min_val:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{player_label}'s rating ({rating_str}) is below the minimum required rating ({min_str}).",
+            )
+        if rating > max_val:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{player_label}'s rating ({rating_str}) is outside the allowed rating ({min_str}).",
+            )
+    else:
+        range_str = f"{min_str}\u2013{max_str}"
+        if rating < min_val:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{player_label}'s rating ({rating_str}) is below the minimum required rating ({min_str}) for the allowed range ({range_str}).",
+            )
+        if rating > max_val:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{player_label}'s rating ({rating_str}) is outside the allowed range ({range_str}).",
+            )
+
+
 def _get_tournament_lock(tournament_id: UUID) -> asyncio.Lock:
     loop = asyncio.get_running_loop()
     loop_locks = _TOURNAMENT_LOCKS.setdefault(loop, {})
@@ -1991,6 +2038,12 @@ class TournamentService:
                     await self.db.flush()
                     partner_membership = pm
             partner_profile = None
+            payload_partner_skill_num: float | None = None
+            if payload and getattr(payload, "partner_skill_level", None):
+                try:
+                    payload_partner_skill_num = round(float(payload.partner_skill_level.rstrip("+").strip()), 2)
+                except (ValueError, TypeError):
+                    payload_partner_skill_num = None
             if partner_user:
                 partner_profile = await self.profile_repo.get_by_user_id(partner_user.id)
                 norm_payload_partner_gender = (
@@ -2003,13 +2056,21 @@ class TournamentService:
                         user_id=partner_user.id,
                         display_name=None,
                         gender=norm_payload_partner_gender,
+                        skill_rating=payload_partner_skill_num,
                     )
                     self.db.add(partner_profile)
                     await self.db.flush()
-                elif norm_payload_partner_gender and (not getattr(partner_profile, "gender", None) or not str(partner_profile.gender).strip()):
-                    partner_profile.gender = norm_payload_partner_gender
-                    self.db.add(partner_profile)
-                    await self.db.flush()
+                else:
+                    partner_changed = False
+                    if norm_payload_partner_gender and (not getattr(partner_profile, "gender", None) or not str(partner_profile.gender).strip()):
+                        partner_profile.gender = norm_payload_partner_gender
+                        partner_changed = True
+                    if payload_partner_skill_num is not None and getattr(partner_profile, "skill_rating", None) is None:
+                        partner_profile.skill_rating = payload_partner_skill_num
+                        partner_changed = True
+                    if partner_changed:
+                        self.db.add(partner_profile)
+                        await self.db.flush()
 
             partner_gender = (
                 getattr(partner_profile, "gender", None)
@@ -2068,21 +2129,41 @@ class TournamentService:
                         detail="Selected partner is already registered for this tournament",
                     )
 
-        # 4. Skill Level Eligibility Validation
+        # 4. Skill Level Eligibility Validation (strictly per-player individual evaluation)
         caller_rating: float | None = None
-        if payload_skill_num is not None:
-            caller_rating = payload_skill_num
-        elif profile and profile.skill_rating is not None:
+        if profile and getattr(profile, "skill_rating", None) is not None:
             caller_rating = float(profile.skill_rating)
+        elif payload_skill_num is not None:
+            caller_rating = payload_skill_num
+
+        caller_label = (
+            getattr(profile, "display_name", None)
+            or getattr(profile, "full_name", None)
+            or getattr(user, "full_name", None)
+            or (payload.full_name if payload and getattr(payload, "full_name", None) else None)
+            or "Player 1"
+        )
+        caller_label = str(caller_label).strip() or "Player 1"
 
         partner_rating: float | None = None
-        if payload and getattr(payload, "partner_skill_level", None):
+        if partner_profile and getattr(partner_profile, "skill_rating", None) is not None:
+            partner_rating = float(partner_profile.skill_rating)
+        elif payload and getattr(payload, "partner_skill_level", None):
             try:
                 partner_rating = round(float(payload.partner_skill_level.rstrip("+").strip()), 2)
             except (ValueError, TypeError):
                 partner_rating = None
-        if partner_rating is None and partner_profile and partner_profile.skill_rating is not None:
-            partner_rating = float(partner_profile.skill_rating)
+
+        partner_label = "Partner"
+        if partner_user or (payload and getattr(payload, "partner_name", None)):
+            p_name = (
+                getattr(partner_profile, "display_name", None)
+                or getattr(partner_profile, "full_name", None)
+                or getattr(partner_user, "full_name", None)
+                or (payload.partner_name if payload and getattr(payload, "partner_name", None) else None)
+            )
+            if p_name and str(p_name).strip():
+                partner_label = f"Partner ({str(p_name).strip()})"
 
         skill_mode = format_config.get("skill_level_mode")
         min_skill_raw = format_config.get("min_skill_level")
@@ -2109,73 +2190,28 @@ class TournamentService:
 
         if skill_mode and min_skill_raw is not None and max_skill_raw is not None:
             try:
-                min_skill_val = float(min_skill_raw)
-                max_skill_val = float(max_skill_raw)
+                min_skill_val = float(str(min_skill_raw).rstrip("+").strip())
+                max_skill_val = float(str(max_skill_raw).rstrip("+").strip())
             except (ValueError, TypeError):
                 min_skill_val = None
                 max_skill_val = None
 
             if min_skill_val is not None and max_skill_val is not None:
-                if caller_rating is None:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Skill rating is required to register for this division. Please set your skill rating in Playing Details.",
+                _validate_individual_skill_rating(
+                    caller_label,
+                    caller_rating,
+                    skill_mode=skill_mode,
+                    min_val=min_skill_val,
+                    max_val=max_skill_val,
+                )
+                if not is_scramble and not is_singles and partner_membership is not None:
+                    _validate_individual_skill_rating(
+                        partner_label,
+                        partner_rating,
+                        skill_mode=skill_mode,
+                        min_val=min_skill_val,
+                        max_val=max_skill_val,
                     )
-
-                if is_scramble or is_singles or not partner_membership:
-                    if skill_mode == "single":
-                        if caller_rating != min_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level {min_skill_val:.1f}. Your rating ({caller_rating:.1f}) does not meet the eligibility requirement.",
-                            )
-                    else:
-                        if caller_rating < min_skill_val or caller_rating > max_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level between {min_skill_val:.1f} and {max_skill_val:.1f}. Your rating ({caller_rating:.1f}) does not meet the eligibility requirement.",
-                            )
-                else:
-                    if partner_rating is None:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Partner skill rating is required for doubles eligibility verification.",
-                        )
-
-                    team_rating = round((caller_rating + partner_rating) / 2.0, 2)
-
-                    if skill_mode == "single":
-                        if caller_rating != min_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level {min_skill_val:.1f}. Your rating ({caller_rating:.1f}) does not meet the eligibility requirement.",
-                            )
-                        if partner_rating != min_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level {min_skill_val:.1f}. Your partner's rating ({partner_rating:.1f}) does not meet the eligibility requirement.",
-                            )
-                        if team_rating != min_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level {min_skill_val:.1f}. Your team's average rating ({team_rating:.2f}) does not meet the eligibility requirement.",
-                            )
-                    else:
-                        if caller_rating < min_skill_val or caller_rating > max_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level between {min_skill_val:.1f} and {max_skill_val:.1f}. Your rating ({caller_rating:.1f}) is outside this range.",
-                            )
-                        if partner_rating < min_skill_val or partner_rating > max_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level between {min_skill_val:.1f} and {max_skill_val:.1f}. Your partner's rating ({partner_rating:.1f}) is outside this range.",
-                            )
-                        if team_rating < min_skill_val or team_rating > max_skill_val:
-                            raise HTTPException(
-                                status_code=status.HTTP_400_BAD_REQUEST,
-                                detail=f"Tournament requires skill level between {min_skill_val:.1f} and {max_skill_val:.1f}. Your team's average rating ({team_rating:.2f}) does not meet the eligibility requirement.",
-                            )
 
         # Check existing registration for caller
         existing = await self.registration_repo.get_by_tournament_and_player(

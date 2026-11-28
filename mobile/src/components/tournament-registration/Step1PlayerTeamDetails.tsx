@@ -52,6 +52,7 @@ import type {
 } from '@/types';
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
 import {
+  evaluateIndividualSkillEligibility,
   normalizeGenderOption,
   PLAYER_SKILL_RATING_OPTIONS,
   formatSkillRatingValue,
@@ -63,6 +64,8 @@ interface Step1Props {
   formState: RegistrationFormState;
   errors: RegistrationErrors;
   ageDerivedFromDob?: boolean;
+  isSkillLockedFromProfile?: boolean;
+  isPartnerSkillLockedFromProfile?: boolean;
   onChange: (patch: Partial<RegistrationFormState>) => void;
   onNext: () => void;
 }
@@ -72,6 +75,8 @@ export function Step1PlayerTeamDetails({
   formState,
   errors,
   ageDerivedFromDob = false,
+  isSkillLockedFromProfile = false,
+  isPartnerSkillLockedFromProfile = false,
   onChange,
   onNext,
 }: Step1Props) {
@@ -79,6 +84,27 @@ export function Step1PlayerTeamDetails({
   const isScramble = tournament.format === 'scramble';
   const isDoubles = !parsed.isSingles && !isScramble;
   const category = parsed.category || (isScramble ? 'Open Scramble' : 'Singles');
+
+  // Evaluate each player's individual skill eligibility in real time (never using team averages)
+  const p1Label = formState.fullName.trim() || 'Player 1';
+  const p1SkillEval = evaluateIndividualSkillEligibility(p1Label, formState.skillLevel, parsed);
+  const partnerDisplayName =
+    formState.selectedPartner?.full_name || formState.partnerFullName.trim();
+  const partnerLabel = partnerDisplayName ? `Partner (${partnerDisplayName})` : 'Partner';
+  const partnerEffectiveRating =
+    formState.selectedPartner?.skill_rating != null
+      ? formState.selectedPartner.skill_rating
+      : formState.partnerSkillLevel;
+  const partnerSkillEval = isDoubles
+    ? evaluateIndividualSkillEligibility(partnerLabel, partnerEffectiveRating, parsed)
+    : { valid: true };
+  const individualSkillBlockers: string[] = [];
+  if (!p1SkillEval.valid && p1SkillEval.reason) {
+    individualSkillBlockers.push(p1SkillEval.reason);
+  }
+  if (isDoubles && !partnerSkillEval.valid && partnerSkillEval.reason) {
+    individualSkillBlockers.push(partnerSkillEval.reason);
+  }
 
   const { width } = useWindowDimensions();
   const isSmallScreen = width < 380;
@@ -153,6 +179,8 @@ export function Step1PlayerTeamDetails({
       partnerFullName: '',
       partnerEmail: '',
       partnerPhone: '',
+      partnerSkillLevel: '',
+      partnerGender: '',
     });
   };
 
@@ -189,7 +217,13 @@ export function Step1PlayerTeamDetails({
             </View>
             <AppText style={styles.specBoxPrimary}>{parsed.skillLevelDisplay}</AppText>
             <AppText style={styles.specBoxSecondary}>
-              {parsed.skillLevelMode === 'range' ? 'Inclusive range' : 'Division requirement'}
+              {!parsed.hasSkillRequirement
+                ? 'Open division'
+                : isDoubles
+                ? 'Per player (each individual)'
+                : parsed.skillLevelMode === 'range'
+                ? 'Inclusive individual range'
+                : 'Individual requirement'}
             </AppText>
           </View>
 
@@ -316,19 +350,37 @@ export function Step1PlayerTeamDetails({
           <View style={styles.formRow}>
             <View style={styles.formCol}>
               <AppText style={styles.fieldLabel}>
-                Skill rating <AppText style={styles.star}>*</AppText>
+                Skill rating <AppText style={styles.star}>*</AppText>{' '}
+                {isSkillLockedFromProfile ? (
+                  <AppText style={{ fontSize: 10, color: '#064E3B', fontWeight: '700' }}>
+                    (Profile)
+                  </AppText>
+                ) : null}
               </AppText>
               <TouchableOpacity
-                style={styles.dropdownBtn}
-                onPress={() => setActiveSkillTarget('player1')}
+                style={[
+                  styles.dropdownBtn,
+                  isSkillLockedFromProfile && { backgroundColor: '#F1F5F9', borderColor: '#CBD5E1' },
+                  (errors.skillLevel || !p1SkillEval.valid) && styles.inputError,
+                ]}
+                onPress={() => {
+                  if (!isSkillLockedFromProfile) {
+                    setActiveSkillTarget('player1');
+                  }
+                }}
+                disabled={isSkillLockedFromProfile}
                 activeOpacity={0.8}
               >
                 <AppText style={[styles.dropdownBtnText, !formState.skillLevel && { color: '#94A3B8' }]}>
                   {formState.skillLevel || 'Select skill rating'}
                 </AppText>
-                <ChevronDown size={14} color="#64748B" />
+                {!isSkillLockedFromProfile && <ChevronDown size={14} color="#64748B" />}
               </TouchableOpacity>
-              {errors.skillLevel && <AppText style={styles.errorText}>{errors.skillLevel}</AppText>}
+              {(errors.skillLevel || (!p1SkillEval.valid && p1SkillEval.reason)) && (
+                <AppText style={styles.errorText}>
+                  {errors.skillLevel || p1SkillEval.reason}
+                </AppText>
+              )}
             </View>
 
             <View style={styles.formCol}>
@@ -474,19 +526,52 @@ export function Step1PlayerTeamDetails({
             <View style={styles.formRow}>
               <View style={styles.formCol}>
                 <AppText style={styles.fieldLabel}>
-                  Skill rating <AppText style={styles.star}>*</AppText>
+                  Skill rating <AppText style={styles.star}>*</AppText>{' '}
+                  {isPartnerSkillLockedFromProfile ? (
+                    <AppText style={{ fontSize: 10, color: '#064E3B', fontWeight: '700' }}>
+                      (Profile)
+                    </AppText>
+                  ) : null}
                 </AppText>
                 <TouchableOpacity
-                  style={styles.dropdownBtn}
-                  onPress={() => setActiveSkillTarget('player2')}
+                  style={[
+                    styles.dropdownBtn,
+                    isPartnerSkillLockedFromProfile && {
+                      backgroundColor: '#F1F5F9',
+                      borderColor: '#CBD5E1',
+                    },
+                    (errors.partnerSkillLevel || !partnerSkillEval.valid) && styles.inputError,
+                  ]}
+                  onPress={() => {
+                    if (!isPartnerSkillLockedFromProfile) {
+                      setActiveSkillTarget('player2');
+                    }
+                  }}
+                  disabled={isPartnerSkillLockedFromProfile}
                   activeOpacity={0.8}
                 >
-                  <AppText style={[styles.dropdownBtnText, !formState.partnerSkillLevel && { color: '#94A3B8' }]}>
-                    {formState.partnerSkillLevel || 'Select partner rating'}
+                  <AppText
+                    style={[
+                      styles.dropdownBtnText,
+                      !(formState.selectedPartner?.skill_rating ?? formState.partnerSkillLevel) && {
+                        color: '#94A3B8',
+                      },
+                    ]}
+                  >
+                    {formState.selectedPartner?.skill_rating != null
+                      ? formatSkillRatingValue(formState.selectedPartner.skill_rating)
+                      : formState.partnerSkillLevel || 'Select partner rating'}
                   </AppText>
-                  <ChevronDown size={14} color="#64748B" />
+                  {!isPartnerSkillLockedFromProfile && <ChevronDown size={14} color="#64748B" />}
                 </TouchableOpacity>
-                {errors.partnerSkillLevel && <AppText style={styles.errorText}>{errors.partnerSkillLevel}</AppText>}
+                {(errors.partnerSkillLevel ||
+                  ((formState.selectedPartner || formState.partnerSkillLevel) &&
+                    !partnerSkillEval.valid &&
+                    partnerSkillEval.reason)) && (
+                  <AppText style={styles.errorText}>
+                    {errors.partnerSkillLevel || partnerSkillEval.reason}
+                  </AppText>
+                )}
               </View>
 
               <View style={styles.formCol}>
@@ -575,7 +660,33 @@ export function Step1PlayerTeamDetails({
         )}
       </View>
 
-      {/* ─── 6. Primary Action Button ─── */}
+      {/* ─── 6. Individual Skill Eligibility Summary + Primary Action Button ─── */}
+      {individualSkillBlockers.length > 0 && (
+        <View
+          style={{
+            backgroundColor: '#FEF2F2',
+            borderWidth: 1,
+            borderColor: '#FECACA',
+            borderRadius: 10,
+            padding: 12,
+            marginBottom: 12,
+            gap: 4,
+          }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <AlertCircle size={15} color="#DC2626" />
+            <AppText style={{ fontSize: 12.5, fontWeight: '700', color: '#991B1B' }}>
+              Individual Skill Eligibility Issue ({parsed.skillLevelDisplay})
+            </AppText>
+          </View>
+          {individualSkillBlockers.map((msg, idx) => (
+            <AppText key={idx} style={{ fontSize: 12, color: '#B91C1C', marginLeft: 21 }}>
+              • {msg}
+            </AppText>
+          ))}
+        </View>
+      )}
+
       <TouchableOpacity
         style={styles.continueBtn}
         onPress={onNext}
@@ -679,25 +790,42 @@ export function Step1PlayerTeamDetails({
               </View>
             ) : (
               <ScrollView style={styles.partnersList}>
-                {filteredPartners.map((item) => (
-                  <TouchableOpacity
-                    key={item.membership_id}
-                    style={styles.partnerItem}
-                    onPress={() => handleSelectPartner(item)}
-                  >
-                    <View style={styles.partnerAvatar}>
-                      <AppText style={styles.partnerAvatarText}>
-                        {(item.full_name || 'P').charAt(0).toUpperCase()}
-                      </AppText>
-                    </View>
-                    <View style={styles.partnerInfo}>
-                      <AppText style={styles.partnerName}>{item.full_name}</AppText>
-                      <AppText style={styles.partnerMeta}>
-                        {item.email} {item.gender ? `• ${item.gender}` : ''} {item.skill_rating != null ? `• Rating ${item.skill_rating}` : ''}
-                      </AppText>
-                    </View>
-                  </TouchableOpacity>
-                ))}
+                {filteredPartners.map((item) => {
+                  const partnerEval = evaluateIndividualSkillEligibility(
+                    item.full_name || 'Partner',
+                    item.skill_rating,
+                    parsed
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={item.membership_id}
+                      style={styles.partnerItem}
+                      onPress={() => handleSelectPartner(item)}
+                    >
+                      <View style={styles.partnerAvatar}>
+                        <AppText style={styles.partnerAvatarText}>
+                          {(item.full_name || 'P').charAt(0).toUpperCase()}
+                        </AppText>
+                      </View>
+                      <View style={styles.partnerInfo}>
+                        <AppText style={styles.partnerName}>{item.full_name}</AppText>
+                        <AppText style={styles.partnerMeta}>
+                          {item.email} {item.gender ? `• ${item.gender}` : ''}{' '}
+                          {item.skill_rating != null
+                            ? `• Rating ${formatSkillRatingValue(item.skill_rating)}`
+                            : '• Rating not set'}
+                        </AppText>
+                        {parsed.hasSkillRequirement && !partnerEval.valid && (
+                          <AppText style={{ fontSize: 11, color: '#DC2626', marginTop: 2, fontWeight: '600' }}>
+                            {partnerEval.missing
+                              ? 'Rating needed before registration'
+                              : `Ineligible for ${parsed.skillLevelDisplay}`}
+                          </AppText>
+                        )}
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
               </ScrollView>
             )}
           </View>

@@ -211,3 +211,77 @@ export function isPlayingDetailsSaved(profile?: PlayerProfile | null): boolean {
       resolved.dominantHand,
   );
 }
+
+export interface IndividualSkillCheckResult {
+  valid: boolean;
+  missing?: boolean;
+  reason?: string;
+}
+
+/**
+ * Evaluate one player's individual skill rating against the tournament's configured range/level.
+ * Never evaluates or permits eligibility using a team average.
+ */
+export function evaluateIndividualSkillEligibility(
+  playerLabel: string,
+  ratingRaw: string | number | null | undefined,
+  config?: {
+    hasSkillRequirement?: boolean;
+    skillLevelMode?: 'single' | 'range';
+    minSkillLevel?: string;
+    maxSkillLevel?: string;
+    skillLevelDisplay?: string;
+  } | null,
+): IndividualSkillCheckResult {
+  if (!config?.hasSkillRequirement) {
+    return { valid: true };
+  }
+
+  const minVal = parseFloat(config.minSkillLevel || '');
+  const maxVal = parseFloat(config.maxSkillLevel || '');
+  if (Number.isNaN(minVal) || Number.isNaN(maxVal)) {
+    return { valid: true };
+  }
+
+  const cleanStr = String(ratingRaw ?? '').trim();
+  const ratingVal = cleanStr ? Number(cleanStr.replace('+', '')) : NaN;
+  if (!cleanStr || !Number.isFinite(ratingVal)) {
+    return {
+      valid: false,
+      missing: true,
+      reason: `Please complete the skill rating for ${playerLabel} before registering.`,
+    };
+  }
+
+  const fmt = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+  if (config.skillLevelMode !== 'range') {
+    if (ratingVal < minVal) {
+      return {
+        valid: false,
+        reason: `${playerLabel}'s rating (${fmt(ratingVal)}) is below the minimum required rating (${fmt(minVal)}).`,
+      };
+    }
+    if (ratingVal > maxVal) {
+      return {
+        valid: false,
+        reason: `${playerLabel}'s rating (${fmt(ratingVal)}) is outside the allowed rating (${fmt(minVal)}).`,
+      };
+    }
+    return { valid: true };
+  }
+
+  const rangeLabel = `${fmt(minVal)}–${fmt(maxVal)}`;
+  if (ratingVal < minVal) {
+    return {
+      valid: false,
+      reason: `${playerLabel}'s rating (${fmt(ratingVal)}) is below the minimum required rating (${fmt(minVal)}) for the allowed range (${rangeLabel}).`,
+    };
+  }
+  if (ratingVal > maxVal) {
+    return {
+      valid: false,
+      reason: `${playerLabel}'s rating (${fmt(ratingVal)}) is outside the allowed range (${rangeLabel}).`,
+    };
+  }
+  return { valid: true };
+}
