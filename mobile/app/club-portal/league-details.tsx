@@ -1161,7 +1161,8 @@ export default function ClubLeagueDetailsScreen() {
                   </View>
                 ) : (
                   teams.map((team, index) => {
-                    const rating = team.avg_skill_level ?? 3.5;
+                    const hasRating = team.avg_skill_level != null;
+                    const ratingLabel = hasRating ? Number(team.avg_skill_level).toFixed(1) : '—';
                     const playerCount = team.members?.length ?? 1;
 
                     return (
@@ -1185,7 +1186,12 @@ export default function ClubLeagueDetailsScreen() {
                           {!isSingles && (
                             <AppText style={styles.tdTeamSubtitle}>
                               {team.members && team.members.length > 0
-                                ? team.members.map((m) => m.display_name || m.user?.full_name || m.user?.display_name || 'Player').join(' & ')
+                                ? team.members
+                                    .map((m) => {
+                                      const n = m.full_name || m.display_name || m.user?.full_name || m.user?.display_name || 'Player';
+                                      return m.is_guest ? `${n} (Guest)` : n;
+                                    })
+                                    .join(' & ')
                                 : (playerCount === 1 ? '1 player' : `${playerCount} players`)}
                             </AppText>
                           )}
@@ -1202,7 +1208,7 @@ export default function ClubLeagueDetailsScreen() {
                         <View style={styles.tdSkillCol}>
                           <View style={styles.skillPillBlue}>
                             <AppText style={styles.skillPillTextBlue}>
-                              {rating.toFixed(1)}
+                              {ratingLabel}
                             </AppText>
                           </View>
                         </View>
@@ -2453,31 +2459,60 @@ export default function ClubLeagueDetailsScreen() {
         visible={Boolean(selectedTeam)}
         onClose={() => setSelectedTeam(null)}
         title={selectedTeam?.name || (isSingles ? 'Player Details' : 'Team Details')}
-        subtitle={isSingles ? `Skill Level: ${(selectedTeam?.avg_skill_level ?? 3.5).toFixed(1)}` : `Average Skill Level: ${(selectedTeam?.avg_skill_level ?? 3.5).toFixed(1)}`}
+        subtitle={
+          selectedTeam?.avg_skill_level != null
+            ? isSingles
+              ? `Skill Level: ${Number(selectedTeam.avg_skill_level).toFixed(1)}`
+              : `Average Skill Level: ${Number(selectedTeam.avg_skill_level).toFixed(1)}`
+            : isSingles
+            ? 'Player Roster Details'
+            : 'Team Roster Details'
+        }
       >
         <View style={styles.teamDetailsContainer}>
           <AppText style={styles.rosterSectionTitle}>{isSingles ? 'Player Profile' : 'Roster Members'}</AppText>
           {selectedTeam?.members && selectedTeam.members.length > 0 ? (
-            selectedTeam.members.map((member) => (
-              <View key={member.id} style={styles.rosterMemberRow}>
-                <View style={styles.memberAvatar}>
-                  <Users size={16} color="#064E3B" />
+            selectedTeam.members.map((member, idx) => {
+              const displayName =
+                member.full_name ||
+                member.display_name ||
+                member.user?.full_name ||
+                member.user?.display_name ||
+                'Player';
+              const email = member.email || member.user?.email;
+              const roleBadge = member.is_guest ? 'Guest' : 'Club Member';
+              const metaParts = [
+                idx === 0 && !isSingles ? 'Captain' : !isSingles ? 'Partner' : null,
+                roleBadge,
+                email,
+                member.phone,
+                member.gender,
+                member.age != null ? `Age ${member.age}` : null,
+              ].filter(Boolean);
+              const ratingLabel =
+                member.skill_rating != null
+                  ? Number(member.skill_rating).toFixed(1)
+                  : selectedTeam.avg_skill_level != null
+                  ? Number(selectedTeam.avg_skill_level).toFixed(1)
+                  : 'Unrated';
+
+              return (
+                <View key={member.id} style={styles.rosterMemberRow}>
+                  <View style={styles.memberAvatar}>
+                    <Users size={16} color="#064E3B" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <AppText style={styles.memberName}>{displayName}</AppText>
+                    <AppText style={styles.memberEmail}>{metaParts.join(' • ')}</AppText>
+                  </View>
+                  <View style={styles.memberRatingBadge}>
+                    <AppText style={styles.memberRatingText}>
+                      Rating: {ratingLabel}
+                    </AppText>
+                  </View>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <AppText style={styles.memberName}>
-                    {member.user?.full_name || member.user?.display_name || 'Player'}
-                  </AppText>
-                  <AppText style={styles.memberEmail}>
-                    {member.user?.email || 'Club Member'}
-                  </AppText>
-                </View>
-                <View style={styles.memberRatingBadge}>
-                  <AppText style={styles.memberRatingText}>
-                    Rating: {(member.skill_rating ?? selectedTeam.avg_skill_level ?? 3.5).toFixed(1)}
-                  </AppText>
-                </View>
-              </View>
-            ))
+              );
+            })
           ) : (
             <AppText style={styles.noMembersText}>No member profiles linked</AppText>
           )}

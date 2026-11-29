@@ -28,8 +28,11 @@ import type { LeagueStandingRow, LeagueSummary, LeagueTeam } from '@/types';
 export interface LeagueParticipantMember {
   id: string;
   name: string;
-  email?: string;
-  rating: string;
+  email?: string | null;
+  rating: string | null;
+  isGuest?: boolean;
+  gender?: string | null;
+  age?: number | null;
 }
 
 export interface LeagueParticipantEntry {
@@ -64,27 +67,33 @@ export function PlayerLeagueTeamsTab({
   const entries = useMemo<LeagueParticipantEntry[]>(() => {
     if (teams && teams.length > 0) {
       return teams.map((team, index) => {
-        let avgRating = '3.5';
+        let avgRating = '—';
         if (team.avg_skill_level != null) {
           avgRating = Number(team.avg_skill_level).toFixed(1);
         } else if (team.members && team.members.length > 0) {
-          const sum = team.members.reduce((acc, m) => acc + (m.skill_rating ?? 3.5), 0);
-          avgRating = (sum / team.members.length).toFixed(1);
+          const rated = team.members.filter((m) => m.skill_rating != null);
+          if (rated.length > 0) {
+            const sum = rated.reduce((acc, m) => acc + Number(m.skill_rating), 0);
+            avgRating = (sum / rated.length).toFixed(1);
+          }
         }
 
         const membersList: LeagueParticipantMember[] =
           team.members && team.members.length > 0
             ? team.members.map((m) => ({
                 id: m.id,
-                name: m.display_name || m.user?.full_name || 'Player',
-                email: m.user?.email,
-                rating: (m.skill_rating ?? 3.5).toFixed(1),
+                name: m.full_name || m.display_name || m.user?.full_name || 'Player',
+                email: m.email || m.user?.email || null,
+                rating: m.skill_rating != null ? Number(m.skill_rating).toFixed(1) : null,
+                isGuest: Boolean(m.is_guest),
+                gender: m.gender || null,
+                age: m.age ?? null,
               }))
             : [
                 {
                   id: team.id,
                   name: team.name,
-                  rating: Number(avgRating).toFixed(1),
+                  rating: avgRating !== '—' ? Number(avgRating).toFixed(1) : null,
                 },
               ];
 
@@ -106,13 +115,13 @@ export function PlayerLeagueTeamsTab({
             ? row.members.map((mName: string, i: number) => ({
                 id: `${row.team_id}-${i}`,
                 name: mName,
-                rating: '3.5',
+                rating: null,
               }))
             : [
                 {
                   id: row.team_id,
                   name: row.team_name,
-                  rating: '3.5',
+                  rating: null,
                 },
               ];
 
@@ -120,7 +129,7 @@ export function PlayerLeagueTeamsTab({
           id: row.team_id,
           name: row.team_name,
           seed: row.rank ?? index + 1,
-          avgRating: '3.5',
+          avgRating: '—',
           status: 'Confirmed',
           members: membersList,
         };
@@ -236,7 +245,7 @@ export function PlayerLeagueTeamsTab({
                 <View style={styles.tdSkillCol}>
                   <View style={styles.skillPillBlue}>
                     <AppText style={styles.skillPillTextBlue}>
-                      {Number(entry.avgRating).toFixed(1)}
+                      {entry.avgRating !== '—' ? Number(entry.avgRating).toFixed(1) : '—'}
                     </AppText>
                   </View>
                 </View>
@@ -267,7 +276,9 @@ export function PlayerLeagueTeamsTab({
                       {selectedEntry?.name}
                     </AppText>
                     <AppText style={styles.modalSubtitle}>
-                      Average Skill Level: {Number(selectedEntry?.avgRating || 3.5).toFixed(1)}
+                      {selectedEntry?.avgRating && selectedEntry.avgRating !== '—'
+                        ? `Skill Rating: ${Number(selectedEntry.avgRating).toFixed(1)}`
+                        : 'Skill Rating: Unrated'}
                     </AppText>
                   </View>
                   <TouchableOpacity
@@ -285,24 +296,35 @@ export function PlayerLeagueTeamsTab({
                     {isSingles ? 'Player Details' : 'Roster Members'}
                   </AppText>
                   <ScrollView style={{ maxHeight: 240 }}>
-                    {selectedEntry?.members.map((member) => (
-                      <View key={member.id} style={styles.rosterMemberRow}>
-                        <View style={styles.memberAvatar}>
-                          <Users size={16} color="#064E3B" />
+                    {selectedEntry?.members.map((member) => {
+                      const subline = [
+                        member.isGuest !== undefined ? (member.isGuest ? 'Guest' : 'Club Member') : null,
+                        member.email,
+                        member.gender,
+                        member.age != null ? `Age ${member.age}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ');
+
+                      return (
+                        <View key={member.id} style={styles.rosterMemberRow}>
+                          <View style={styles.memberAvatar}>
+                            <Users size={16} color="#064E3B" />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <AppText style={styles.memberName}>{member.name}</AppText>
+                            {subline ? (
+                              <AppText style={styles.memberEmail}>{subline}</AppText>
+                            ) : null}
+                          </View>
+                          <View style={styles.memberRatingBadge}>
+                            <AppText style={styles.memberRatingText}>
+                              Rating: {member.rating ?? 'Unrated'}
+                            </AppText>
+                          </View>
                         </View>
-                        <View style={{ flex: 1 }}>
-                          <AppText style={styles.memberName}>{member.name}</AppText>
-                          {member.email ? (
-                            <AppText style={styles.memberEmail}>{member.email}</AppText>
-                          ) : null}
-                        </View>
-                        <View style={styles.memberRatingBadge}>
-                          <AppText style={styles.memberRatingText}>
-                            Rating: {Number(member.rating).toFixed(1)}
-                          </AppText>
-                        </View>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </ScrollView>
                 </View>
               </View>

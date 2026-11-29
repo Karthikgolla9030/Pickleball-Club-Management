@@ -11,7 +11,7 @@
  * - Cancel registration action (only if backend rules allow, e.g. open registration)
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,6 +23,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Calendar,
@@ -40,13 +41,16 @@ import {
 
 import { AppText } from '@/components/AppText';
 import {
+  invalidateLeagueSyncQueries,
   useAuth,
   usePlayerCancelLeagueRegistration,
   usePlayerLeagueRegistrationStatus,
+  usePlayerPayments,
 } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import type { LeagueSummary } from '@/types';
 import { formatDate, formatCurrency } from '@/utils/formatters';
+import { calculateAgeFromDob, formatSkillRatingValue } from '@/utils/playerProfile';
 
 export interface LeagueRegistrationDetailsModalProps {
   visible: boolean;
@@ -64,6 +68,7 @@ export function LeagueRegistrationDetailsModal({
   onCancelled,
 }: LeagueRegistrationDetailsModalProps) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const effectiveLeagueId = propLeagueId || league?.id || null;
 
   const {
@@ -71,6 +76,11 @@ export function LeagueRegistrationDetailsModal({
     isLoading: isLoadingStatus,
     refetch,
   } = usePlayerLeagueRegistrationStatus(effectiveLeagueId);
+
+  const { data: leaguePayments } = usePlayerPayments({
+    purpose: 'league',
+    limit: 50,
+  });
 
   const cancelMutation = usePlayerCancelLeagueRegistration(effectiveLeagueId);
   const [isConfirmingCancel, setIsConfirmingCancel] = useState(false);
@@ -84,6 +94,63 @@ export function LeagueRegistrationDetailsModal({
   const feeAmount = league?.registration_fee ?? 0;
   const isFree = feeAmount === 0;
 
+  const leaguePayment = useMemo(() => {
+    if (!effectiveLeagueId || !leaguePayments || leaguePayments.length === 0) return null;
+    const matches = leaguePayments.filter((p) => p.league_id === effectiveLeagueId);
+    if (matches.length === 0) return null;
+    return (
+      matches.find((p) => p.status === 'succeeded') ||
+      matches.find((p) => p.status === 'pending') ||
+      matches[0]
+    );
+  }, [effectiveLeagueId, leaguePayments]);
+
+  const paymentUi = useMemo(() => {
+    if (isFree) {
+      return {
+        label: 'No Fee Required',
+        bg: '#D1FAE5',
+        color: '#065F46',
+        isPending: false,
+        isFailed: false,
+      };
+    }
+    if (leaguePayment?.status === 'pending') {
+      return {
+        label: leaguePayment.status_label || 'Pending Payment',
+        bg: '#FEF3C7',
+        color: '#92400E',
+        isPending: true,
+        isFailed: false,
+      };
+    }
+    if (leaguePayment?.status === 'failed') {
+      return {
+        label: leaguePayment.status_label || 'Payment Failed',
+        bg: '#FEE2E2',
+        color: '#B91C1C',
+        isPending: false,
+        isFailed: true,
+      };
+    }
+    if (leaguePayment?.status === 'refunded' || leaguePayment?.status === 'partially_refunded') {
+      return {
+        label: leaguePayment.status_label || 'Refunded',
+        bg: '#E2E8F0',
+        color: '#334155',
+        isPending: false,
+        isFailed: false,
+      };
+    }
+    return {
+      label: leaguePayment?.status_label || 'Confirmed / Paid',
+      bg: '#D1FAE5',
+      color: '#065F46',
+      isPending: false,
+      isFailed: false,
+    };
+  }, [isFree, leaguePayment]);
+
   const handleCancelRegistration = () => {
     Alert.alert(
       'Cancel Registration',
@@ -96,6 +163,7 @@ export function LeagueRegistrationDetailsModal({
           onPress: async () => {
             try {
               await cancelMutation.mutateAsync();
+              await invalidateLeagueSyncQueries(queryClient, effectiveLeagueId, league?.club_id);
               Alert.alert('Registration Cancelled', 'You have been withdrawn from this league.');
               onCancelled?.();
               onClose();
@@ -188,31 +256,55 @@ export function LeagueRegistrationDetailsModal({
 
               {team?.members && team.members.length > 0 ? (
                 <View style={styles.membersList}>
-                  {team.members.map((member, idx) => (
-                    <View key={member.id ?? idx} style={styles.memberItem}>
-                      <View style={styles.memberAvatar}>
-                        <User size={16} color={Colors.brand.primary} />
-                      </View>
-                      <View style={styles.memberInfo}>
-                        <AppText style={styles.memberName}>
-                          {member.display_name || 'Member'}
-                          {member.display_name === user?.full_name ? ' (You)' : ''}
-                        </AppText>
-                        <AppText style={styles.memberRole}>
-                          {idx === 0 ? 'Primary Player' : 'Partner'} •{' '}
-                          {member.is_guest ? 'Guest' : 'Club Member'}
-                        </AppText>
-                      </View>
-                      {member.skill_rating != null && (
-                        <View style={styles.ratingPill}>
-                          <Star size={12} color="#D97706" fill="#D97706" />
-                          <AppText style={styles.ratingPillText}>
-                            {member.skill_rating.toFixed(1)}
+                  {team.members.map((member, idx) => {
+                    const memberName =
+                      member.full_name ||
+                      member.display_name ||
+                      member.user?.full_name ||
+                      'Player';
+                    const memberEmail = member.email || member.user?.email || null;
+                    const isSelf =
+                      Boolean(
+                        memberEmail &&
+                          user?.email &&
+                          memberEmail.toLowerCase() === user.email.toLowerCase()
+                      ) || memberName === user?.full_name;
+                    const memberAge =
+                      member.age ??
+                      (member.date_of_birth ? calculateAgeFromDob(member.date_of_birth) : null);
+                    const detailParts = [
+                      isSingles ? 'Player' : idx === 0 ? 'Captain' : 'Partner',
+                      member.is_guest ? 'Guest' : 'Club Member',
+                      member.email || member.user?.email || null,
+                      member.gender || null,
+                      memberAge != null ? `Age ${memberAge}` : null,
+                    ].filter(Boolean);
+
+                    return (
+                      <View key={member.id ?? idx} style={styles.memberItem}>
+                        <View style={styles.memberAvatar}>
+                          <User size={16} color={Colors.brand.primary} />
+                        </View>
+                        <View style={styles.memberInfo}>
+                          <AppText style={styles.memberName}>
+                            {memberName}
+                            {isSelf ? ' (You)' : ''}
+                          </AppText>
+                          <AppText style={styles.memberRole}>
+                            {detailParts.join(' • ')}
                           </AppText>
                         </View>
-                      )}
-                    </View>
-                  ))}
+                        {member.skill_rating != null && (
+                          <View style={styles.ratingPill}>
+                            <Star size={12} color="#D97706" fill="#D97706" />
+                            <AppText style={styles.ratingPillText}>
+                              {formatSkillRatingValue(member.skill_rating)}
+                            </AppText>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
                 </View>
               ) : (
                 <View style={styles.detailRow}>
@@ -228,19 +320,36 @@ export function LeagueRegistrationDetailsModal({
             <View style={styles.card}>
               <View style={styles.cardHeader}>
                 <Star size={18} color="#D97706" />
-                <AppText style={styles.cardTitle}>Skill & Seeding</AppText>
+                <AppText style={styles.cardTitle}>Skill Rating & Seeding</AppText>
               </View>
 
-              <View style={styles.detailRow}>
-                <AppText style={styles.detailLabel}>Average Team Rating</AppText>
-                <AppText style={styles.detailValueBold}>
-                  {team?.avg_skill_level != null
-                    ? team.avg_skill_level.toFixed(2)
-                    : (user as any)?.rating != null
-                    ? `${(user as any).rating.toFixed(2)} DUPR`
-                    : 'Unrated'}
-                </AppText>
-              </View>
+              {team?.members && team.members.length > 0 ? (
+                team.members.map((member, idx) => (
+                  <View key={`rating-${member.id ?? idx}`} style={styles.detailRow}>
+                    <AppText style={styles.detailLabel}>
+                      {isSingles
+                        ? 'Player Skill Rating'
+                        : idx === 0
+                        ? 'Captain Skill Rating'
+                        : 'Partner Skill Rating'}
+                    </AppText>
+                    <AppText style={styles.detailValueBold}>
+                      {member.skill_rating != null
+                        ? formatSkillRatingValue(member.skill_rating)
+                        : 'Unrated'}
+                    </AppText>
+                  </View>
+                ))
+              ) : (
+                <View style={styles.detailRow}>
+                  <AppText style={styles.detailLabel}>Skill Rating</AppText>
+                  <AppText style={styles.detailValueBold}>
+                    {team?.avg_skill_level != null
+                      ? formatSkillRatingValue(team.avg_skill_level)
+                      : 'Unrated'}
+                  </AppText>
+                </View>
+              )}
 
               {team?.seed != null && (
                 <View style={styles.detailRow}>
@@ -267,19 +376,46 @@ export function LeagueRegistrationDetailsModal({
               <View style={styles.detailRow}>
                 <AppText style={styles.detailLabel}>Registration Fee</AppText>
                 <AppText style={styles.detailValueBold}>
-                  {isFree ? 'Free ($0.00)' : formatCurrency(feeAmount)}
+                  {isFree
+                    ? 'Free ($0.00)'
+                    : formatCurrency(
+                        leaguePayment?.amount != null ? Number(leaguePayment.amount) : feeAmount
+                      )}
                 </AppText>
               </View>
 
               <View style={styles.detailRow}>
                 <AppText style={styles.detailLabel}>Payment Status</AppText>
-                <View style={styles.paymentStatusBadge}>
-                  <CheckCircle2 size={13} color="#059669" />
-                  <AppText style={styles.paymentStatusText}>
-                    {isFree ? 'No Fee Required' : 'Confirmed / On File'}
+                <View
+                  style={[
+                    styles.paymentStatusBadge,
+                    { backgroundColor: paymentUi.bg },
+                  ]}
+                >
+                  {paymentUi.isPending ? (
+                    <Clock size={13} color={paymentUi.color} />
+                  ) : paymentUi.isFailed ? (
+                    <AlertTriangle size={13} color={paymentUi.color} />
+                  ) : (
+                    <CheckCircle2 size={13} color={paymentUi.color} />
+                  )}
+                  <AppText
+                    style={[
+                      styles.paymentStatusText,
+                      { color: paymentUi.color },
+                    ]}
+                  >
+                    {paymentUi.label}
                   </AppText>
                 </View>
               </View>
+
+              {leaguePayment?.reference && (
+                <View style={styles.detailRow}>
+                  <AppText style={styles.detailLabel}>Payment Reference</AppText>
+                  <AppText style={styles.detailValue}>{leaguePayment.reference}</AppText>
+                </View>
+              )}
 
               {team?.created_at && (
                 <View style={styles.detailRow}>

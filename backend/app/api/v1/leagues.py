@@ -735,7 +735,9 @@ async def player_league_registration_status(
 async def player_league_eligible_partners(
     league_id: uuid.UUID,
     query: str | None = Query(None, description="Search term by name, email, or member number"),
+    q: str | None = Query(None, description="Alias search term by name, email, or member number"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeagueEligiblePartnerResponse]:
-    return await LeagueService(db).get_eligible_partners(league_id, current_user.id, search_query=query)
+    effective_query = query if query is not None else q
+    return await LeagueService(db).get_eligible_partners(league_id, current_user.id, search_query=effective_query)

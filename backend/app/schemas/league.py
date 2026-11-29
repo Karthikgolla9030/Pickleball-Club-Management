@@ -6,7 +6,7 @@ Pydantic schemas for League domain API requests and responses.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,6 +31,10 @@ class LeagueCreateRequest(BaseModel):
     registration_close_at: datetime | None = None
     registration_fee: float | None = Field(None, ge=0)
     scoring_rules: dict[str, Any] | None = None
+    skill_level_mode: str | None = Field(None, max_length=20)
+    skill_level: str | None = Field(None, max_length=40)
+    min_skill_level: str | float | None = None
+    max_skill_level: str | float | None = None
 
 
 class LeagueUpdateRequest(BaseModel):
@@ -47,6 +51,10 @@ class LeagueUpdateRequest(BaseModel):
     registration_close_at: datetime | None = None
     registration_fee: float | None = Field(None, ge=0)
     scoring_rules: dict[str, Any] | None = None
+    skill_level_mode: str | None = Field(None, max_length=20)
+    skill_level: str | None = Field(None, max_length=40)
+    min_skill_level: str | float | None = None
+    max_skill_level: str | float | None = None
 
 
 class LeagueStatusUpdateRequest(BaseModel):
@@ -79,6 +87,10 @@ class LeagueResponse(BaseModel):
     registration_open_at: datetime | None = None
     registration_close_at: datetime | None = None
     scoring_rules: dict[str, Any] | None
+    skill_level_mode: str | None = None
+    skill_level: str | None = None
+    min_skill_level: str | None = None
+    max_skill_level: str | None = None
     start_date: datetime | None
     end_date: datetime | None = None
     champion_team_id: uuid.UUID | None = None
@@ -95,10 +107,25 @@ class LeagueResponse(BaseModel):
 
 
 class PlayerLeagueRegisterRequest(BaseModel):
-    team_name: str = Field(..., min_length=1, max_length=255, description="Name for the registered team")
+    team_name: str | None = Field(None, max_length=255, description="Team name (required for doubles)")
     partner_membership_id: uuid.UUID | None = Field(None, description="Active club player membership ID if selected from club")
-    partner_name: str | None = Field(None, max_length=255, description="Manual doubles partner name if not selecting an existing member")
-    skill_rating: float | None = Field(None, ge=1.0, le=7.0, description="Submitted or confirmed skill rating")
+    partner_name: str | None = Field(None, max_length=255, description="Manual doubles partner full name")
+    partner_first_name: str | None = Field(None, max_length=100)
+    partner_last_name: str | None = Field(None, max_length=100)
+    partner_email: str | None = Field(None, max_length=255)
+    partner_phone_country_code: str | None = Field(None, max_length=16)
+    partner_phone: str | None = Field(None, max_length=32)
+    partner_gender: str | None = Field(None, max_length=20)
+    partner_date_of_birth: date | None = None
+    partner_age: int | None = Field(None, ge=1, le=120)
+    partner_skill_rating: float | None = Field(None, ge=1.0, le=5.0, description="Partner individual skill rating (max 5.0)")
+    skill_rating: float | None = Field(None, ge=1.0, le=5.0, description="Submitted or confirmed individual skill rating (max 5.0)")
+    phone_country_code: str | None = Field(None, max_length=16)
+    phone: str | None = Field(None, max_length=32)
+    gender: str | None = Field(None, max_length=20)
+    date_of_birth: date | None = None
+    age: int | None = Field(None, ge=1, le=120)
+    notes: str | None = Field(None, max_length=1000)
     payment_collected: bool | None = Field(None, description="False when confirmed via standardized checkout without an active gateway")
 
 
@@ -106,9 +133,15 @@ class LeagueEligiblePartnerResponse(BaseModel):
     membership_id: uuid.UUID
     user_id: uuid.UUID
     full_name: str
+    first_name: str | None = None
+    last_name: str | None = None
+    display_name: str | None = None
     email: str
+    phone_country_code: str | None = None
+    phone: str | None = None
     membership_number: str | None = None
     gender: str | None = None
+    age: int | None = None
     profile_image_url: str | None = None
     skill_rating: float | None = None
 
@@ -126,6 +159,14 @@ class LeagueTeamMemberResponse(BaseModel):
     id: uuid.UUID
     player_membership_id: uuid.UUID | None = None
     display_name: str | None = None
+    full_name: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    gender: str | None = None
+    age: int | None = None
+    date_of_birth: str | None = None
     is_guest: bool = False
     skill_rating: float | None = None
 

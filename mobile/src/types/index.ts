@@ -882,6 +882,12 @@ export interface ScoringRules {
   game_format: string;
   target_score: number;
   win_by: number;
+  skill_level_mode?: 'single' | 'range' | string;
+  skill_level?: string;
+  min_skill_level?: string;
+  max_skill_level?: string;
+  min_age?: number;
+  max_age?: number;
 }
 
 export interface ClosureEligibility {
@@ -1469,6 +1475,12 @@ export interface ScoringRules {
   game_format: string;
   target_score: number;
   win_by: number;
+  skill_level_mode?: 'single' | 'range' | string;
+  skill_level?: string;
+  min_skill_level?: string;
+  max_skill_level?: string;
+  min_age?: number;
+  max_age?: number;
 }
 
 export interface LeagueSummary {
@@ -1491,6 +1503,10 @@ export interface LeagueSummary {
   registration_open_at?: string | null;
   registration_close_at?: string | null;
   scoring_rules: ScoringRules | null;
+  skill_level_mode?: 'single' | 'range' | string | null;
+  skill_level?: string | null;
+  min_skill_level?: string | null;
+  max_skill_level?: string | null;
   start_date: string | null;
   end_date?: string | null;
   champion_team_id: string | null;
@@ -1566,6 +1582,14 @@ export interface LeagueTeamMember {
   team_id?: string;
   player_membership_id?: string | null;
   display_name?: string | null;
+  full_name?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  gender?: string | null;
+  age?: number | null;
+  date_of_birth?: string | null;
   is_guest?: boolean;
   skill_rating?: number | null;
   user?: {
@@ -1579,18 +1603,40 @@ export interface LeagueEligiblePartner {
   membership_id: string;
   user_id: string;
   full_name: string;
+  first_name?: string | null;
+  last_name?: string | null;
+  display_name?: string | null;
   email: string;
+  phone_country_code?: string | null;
+  phone?: string | null;
   membership_number?: string | null;
   gender?: string | null;
+  age?: number | null;
   profile_image_url?: string | null;
   skill_rating?: number | null;
 }
 
 export interface PlayerLeagueRegisterPayload {
-  teamName: string;
+  teamName?: string | null;
   partnerMembershipId?: string | null;
   partnerName?: string | null;
+  partnerFirstName?: string | null;
+  partnerLastName?: string | null;
+  partnerEmail?: string | null;
+  partnerPhoneCountryCode?: string | null;
+  partnerPhone?: string | null;
+  partnerGender?: string | null;
+  partnerDateOfBirth?: string | null;
+  partnerAge?: number | null;
+  partnerSkillRating?: number | null;
   skillRating?: number | null;
+  phoneCountryCode?: string | null;
+  phone?: string | null;
+  gender?: string | null;
+  dateOfBirth?: string | null;
+  age?: number | null;
+  notes?: string | null;
+  paymentCollected?: boolean;
 }
 
 export interface LeagueTeam {

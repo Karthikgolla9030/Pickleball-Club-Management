@@ -1,68 +1,58 @@
 /**
- * Aught2 Pickleball — League Registration Modal
+ * Aught2 Pickleball — League Registration Modal (Redesigned)
  *
- * Dedicated multi-step registration flow adhering to Section D:
- * Step 1: Format context, capacity, roster & team name (Singles vs Doubles dynamic fields)
- * Step 2: Skill level / rating confirmation (validated against 1.0 - 7.0)
- * Step 3: Fee display, transparent payment terms, review & submit
+ * Clean, commercial 3-step registration flow synced with Player Side design system:
+ *   Step 1 (Roster): Essential league summary, logged-in Captain profile completion,
+ *                    Team Name (Doubles only), Club Member / Complete Guest Partner selection.
+ *   Step 2 (Rating): Independent per-player skill rating verification (2.0–5.0 max, never team average).
+ *   Step 3 (Checkout): Authoritative backend Checkout & Payment verification + atomic synchronization.
  */
-
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useQueryClient } from '@tanstack/react-query';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, ChevronRight } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
-import {
-  AlertCircle,
-  Calendar,
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  CreditCard,
-  DollarSign,
-  Info,
-  Search,
-  Shield,
-  Star,
-  Trophy,
-  User,
-  UserCheck,
-  UserPlus,
-  Users,
-  X,
-} from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
 import { CheckoutModal, type CheckoutSummaryDetail } from '@/components/checkout';
+import { validateInternationalPhone } from '@/components/InternationalPhoneInput';
 import {
+  invalidateLeagueSyncQueries,
   useAuth,
   useLeagueEligiblePartners,
+  usePlayerLeagueDetails,
+  usePlayerLeagueRegistrationStatus,
   usePlayerProfile,
-  usePlayerRegisterLeague,
 } from '@/hooks';
-import { Colors, Radius, Shadows, Spacing } from '@/theme';
-import type {
-  LeagueEligiblePartner,
-  LeagueSummary,
-  LeagueTeam,
-} from '@/types';
-import { formatDate } from '@/utils/formatters';
+import { Colors } from '@/theme';
+import type { LeagueEligiblePartner, LeagueSummary, LeagueTeam } from '@/types';
 import {
   calculateAgeFromDob,
   composeFullName,
+  evaluateIndividualSkillEligibility,
+  extractCallingCode,
   formatSkillRatingValue,
+  normalizeGenderOption,
 } from '@/utils/playerProfile';
+import { LeagueRegistrationDetailsModal } from './LeagueRegistrationDetailsModal';
+import { LeagueRegistrationHeader } from './LeagueRegistrationHeader';
+import { Step1LeagueRoster } from './Step1LeagueRoster';
+import { Step2LeagueRatings } from './Step2LeagueRatings';
+import {
+  parseLeagueConfig,
+  type CaptainCompletionState,
+  type GuestPartnerState,
+  type LeagueRosterErrors,
+} from './types';
 
 export interface LeagueRegistrationModalProps {
   visible: boolean;
@@ -71,7 +61,19 @@ export interface LeagueRegistrationModalProps {
   onSuccess?: (team: LeagueTeam) => void;
 }
 
-const RATING_PRESETS = [2.5, 3.0, 3.5, 4.0, 4.5, 5.0];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const INITIAL_GUEST: GuestPartnerState = {
+  firstName: '',
+  lastName: '',
+  fullName: '',
+  fullNameCustomized: false,
+  email: '',
+  phone: '',
+  gender: '',
+  dateOfBirth: '',
+  skillRating: '',
+};
 
 export function LeagueRegistrationModal({
   visible,
@@ -82,136 +84,456 @@ export function LeagueRegistrationModal({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuth();
-  const { profile, refetch: refetchProfile } = usePlayerProfile();
+  const { profile, updateProfile, isUpdatingProfile, refetch: refetchProfile } = usePlayerProfile();
+
+  const leagueId = league?.id ?? null;
+
+  // Always fetch latest league details & registration status when modal opens
+  const { data: detailedLeague } = usePlayerLeagueDetails(visible ? leagueId : null);
+  const { data: regStatus, refetch: refetchRegStatus } = usePlayerLeagueRegistrationStatus(
+    visible ? leagueId : null,
+  );
+
+  const activeLeague = detailedLeague ?? league;
+  const isSingles = (activeLeague?.team_size ?? 2) === 1;
+  const skillConfig = useMemo(() => parseLeagueConfig(activeLeague), [activeLeague]);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
-  const [confirmedTeam, setConfirmedTeam] = useState<LeagueTeam | null>(null);
+  const [completedReg, setCompletedReg] = useState<any>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<LeagueRosterErrors>({});
+
+  // Captain inline missing-field draft
+  const [captainDraft, setCaptainDraft] = useState<CaptainCompletionState>({
+    fullName: '',
+    phone: '',
+    gender: '',
+    dateOfBirth: '',
+    skillRating: '',
+  });
+
+  // Doubles roster state
   const [teamName, setTeamName] = useState('');
   const [partnerType, setPartnerType] = useState<'club_member' | 'guest'>('club_member');
-  const [selectedPartner, setSelectedPartner] = useState<LeagueEligiblePartner | null>(null);
-  const [manualPartnerName, setManualPartnerName] = useState('');
   const [memberSearch, setMemberSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [skillRating, setSkillRating] = useState<number | null>(null);
-  const [agreedToTerms, setAgreedToTerms] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [selectedPartner, setSelectedPartner] = useState<LeagueEligiblePartner | null>(null);
+  const [selectedPartnerRatingOverride, setSelectedPartnerRatingOverride] = useState('');
+  const [guestPartner, setGuestPartner] = useState<GuestPartnerState>(INITIAL_GUEST);
 
-  const leagueId = league?.id ?? null;
-  const isSingles = (league?.team_size ?? 2) === 1;
+  const initializedLeagueRef = useRef<string | null>(null);
 
   const { data: eligiblePartners, isLoading: isLoadingPartners } = useLeagueEligiblePartners(
-    leagueId,
-    debouncedSearch
+    visible && !isSingles && leagueId ? leagueId : null,
+    debouncedSearch,
   );
-  const { mutateAsync: registerTeam, isPending: isSubmitting } = usePlayerRegisterLeague(leagueId);
 
-  // Debounce member search
+  // Debounce partner search
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(memberSearch);
-    }, 250);
-    return () => clearTimeout(timer);
+    const t = setTimeout(() => setDebouncedSearch(memberSearch), 250);
+    return () => clearTimeout(t);
   }, [memberSearch]);
 
-  // Initialize from authoritative player profile when modal opens
+  // Refetch latest profile & registration status each time modal opens
   useEffect(() => {
     if (visible) {
       void refetchProfile();
-    }
-  }, [visible, refetchProfile]);
-
-  useEffect(() => {
-    if (visible && league) {
-      setStep(1);
-      setIsCheckoutOpen(false);
-      setConfirmedTeam(null);
-      setFormError(null);
-      setAgreedToTerms(false);
-      const savedRating =
-        profile?.skill_rating != null && Number.isFinite(Number(profile.skill_rating))
-          ? Number(profile.skill_rating)
-          : null;
-      setSkillRating(savedRating);
-
-      const resolvedName =
-        profile?.full_name?.trim() ||
-        user?.full_name?.trim() ||
-        composeFullName(profile?.first_name, profile?.last_name);
-      if (isSingles) {
-        setTeamName(resolvedName || profile?.display_name || '');
-      } else {
-        setTeamName('');
-        setSelectedPartner(null);
-        setManualPartnerName('');
-        setPartnerType('club_member');
+      if (leagueId) {
+        void refetchRegStatus();
       }
     }
-  }, [visible, league, profile, user, isSingles]);
+  }, [visible, leagueId, refetchProfile, refetchRegStatus]);
 
-  if (!league) return null;
+  // Reset modal wizard only when modal opens or switches to another league
+  useEffect(() => {
+    if (visible && activeLeague?.id) {
+      if (initializedLeagueRef.current !== activeLeague.id) {
+        initializedLeagueRef.current = activeLeague.id;
+        setStep(1);
+        setIsCheckoutOpen(false);
+        setCompletedReg(null);
+        setFormError(null);
+        setErrors({});
+        setTeamName('');
+        setPartnerType('club_member');
+        setMemberSearch('');
+        setDebouncedSearch('');
+        setSelectedPartner(null);
+        setSelectedPartnerRatingOverride('');
+        setGuestPartner(INITIAL_GUEST);
+      }
+    } else if (!visible) {
+      initializedLeagueRef.current = null;
+    }
+  }, [visible, activeLeague?.id]);
 
-  const feeAmount = league.registration_fee ?? 0;
-  const isFree = feeAmount === 0;
-  const feeDisplay = isFree ? 'Free' : `$${feeAmount.toFixed(2)}`;
-  const maxTeams = league.max_teams ?? 12;
-  const currentTeams = league.teams_count ?? 0;
-  const isFull = currentTeams >= maxTeams;
+  // Hydrate captain draft dynamically from latest saved profile
+  useEffect(() => {
+    if (!visible) return;
+    const savedFull =
+      profile?.full_name?.trim() ||
+      composeFullName(profile?.first_name, profile?.last_name) ||
+      user?.full_name?.trim() ||
+      '';
+    const savedPhone = profile?.phone?.trim() || '';
+    const savedGender = normalizeGenderOption(profile?.gender);
+    const savedDob = profile?.date_of_birth?.trim() || '';
+    const savedSkill = formatSkillRatingValue(profile?.skill_rating);
 
-  // Step 1 Validation
-  const validateStep1 = () => {
-    setFormError(null);
-    if (!teamName.trim()) {
-      setFormError(isSingles ? 'Please enter your entry name.' : 'Please enter a team name.');
+    setCaptainDraft((prev) => ({
+      fullName: savedFull || prev.fullName,
+      phone: savedPhone || prev.phone,
+      gender: savedGender || prev.gender,
+      dateOfBirth: savedDob || prev.dateOfBirth,
+      skillRating: savedSkill || prev.skillRating,
+    }));
+  }, [visible, profile, user]);
+
+  // Determine which required profile fields are genuinely missing on the logged-in Captain
+  const captainMissing = useMemo(() => {
+    const hasName = Boolean(
+      profile?.full_name?.trim() ||
+        composeFullName(profile?.first_name, profile?.last_name) ||
+        user?.full_name?.trim(),
+    );
+    const hasPhone = Boolean(profile?.phone?.trim());
+    const hasGender = Boolean(normalizeGenderOption(profile?.gender));
+    const hasDobOrAge = Boolean(
+      profile?.date_of_birth?.trim() ||
+        (profile?.age != null && Number.isFinite(Number(profile.age))),
+    );
+    const hasSkill = Boolean(formatSkillRatingValue(profile?.skill_rating));
+
+    return {
+      fullName: !hasName,
+      phone: !hasPhone,
+      gender: !hasGender,
+      dateOfBirth: !hasDobOrAge,
+      skillRating: !hasSkill,
+    };
+  }, [profile, user]);
+
+  const resolvedCaptainName =
+    profile?.full_name?.trim() ||
+    composeFullName(profile?.first_name, profile?.last_name) ||
+    user?.full_name?.trim() ||
+    captainDraft.fullName.trim();
+
+  const resolvedCaptainEmail = profile?.email?.trim() || user?.email?.trim() || '';
+  const resolvedCaptainPhone = profile?.phone?.trim() || captainDraft.phone.trim();
+  const resolvedCaptainGender =
+    normalizeGenderOption(profile?.gender) || captainDraft.gender;
+  const resolvedCaptainAge =
+    calculateAgeFromDob(profile?.date_of_birth) ??
+    (profile?.age != null ? profile.age : null) ??
+    calculateAgeFromDob(captainDraft.dateOfBirth);
+  const resolvedCaptainRating =
+    formatSkillRatingValue(profile?.skill_rating) || captainDraft.skillRating;
+
+  const isCaptainRatingLocked = Boolean(formatSkillRatingValue(profile?.skill_rating));
+
+  const resolvedPartnerName =
+    partnerType === 'club_member'
+      ? selectedPartner?.full_name || ''
+      : guestPartner.fullName.trim() ||
+        composeFullName(guestPartner.firstName, guestPartner.lastName);
+
+  const isPartnerRatingLocked =
+    partnerType === 'club_member' &&
+    Boolean(formatSkillRatingValue(selectedPartner?.skill_rating));
+
+  const resolvedPartnerRating =
+    partnerType === 'club_member'
+      ? formatSkillRatingValue(selectedPartner?.skill_rating) || selectedPartnerRatingOverride
+      : guestPartner.skillRating;
+
+  const validateAndPersistCaptainMissing = useCallback(async (): Promise<boolean> => {
+    const nextErrs: LeagueRosterErrors = {};
+    const patch: Record<string, any> = {};
+
+    if (captainMissing.fullName) {
+      const cleaned = captainDraft.fullName.trim();
+      if (!cleaned) {
+        nextErrs.captainFullName = 'Full name is required in your profile.';
+      } else {
+        patch.full_name = cleaned;
+        const parts = cleaned.split(/\s+/);
+        if (!profile?.first_name && parts[0]) patch.first_name = parts[0];
+        if (!profile?.last_name && parts.length > 1) patch.last_name = parts.slice(1).join(' ');
+      }
+    }
+    if (captainMissing.phone) {
+      const cleanedPhone = captainDraft.phone.trim();
+      if (!cleanedPhone || !validateInternationalPhone(cleanedPhone)) {
+        nextErrs.captainPhone = 'Please enter a valid mobile number with country code.';
+      } else {
+        patch.phone = cleanedPhone;
+        const cc = extractCallingCode(cleanedPhone);
+        if (cc) patch.phone_country_code = cc;
+      }
+    }
+    if (captainMissing.gender) {
+      if (!captainDraft.gender) {
+        nextErrs.captainGender = 'Please select your gender.';
+      } else {
+        patch.gender = captainDraft.gender;
+      }
+    }
+    if (captainMissing.dateOfBirth) {
+      const dob = captainDraft.dateOfBirth.trim();
+      const computedAge = calculateAgeFromDob(dob);
+      if (!dob || computedAge === null) {
+        nextErrs.captainDateOfBirth = 'Please select your date of birth.';
+      } else if (computedAge < 5 || computedAge > 120) {
+        nextErrs.captainDateOfBirth = 'Please select a valid date of birth.';
+      } else {
+        patch.date_of_birth = dob;
+      }
+    }
+    if (captainMissing.skillRating && captainDraft.skillRating) {
+      const num = Number(captainDraft.skillRating);
+      if (Number.isFinite(num) && num >= 2.0 && num <= 5.0) {
+        patch.skill_rating = num;
+      }
+    }
+
+    if (Object.keys(nextErrs).length > 0) {
+      setErrors((prev) => ({ ...prev, ...nextErrs }));
+      setFormError('Please complete all required fields in your profile before proceeding.');
       return false;
     }
+
+    if (Object.keys(patch).length > 0) {
+      try {
+        await updateProfile(patch);
+        await refetchProfile();
+      } catch (err: any) {
+        const msg =
+          err?.response?.data?.detail ||
+          err?.message ||
+          'Unable to save profile details. Please review and try again.';
+        setFormError(msg);
+        return false;
+      }
+    }
+
+    return true;
+  }, [captainMissing, captainDraft, profile, updateProfile, refetchProfile]);
+
+  const validateStep1 = async (): Promise<boolean> => {
+    setFormError(null);
+    setErrors({});
+
+    const profileSaved = await validateAndPersistCaptainMissing();
+    if (!profileSaved) return false;
+
+    const nextErrs: LeagueRosterErrors = {};
+
+    // Check league age bounds on captain if configured
+    if (resolvedCaptainAge !== null) {
+      if (skillConfig.minAge != null && resolvedCaptainAge < skillConfig.minAge) {
+        nextErrs.captainDateOfBirth = `Minimum age for this league is ${skillConfig.minAge}.`;
+      } else if (skillConfig.maxAge != null && resolvedCaptainAge > skillConfig.maxAge) {
+        nextErrs.captainDateOfBirth = `Maximum age for this league is ${skillConfig.maxAge}.`;
+      }
+    }
+
     if (!isSingles) {
+      if (!teamName.trim()) {
+        nextErrs.teamName = 'Team name is required for doubles registration.';
+      }
+
       if (partnerType === 'club_member') {
         if (!selectedPartner) {
-          setFormError('Please select a doubles partner from active club members, or choose manual guest name.');
-          return false;
-        }
-        if (selectedPartner.user_id === user?.id) {
-          setFormError('You cannot select yourself as your doubles partner.');
-          return false;
+          nextErrs.partnerSelection = 'Please select an eligible club member or switch to Guest / Manual.';
+        } else if (selectedPartner.user_id === user?.id) {
+          nextErrs.partnerSelection = 'You cannot select yourself as your doubles partner.';
+        } else if (selectedPartner.age != null) {
+          if (skillConfig.minAge != null && selectedPartner.age < skillConfig.minAge) {
+            nextErrs.partnerSelection = `Minimum age for partner is ${skillConfig.minAge}.`;
+          } else if (skillConfig.maxAge != null && selectedPartner.age > skillConfig.maxAge) {
+            nextErrs.partnerSelection = `Maximum age for partner is ${skillConfig.maxAge}.`;
+          }
         }
       } else {
-        if (!manualPartnerName.trim()) {
-          setFormError('Please enter your doubles partner\'s full name.');
-          return false;
+        const first = guestPartner.firstName.trim();
+        const last = guestPartner.lastName.trim();
+        const full = (guestPartner.fullName.trim() || composeFullName(first, last)).trim();
+        const email = guestPartner.email.trim().toLowerCase();
+        const phone = guestPartner.phone.trim();
+        const guestAge = calculateAgeFromDob(guestPartner.dateOfBirth);
+
+        if (!first) nextErrs.guestFirstName = 'First name is required.';
+        if (!last) nextErrs.guestLastName = 'Last name is required.';
+        if (!full) {
+          nextErrs.guestFullName = 'Full name is required.';
+        } else if (
+          resolvedCaptainName &&
+          full.toLowerCase() === resolvedCaptainName.toLowerCase()
+        ) {
+          nextErrs.guestFullName = 'Partner cannot be the same person as the captain.';
         }
-        const partnerLower = manualPartnerName.trim().toLowerCase();
-        const myNameLower = (user?.full_name || '').toLowerCase().trim();
-        if (partnerLower === myNameLower) {
-          setFormError('You cannot enter yourself as your doubles partner.');
-          return false;
+
+        if (!email) {
+          nextErrs.guestEmail = 'Partner email is required.';
+        } else if (!EMAIL_RE.test(email)) {
+          nextErrs.guestEmail = 'Please enter a valid partner email address.';
+        } else if (resolvedCaptainEmail && email === resolvedCaptainEmail.toLowerCase()) {
+          nextErrs.guestEmail = 'Partner email cannot match your own email address.';
+        }
+
+        if (!phone || !validateInternationalPhone(phone)) {
+          nextErrs.guestPhone = 'Valid phone number with country code is required.';
+        } else if (resolvedCaptainPhone && phone === resolvedCaptainPhone) {
+          nextErrs.guestPhone = 'Partner phone number cannot match your own phone number.';
+        }
+
+        if (!guestPartner.gender) {
+          nextErrs.guestGender = 'Partner gender is required.';
+        }
+
+        if (!guestPartner.dateOfBirth.trim() || guestAge === null) {
+          nextErrs.guestDateOfBirth = 'Partner date of birth is required.';
+        } else if (guestAge < 5 || guestAge > 120) {
+          nextErrs.guestDateOfBirth = 'Please enter a valid partner date of birth.';
+        } else if (skillConfig.minAge != null && guestAge < skillConfig.minAge) {
+          nextErrs.guestDateOfBirth = `Minimum age for partner is ${skillConfig.minAge}.`;
+        } else if (skillConfig.maxAge != null && guestAge > skillConfig.maxAge) {
+          nextErrs.guestDateOfBirth = `Maximum age for partner is ${skillConfig.maxAge}.`;
+        }
+
+        if (!formatSkillRatingValue(guestPartner.skillRating)) {
+          nextErrs.guestSkillRating = 'Please select your partner’s individual skill rating (2.0–5.0).';
         }
       }
     }
-    return true;
-  };
 
-  // Step 2 Validation
-  const validateStep2 = () => {
-    setFormError(null);
-    if (skillRating === null || isNaN(skillRating) || skillRating < 1.0 || skillRating > 7.0) {
-      setFormError('Please select your skill rating (1.0 – 7.0).');
+    if (Object.keys(nextErrs).length > 0) {
+      setErrors(nextErrs);
+      setFormError('Please fix the highlighted fields to continue.');
       return false;
     }
+
     return true;
   };
 
-  const handleNext = () => {
+  const validateStep2 = async (): Promise<boolean> => {
+    setFormError(null);
+    const nextErrs: LeagueRosterErrors = {};
+
+    const captainFmt = formatSkillRatingValue(resolvedCaptainRating);
+    if (!captainFmt || Number(captainFmt) < 2.0 || Number(captainFmt) > 5.0) {
+      nextErrs.captainSkillRating = 'Please select your individual skill rating (2.0–5.0).';
+    } else if (skillConfig.hasSkillRequirement) {
+      const capCheck = evaluateIndividualSkillEligibility(
+        resolvedCaptainName || (isSingles ? 'Player' : 'Captain'),
+        captainFmt,
+        skillConfig,
+      );
+      if (!capCheck.valid && capCheck.reason) {
+        nextErrs.captainSkillRating = capCheck.reason;
+      }
+    }
+
+    if (!isSingles) {
+      const partnerFmt = formatSkillRatingValue(resolvedPartnerRating);
+      if (!partnerFmt || Number(partnerFmt) < 2.0 || Number(partnerFmt) > 5.0) {
+        if (partnerType === 'guest') {
+          nextErrs.guestSkillRating = 'Please select your partner’s individual skill rating (2.0–5.0).';
+        } else {
+          nextErrs.partnerSkillRating = `Please complete the skill rating for ${resolvedPartnerName || 'Partner'} (2.0–5.0).`;
+        }
+      } else if (skillConfig.hasSkillRequirement) {
+        const partCheck = evaluateIndividualSkillEligibility(
+          resolvedPartnerName || 'Partner',
+          partnerFmt,
+          skillConfig,
+        );
+        if (!partCheck.valid && partCheck.reason) {
+          if (partnerType === 'guest') {
+            nextErrs.guestSkillRating = partCheck.reason;
+          } else {
+            nextErrs.partnerSkillRating = partCheck.reason;
+          }
+        }
+      }
+    }
+
+    if (Object.keys(nextErrs).length > 0) {
+      setErrors(nextErrs);
+      setFormError(
+        nextErrs.captainSkillRating ||
+          nextErrs.partnerSkillRating ||
+          nextErrs.guestSkillRating ||
+          'Individual skill ratings do not meet league eligibility.',
+      );
+      return false;
+    }
+
+    // Persist captain skill rating onto profile if it wasn't saved yet
+    if (!isCaptainRatingLocked && captainFmt) {
+      try {
+        await updateProfile({ skill_rating: Number(captainFmt) });
+        await refetchProfile();
+      } catch (err: any) {
+        const msg =
+          err?.response?.data?.detail ||
+          err?.message ||
+          'Failed to save your skill rating to your profile.';
+        setFormError(msg);
+        return false;
+      }
+    }
+
+    setErrors({});
+    return true;
+  };
+
+  if (!visible || !activeLeague) return null;
+
+  // If player is already registered (and we didn't just complete a checkout inside this session),
+  // show the saved registration details modal instead of duplicating registration.
+  const isAlreadyRegistered =
+    !isCheckoutOpen &&
+    !completedReg &&
+    Boolean(activeLeague.is_registered || regStatus?.is_registered);
+
+  if (isAlreadyRegistered) {
+    return (
+      <LeagueRegistrationDetailsModal
+        visible={visible}
+        league={activeLeague}
+        onClose={onClose}
+        onCancelled={() => {
+          invalidateLeagueSyncQueries(queryClient, activeLeague.id, activeLeague.club_id);
+          onClose();
+        }}
+      />
+    );
+  }
+
+  const maxTeams = activeLeague.max_teams ?? 8;
+  const currentTeams = activeLeague.teams_count ?? 0;
+  const isFull = currentTeams >= maxTeams;
+
+  const handleNext = async () => {
     if (step === 1) {
-      if (validateStep1()) setStep(2);
+      const ok = await validateStep1();
+      if (ok) setStep(2);
     } else if (step === 2) {
-      if (!validateStep2()) return;
-      if (league.status !== 'registration_open') {
+      const ok = await validateStep2();
+      if (!ok) return;
+      if (activeLeague.status !== 'registration_open' && activeLeague.registration_status !== 'open') {
         setFormError('Registration has closed for this league.');
         return;
       }
       if (isFull) {
-        setFormError('This league has reached maximum team capacity.');
+        setFormError(
+          isSingles
+            ? 'This league has reached maximum player capacity.'
+            : 'This league has reached maximum team capacity.',
+        );
         return;
       }
       setIsCheckoutOpen(true);
@@ -220,62 +542,87 @@ export function LeagueRegistrationModal({
 
   const handleBack = () => {
     setFormError(null);
+    setErrors({});
     if (step === 2) setStep(1);
   };
 
-  const handleCheckoutConfirm = async ({
-    isFree,
-    gatewayReady,
-  }: {
-    isFree: boolean;
-    gatewayReady: boolean;
-  }) => {
-    setFormError(null);
-    if (league.status !== 'registration_open') {
-      throw new Error('Registration has closed for this league.');
-    }
-    if (isFull) {
-      throw new Error('This league has reached maximum team capacity.');
-    }
+  // Summary rows for CheckoutModal (Step 3)
+  const checkoutSummaryRows: CheckoutSummaryDetail[] = [
+    {
+      key: 'format',
+      label: 'Format',
+      value: `${isSingles ? 'Singles' : 'Doubles'} · ${activeLeague.number_of_weeks} Weeks`,
+      icon: 'trophy',
+    },
+    ...(isSingles
+      ? []
+      : [
+          {
+            key: 'team',
+            label: 'Team Name',
+            value: teamName.trim(),
+            icon: 'award' as const,
+          },
+        ]),
+    {
+      key: 'captain',
+      label: isSingles ? 'Player' : 'Captain',
+      value: `${resolvedCaptainName || 'Player'} (Rating ${formatSkillRatingValue(resolvedCaptainRating)})`,
+      icon: 'users',
+    },
+    ...(isSingles
+      ? []
+      : [
+          {
+            key: 'partner',
+            label: 'Partner',
+            value: `${resolvedPartnerName || 'Partner'} (${partnerType === 'club_member' ? 'Club Member' : 'Guest'} · Rating ${formatSkillRatingValue(resolvedPartnerRating)})`,
+            icon: 'users' as const,
+          },
+        ]),
+  ];
 
-    const payload = {
-      teamName: teamName.trim(),
-      partnerMembershipId: isSingles ? null : (partnerType === 'club_member' ? selectedPartner?.membership_id : null),
-      partnerName: isSingles ? null : (partnerType === 'guest' ? manualPartnerName.trim() : null),
-      skillRating: skillRating as number,
-      paymentCollected: isFree || gatewayReady,
-    };
-
-    try {
-      const team = await registerTeam(payload);
-      setConfirmedTeam(team);
-      queryClient.invalidateQueries({ queryKey: ['player', 'profile'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
-      return {
-        reference: `LG-${String(team.id || '').slice(0, 8).toUpperCase()}`,
-        status: 'confirmed',
-        paymentStatus: isFree
-          ? ('free' as const)
-          : gatewayReady
-          ? ('succeeded' as const)
-          : ('pending' as const),
-        title: 'Registration Confirmed',
-        subtitle: `"${team.name}" is registered for ${league.name}.`,
-        noticeText: isFree
-          ? 'Your complimentary league entry has been confirmed.'
-          : !gatewayReady
-          ? 'Your team entry is saved. Entry fee collection is pending.'
-          : undefined,
-        rawResult: team,
-      };
-    } catch (err: any) {
-      const msg = err?.response?.data?.detail || err?.message || 'Failed to complete registration.';
-      setFormError(msg);
-      throw new Error(msg);
-    }
+  // Sanitized payload sent to /api/v1/payments/checkout/initiate (authoritative pricing & validation happens server-side)
+  const checkoutMetadata: Record<string, string | number | boolean | null> = {
+    team_name: isSingles ? null : teamName.trim(),
+    skill_rating: resolvedCaptainRating ? Number(resolvedCaptainRating) : null,
+    phone: resolvedCaptainPhone || null,
+    phone_country_code: extractCallingCode(resolvedCaptainPhone, profile?.phone_country_code),
+    gender: resolvedCaptainGender || null,
+    date_of_birth: profile?.date_of_birth || captainDraft.dateOfBirth || null,
+    age: resolvedCaptainAge ?? null,
+    partner_membership_id:
+      !isSingles && partnerType === 'club_member'
+        ? selectedPartner?.membership_id ?? null
+        : null,
+    partner_name:
+      !isSingles && partnerType === 'guest'
+        ? resolvedPartnerName || null
+        : null,
+    partner_first_name:
+      !isSingles && partnerType === 'guest' ? guestPartner.firstName.trim() : null,
+    partner_last_name:
+      !isSingles && partnerType === 'guest' ? guestPartner.lastName.trim() : null,
+    partner_email:
+      !isSingles && partnerType === 'guest'
+        ? guestPartner.email.trim().toLowerCase()
+        : null,
+    partner_phone:
+      !isSingles && partnerType === 'guest' ? guestPartner.phone.trim() : null,
+    partner_phone_country_code:
+      !isSingles && partnerType === 'guest'
+        ? extractCallingCode(guestPartner.phone)
+        : null,
+    partner_gender:
+      !isSingles && partnerType === 'guest' ? guestPartner.gender || null : null,
+    partner_date_of_birth:
+      !isSingles && partnerType === 'guest' ? guestPartner.dateOfBirth || null : null,
+    partner_age:
+      !isSingles && partnerType === 'guest'
+        ? calculateAgeFromDob(guestPartner.dateOfBirth)
+        : null,
+    partner_skill_rating:
+      !isSingles && resolvedPartnerRating ? Number(resolvedPartnerRating) : null,
   };
 
   return (
@@ -285,1151 +632,289 @@ export function LeagueRegistrationModal({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={styles.modalSafe} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.keyboardContainer}
+          style={styles.flexContainer}
         >
-          {/* Header */}
-          <View style={styles.topHeader}>
-            <View style={styles.headerInfo}>
-              <AppText style={styles.headerTitle}>League Registration</AppText>
-              <AppText style={styles.headerLeagueName} numberOfLines={1}>
-                {league.name}
-              </AppText>
-            </View>
-            <TouchableOpacity
-              onPress={onClose}
-              style={styles.closeBtn}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              accessibilityRole="button"
-              accessibilityLabel="Close registration modal"
-            >
-              <X size={20} color="#64748B" />
-            </TouchableOpacity>
-          </View>
+          <LeagueRegistrationHeader
+            leagueName={activeLeague.name}
+            currentStep={isCheckoutOpen ? 3 : step}
+            onClose={onClose}
+          />
 
-          {/* Stepper Progress Indicator */}
-          <View style={styles.stepperContainer}>
-            <View style={styles.stepItem}>
-              <View style={[styles.stepCircle, step >= 1 && styles.stepCircleActive]}>
-                <AppText style={[styles.stepNum, step >= 1 && styles.stepNumActive]}>1</AppText>
-              </View>
-              <AppText style={[styles.stepLabel, step >= 1 && styles.stepLabelActive]}>Roster</AppText>
-            </View>
-            <View style={[styles.stepLine, step >= 2 && styles.stepLineActive]} />
-            <View style={styles.stepItem}>
-              <View style={[styles.stepCircle, step >= 2 && styles.stepCircleActive]}>
-                <AppText style={[styles.stepNum, step >= 2 && styles.stepNumActive]}>2</AppText>
-              </View>
-              <AppText style={[styles.stepLabel, step >= 2 && styles.stepLabelActive]}>Rating</AppText>
-            </View>
-            <View style={[styles.stepLine, isCheckoutOpen && styles.stepLineActive]} />
-            <View style={styles.stepItem}>
-              <View style={[styles.stepCircle, isCheckoutOpen && styles.stepCircleActive]}>
-                <AppText style={[styles.stepNum, isCheckoutOpen && styles.stepNumActive]}>3</AppText>
-              </View>
-              <AppText style={[styles.stepLabel, isCheckoutOpen && styles.stepLabelActive]}>Checkout</AppText>
-            </View>
-          </View>
-
-          {formError ? (
-            <View style={styles.errorBanner}>
-              <Info size={16} color="#DC2626" />
-              <AppText style={styles.errorBannerText}>{formError}</AppText>
-            </View>
-          ) : null}
-
-          {/* Body Content */}
           <ScrollView
-            style={styles.scrollBody}
+            style={styles.scrollView}
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
           >
-            {/* ─── STEP 1: Roster & Names ─── */}
-            {step === 1 && (
-              <View style={styles.stepSection}>
-                {/* League Format & Fee Quick Card */}
-                <View style={styles.formatSummaryCard}>
-                  <View style={styles.summaryItem}>
-                    <AppText style={styles.summaryLabel}>Format</AppText>
-                    <AppText style={styles.summaryVal}>
-                      {isSingles ? 'Singles (1 Player)' : 'Doubles (2 Players)'}
-                    </AppText>
-                  </View>
-                  <View style={styles.summaryDivider} />
-                  <View style={styles.summaryItem}>
-                    <AppText style={styles.summaryLabel}>Capacity</AppText>
-                    <AppText style={styles.summaryVal}>
-                      {currentTeams} / {maxTeams} Teams
-                    </AppText>
-                  </View>
-                  <View style={styles.summaryDivider} />
-                  <View style={styles.summaryItem}>
-                    <AppText style={styles.summaryLabel}>Entry Fee</AppText>
-                    <AppText style={[styles.summaryVal, { color: isFree ? '#16A34A' : '#0F172A' }]}>
-                      {feeDisplay}
-                    </AppText>
-                  </View>
-                </View>
-
-                {/* Team / Entry Name Input */}
-                <View style={styles.fieldGroup}>
-                  <AppText style={styles.fieldLabel}>
-                    {isSingles ? 'Entry Display Name' : 'Team Name'} <AppText style={styles.reqAsterisk}>*</AppText>
-                  </AppText>
-                  <TextInput
-                    style={styles.textInput}
-                    value={teamName}
-                    onChangeText={setTeamName}
-                    placeholder={isSingles ? 'e.g. Solo Ace' : 'e.g. Echo Elites'}
-                    placeholderTextColor="#94A3B8"
-                    autoCapitalize="words"
-                    maxLength={60}
-                  />
-                  <AppText style={styles.fieldHint}>
-                    This name will appear on official weekly match schedules and standings.
-                  </AppText>
-                </View>
-
-                {/* Registering Player Card */}
-                {(() => {
-                  const playerFull =
-                    profile?.full_name?.trim() ||
-                    user?.full_name?.trim() ||
-                    composeFullName(profile?.first_name, profile?.last_name) ||
-                    'Player';
-                  const playerDisplay = profile?.display_name?.trim();
-                  const playerAge = profile?.age ?? calculateAgeFromDob(profile?.date_of_birth);
-                  const metaParts = [
-                    profile?.email || user?.email || '',
-                    profile?.phone || '',
-                    profile?.gender || '',
-                    playerAge !== null && playerAge !== undefined ? `Age ${playerAge}` : '',
-                  ].filter(Boolean);
-                  return (
-                    <View style={styles.playerCard}>
-                      <View style={styles.avatarCircle}>
-                        <AppText style={styles.avatarInitial}>
-                          {playerFull.charAt(0).toUpperCase()}
-                        </AppText>
-                      </View>
-                      <View style={{ flex: 1, marginLeft: 12 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                          <AppText style={styles.playerName}>{playerFull}</AppText>
-                          {playerDisplay && playerDisplay !== playerFull ? (
-                            <AppText style={{ fontSize: 11, color: '#64748B', fontWeight: '600' }}>
-                              ({playerDisplay})
-                            </AppText>
-                          ) : null}
-                          <View style={styles.roleTag}>
-                            <AppText style={styles.roleTagText}>{isSingles ? 'Player' : 'Captain'}</AppText>
-                          </View>
-                        </View>
-                        <AppText style={styles.playerSub}>{metaParts.join(' • ')}</AppText>
-                      </View>
-                      <UserCheck size={20} color="#16A34A" />
-                    </View>
-                  );
-                })()}
-
-                {/* Doubles Partner Section (Only if Doubles) */}
-                {!isSingles && (
-                  <View style={styles.partnerSection}>
-                    <AppText style={styles.sectionHeader}>Doubles Partner</AppText>
-
-                    {/* Mode Toggle */}
-                    <View style={styles.modeToggleRow}>
+            <View style={styles.responsiveInner}>
+              {formError ? (
+                <View style={styles.errorBanner}>
+                  <AlertCircle size={16} color="#DC2626" style={{ marginTop: 1 }} />
+                  <View style={{ flex: 1 }}>
+                    <AppText style={styles.errorBannerText}>{formError}</AppText>
+                    {(formError.toLowerCase().includes('member') ||
+                      formError.toLowerCase().includes('membership')) &&
+                    activeLeague.club_id ? (
                       <TouchableOpacity
-                        style={[
-                          styles.modeBtn,
-                          partnerType === 'club_member' && styles.modeBtnActive,
-                        ]}
+                        style={styles.clubActionLink}
                         onPress={() => {
-                          setPartnerType('club_member');
-                          setFormError(null);
+                          onClose();
+                          router.push({
+                            pathname: '/player/club-details' as any,
+                            params: { id: activeLeague.club_id },
+                          });
                         }}
+                        activeOpacity={0.8}
                       >
-                        <Users size={14} color={partnerType === 'club_member' ? '#FFFFFF' : '#475569'} />
-                        <AppText
-                          style={[
-                            styles.modeBtnText,
-                            partnerType === 'club_member' && styles.modeBtnTextActive,
-                          ]}
-                        >
-                          Club Member
+                        <AppText style={styles.clubActionLinkText}>
+                          View {activeLeague.club_name || 'Host Club'} Membership →
                         </AppText>
                       </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={[
-                          styles.modeBtn,
-                          partnerType === 'guest' && styles.modeBtnActive,
-                        ]}
-                        onPress={() => {
-                          setPartnerType('guest');
-                          setFormError(null);
-                        }}
-                      >
-                        <UserPlus size={14} color={partnerType === 'guest' ? '#FFFFFF' : '#475569'} />
-                        <AppText
-                          style={[
-                            styles.modeBtnText,
-                            partnerType === 'guest' && styles.modeBtnTextActive,
-                          ]}
-                        >
-                          Guest / Manual
-                        </AppText>
-                      </TouchableOpacity>
-                    </View>
-
-                    {partnerType === 'club_member' ? (
-                      <View>
-                        {/* Selected Partner Pill if chosen */}
-                        {selectedPartner ? (
-                          <View style={styles.selectedPartnerCard}>
-                            <View style={styles.avatarCirclePartner}>
-                              <AppText style={styles.avatarInitial}>
-                                {selectedPartner.full_name.charAt(0).toUpperCase()}
-                              </AppText>
-                            </View>
-                            <View style={{ flex: 1, marginLeft: 12 }}>
-                              <AppText style={styles.playerName}>{selectedPartner.full_name}</AppText>
-                              <AppText style={styles.playerSub}>
-                                {selectedPartner.membership_number ? `#${selectedPartner.membership_number} • ` : ''}
-                                {selectedPartner.skill_rating != null
-                                  ? `Rating: ${formatSkillRatingValue(selectedPartner.skill_rating)}`
-                                  : 'Rating: Not set'}
-                              </AppText>
-                            </View>
-                            <TouchableOpacity
-                              onPress={() => setSelectedPartner(null)}
-                              style={styles.changePartnerBtn}
-                            >
-                              <AppText style={styles.changePartnerText}>Change</AppText>
-                            </TouchableOpacity>
-                          </View>
-                        ) : (
-                          <View>
-                            <View style={styles.searchRow}>
-                              <Search size={16} color="#94A3B8" />
-                              <TextInput
-                                style={styles.searchInput}
-                                value={memberSearch}
-                                onChangeText={setMemberSearch}
-                                placeholder="Search active members by name or #"
-                                placeholderTextColor="#94A3B8"
-                              />
-                            </View>
-
-                            {isLoadingPartners ? (
-                              <View style={styles.loadingBox}>
-                                <ActivityIndicator size="small" color="#0D9488" />
-                                <AppText style={styles.loadingText}>Searching club members...</AppText>
-                              </View>
-                            ) : eligiblePartners && eligiblePartners.length > 0 ? (
-                              <View style={styles.partnerList}>
-                                {eligiblePartners.slice(0, 6).map((p) => (
-                                  <TouchableOpacity
-                                    key={p.membership_id}
-                                    style={styles.partnerOptionItem}
-                                    onPress={() => {
-                                      setSelectedPartner(p);
-                                      setFormError(null);
-                                    }}
-                                  >
-                                    <View style={styles.optionAvatar}>
-                                      <AppText style={styles.optionAvatarText}>
-                                        {p.full_name.charAt(0).toUpperCase()}
-                                      </AppText>
-                                    </View>
-                                    <View style={{ flex: 1, marginLeft: 10 }}>
-                                      <AppText style={styles.optionName}>{p.full_name}</AppText>
-                                      <AppText style={styles.optionSub}>
-                                        {p.membership_number ? `#${p.membership_number} • ` : ''}
-                                        {p.skill_rating != null ? `Rating ${formatSkillRatingValue(p.skill_rating)}` : 'Rating not set'}
-                                      </AppText>
-                                    </View>
-                                    <View style={styles.selectBtnPill}>
-                                      <AppText style={styles.selectBtnPillText}>Select</AppText>
-                                    </View>
-                                  </TouchableOpacity>
-                                ))}
-                              </View>
-                            ) : (
-                              <View style={styles.emptyMembersBox}>
-                                <AppText style={styles.emptyMembersText}>
-                                  No other eligible members found. You can switch to Guest / Manual to enter your partner's name.
-                                </AppText>
-                              </View>
-                            )}
-                          </View>
-                        )}
-                      </View>
-                    ) : (
-                      <View style={styles.fieldGroup}>
-                        <AppText style={styles.fieldLabel}>
-                          Partner Full Name <AppText style={styles.reqAsterisk}>*</AppText>
-                        </AppText>
-                        <TextInput
-                          style={styles.textInput}
-                          value={manualPartnerName}
-                          onChangeText={setManualPartnerName}
-                          placeholder="e.g. Dylan O'Brien"
-                          placeholderTextColor="#94A3B8"
-                          autoCapitalize="words"
-                        />
-                      </View>
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
-
-            {/* ─── STEP 2: Skill Rating & Fee ─── */}
-            {step === 2 && (
-              <View style={styles.stepSection}>
-                <View style={styles.infoBanner}>
-                  <Star size={18} color="#0D9488" />
-                  <View style={{ flex: 1, marginLeft: 10 }}>
-                    <AppText style={styles.infoBannerTitle}>Competition Rating Scale</AppText>
-                    <AppText style={styles.infoBannerSub}>
-                      Ratings follow standard pickleball levels (2.0 to 5.5+). Enter your verified skill level to ensure balanced league scheduling.
-                    </AppText>
+                    ) : null}
                   </View>
                 </View>
+              ) : null}
 
-                {/* Rating Input and Chips */}
-                <View style={styles.fieldGroup}>
-                  <AppText style={styles.fieldLabel}>
-                    Your Skill Rating <AppText style={styles.reqAsterisk}>*</AppText>
-                  </AppText>
-
-                  <View style={styles.ratingDisplayRow}>
-                    <View style={styles.ratingDisplayBadge}>
-                      <AppText style={styles.ratingDisplayNum}>
-                        {skillRating !== null ? skillRating.toFixed(1) : '—'}
-                      </AppText>
-                      <AppText style={styles.ratingDisplayUnit}>DUPR / Club Rating</AppText>
-                    </View>
-                  </View>
-
-                  {/* Preset Pills */}
-                  <View style={styles.presetsRow}>
-                    {RATING_PRESETS.map((p) => (
-                      <TouchableOpacity
-                        key={p}
-                        style={[
-                          styles.presetChip,
-                          skillRating === p && styles.presetChipActive,
-                        ]}
-                        onPress={() => setSkillRating(p)}
-                      >
-                        <AppText
-                          style={[
-                            styles.presetChipText,
-                            skillRating === p && styles.presetChipTextActive,
-                          ]}
-                        >
-                          {p.toFixed(1)}
-                        </AppText>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-
-                  <AppText style={styles.fieldHint}>
-                    Pre-filled from your player profile. You can adjust if your rating has recently updated.
-                  </AppText>
-                </View>
-              </View>
-            )}
+              {step === 1 ? (
+                <Step1LeagueRoster
+                  league={activeLeague}
+                  skillConfig={skillConfig}
+                  isSingles={isSingles}
+                  profile={profile}
+                  userFullName={user?.full_name}
+                  userEmail={user?.email}
+                  captainMissing={captainMissing}
+                  captainDraft={captainDraft}
+                  onChangeCaptainDraft={(patch) => {
+                    setCaptainDraft((prev) => ({ ...prev, ...patch }));
+                    setFormError(null);
+                  }}
+                  onSaveCaptainProfile={validateAndPersistCaptainMissing}
+                  isSavingProfile={isUpdatingProfile}
+                  teamName={teamName}
+                  onChangeTeamName={(v) => {
+                    setTeamName(v);
+                    if (errors.teamName) setErrors((prev) => ({ ...prev, teamName: undefined }));
+                  }}
+                  partnerType={partnerType}
+                  onChangePartnerType={(t) => {
+                    setPartnerType(t);
+                    setFormError(null);
+                  }}
+                  memberSearch={memberSearch}
+                  onChangeMemberSearch={setMemberSearch}
+                  eligiblePartners={eligiblePartners}
+                  isLoadingPartners={isLoadingPartners}
+                  selectedPartner={selectedPartner}
+                  onSelectPartner={(p) => {
+                    setSelectedPartner(p);
+                    setSelectedPartnerRatingOverride(
+                      p?.skill_rating != null ? formatSkillRatingValue(p.skill_rating) : '',
+                    );
+                    setFormError(null);
+                    setErrors((prev) => ({ ...prev, partnerSelection: undefined }));
+                  }}
+                  guestPartner={guestPartner}
+                  onChangeGuestPartner={(patch) => {
+                    setGuestPartner((prev) => ({ ...prev, ...patch }));
+                    setFormError(null);
+                  }}
+                  errors={errors}
+                />
+              ) : (
+                <Step2LeagueRatings
+                  isSingles={isSingles}
+                  skillConfig={skillConfig}
+                  captainName={resolvedCaptainName}
+                  captainRating={resolvedCaptainRating}
+                  isCaptainRatingLockedFromProfile={isCaptainRatingLocked}
+                  onChangeCaptainRating={(val) => {
+                    setCaptainDraft((prev) => ({ ...prev, skillRating: val }));
+                    setFormError(null);
+                    setErrors((prev) => ({ ...prev, captainSkillRating: undefined }));
+                  }}
+                  partnerName={resolvedPartnerName}
+                  partnerKindLabel={partnerType === 'club_member' ? 'Club Member' : 'Guest'}
+                  partnerRating={resolvedPartnerRating}
+                  isPartnerRatingLockedFromProfile={isPartnerRatingLocked}
+                  onChangePartnerRating={(val) => {
+                    if (partnerType === 'club_member') {
+                      setSelectedPartnerRatingOverride(val);
+                    } else {
+                      setGuestPartner((prev) => ({ ...prev, skillRating: val }));
+                    }
+                    setFormError(null);
+                    setErrors((prev) => ({
+                      ...prev,
+                      partnerSkillRating: undefined,
+                      guestSkillRating: undefined,
+                    }));
+                  }}
+                  errors={errors}
+                />
+              )}
+            </View>
           </ScrollView>
 
-          {/* Form Error Banner */}
-          {formError ? (
-            <View style={styles.formErrorBox}>
-              <View style={styles.formErrorRow}>
-                <AlertCircle size={16} color="#DC2626" style={{ marginTop: 2 }} />
-                <AppText style={styles.formErrorText}>{formError}</AppText>
-              </View>
-              {(formError.toLowerCase().includes('member') || formError.toLowerCase().includes('membership')) && league.club_id ? (
+          {/* Sticky Bottom Footer (never overlaps ScrollView form fields) */}
+          <View style={styles.footerBar}>
+            <View style={styles.footerInner}>
+              {step === 2 ? (
                 <TouchableOpacity
-                  style={styles.formErrorClubBtn}
-                  onPress={() => {
-                    onClose();
-                    router.push({
-                      pathname: '/player/club-details' as any,
-                      params: { id: league.club_id },
-                    });
-                  }}
+                  style={styles.backBtn}
+                  onPress={handleBack}
                   activeOpacity={0.8}
                 >
-                  <AppText style={styles.formErrorClubBtnText}>
-                    View {league.club_name || 'Host Club'} & Request Membership →
-                  </AppText>
+                  <AppText style={styles.backBtnText}>Back</AppText>
                 </TouchableOpacity>
               ) : null}
-            </View>
-          ) : null}
 
-          {/* Bottom Actions Bar */}
-          <View style={styles.bottomBar}>
-            {step > 1 ? (
               <TouchableOpacity
-                style={styles.backBtn}
-                onPress={handleBack}
-                disabled={isSubmitting}
+                style={styles.primaryBtn}
+                onPress={() => void handleNext()}
+                activeOpacity={0.85}
               >
-                <AppText style={styles.backBtnText}>Back</AppText>
+                <AppText style={styles.primaryBtnText}>
+                  {step === 1 ? 'Continue to Rating' : 'Continue to Checkout'}
+                </AppText>
+                <ChevronRight size={17} color="#FFFFFF" />
               </TouchableOpacity>
-            ) : null}
-
-            <TouchableOpacity
-              style={styles.primaryBtn}
-              onPress={handleNext}
-              disabled={isSubmitting}
-            >
-              <AppText style={styles.primaryBtnText}>
-                {step < 2 ? 'Continue' : 'Continue to Checkout'}
-              </AppText>
-              <ChevronRight size={18} color="#FFFFFF" />
-            </TouchableOpacity>
+            </View>
           </View>
         </KeyboardAvoidingView>
 
-        {isCheckoutOpen && (
+        {/* Step 3: Shared Backend-Driven Checkout & Payment Verification Modal */}
+        {isCheckoutOpen ? (
           <CheckoutModal
             visible={isCheckoutOpen}
             onClose={() => {
               setIsCheckoutOpen(false);
-              if (confirmedTeam) {
-                onSuccess?.(confirmedTeam);
+              if (completedReg) {
+                onSuccess?.(completedReg);
+                onClose();
               }
-              onClose();
             }}
             showBackButton
             onBack={() => setIsCheckoutOpen(false)}
-            clubId={league.club_id || ''}
-            clubName={league.club_name || undefined}
+            clubId={activeLeague.club_id || ''}
+            clubName={activeLeague.club_name || undefined}
             purpose="league"
-            activityId={league.id}
-            activityTitle={league.name}
-            activitySubtitle={`${isSingles ? 'Singles' : 'Doubles'} League · ${league.number_of_weeks} Weeks`}
+            activityId={activeLeague.id}
+            activityTitle={activeLeague.name}
+            activitySubtitle={`${isSingles ? 'Singles' : 'Doubles'} League · ${activeLeague.number_of_weeks} Weeks`}
+            summaryDetails={checkoutSummaryRows}
+            metadata={checkoutMetadata}
             requiresAgreement
-            agreementLabel="I confirm that the roster and rating information submitted above is accurate, and I agree to participate in scheduled matches according to league rules."
-            summaryDetails={[
-              {
-                key: 'division',
-                label: 'Format',
-                value: `${isSingles ? 'Singles' : 'Doubles'} League`,
-                icon: 'trophy',
-              },
-              {
-                key: 'season',
-                label: 'Season',
-                value: `${league.number_of_weeks} Weeks · Top ${league.playoff_team_count} Playoffs`,
-                icon: 'calendar',
-              },
-              {
-                key: 'team',
-                label: isSingles ? 'Entry Name' : 'Team Name',
-                value: teamName.trim(),
-                icon: 'award',
-              },
-              {
-                key: 'players',
-                label: 'Player(s)',
-                value: isSingles
-                  ? profile?.full_name || user?.full_name || 'Player'
-                  : `${profile?.full_name || user?.full_name || 'Player'} & ${
-                      partnerType === 'club_member'
-                        ? selectedPartner?.full_name || 'Partner'
-                        : manualPartnerName.trim()
-                    }`,
-                icon: 'users',
-              },
-              {
-                key: 'rating',
-                label: 'Declared Rating',
-                value: skillRating !== null ? skillRating.toFixed(1) : '—',
-                icon: 'tag',
-              },
-            ] as CheckoutSummaryDetail[]}
-            onConfirmSubmit={handleCheckoutConfirm}
-            onSuccess={() => {
-              // Shared CheckoutModal displays confirmation until user taps Done
+            agreementLabel="I confirm that all roster details and individual skill ratings are accurate, and I agree to participate according to league rules."
+            onSuccess={(verifyRes) => {
+              const fulfillment = verifyRes.booking_or_registration || {};
+              setCompletedReg({
+                id: fulfillment.team_id || fulfillment.id || '',
+                league_id: activeLeague.id,
+                name: fulfillment.team_name || (isSingles ? resolvedCaptainName : teamName.trim()),
+                seed: null,
+                members: [],
+              });
+              invalidateLeagueSyncQueries(queryClient, activeLeague.id, activeLeague.club_id);
             }}
           />
-        )}
+        ) : null}
       </SafeAreaView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  modalSafe: {
+  safeArea: {
     flex: 1,
-    backgroundColor: '#F8FAF9',
+    backgroundColor: '#F3F8F5',
   },
-  keyboardContainer: {
+  flexContainer: {
     flex: 1,
   },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-  },
-  headerInfo: {
-    flex: 1,
-    marginRight: 12,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  headerLeagueName: {
-    fontSize: 13,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepperContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  stepItem: {
-    alignItems: 'center',
-  },
-  stepCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
-  },
-  stepCircleActive: {
-    backgroundColor: '#0D9488',
-  },
-  stepNum: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#64748B',
-  },
-  stepNumActive: {
-    color: '#FFFFFF',
-  },
-  stepLabel: {
-    fontSize: 11,
-    color: '#94A3B8',
-    fontWeight: '500',
-  },
-  stepLabelActive: {
-    color: '#0D9488',
-    fontWeight: '700',
-  },
-  stepLine: {
-    width: 48,
-    height: 2,
-    backgroundColor: '#E2E8F0',
-    marginHorizontal: 8,
-    marginBottom: 16,
-  },
-  stepLineActive: {
-    backgroundColor: '#0D9488',
-  },
-  errorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    marginHorizontal: 16,
-    marginTop: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-  },
-  errorBannerText: {
-    flex: 1,
-    marginLeft: 8,
-    fontSize: 13,
-    color: '#B91C1C',
-    fontWeight: '500',
-  },
-  scrollBody: {
+  scrollView: {
     flex: 1,
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 32,
-  },
-  stepSection: {},
-  formatSummaryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 12,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    ...Shadows.sm,
-  },
-  summaryItem: {
-    alignItems: 'center',
-  },
-  summaryLabel: {
-    fontSize: 11,
-    color: '#64748B',
-    marginBottom: 4,
-    fontWeight: '500',
-  },
-  summaryVal: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  summaryDivider: {
-    width: 1,
-    height: 28,
-    backgroundColor: '#E2E8F0',
-  },
-  fieldGroup: {
-    marginBottom: 16,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#334155',
-    marginBottom: 6,
-  },
-  reqAsterisk: {
-    color: '#DC2626',
-  },
-  textInput: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: '#0F172A',
-  },
-  fieldHint: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 6,
-  },
-  playerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  avatarCircle: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#0D9488',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarCirclePartner: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#3B82F6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarInitial: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 17,
-  },
-  playerName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  playerSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  roleTag: {
-    backgroundColor: '#ECFDF5',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-    marginLeft: 8,
-  },
-  roleTagText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#059669',
-  },
-  partnerSection: {
-    marginTop: 8,
-  },
-  sectionHeader: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 10,
-  },
-  modeToggleRow: {
-    flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    borderRadius: 10,
-    padding: 3,
-    marginBottom: 14,
-  },
-  modeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  modeBtnActive: {
-    backgroundColor: '#0D9488',
-  },
-  modeBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#475569',
-    marginLeft: 6,
-  },
-  modeBtnTextActive: {
-    color: '#FFFFFF',
-  },
-  selectedPartnerCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  changePartnerBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#DBEAFE',
-  },
-  changePartnerText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#1D4ED8',
-  },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    paddingHorizontal: 12,
-    marginBottom: 10,
-  },
-  searchInput: {
-    flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    fontSize: 14,
-    color: '#0F172A',
-  },
-  loadingBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-  },
-  loadingText: {
-    marginLeft: 8,
-    fontSize: 13,
-    color: '#64748B',
-  },
-  partnerList: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    overflow: 'hidden',
-  },
-  partnerOptionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  optionAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#E0F2FE',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  optionAvatarText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0284C7',
-  },
-  optionName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#0F172A',
-  },
-  optionSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  selectBtnPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-  },
-  selectBtnPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#16A34A',
-  },
-  emptyMembersBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  emptyMembersText: {
-    fontSize: 13,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  infoBanner: {
-    flexDirection: 'row',
-    backgroundColor: '#F0FDFA',
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#CCFBF1',
-    marginBottom: 16,
-  },
-  infoBannerTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F766E',
-  },
-  infoBannerSub: {
-    fontSize: 12,
-    color: '#115E59',
-    marginTop: 4,
-    lineHeight: 16,
-  },
-  ratingDisplayRow: {
-    alignItems: 'center',
-    marginVertical: 10,
-  },
-  ratingDisplayBadge: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    ...Shadows.sm,
-  },
-  ratingDisplayNum: {
-    fontSize: 32,
-    fontWeight: '800',
-    color: '#0D9488',
-  },
-  ratingDisplayUnit: {
-    fontSize: 12,
-    color: '#64748B',
-    fontWeight: '500',
-    marginTop: 2,
-  },
-  presetsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    justifyContent: 'center',
-    marginVertical: 10,
-  },
-  presetChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-  },
-  presetChipActive: {
-    backgroundColor: '#0D9488',
-    borderColor: '#0D9488',
-  },
-  presetChipText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  presetChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  feeBreakdownCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginTop: 10,
-    ...Shadows.sm,
-  },
-  feeHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  feeCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginLeft: 8,
-  },
-  feeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
-  },
-  feeItemLabel: {
-    fontSize: 13,
-    color: '#64748B',
-  },
-  feeItemVal: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#0F172A',
-  },
-  feeDivider: {
-    height: 1,
-    backgroundColor: '#E2E8F0',
-    marginVertical: 10,
-  },
-  feeTotalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  feeTotalLabel: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  feeTotalVal: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0D9488',
-  },
-  paymentTermsBox: {
-    flexDirection: 'row',
-    backgroundColor: '#F8FAF9',
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 12,
-  },
-  paymentTermsText: {
-    flex: 1,
-    marginLeft: 6,
-    fontSize: 11,
-    color: '#64748B',
-    lineHeight: 15,
-  },
-  reviewCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 16,
-    ...Shadows.sm,
-  },
-  reviewHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  reviewLeagueTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  reviewLeagueSub: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  reviewDivider: {
-    height: 1,
-    backgroundColor: '#E2E8F0',
-    marginVertical: 14,
-  },
-  reviewGrid: {},
-  reviewRow: {
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F8FAF9',
-  },
-  reviewRowLabel: {
-    fontSize: 12,
-    color: '#64748B',
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  reviewRowVal: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#0F172A',
-  },
-  termsRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  checkbox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: '#CBD5E1',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-    marginTop: 2,
-  },
-  checkboxActive: {
-    backgroundColor: '#0D9488',
-    borderColor: '#0D9488',
-  },
-  termsText: {
-    flex: 1,
-    fontSize: 12,
-    color: '#475569',
-    lineHeight: 18,
-  },
-  bottomBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+    paddingBottom: 24,
+  },
+  responsiveInner: {
+    maxWidth: 640,
+    width: '100%',
+    alignSelf: 'center',
     gap: 12,
   },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  errorBannerText: {
+    fontSize: 12.5,
+    color: '#B91C1C',
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  clubActionLink: {
+    marginTop: 6,
+  },
+  clubActionLinkText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: Colors.brand.primary,
+  },
+  footerBar: {
+    backgroundColor: Colors.white,
+    borderTopWidth: 1,
+    borderTopColor: '#E2ECE7',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  footerInner: {
+    maxWidth: 640,
+    width: '100%',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   backBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 14,
+    height: 46,
+    paddingHorizontal: 18,
     borderRadius: 12,
     backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backBtnText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#475569',
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#334155',
   },
   primaryBtn: {
     flex: 1,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: Colors.brand.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0D9488',
-    paddingVertical: 14,
-    borderRadius: 12,
     gap: 6,
   },
-  primaryBtnDisabled: {
-    backgroundColor: '#94A3B8',
-  },
   primaryBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  formErrorBox: {
-    marginHorizontal: 20,
-    marginBottom: 8,
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    borderRadius: 10,
-    padding: 12,
-    gap: 8,
-  },
-  formErrorRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
-  formErrorText: {
-    flex: 1,
-    fontSize: 12.5,
-    color: '#DC2626',
-    lineHeight: 18,
-  },
-  formErrorClubBtn: {
-    backgroundColor: '#DC2626',
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    alignSelf: 'flex-start',
-  },
-  formErrorClubBtnText: {
-    fontSize: 12,
+    fontSize: 14.5,
     fontWeight: '700',
     color: '#FFFFFF',
   },

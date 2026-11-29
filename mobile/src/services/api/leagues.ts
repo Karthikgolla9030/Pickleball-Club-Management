@@ -298,15 +298,30 @@ export const leagueApi = {
 
   registerPlayerLeague(
     leagueId: string,
-    payload: PlayerLeagueRegisterPayload | { teamName: string; partnerMembershipId?: string | null; partnerName?: string | null; skillRating?: number | null; paymentCollected?: boolean }
+    payload: PlayerLeagueRegisterPayload
   ): Promise<LeagueTeam> {
     return apiClient.post<LeagueTeam>(`${playerLeagueBase()}/${leagueId}/register`, {
-      team_name: payload.teamName,
+      team_name: payload.teamName ?? null,
       partner_membership_id: payload.partnerMembershipId || null,
       partner_name: payload.partnerName || null,
-      skill_rating: (payload as any).skillRating ?? null,
-      ...((payload as any).paymentCollected !== undefined
-        ? { payment_collected: (payload as any).paymentCollected }
+      partner_first_name: payload.partnerFirstName || null,
+      partner_last_name: payload.partnerLastName || null,
+      partner_email: payload.partnerEmail || null,
+      partner_phone_country_code: payload.partnerPhoneCountryCode || null,
+      partner_phone: payload.partnerPhone || null,
+      partner_gender: payload.partnerGender || null,
+      partner_date_of_birth: payload.partnerDateOfBirth || null,
+      partner_age: payload.partnerAge ?? null,
+      partner_skill_rating: payload.partnerSkillRating ?? null,
+      skill_rating: payload.skillRating ?? null,
+      phone_country_code: payload.phoneCountryCode || null,
+      phone: payload.phone || null,
+      gender: payload.gender || null,
+      date_of_birth: payload.dateOfBirth || null,
+      age: payload.age ?? null,
+      notes: payload.notes || null,
+      ...(payload.paymentCollected !== undefined
+        ? { payment_collected: payload.paymentCollected }
         : {}),
     });
   },

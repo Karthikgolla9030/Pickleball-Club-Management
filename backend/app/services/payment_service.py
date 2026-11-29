@@ -22,6 +22,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -1225,21 +1226,63 @@ class PaymentService:
         elif payload.purpose == PaymentPurpose.LEAGUE:
             if not payload.activity_id:
                 raise HTTPException(status_code=400, detail="activity_id (league_id) is required for league registration")
-            league = await self.league_repo.get_by_id(payload.activity_id, club_id=payload.club_id)
+            league = await self.league_repo.get_league(payload.activity_id, club_id=payload.club_id)
             if not league:
                 raise HTTPException(status_code=404, detail="League not found in this club")
+
             fee_raw = _first_non_none(getattr(league, "registration_fee", None), Decimal("0.00"))
             base_amount = Decimal(str(fee_raw)).quantize(Decimal("0.01"))
 
+            l_meta = payload.metadata or {}
             summary.update({
                 "title": f"League: {league.name}",
                 "activity_name": league.name,
                 "league_id": str(league.id),
+                "team_size": league.team_size,
             })
             meta_dict.update({
                 "league_id": str(league.id),
-                "notes": payload.notes,
+                "team_name": l_meta.get("team_name"),
+                "partner_membership_id": l_meta.get("partner_membership_id"),
+                "partner_name": l_meta.get("partner_name"),
+                "partner_first_name": l_meta.get("partner_first_name"),
+                "partner_last_name": l_meta.get("partner_last_name"),
+                "partner_email": l_meta.get("partner_email"),
+                "partner_phone_country_code": l_meta.get("partner_phone_country_code"),
+                "partner_phone": l_meta.get("partner_phone"),
+                "partner_gender": l_meta.get("partner_gender"),
+                "partner_date_of_birth": l_meta.get("partner_date_of_birth"),
+                "partner_age": l_meta.get("partner_age"),
+                "partner_skill_rating": l_meta.get("partner_skill_rating"),
+                "skill_rating": l_meta.get("skill_rating"),
+                "phone_country_code": l_meta.get("phone_country_code"),
+                "phone": l_meta.get("phone"),
+                "gender": l_meta.get("gender"),
+                "date_of_birth": l_meta.get("date_of_birth"),
+                "age": l_meta.get("age"),
+                "notes": payload.notes or l_meta.get("notes"),
             })
+
+            from app.services.league_service import LeagueService
+            await LeagueService(self.db).validate_player_registration(
+                league_id=league.id,
+                user=user,
+                meta=meta_dict,
+            )
+
+            if not payload.preview_only:
+                dup_paid_stmt = select(Payment.id).where(
+                    Payment.player_id == user_id,
+                    Payment.league_id == league.id,
+                    Payment.purpose == PaymentPurpose.LEAGUE,
+                    Payment.status == PaymentStatus.SUCCEEDED,
+                )
+                dup_paid = (await self.db.execute(dup_paid_stmt)).scalar_one_or_none()
+                if dup_paid is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="A completed payment already exists for this league registration.",
+                    )
 
         elif payload.purpose == PaymentPurpose.MEMBERSHIP:
             if not payload.activity_id:
@@ -1517,6 +1560,22 @@ class PaymentService:
                     "registration_id": str(existing_reg.id),
                     "status": existing_reg.status.value,
                 }
+        elif payment.purpose == PaymentPurpose.LEAGUE and payment.league_id:
+            caller_pm = await self.player_membership_repo.get_by_user_and_club(
+                user_id=payment.player_id, club_id=payment.club_id
+            )
+            if caller_pm:
+                existing_team = await self.league_repo.find_player_team_in_league(
+                    payment.league_id, caller_pm.id
+                )
+                if existing_team:
+                    already_fulfilled_info = {
+                        "reference": payment.reference,
+                        "league_id": str(payment.league_id),
+                        "team_id": str(existing_team.id),
+                        "team_name": existing_team.name,
+                        "status": "confirmed",
+                    }
 
         if payment.status == PaymentStatus.SUCCEEDED:
             full = await self.payment_repo.get_by_id(payment.id)
@@ -1864,6 +1923,76 @@ class PaymentService:
             league_id = payment.league_id or (UUID(meta["league_id"]) if "league_id" in meta else None)
             if league_id:
                 booking_or_reg["league_id"] = str(league_id)
+                if any(
+                    meta.get(k) is not None
+                    for k in ("team_name", "partner_membership_id", "partner_name", "skill_rating", "partner_skill_rating")
+                ):
+                    try:
+                        from app.services.league_service import (
+                            LeagueService,
+                            build_league_register_payload_from_meta,
+                        )
+
+                        caller_pm = await self.player_membership_repo.get_by_user_and_club(
+                            user_id=payment.player_id, club_id=payment.club_id
+                        )
+                        existing_team = (
+                            await self.league_repo.find_player_team_in_league(league_id, caller_pm.id)
+                            if caller_pm
+                            else None
+                        )
+                        if existing_team:
+                            booking_or_reg.update({
+                                "team_id": str(existing_team.id),
+                                "team_name": existing_team.name,
+                                "status": "confirmed",
+                            })
+                        else:
+                            player_user = await self.user_repo.get_by_id(payment.player_id)
+                            if player_user:
+                                reg_payload = build_league_register_payload_from_meta(meta)
+                                reg_team = await LeagueService(self.db).register_player_team(
+                                    league_id=league_id,
+                                    user=player_user,
+                                    payload=reg_payload,
+                                    skip_payment_creation=True,
+                                )
+                                booking_or_reg.update({
+                                    "team_id": str(reg_team.id),
+                                    "team_name": reg_team.name,
+                                    "status": "confirmed",
+                                })
+                    except HTTPException as exc:
+                        err_lower = str(exc.detail).lower()
+                        if payment.status == PaymentStatus.SUCCEEDED and (
+                            "capacity" in err_lower or "full" in err_lower or "already registered" in err_lower or "already exists" in err_lower
+                        ):
+                            payment.status = PaymentStatus.REFUNDED
+                            payment.refund_reason = f"League registration fulfillment failed: {exc.detail}. Automatic refund initiated."
+                            payment.refunded_at = now
+                            payment.refunded_amount = payment.amount
+                            await self.db.commit()
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail=f"{exc.detail} A full refund has been initiated.",
+                            ) from exc
+                        raise
+                    except Exception as e:
+                        logger.error(f"League auto-registration fulfillment error: {e}")
+                        if payment.status == PaymentStatus.SUCCEEDED:
+                            payment.status = PaymentStatus.REFUNDED
+                            payment.refund_reason = "League registration fulfillment failed during checkout. Automatic refund initiated."
+                            payment.refunded_at = now
+                            payment.refunded_amount = payment.amount
+                            await self.db.commit()
+                            raise HTTPException(
+                                status_code=status.HTTP_409_CONFLICT,
+                                detail="Unable to complete league registration after payment. A full refund has been initiated.",
+                            ) from e
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"League registration failed: {str(e)}",
+                        ) from e
 
         elif payment.purpose == PaymentPurpose.MEMBERSHIP:
             plan_id = UUID(meta["plan_id"]) if "plan_id" in meta else None

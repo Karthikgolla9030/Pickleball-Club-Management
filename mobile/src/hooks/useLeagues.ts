@@ -703,31 +703,45 @@ export function usePlayerLeagueRegistrationStatus(leagueId: string | null) {
   });
 }
 
+export function invalidateLeagueSyncQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  leagueId?: string | null,
+  clubId?: string | null,
+) {
+  if (leagueId) {
+    queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'my-registration'] });
+    queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'eligible-partners'] });
+    queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'teams'] });
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId) });
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_STANDINGS(leagueId) });
+    if (clubId) {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_TEAMS(clubId, leagueId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_STANDINGS(clubId, leagueId) });
+    }
+  }
+  if (clubId) {
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+  }
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
+  queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
+  queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+  queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
+  queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_PROFILE });
+}
+
 export function usePlayerRegisterLeague(leagueId: string | null) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (payload: PlayerLeagueRegisterPayload | {
-      teamName: string;
-      partnerMembershipId?: string | null;
-      partnerName?: string | null;
-      skillRating?: number | null;
-      paymentCollected?: boolean;
-    }) => {
+    mutationFn: (payload: PlayerLeagueRegisterPayload) => {
       if (!leagueId) throw new Error('League ID required');
       return leagueApi.registerPlayerLeague(leagueId, payload);
     },
     onSuccess: () => {
-      if (leagueId) {
-        queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'my-registration'] });
-        queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'eligible-partners'] });
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId) });
-      }
-      queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+      invalidateLeagueSyncQueries(queryClient, leagueId);
     },
   });
 }
@@ -755,15 +769,7 @@ export function usePlayerCancelLeagueRegistration(leagueId: string | null) {
       return leagueApi.cancelPlayerRegistration(leagueId);
     },
     onSuccess: () => {
-      if (leagueId) {
-        queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'my-registration'] });
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId) });
-      }
-      queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+      invalidateLeagueSyncQueries(queryClient, leagueId);
     },
   });
 }
