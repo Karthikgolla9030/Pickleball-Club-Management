@@ -62,7 +62,6 @@ import {
   usePlatformBanners,
 } from '@/hooks';
 import { resolveEventCover } from '@/utils/imageResolution';
-import { resolveMediaUrl } from '@/utils';
 import {
   EVENT_STATUS_LABELS,
   EVENT_TYPE_LABELS,
@@ -409,31 +408,7 @@ export default function ClubEventsScreen() {
   // Header content rendered inside FlatList for smooth scrolling
   const renderListHeader = () => (
     <>
-      {/* 1. HERO BANNER */}
-      <View style={styles.heroContainer}>
-        {clubBranding?.default_event_banner_url ? (
-          <Image
-            source={{ uri: resolveMediaUrl(clubBranding.default_event_banner_url) }}
-            style={styles.heroDecorImage}
-            resizeMode="cover"
-          />
-        ) : null}
-        <View style={styles.heroTextContainer}>
-          <AppText style={styles.heroTag}>CLUB EVENTS</AppText>
-          <AppText style={styles.heroTitle}>More Than a Game</AppText>
-          <AppText style={styles.heroSubtitle}>
-            Social nights, clinics, and community{'\n'}events to bring players together.
-          </AppText>
-          <View style={styles.heroAccentBar} />
-        </View>
-        <View style={styles.heroScriptContainer}>
-          <AppText style={styles.heroScriptText}>
-            Play{'\n'}Meet{'\n'}Belong
-          </AppText>
-        </View>
-      </View>
-
-      {/* 2. 4-COLUMN STATISTICS ROW */}
+      {/* 1. 4-COLUMN STATISTICS ROW */}
       <MetricGrid
         columns={4}
         valueFirst={true}
@@ -650,75 +625,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
-  },
-
-  // Hero Banner
-  heroContainer: {
-    marginHorizontal: 16,
-    marginBottom: 14,
-    borderRadius: 16,
-    overflow: 'hidden',
-    height: 125,
-    backgroundColor: '#0F382E',
-    position: 'relative',
-    borderWidth: 1,
-    borderColor: '#194A3C',
-    justifyContent: 'center',
-  },
-  heroDecorImage: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: '46%',
-    height: '100%',
-  },
-  heroTextContainer: {
-    paddingLeft: 18,
-    paddingRight: 8,
-    width: '66%',
-    zIndex: 2,
-  },
-  heroTag: {
-    fontSize: 9.5,
-    fontWeight: '700',
-    color: '#6EE7B7',
-    letterSpacing: 0.8,
-    marginBottom: 3,
-  },
-  heroTitle: {
-    fontSize: 21,
-    fontWeight: '700',
-    color: '#FFFFFF',
-    lineHeight: 25,
-    letterSpacing: -0.2,
-  },
-  heroSubtitle: {
-    fontSize: 11,
-    color: '#D1FAE5',
-    lineHeight: 14.5,
-    marginTop: 4,
-  },
-  heroAccentBar: {
-    width: 36,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: '#10B981',
-    marginTop: 6,
-  },
-  heroScriptContainer: {
-    position: 'absolute',
-    right: 14,
-    top: 14,
-    zIndex: 3,
-  },
-  heroScriptText: {
-    color: '#D1FAE5',
-    fontSize: 13.5,
-    lineHeight: 16,
-    fontStyle: 'italic',
-    textAlign: 'right',
-    opacity: 0.85,
   },
 
   // Metrics

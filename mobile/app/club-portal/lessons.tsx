@@ -132,7 +132,7 @@ import {
   type LessonType,
   type UpdateLessonPayload,
 } from '@/types';
-import { formatCurrency, resolveMediaUrl, parseIsoToLocalParts } from '@/utils';
+import { formatCurrency, parseIsoToLocalParts } from '@/utils';
 import { resolveLessonImage, resolveLessonPictureDetails } from '@/utils/imageResolution';
 
 type StaffTab = 'lessons' | 'coaches' | 'lesson_types';
@@ -982,29 +982,7 @@ export default function ClubLessonsScreen() {
 
   const renderHeader = () => (
     <>
-      {/* 2. HERO / BANNER SECTION */}
-      <View style={styles.promoBannerContainer}>
-        <Image
-          source={
-            clubBranding?.default_lesson_banner_url
-              ? { uri: resolveMediaUrl(clubBranding.default_lesson_banner_url) }
-              : require('../../assets/lessons/hero_decor.jpg')
-          }
-          style={styles.promoBannerDecor}
-          resizeMode="cover"
-        />
-        <View style={styles.promoTextContainer}>
-          <AppText style={styles.promoHeading}>
-            Better Players,{'\n'}Stronger Community
-          </AppText>
-          <AppText style={styles.promoSubtitle}>
-            Manage lessons and coaching{'\n'}programs for your members.
-          </AppText>
-          <View style={styles.promoAccentBar} />
-        </View>
-      </View>
-
-      {/* 4. MAIN TAB NAVIGATION */}
+      {/* MAIN TAB NAVIGATION */}
       <View style={styles.tabContainer}>
         <View style={styles.segmentedControl}>
           {(
@@ -1848,57 +1826,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
-  },
-
-  // Promo Hero Banner
-  promoBannerContainer: {
-    marginHorizontal: 16,
-    marginBottom: 12,
-    borderRadius: 16,
-    overflow: 'hidden',
-    height: 116,
-    backgroundColor: '#0F382E',
-    position: 'relative',
-    borderWidth: 1,
-    borderColor: '#194A3C',
-    justifyContent: 'center',
-  },
-  promoBannerDecor: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: '48%',
-    height: '100%',
-  },
-  promoTextContainer: {
-    paddingLeft: 18,
-    paddingRight: 8,
-    width: '66%',
-    zIndex: 2,
-    justifyContent: 'center',
-    height: '100%',
-  },
-  promoHeading: {
-    color: '#FFFFFF',
-    fontSize: 20,
-    fontWeight: '800',
-    lineHeight: 24,
-    letterSpacing: -0.2,
-  },
-  promoSubtitle: {
-    color: '#A7F3D0',
-    fontSize: 11,
-    fontWeight: '500',
-    lineHeight: 15,
-    marginTop: 4,
-  },
-  promoAccentBar: {
-    width: 36,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: '#10B981',
-    marginTop: 8,
   },
 
   // Segmented Tabs
