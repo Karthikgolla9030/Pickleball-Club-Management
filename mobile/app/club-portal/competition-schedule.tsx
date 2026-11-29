@@ -266,11 +266,12 @@ export default function CompetitionScheduleScreen() {
 
   return (
     <Screen style={styles.container}>
-      <PortalSectionHeader title="Competition Schedule" />
+      <PortalSectionHeader title="Competition Schedule" bottomGap />
       {/* Subtitle + Action row — AppHeader already shows 'Court Schedules' */}
       <ScreenHeader
         title=""
         subtitle={`${clubName ?? 'Club'} • Match Timeline & Assignments`}
+        style={{ paddingTop: 0 }}
         rightElement={
           <Button
             label="Unscheduled"

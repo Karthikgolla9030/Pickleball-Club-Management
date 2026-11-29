@@ -882,7 +882,7 @@ export default function ClubMembersScreen() {
     return (
       <Screen style={styles.screenContainer}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        <PortalSectionHeader title="Members" subtitle="Manage staff roles and club members" />
+        <PortalSectionHeader title="Members" bottomGap />
         <ErrorState
           title="Access Denied"
           message="You do not have permission to view or manage club members."
@@ -910,7 +910,7 @@ export default function ClubMembersScreen() {
     return (
       <Screen style={styles.screenContainer}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        <PortalSectionHeader title="Members" subtitle="Manage staff roles and club members" />
+        <PortalSectionHeader title="Members" bottomGap />
         <ErrorState
           title="Unable to Load Members"
           message={currentError.message || 'A network error occurred.'}
@@ -1452,7 +1452,7 @@ export default function ClubMembersScreen() {
   return (
     <Screen style={styles.screenContainer}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-      <PortalSectionHeader title="Members" subtitle="Manage staff roles and club members" />
+      <PortalSectionHeader title="Members" bottomGap />
 
       {/* Main List */}
       <View style={styles.screenInner}>

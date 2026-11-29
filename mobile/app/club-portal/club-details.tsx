@@ -462,7 +462,7 @@ export default function ClubDetailsScreen() {
     return (
       <Screen style={styles.screenContainer}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        <PortalSectionHeader title="Club Details" showBack={router.canGoBack()} />
+        <PortalSectionHeader title="Club Details" showBack={router.canGoBack()} bottomGap />
         <LoadingState message="Loading club details..." />
       </Screen>
     );
@@ -473,7 +473,7 @@ export default function ClubDetailsScreen() {
     return (
       <Screen style={styles.screenContainer}>
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        <PortalSectionHeader title="Club Details" showBack={router.canGoBack()} />
+        <PortalSectionHeader title="Club Details" showBack={router.canGoBack()} bottomGap />
         <ErrorState
           title="Unable to Load Club Details"
           message={error?.message || 'A network error occurred while loading club profile.'}
@@ -491,6 +491,7 @@ export default function ClubDetailsScreen() {
       <PortalSectionHeader
         title="Club Details"
         showBack={router.canGoBack()}
+        bottomGap
       />
 
       {/* Unified Club Details Segmented Navigation */}
@@ -1196,7 +1197,7 @@ const styles = StyleSheet.create({
   },
   tabsOuter: {
     paddingHorizontal: Spacing[4],
-    paddingTop: Spacing[1],
+    paddingTop: 0,
     paddingBottom: Spacing[3],
     backgroundColor: '#F4F8F5',
   },

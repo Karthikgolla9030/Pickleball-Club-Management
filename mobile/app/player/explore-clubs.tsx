@@ -41,6 +41,7 @@ import {
   ErrorState,
   LoadingState,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import { useClubDiscovery } from '@/hooks';
@@ -374,7 +375,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     maxWidth: 680,
     width: '100%',
     alignSelf: 'center',

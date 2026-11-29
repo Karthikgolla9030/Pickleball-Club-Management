@@ -379,7 +379,7 @@ export default function ClubLeaguesScreen() {
       {/* Standardized Unified Top Header */}
       <PortalSectionHeader
         title="Leagues"
-        subtitle="Manage and run your club leagues"
+        bottomGap
         rightElement={
           canManage ? (
             <TouchableOpacity

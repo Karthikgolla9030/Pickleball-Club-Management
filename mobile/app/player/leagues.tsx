@@ -32,6 +32,7 @@ import {
   LeagueCard,
   LoadingState,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
 } from '@/components';
 import {
   LeagueRegistrationDetailsModal,
@@ -476,7 +477,7 @@ const styles = StyleSheet.create({
   },
   introContainer: {
     paddingHorizontal: Spacing.lg,
-    paddingTop: 10,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: Spacing.xs,
     backgroundColor: '#F3F8F5',
   },

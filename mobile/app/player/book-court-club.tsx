@@ -43,6 +43,7 @@ import {
   ErrorState,
   LoadingState,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import { usePlayerClubs } from '@/hooks';
@@ -205,10 +206,7 @@ export default function BookCourtClubScreen() {
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <Screen safeArea={false} style={styles.screen}>
-      <PortalSectionHeader
-        title="Book a Court"
-        subtitle="Choose a club to see courts"
-      />
+      <PortalSectionHeader title="Book a Court" />
 
       {isLoading ? (
         <LoadingState message="Loading your clubs…" />
@@ -367,7 +365,7 @@ const styles = StyleSheet.create({
   // List
   listContent: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     gap: 12,
   },
   listHeader: {

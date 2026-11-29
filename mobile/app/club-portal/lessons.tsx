@@ -77,6 +77,7 @@ import {
   MetricGrid,
   ModalSheet,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
   SelectPickerInput,
   LessonRosterModal,
@@ -970,10 +971,7 @@ export default function ClubLessonsScreen() {
   if (!canManageLessons) {
     return (
       <Screen style={styles.container}>
-        <PortalSectionHeader
-          title="Lessons & Coaching"
-          subtitle="Book and manage coaching sessions"
-        />
+        <PortalSectionHeader title="Lessons & Coaching" />
         <EmptyState
           title="Access Restricted"
           description={`You do not have permission to manage lessons or coaching for ${clubName ?? 'this club'}. Only Club Owners and Managers can access this module.`}
@@ -1123,7 +1121,6 @@ export default function ClubLessonsScreen() {
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
       <PortalSectionHeader
         title="Lessons & Coaching"
-        subtitle="Book and manage coaching sessions"
         rightElement={headerAction}
       />
 
@@ -1857,7 +1854,6 @@ const styles = StyleSheet.create({
   promoBannerContainer: {
     marginHorizontal: 16,
     marginBottom: 12,
-    marginTop: 4,
     borderRadius: 16,
     overflow: 'hidden',
     height: 116,
@@ -2166,6 +2162,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.1,
   },
   listContent: {
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 100,
   },
 

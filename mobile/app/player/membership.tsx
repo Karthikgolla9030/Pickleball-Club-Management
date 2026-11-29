@@ -36,7 +36,7 @@ import {
 } from 'lucide-react-native';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { AppText, CheckoutModal, ModalSheet, PortalSectionHeader } from '@/components';
+import { AppText, CheckoutModal, ModalSheet, PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from '@/components';
 import {
   useActiveClub,
   usePlayerClubs,
@@ -662,10 +662,7 @@ export default function PlayerMembershipScreen() {
 
   return (
     <View style={styles.container}>
-      <PortalSectionHeader
-        title="My Membership"
-        subtitle="Manage your club memberships and benefits."
-      />
+      <PortalSectionHeader title="My Membership" />
 
       <ScrollView
         style={styles.scrollView}
@@ -904,7 +901,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     maxWidth: 680,
     width: '100%',
     alignSelf: 'center',

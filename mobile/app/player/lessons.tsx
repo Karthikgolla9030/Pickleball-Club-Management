@@ -61,7 +61,7 @@ import {
   CreditCard,
 } from 'lucide-react-native';
 
-import { AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader } from '@/components';
+import { AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from '@/components';
 import { lessonApi } from '@/services/api';
 import {
   useActiveClub,
@@ -611,10 +611,7 @@ export default function PlayerLessonsScreen() {
   return (
     <View style={styles.container}>
       {/* ─── Top Header ─── */}
-      <PortalSectionHeader
-        title="Lessons"
-        subtitle="Explore coaching sessions and improve your game"
-      />
+      <PortalSectionHeader title="Lessons" />
 
       {/* ─── Content ScrollView ─── */}
       <ScrollView
@@ -979,7 +976,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 110,
     maxWidth: 680,
     width: '100%',

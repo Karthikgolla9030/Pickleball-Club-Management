@@ -60,6 +60,7 @@ import {
   ModalSheet,
   PlatformButton,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import {
@@ -412,7 +413,7 @@ export default function ClubPaymentsScreen() {
   if (!canManagePayments) {
     return (
       <Screen style={styles.container}>
-        <PortalSectionHeader title="Payments" subtitle="Revenue and transactions" />
+        <PortalSectionHeader title="Payments" />
         <EmptyState
           title="Access Restricted"
           description="Only club owners and managers have permission to view club payments and revenue."
@@ -684,7 +685,7 @@ export default function ClubPaymentsScreen() {
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ─── Compact Header ─────────────────────────────────────────────────── */}
-      <PortalSectionHeader title="Payments" subtitle="Revenue and transactions" />
+      <PortalSectionHeader title="Payments" />
 
       {/* ─── Main Content List ──────────────────────────────────────────────── */}
       {isPaymentsLoading && !isRefetching && allPayments.length === 0 ? (
@@ -1191,7 +1192,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     gap: 12,
   },
   emptyContainer: {

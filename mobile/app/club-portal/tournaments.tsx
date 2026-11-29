@@ -50,6 +50,7 @@ import {
   LoadingState,
   ModalSheet,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
   TournamentCard,
   TournamentWizardModal,
@@ -512,7 +513,7 @@ export default function ClubTournamentsScreen() {
   if (!canManageTournaments) {
     return (
       <Screen style={styles.container}>
-        <PortalSectionHeader title="Tournaments" subtitle="Compete. Connect. Play More." />
+        <PortalSectionHeader title="Tournaments" bottomGap />
         <Card style={styles.permissionCard}>
           <AppText variant="heading2" style={styles.permissionTitle}>
             Tournament Management
@@ -685,7 +686,6 @@ export default function ClubTournamentsScreen() {
       {/* Top Mobile Header */}
       <PortalSectionHeader
         title="Tournaments"
-        subtitle="Compete. Connect. Play More."
         rightElement={
           <TouchableOpacity
             style={styles.headerCreateBtn}
@@ -982,7 +982,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingTop: 8,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 110, // Generous padding so last card scrolls cleanly above AppBottomNav
   },
 

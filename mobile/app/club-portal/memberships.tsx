@@ -60,6 +60,7 @@ import {
   ErrorState,
   LoadingState,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import { useDrawerStore } from '@/navigation';
@@ -418,7 +419,6 @@ export default function MembershipsScreen() {
         <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
         <PortalSectionHeader
           title="Memberships"
-          subtitle="Plans, tiers, and subscriber management"
         />
         <ErrorState
           title="Access Restricted"
@@ -756,10 +756,7 @@ export default function MembershipsScreen() {
   return (
     <Screen style={styles.screenContainer}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-      <PortalSectionHeader
-        title="Memberships"
-        subtitle="Plans, tiers, and subscriber management"
-      />
+      <PortalSectionHeader title="Memberships" />
 
       {isLoading ? (
         <LoadingState message="Loading memberships..." />
@@ -1005,7 +1002,7 @@ const styles = StyleSheet.create({
   },
   listContentContainer: {
     paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     maxWidth: 720,
     width: '100%',
     alignSelf: 'center',

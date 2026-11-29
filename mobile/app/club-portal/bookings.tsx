@@ -56,6 +56,7 @@ import {
   FilterChips,
   ModalSheet,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import {
@@ -657,7 +658,6 @@ export default function ClubStaffBookingsScreen() {
       {/* Top Mobile Header (Fixed, matching events section) */}
       <PortalSectionHeader
         title="Bookings"
-        subtitle="Court reservations & schedules"
         rightElement={
           <TouchableOpacity
             style={styles.newBookingBtn}
@@ -678,7 +678,7 @@ export default function ClubStaffBookingsScreen() {
         contentContainerStyle={[
           styles.listContent,
           {
-            paddingTop: 6,
+            paddingTop: SECTION_HEADER_CONTENT_GAP,
             paddingBottom: insets.bottom + 85,
           },
         ]}

@@ -5,7 +5,7 @@
  * - Pure white (#FFFFFF) bar with 1px #E2E8F0 bottom border
  * - Safe-area top padding (insets.top + 6)
  * - Left: 38x38 borderless Hamburger Menu button (or Back arrow when showBack=true)
- * - Center/Left: Bold #0F2E28 22px title (weight 800, -0.3 tracking) + optional compact subtitle
+ * - Center/Left: Bold #0F2E28 22px title (weight 800, -0.3 tracking) — title only, no subtitle
  * - Right: Optional page-specific action (e.g. Club Create button or Player Tournaments Bell)
  */
 
@@ -23,27 +23,32 @@ import { ArrowLeft, Menu } from 'lucide-react-native';
 
 import { AppText } from './AppText';
 import { useDrawerStore } from '@/navigation';
+import { Spacing } from '@/theme';
 import { safeGoBack } from '@/utils';
+
+/** Consistent top gap between standardized header and first content block */
+export const SECTION_HEADER_CONTENT_GAP = Spacing[3];
 
 export interface PortalSectionHeaderProps {
   title: string;
-  subtitle?: string;
   showMenu?: boolean;
   showBack?: boolean;
   onBack?: () => void;
   fallbackRoute?: string;
   rightElement?: React.ReactNode;
+  /** Apply bottom margin directly when followed by a non-scrolling container */
+  bottomGap?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
 export function PortalSectionHeader({
   title,
-  subtitle,
   showMenu = true,
   showBack = false,
   onBack,
   fallbackRoute,
   rightElement,
+  bottomGap = false,
   style,
 }: PortalSectionHeaderProps) {
   const insets = useSafeAreaInsets();
@@ -68,8 +73,15 @@ export function PortalSectionHeader({
   };
 
   return (
-    <View style={[styles.headerContainer, { paddingTop: insets.top + 6 }, style]}>
-      <View style={[styles.headerInner, !!subtitle && styles.headerInnerWithSubtitle]}>
+    <View
+      style={[
+        styles.headerContainer,
+        { paddingTop: insets.top + 6 },
+        bottomGap && styles.headerBottomGap,
+        style,
+      ]}
+    >
+      <View style={styles.headerInner}>
         {showBack ? (
           <TouchableOpacity
             style={styles.headerIconButton}
@@ -108,15 +120,6 @@ export function PortalSectionHeader({
           >
             {title}
           </AppText>
-          {subtitle ? (
-            <AppText
-              variant="caption"
-              numberOfLines={1}
-              style={styles.headerSubtitle}
-            >
-              {subtitle}
-            </AppText>
-          ) : null}
         </View>
 
         {rightElement ? (
@@ -134,16 +137,17 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E2E8F0',
     zIndex: 10,
   },
+  headerBottomGap: {
+    marginBottom: SECTION_HEADER_CONTENT_GAP,
+  },
   headerInner: {
     minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
+    paddingVertical: 6,
     justifyContent: 'space-between',
     width: '100%',
-  },
-  headerInnerWithSubtitle: {
-    paddingVertical: 6,
   },
   headerIconButton: {
     width: 38,
@@ -168,12 +172,6 @@ const styles = StyleSheet.create({
     color: '#0F2E28',
     letterSpacing: -0.3,
     lineHeight: 26,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    lineHeight: 15,
-    color: '#64748B',
-    marginTop: 1,
   },
   headerRightGroup: {
     flexDirection: 'row',

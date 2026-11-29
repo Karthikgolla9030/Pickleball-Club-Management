@@ -372,10 +372,7 @@ export default function PlayerUpcomingActivitiesScreen() {
   return (
     <View style={styles.container}>
       {/* ─── Shared Player Header with Hamburger Menu ──────────────── */}
-      <PortalSectionHeader
-        title="Upcoming Activities"
-        subtitle="Discover what's happening across your clubs."
-      />
+      <PortalSectionHeader title="Upcoming Activities" bottomGap />
 
       {/* ─── Filter Bar ────────────────────────────────────────────── */}
       <View style={styles.filterBarContainer}>

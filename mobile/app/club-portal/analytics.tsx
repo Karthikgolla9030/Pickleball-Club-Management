@@ -62,6 +62,7 @@ import {
   LoadingState,
   ModalSheet,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import {
@@ -1683,7 +1684,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.sm,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     gap: Spacing.md,
   },
   loadingContainer: {

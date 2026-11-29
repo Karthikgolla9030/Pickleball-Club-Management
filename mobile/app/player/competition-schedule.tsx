@@ -113,10 +113,11 @@ export default function PlayerCompetitionScheduleScreen() {
 
   return (
     <Screen style={styles.container}>
-      <PortalSectionHeader title="Competition Schedule" />
+      <PortalSectionHeader title="Competition Schedule" bottomGap />
       <ScreenHeader
         title="My Matches"
         subtitle="Personal competition schedule & court assignments"
+        style={{ paddingTop: 0 }}
       />
 
       {/* Tabs */}

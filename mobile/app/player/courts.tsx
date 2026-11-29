@@ -193,8 +193,8 @@ export default function PlayerCourtsScreen() {
       {/* ─── Top Header with "Book Court" Primary Button ───────────────────── */}
       <PortalSectionHeader
         title={effectiveClubName}
-        subtitle="Court schedule & reservations"
         showBack
+        bottomGap
         rightElement={
           <TouchableOpacity
             style={styles.bookCourtButton}

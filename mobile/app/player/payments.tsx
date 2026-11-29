@@ -522,10 +522,7 @@ export default function PlayerPaymentsScreen() {
   return (
     <Screen style={styles.container}>
       {/* 1. Header */}
-      <PortalSectionHeader
-        title="My Payments"
-        subtitle="View your financial transactions across memberships, bookings, tournaments, and events."
-      />
+      <PortalSectionHeader title="My Payments" />
 
       {/* Payment List with Integrated Header */}
       {isLoading ? (

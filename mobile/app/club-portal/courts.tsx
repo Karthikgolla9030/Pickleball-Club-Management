@@ -869,8 +869,8 @@ export default function ClubCourtsScreen() {
       {/* ─── Top Unified Header ────────────────────────────────────────────── */}
       <PortalSectionHeader
         title="Courts"
-        subtitle="Manage your club courts"
         showMenu
+        bottomGap
         rightElement={
           canManageCourts ? (
             <TouchableOpacity
@@ -2169,7 +2169,7 @@ const styles = StyleSheet.create({
   // Schedule / Management Switcher
   switcherWrapper: {
     paddingHorizontal: 16,
-    paddingTop: 6,
+    paddingTop: 0,
     paddingBottom: 12,
   },
   switcher: {

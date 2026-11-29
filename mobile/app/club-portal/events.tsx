@@ -48,6 +48,7 @@ import {
   LoadingState,
   MetricGrid,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import {
@@ -545,7 +546,6 @@ export default function ClubEventsScreen() {
       {/* Top Mobile Header */}
       <PortalSectionHeader
         title="Events"
-        subtitle="Organize and manage club events"
         rightElement={
           <TouchableOpacity
             style={styles.headerCreateBtn}
@@ -630,6 +630,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3F8F5',
   },
   listContent: {
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 110,
     maxWidth: 760,
     width: '100%',
