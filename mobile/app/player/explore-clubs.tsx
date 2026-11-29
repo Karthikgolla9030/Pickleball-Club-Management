@@ -36,11 +36,11 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   EmptyState,
   ErrorState,
   LoadingState,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { useClubDiscovery } from '@/hooks';
@@ -314,7 +314,7 @@ export default function ExploreClubsScreen() {
 
   return (
     <Screen style={styles.screen}>
-      <AppHeader title="Explore Clubs" minimalIcon borderless />
+      <PortalSectionHeader title="Explore Clubs" />
 
       {isLoading && clubs.length === 0 ? (
         <LoadingState message="Discovering clubs..." />

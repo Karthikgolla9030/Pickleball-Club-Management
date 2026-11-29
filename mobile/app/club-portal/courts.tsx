@@ -59,7 +59,6 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 
 import {
-  AppHeader,
   AppText,
   BookingDetailsModal,
   BookingFlowModal,
@@ -71,6 +70,7 @@ import {
   TimePickerInput,
   LoadingState,
   ModalSheet,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { useQueryClient } from '@tanstack/react-query';
@@ -864,13 +864,12 @@ export default function ClubCourtsScreen() {
 
   return (
     <Screen safeArea={false} style={styles.screen}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F4F8F6" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ─── Top Unified Header ────────────────────────────────────────────── */}
-      <AppHeader
+      <PortalSectionHeader
         title="Courts"
         subtitle="Manage your club courts"
-        borderless
         showMenu
         rightElement={
           canManageCourts ? (

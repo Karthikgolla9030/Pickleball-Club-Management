@@ -39,7 +39,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   Badge,
   Button,
@@ -50,6 +49,7 @@ import {
   Input,
   LoadingState,
   ModalSheet,
+  PortalSectionHeader,
   Screen,
   TournamentCard,
   TournamentWizardModal,
@@ -512,7 +512,7 @@ export default function ClubTournamentsScreen() {
   if (!canManageTournaments) {
     return (
       <Screen style={styles.container}>
-        <AppHeader title="Tournaments" subtitle="Compete. Connect. Play More." borderless />
+        <PortalSectionHeader title="Tournaments" subtitle="Compete. Connect. Play More." />
         <Card style={styles.permissionCard}>
           <AppText variant="heading2" style={styles.permissionTitle}>
             Tournament Management
@@ -680,13 +680,12 @@ export default function ClubTournamentsScreen() {
 
   return (
     <Screen style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Top Mobile Header */}
-      <AppHeader
+      <PortalSectionHeader
         title="Tournaments"
         subtitle="Compete. Connect. Play More."
-        borderless
         rightElement={
           <TouchableOpacity
             style={styles.headerCreateBtn}

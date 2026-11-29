@@ -26,12 +26,12 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Radio, Search, Trophy, UserPlus, X } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   EmptyState,
   ErrorState,
   LeagueCard,
   LoadingState,
+  PortalSectionHeader,
 } from '@/components';
 import {
   LeagueRegistrationDetailsModal,
@@ -168,12 +168,7 @@ export default function PlayerLeaguesScreen() {
   return (
     <View style={styles.container}>
       {/* Top Header with Hamburger Menu */}
-      <AppHeader
-        title="Leagues"
-        showMenu={true}
-        borderless={true}
-        style={styles.header}
-      />
+      <PortalSectionHeader title="Leagues" />
 
       {/* Subtitle / Intro Description directly below header */}
       <View style={styles.introContainer}>
@@ -481,7 +476,7 @@ const styles = StyleSheet.create({
   },
   introContainer: {
     paddingHorizontal: Spacing.lg,
-    paddingTop: 2,
+    paddingTop: 10,
     paddingBottom: Spacing.xs,
     backgroundColor: '#F3F8F5',
   },

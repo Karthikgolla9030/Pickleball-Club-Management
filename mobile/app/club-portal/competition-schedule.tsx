@@ -34,9 +34,9 @@ import {
   FilterChips,
   LoadingState,
   ModalSheet,
+  PortalSectionHeader,
   Screen,
   ScreenHeader,
-  AppHeader,
   DateCalendar,
 } from '@/components';
 import {
@@ -266,7 +266,7 @@ export default function CompetitionScheduleScreen() {
 
   return (
     <Screen style={styles.container}>
-      <AppHeader title="Competition Schedule" />
+      <PortalSectionHeader title="Competition Schedule" />
       {/* Subtitle + Action row — AppHeader already shows 'Court Schedules' */}
       <ScreenHeader
         title=""

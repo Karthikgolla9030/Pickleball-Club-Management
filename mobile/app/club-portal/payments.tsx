@@ -40,7 +40,6 @@ import {
   FileText,
   Filter,
   LayoutGrid,
-  Menu,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -60,6 +59,7 @@ import {
   LoadingState,
   ModalSheet,
   PlatformButton,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import {
@@ -412,17 +412,7 @@ export default function ClubPaymentsScreen() {
   if (!canManagePayments) {
     return (
       <Screen style={styles.container}>
-        <View style={[styles.headerContainer, { paddingTop: insets.top + 8 }]}>
-          <View style={styles.headerInner}>
-            <TouchableOpacity style={styles.headerMenuBtn} onPress={openDrawer}>
-              <Menu size={20} color="#1E293B" strokeWidth={2.2} />
-            </TouchableOpacity>
-            <View style={styles.headerTitleBlock}>
-              <AppText style={styles.headerTitle}>Payments</AppText>
-              <AppText style={styles.headerSubtitle}>Revenue and transactions</AppText>
-            </View>
-          </View>
-        </View>
+        <PortalSectionHeader title="Payments" subtitle="Revenue and transactions" />
         <EmptyState
           title="Access Restricted"
           description="Only club owners and managers have permission to view club payments and revenue."
@@ -694,25 +684,7 @@ export default function ClubPaymentsScreen() {
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* ─── Compact Header ─────────────────────────────────────────────────── */}
-      <View style={[styles.headerContainer, { paddingTop: insets.top + 8 }]}>
-        <View style={styles.headerInner}>
-          <TouchableOpacity
-            style={styles.headerMenuBtn}
-            onPress={openDrawer}
-            hitSlop={8}
-            activeOpacity={0.75}
-            accessibilityLabel="Open navigation menu"
-            accessibilityRole="button"
-          >
-            <Menu size={20} color="#1E293B" strokeWidth={2.2} />
-          </TouchableOpacity>
-
-          <View style={styles.headerTitleBlock}>
-            <AppText style={styles.headerTitle}>Payments</AppText>
-            <AppText style={styles.headerSubtitle}>Revenue and transactions</AppText>
-          </View>
-        </View>
-      </View>
+      <PortalSectionHeader title="Payments" subtitle="Revenue and transactions" />
 
       {/* ─── Main Content List ──────────────────────────────────────────────── */}
       {isPaymentsLoading && !isRefetching && allPayments.length === 0 ? (

@@ -35,7 +35,6 @@ import {
   ChevronRight,
   Filter,
   LayoutGrid,
-  Menu,
   Radio,
   RotateCcw,
   Search,
@@ -51,6 +50,7 @@ import {
   ErrorState,
   LoadingState,
   PlayerTournamentCard,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import {
@@ -58,7 +58,6 @@ import {
   TournamentRegistrationModal,
 } from '@/components/tournament-registration';
 import { useClubDiscovery, usePlayerTournaments, useTournamentFavorites } from '@/hooks';
-import { useDrawerStore } from '@/navigation';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import type { TournamentDiscoveryItem, TournamentFormat } from '@/types';
 
@@ -75,7 +74,6 @@ const FORMAT_OPTIONS: { key: string; label: string }[] = [
 export default function PlayerTournamentsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const openDrawer = useDrawerStore((s) => s.openDrawer);
   const searchInputRef = useRef<TextInput>(null);
   const { clubId: paramClubId } = useLocalSearchParams<{ clubId?: string }>();
 
@@ -270,52 +268,22 @@ export default function PlayerTournamentsScreen() {
   return (
     <Screen safeArea={false} style={styles.screen}>
       {/* ─── PHASE 1: PAGE HEADER ─── */}
-      <View style={[styles.headerContainer, { paddingTop: insets.top + 6 }]}>
-        <View style={styles.headerInner}>
-          {/* Hamburger Menu (Opens Drawer) */}
+      <PortalSectionHeader
+        title="Tournaments"
+        rightElement={
           <TouchableOpacity
             style={styles.headerIconButton}
-            onPress={openDrawer}
+            onPress={() => router.push('/player/notifications' as any)}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityLabel="Open navigation menu"
+            accessibilityLabel="View notifications"
             accessibilityRole="button"
           >
-            <Menu size={24} color="#0F2E28" strokeWidth={2.2} />
+            <Bell size={22} color="#0F2E28" strokeWidth={2.2} />
+            {/* Unread indicator dot */}
+            <View style={styles.notificationDot} />
           </TouchableOpacity>
-
-          {/* Title */}
-          <View style={styles.headerTitleContainer}>
-            <AppText variant="title" bold style={styles.headerTitle}>
-              Tournaments
-            </AppText>
-          </View>
-
-          {/* Right Icons: Search & Notifications */}
-          <View style={styles.headerRightGroup}>
-            <TouchableOpacity
-              style={styles.headerIconButton}
-              onPress={() => searchInputRef.current?.focus()}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Search tournaments"
-              accessibilityRole="button"
-            >
-              <Search size={22} color="#0F2E28" strokeWidth={2.2} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.headerIconButton}
-              onPress={() => router.push('/player/notifications' as any)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="View notifications"
-              accessibilityRole="button"
-            >
-              <Bell size={22} color="#0F2E28" strokeWidth={2.2} />
-              {/* Unread indicator dot */}
-              <View style={styles.notificationDot} />
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
+        }
+      />
 
       <FlatList
         data={filteredTournaments}
@@ -943,41 +911,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 
-  /* ─── Header ─── */
-  headerContainer: {
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    zIndex: 10,
-  },
-  headerInner: {
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    justifyContent: 'space-between',
-  },
+  /* ─── Header Right Icon ─── */
   headerIconButton: {
     width: 38,
     height: 38,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
-  },
-  headerTitleContainer: {
-    flex: 1,
-    marginLeft: 8,
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0F2E28',
-    letterSpacing: -0.3,
-  },
-  headerRightGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
   notificationDot: {
     position: 'absolute',

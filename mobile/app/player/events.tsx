@@ -40,7 +40,7 @@ import {
 } from 'lucide-react-native';
 import { useQueryClient } from '@tanstack/react-query';
 
-import { AppHeader, AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide } from '@/components';
+import { AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader } from '@/components';
 import { eventApi } from '@/services/api';
 import {
   useActiveClub,
@@ -548,11 +548,9 @@ export default function PlayerEventsScreen() {
   return (
     <View style={styles.container}>
       {/* ─── Top Header ─── */}
-      <AppHeader
+      <PortalSectionHeader
         title="Events"
         subtitle="Join events and connect with our community"
-        showMenu
-        borderless
       />
 
       {/* ─── Content ScrollView ─── */}

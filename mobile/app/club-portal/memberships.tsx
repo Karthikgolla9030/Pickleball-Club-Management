@@ -47,7 +47,6 @@ import {
   Calendar,
   Check,
   CreditCard,
-  Menu,
   MoreVertical,
   Plus,
   Search,
@@ -60,6 +59,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { useDrawerStore } from '@/navigation';
@@ -415,16 +415,11 @@ export default function MembershipsScreen() {
   if (!canManageMemberships) {
     return (
       <Screen style={styles.screenContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F0F8F4" />
-        <View style={styles.headerContainer}>
-          <TouchableOpacity onPress={openDrawer} style={styles.hamburgerBtn} hitSlop={8}>
-            <Menu size={26} color="#123D38" strokeWidth={2.2} />
-          </TouchableOpacity>
-          <View style={styles.headerTextCol}>
-            <AppText style={styles.headerTitle}>Memberships</AppText>
-            <AppText style={styles.headerSubtitle}>Plans, tiers, and subscriber management</AppText>
-          </View>
-        </View>
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <PortalSectionHeader
+          title="Memberships"
+          subtitle="Plans, tiers, and subscriber management"
+        />
         <ErrorState
           title="Access Restricted"
           message="Membership management requires Club Owner or Manager role."
@@ -444,22 +439,6 @@ export default function MembershipsScreen() {
 
   const renderListHeader = () => (
     <View style={styles.headerSectionWrapper}>
-      {/* 1. Header Bar: Hamburger Menu, Title & Subtitle */}
-      <View style={styles.headerContainer}>
-        <TouchableOpacity
-          onPress={openDrawer}
-          style={styles.hamburgerBtn}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityLabel="Open Navigation Drawer"
-        >
-          <Menu size={26} color="#123D38" strokeWidth={2.2} />
-        </TouchableOpacity>
-        <View style={styles.headerTextCol}>
-          <AppText style={styles.headerTitle}>Memberships</AppText>
-          <AppText style={styles.headerSubtitle}>Plans, tiers, and subscriber management</AppText>
-        </View>
-      </View>
-
       {/* 2. Promotional Hero Banner */}
       <View style={styles.heroBannerContainer}>
         <ImageBackground
@@ -776,7 +755,11 @@ export default function MembershipsScreen() {
 
   return (
     <Screen style={styles.screenContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F0F8F4" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <PortalSectionHeader
+        title="Memberships"
+        subtitle="Plans, tiers, and subscriber management"
+      />
 
       {isLoading ? (
         <LoadingState message="Loading memberships..." />

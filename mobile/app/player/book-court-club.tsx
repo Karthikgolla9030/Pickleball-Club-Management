@@ -38,11 +38,11 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   EmptyState,
   ErrorState,
   LoadingState,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { usePlayerClubs } from '@/hooks';
@@ -205,11 +205,9 @@ export default function BookCourtClubScreen() {
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <Screen safeArea={false} style={styles.screen}>
-      <AppHeader
+      <PortalSectionHeader
         title="Book a Court"
         subtitle="Choose a club to see courts"
-        showMenu
-        borderless
       />
 
       {isLoading ? (

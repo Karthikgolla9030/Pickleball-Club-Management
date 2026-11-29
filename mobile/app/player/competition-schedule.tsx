@@ -21,10 +21,10 @@ import {
   Card,
   EmptyState,
   LoadingState,
+  PortalSectionHeader,
   Screen,
   ScreenHeader,
   SegmentedTabs,
-  AppHeader,
 } from '@/components';
 import { usePlayerCompetitionSchedule } from '@/hooks';
 import { Colors, Radius, Spacing } from '@/theme';
@@ -113,7 +113,7 @@ export default function PlayerCompetitionScheduleScreen() {
 
   return (
     <Screen style={styles.container}>
-      <AppHeader title="Competition Schedule" />
+      <PortalSectionHeader title="Competition Schedule" />
       <ScreenHeader
         title="My Matches"
         subtitle="Personal competition schedule & court assignments"

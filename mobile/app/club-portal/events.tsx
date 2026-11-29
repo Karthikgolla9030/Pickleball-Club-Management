@@ -41,13 +41,13 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   CreateEventModal,
   EmptyState,
   EventRosterModal,
   LoadingState,
   MetricGrid,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import {
@@ -540,13 +540,12 @@ export default function ClubEventsScreen() {
 
   return (
     <Screen style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F3F8F5" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Top Mobile Header */}
-      <AppHeader
+      <PortalSectionHeader
         title="Events"
         subtitle="Organize and manage club events"
-        borderless
         rightElement={
           <TouchableOpacity
             style={styles.headerCreateBtn}

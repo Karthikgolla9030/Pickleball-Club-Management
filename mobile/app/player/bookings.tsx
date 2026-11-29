@@ -43,7 +43,7 @@ import {
   X,
 } from 'lucide-react-native';
 
-import { AppHeader, AppText, BookingDetailsModal } from '@/components';
+import { AppText, BookingDetailsModal, PortalSectionHeader } from '@/components';
 import { RegistrationDetailsModal } from '@/components/tournament-registration';
 import { LeagueRegistrationDetailsModal } from '@/components/league-registration';
 import { useActiveClub, usePlayerAllBookings, usePlayerBookings } from '@/hooks';
@@ -634,7 +634,7 @@ export default function PlayerBookingsScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
       {/* ─── Top Header ─── */}
-      <AppHeader title="My Bookings" showMenu borderless />
+      <PortalSectionHeader title="My Bookings" />
 
       {/* ─── Shared Page Content ScrollView ─── */}
       <ScrollView

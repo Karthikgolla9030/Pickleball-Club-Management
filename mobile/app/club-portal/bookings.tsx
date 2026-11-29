@@ -46,7 +46,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   BookingDetailsModal,
   BookingFlowModal,
@@ -56,6 +55,7 @@ import {
   ErrorState,
   FilterChips,
   ModalSheet,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import {
@@ -652,13 +652,12 @@ export default function ClubStaffBookingsScreen() {
 
   return (
     <Screen style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F3F8F5" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Top Mobile Header (Fixed, matching events section) */}
-      <AppHeader
+      <PortalSectionHeader
         title="Bookings"
         subtitle="Court reservations & schedules"
-        borderless
         rightElement={
           <TouchableOpacity
             style={styles.newBookingBtn}

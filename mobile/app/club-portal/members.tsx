@@ -57,12 +57,12 @@ import {
 
 import { API_ENDPOINTS } from '@/constants';
 import {
-  AppHeader,
   AppText,
   EmptyState,
   ErrorState,
   InternationalPhoneInput,
   LoadingState,
+  PortalSectionHeader,
   Screen,
   validateInternationalPhone,
 } from '@/components';
@@ -881,8 +881,8 @@ export default function ClubMembersScreen() {
   if (!canManageMembers) {
     return (
       <Screen style={styles.screenContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F2F8F5" />
-        <AppHeader title="Members" subtitle="Manage staff roles and club members" borderless />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <PortalSectionHeader title="Members" subtitle="Manage staff roles and club members" />
         <ErrorState
           title="Access Denied"
           message="You do not have permission to view or manage club members."
@@ -909,8 +909,8 @@ export default function ClubMembersScreen() {
   if (currentError) {
     return (
       <Screen style={styles.screenContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F2F8F5" />
-        <AppHeader title="Members" subtitle="Manage staff roles and club members" borderless />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <PortalSectionHeader title="Members" subtitle="Manage staff roles and club members" />
         <ErrorState
           title="Unable to Load Members"
           message={currentError.message || 'A network error occurred.'}
@@ -1451,8 +1451,8 @@ export default function ClubMembersScreen() {
 
   return (
     <Screen style={styles.screenContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
-      <AppHeader title="Members" subtitle="Manage staff roles and club members" borderless />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <PortalSectionHeader title="Members" subtitle="Manage staff roles and club members" />
 
       {/* Main List */}
       <View style={styles.screenInner}>

@@ -44,7 +44,7 @@ import {
   Trophy,
 } from 'lucide-react-native';
 
-import { AppHeader } from '@/components';
+import { PortalSectionHeader } from '@/components';
 import { AppText } from '@/components/AppText';
 import { useUpcomingActivities } from '@/hooks';
 import { Colors } from '@/theme';
@@ -372,11 +372,9 @@ export default function PlayerUpcomingActivitiesScreen() {
   return (
     <View style={styles.container}>
       {/* ─── Shared Player Header with Hamburger Menu ──────────────── */}
-      <AppHeader
+      <PortalSectionHeader
         title="Upcoming Activities"
         subtitle="Discover what's happening across your clubs."
-        showMenu
-        borderless
       />
 
       {/* ─── Filter Bar ────────────────────────────────────────────── */}

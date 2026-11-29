@@ -36,12 +36,12 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   Badge,
   EmptyState,
   ErrorState,
   LoadingState,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { usePlayerClubs, usePlayerMembershipRequests, usePlayerMemberships } from '@/hooks';
@@ -320,7 +320,7 @@ export default function MyClubsScreen() {
   if (isInitialLoading) {
     return (
       <Screen style={styles.screen}>
-        <AppHeader title="My Clubs" minimalIcon borderless />
+        <PortalSectionHeader title="My Clubs" />
         <LoadingState message="Loading your club memberships..." />
       </Screen>
     );
@@ -329,7 +329,7 @@ export default function MyClubsScreen() {
   if (clubsError && clubs.length === 0) {
     return (
       <Screen style={styles.screen}>
-        <AppHeader title="My Clubs" minimalIcon borderless />
+        <PortalSectionHeader title="My Clubs" />
         <ErrorState
           title="Unable to Load Clubs"
           message={clubsError.message || 'Network error occurred while fetching memberships.'}
@@ -344,7 +344,7 @@ export default function MyClubsScreen() {
 
   return (
     <Screen style={styles.screen}>
-      <AppHeader title="My Clubs" minimalIcon borderless />
+      <PortalSectionHeader title="My Clubs" />
 
       <FlatList
         data={activeEnrolledClubs}

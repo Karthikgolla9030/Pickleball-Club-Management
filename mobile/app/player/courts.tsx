@@ -23,11 +23,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus, ShieldAlert } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   BookingDetailsModal,
   BookingFlowModal,
   CourtSchedule,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { useAuth, usePlayerClubs } from '@/hooks';
@@ -191,10 +191,9 @@ export default function PlayerCourtsScreen() {
       <StatusBar barStyle="dark-content" backgroundColor="#F4F8F6" />
 
       {/* ─── Top Header with "Book Court" Primary Button ───────────────────── */}
-      <AppHeader
+      <PortalSectionHeader
         title={effectiveClubName}
         subtitle="Court schedule & reservations"
-        borderless
         showBack
         rightElement={
           <TouchableOpacity

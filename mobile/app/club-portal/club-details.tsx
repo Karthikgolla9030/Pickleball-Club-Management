@@ -47,7 +47,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   ClubBrandingSection,
   ClubInfoRow,
@@ -60,6 +59,7 @@ import {
   InternationalPhoneInput,
   LoadingState,
   PlayerClubDetailsPreview,
+  PortalSectionHeader,
   Screen,
   TimePickerInput,
 } from '@/components';
@@ -461,8 +461,8 @@ export default function ClubDetailsScreen() {
   if (isLoading && !club) {
     return (
       <Screen style={styles.screenContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
-        <AppHeader title="Club Details" showBack />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <PortalSectionHeader title="Club Details" showBack={router.canGoBack()} />
         <LoadingState message="Loading club details..." />
       </Screen>
     );
@@ -472,8 +472,8 @@ export default function ClubDetailsScreen() {
   if (isError && !club) {
     return (
       <Screen style={styles.screenContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
-        <AppHeader title="Club Details" showBack />
+        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+        <PortalSectionHeader title="Club Details" showBack={router.canGoBack()} />
         <ErrorState
           title="Unable to Load Club Details"
           message={error?.message || 'A network error occurred while loading club profile.'}
@@ -485,13 +485,12 @@ export default function ClubDetailsScreen() {
 
   return (
     <Screen style={styles.screenContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Top Header */}
-      <AppHeader
+      <PortalSectionHeader
         title="Club Details"
         showBack={router.canGoBack()}
-        borderless
       />
 
       {/* Unified Club Details Segmented Navigation */}

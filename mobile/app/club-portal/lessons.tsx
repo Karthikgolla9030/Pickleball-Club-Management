@@ -65,7 +65,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   Badge,
   Button,
@@ -77,6 +76,7 @@ import {
   LoadingState,
   MetricGrid,
   ModalSheet,
+  PortalSectionHeader,
   Screen,
   SelectPickerInput,
   LessonRosterModal,
@@ -970,6 +970,10 @@ export default function ClubLessonsScreen() {
   if (!canManageLessons) {
     return (
       <Screen style={styles.container}>
+        <PortalSectionHeader
+          title="Lessons & Coaching"
+          subtitle="Book and manage coaching sessions"
+        />
         <EmptyState
           title="Access Restricted"
           description={`You do not have permission to manage lessons or coaching for ${clubName ?? 'this club'}. Only Club Owners and Managers can access this module.`}
@@ -1116,11 +1120,10 @@ export default function ClubLessonsScreen() {
 
   return (
     <Screen style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
-      <AppHeader
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <PortalSectionHeader
         title="Lessons & Coaching"
         subtitle="Book and manage coaching sessions"
-        borderless
         rightElement={headerAction}
       />
 

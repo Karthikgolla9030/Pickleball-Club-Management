@@ -48,11 +48,11 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   Button,
   EmptyState,
   LoadingState,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { usePlayerPayments } from '@/hooks';
@@ -522,11 +522,9 @@ export default function PlayerPaymentsScreen() {
   return (
     <Screen style={styles.container}>
       {/* 1. Header */}
-      <AppHeader
+      <PortalSectionHeader
         title="My Payments"
         subtitle="View your financial transactions across memberships, bookings, tournaments, and events."
-        showMenu
-        borderless
       />
 
       {/* Payment List with Integrated Header */}

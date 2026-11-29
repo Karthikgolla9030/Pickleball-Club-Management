@@ -53,7 +53,6 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   Badge,
   Button,
@@ -62,6 +61,7 @@ import {
   ErrorState,
   LoadingState,
   ModalSheet,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import {
@@ -650,7 +650,7 @@ export default function AnalyticsScreen() {
   if (!canManageReports) {
     return (
       <Screen testID="analytics-screen" style={styles.container}>
-        <AppHeader title="Analytics & Reports" />
+        <PortalSectionHeader title="Analytics & Reports" />
         <View style={styles.restrictedContainer}>
           <ShieldCheck size={48} color={Colors.text.tertiary} />
           <AppText style={styles.restrictedTitle}>Access Restricted</AppText>
@@ -664,7 +664,7 @@ export default function AnalyticsScreen() {
 
   return (
     <Screen testID="analytics-screen" style={styles.container}>
-      <AppHeader title="Analytics & Reports" />
+      <PortalSectionHeader title="Analytics & Reports" />
 
       <ScrollView
         style={styles.scrollView}

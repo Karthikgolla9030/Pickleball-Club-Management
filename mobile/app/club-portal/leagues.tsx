@@ -27,7 +27,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Menu } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
   CreateLeagueModal,
   EmptyState,
@@ -35,6 +34,7 @@ import {
   LeagueCard,
   LeagueOptionsMenuModal,
   LoadingState,
+  PortalSectionHeader,
   Screen,
 } from '@/components';
 import { useActiveClub, useClubBranding, useClubLeagues, usePermission } from '@/hooks';
@@ -374,13 +374,12 @@ export default function ClubLeaguesScreen() {
 
   return (
     <Screen style={styles.screenContainer}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F4F8F5" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
       {/* Standardized Unified Top Header */}
-      <AppHeader
+      <PortalSectionHeader
         title="Leagues"
         subtitle="Manage and run your club leagues"
-        borderless
         rightElement={
           canManage ? (
             <TouchableOpacity
