@@ -39,6 +39,7 @@ export interface TimePickerInputProps {
   includeSeconds?: boolean; // Defaults to false (outputs "HH:mm")
   testID?: string;
   containerStyle?: ViewStyle;
+  inputSize?: 'md' | 'lg';
 }
 
 const HOURS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -73,6 +74,7 @@ export function TimePickerInput({
   includeSeconds = false,
   testID,
   containerStyle,
+  inputSize = 'md',
 }: TimePickerInputProps) {
   const [modalVisible, setModalVisible] = useState(false);
   const [showAllMinutes, setShowAllMinutes] = useState(false);
@@ -156,15 +158,17 @@ export function TimePickerInput({
   };
 
   const activePresets = selectedPeriod === 'AM' ? AM_PRESETS : PM_PRESETS;
+  const isLg = inputSize === 'lg';
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={styles.label}>{displayLabel}</Text>}
+      {displayLabel && <Text style={[styles.label, isLg && styles.labelLg]}>{displayLabel}</Text>}
 
       <TouchableOpacity
         testID={testID}
         style={[
           styles.inputRow,
+          isLg && styles.inputRowLg,
           modalVisible && styles.inputFocused,
           !!error && styles.inputError,
           disabled && styles.inputDisabled,
@@ -181,7 +185,15 @@ export function TimePickerInput({
           style={styles.leadingIcon}
         />
 
-        <Text style={[styles.valueText, !parsedValue && styles.placeholderText]}>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.valueText,
+            isLg && styles.valueTextLg,
+            !parsedValue && styles.placeholderText,
+            !parsedValue && isLg && styles.valueTextLg,
+          ]}
+        >
           {displayText || placeholder}
         </Text>
 
@@ -201,9 +213,9 @@ export function TimePickerInput({
       </TouchableOpacity>
 
       {error ? (
-        <Text style={styles.errorText}>{error}</Text>
+        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
       ) : hint ? (
-        <Text style={styles.hintText}>{hint}</Text>
+        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
       ) : null}
 
       {/* Time Picker Modal */}
@@ -436,6 +448,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     letterSpacing: 0.1,
   },
+  labelLg: {
+    fontSize: 14,
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -446,6 +461,9 @@ const styles = StyleSheet.create({
     borderColor: Colors.surface.border,
     paddingHorizontal: Spacing[3.5],
     overflow: 'hidden',
+  },
+  inputRowLg: {
+    height: 52,
   },
   inputFocused: {
     borderColor: Colors.brand.primary,
@@ -468,6 +486,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     fontWeight: Typography.weight.medium,
   },
+  valueTextLg: {
+    fontSize: 15,
+  },
   placeholderText: {
     fontSize: 14,
     color: Colors.text.tertiary,
@@ -487,6 +508,10 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     lineHeight: 16,
     marginTop: 2,
+  },
+  helperLg: {
+    fontSize: 12.5,
+    lineHeight: 17,
   },
 
   // Modal Styles

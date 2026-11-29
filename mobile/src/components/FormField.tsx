@@ -19,6 +19,8 @@ interface FormFieldProps extends TextInputProps {
   required?: boolean;
   testID?: string;
   containerStyle?: ViewProps['style'];
+  inputSize?: 'md' | 'lg';
+  showPasswordToggle?: boolean;
 }
 
 export function FormField({
@@ -28,6 +30,8 @@ export function FormField({
   required,
   containerStyle,
   testID,
+  inputSize,
+  showPasswordToggle,
   ...inputProps
 }: FormFieldProps) {
   const displayLabel = label
@@ -43,6 +47,8 @@ export function FormField({
         error={error}
         hint={hint}
         testID={testID}
+        inputSize={inputSize}
+        showPasswordToggle={showPasswordToggle}
         {...inputProps}
       />
     </View>

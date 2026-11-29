@@ -15,45 +15,123 @@ import {
   Text,
   TextInput,
   TextInputProps,
+  TouchableOpacity,
   View,
 } from 'react-native';
-import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
+import { Eye, EyeOff } from 'lucide-react-native';
+import { Colors, Dimensions, Radius, Spacing } from '@/theme';
 
-interface InputProps extends TextInputProps {
+export interface InputProps extends TextInputProps {
   label?: string;
   error?: string;
   hint?: string;
   testID?: string;
+  inputSize?: 'md' | 'lg';
+  showPasswordToggle?: boolean;
 }
 
-export function Input({ label, error, hint, style, testID, multiline, ...props }: InputProps) {
+export function Input({
+  label,
+  error,
+  hint,
+  style,
+  testID,
+  multiline,
+  inputSize = 'md',
+  showPasswordToggle = false,
+  secureTextEntry,
+  onFocus,
+  onBlur,
+  ...props
+}: InputProps) {
   const [focused, setFocused] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
+
+  const isLg = inputSize === 'lg';
+  const effectiveSecure = showPasswordToggle ? !passwordVisible : secureTextEntry;
+
+  const handleFocus = (e: any) => {
+    setFocused(true);
+    onFocus?.(e);
+  };
+
+  const handleBlur = (e: any) => {
+    setFocused(false);
+    onBlur?.(e);
+  };
 
   return (
     <View style={styles.container}>
-      {label && <Text style={styles.label}>{label}</Text>}
-      <TextInput
-        testID={testID}
-        style={[
-          styles.input,
-          multiline && styles.inputMultiline,
-          focused && styles.inputFocused,
-          !!error && styles.inputError,
-          style,
-        ]}
-        placeholderTextColor={Colors.text.tertiary}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        autoCapitalize="none"
-        autoCorrect={false}
-        multiline={multiline}
-        textAlignVertical={multiline ? 'top' : 'center'}
-        {...props}
-      />
+      {label && (
+        <Text style={[styles.label, isLg && styles.labelLg]}>{label}</Text>
+      )}
+      {showPasswordToggle && !multiline ? (
+        <View
+          style={[
+            styles.inputWrapper,
+            isLg && styles.inputLg,
+            focused && styles.inputFocused,
+            !!error && styles.inputError,
+          ]}
+        >
+          <TextInput
+            testID={testID}
+            style={[
+              styles.innerInput,
+              isLg && styles.inputTextLg,
+              style,
+            ]}
+            placeholderTextColor={Colors.text.tertiary}
+            onFocus={handleFocus}
+            onBlur={handleBlur}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry={effectiveSecure}
+            textAlignVertical="center"
+            {...props}
+          />
+          <TouchableOpacity
+            style={styles.eyeButton}
+            onPress={() => setPasswordVisible((prev) => !prev)}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={passwordVisible ? 'Hide password' : 'Show password'}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            {passwordVisible ? (
+              <EyeOff size={18} color={Colors.text.secondary} />
+            ) : (
+              <Eye size={18} color={Colors.text.secondary} />
+            )}
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <TextInput
+          testID={testID}
+          style={[
+            styles.input,
+            isLg && styles.inputLg,
+            isLg && styles.inputTextLg,
+            multiline && styles.inputMultiline,
+            focused && styles.inputFocused,
+            !!error && styles.inputError,
+            style,
+          ]}
+          placeholderTextColor={Colors.text.tertiary}
+          onFocus={handleFocus}
+          onBlur={handleBlur}
+          autoCapitalize="none"
+          autoCorrect={false}
+          multiline={multiline}
+          secureTextEntry={secureTextEntry}
+          textAlignVertical={multiline ? 'top' : 'center'}
+          {...props}
+        />
+      )}
       {error ? (
-        <Text style={styles.errorText}>{error}</Text>
+        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
       ) : hint ? (
-        <Text style={styles.hintText}>{hint}</Text>
+        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
       ) : null}
     </View>
   );
@@ -67,12 +145,15 @@ const styles = StyleSheet.create({
     color: Colors.text.primary, // near-black label
     letterSpacing: 0.1,
   },
+  labelLg: {
+    fontSize: 14,
+  },
   input: {
     height: Dimensions.inputHeight,          // 48px
     backgroundColor: Colors.surface.default, // white
     borderRadius: Radius.lg,                 // 12px
     borderWidth: 1,
-    borderColor: Colors.surface.border,      // #E5E7EB
+    borderColor: Colors.surface.border,      // #E2EAE6
     paddingHorizontal: Spacing[3.5],         // 14px horizontal
     paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],
     fontSize: 14,
@@ -83,16 +164,51 @@ const styles = StyleSheet.create({
       ? ({ outlineStyle: 'none', boxSizing: 'border-box' } as any)
       : {}),
   },
+  inputWrapper: {
+    height: Dimensions.inputHeight,
+    backgroundColor: Colors.surface.default,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    paddingLeft: Spacing[3.5],
+    paddingRight: Spacing[2],
+    flexDirection: 'row',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  innerInput: {
+    flex: 1,
+    height: '100%',
+    fontSize: 14,
+    color: Colors.text.primary,
+    minWidth: 0,
+    paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],
+    ...(Platform.OS === 'web'
+      ? ({ outlineStyle: 'none', boxSizing: 'border-box' } as any)
+      : {}),
+  },
+  eyeButton: {
+    padding: Spacing[1.5],
+    justifyContent: 'center',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  inputLg: {
+    height: 52,
+  },
+  inputTextLg: {
+    fontSize: 15,
+  },
   inputMultiline: {
     height: undefined,
-    minHeight: 96,
-    paddingTop: Spacing[2.5],
-    paddingBottom: Spacing[2.5],
+    minHeight: 88,
+    paddingTop: Spacing[3],
+    paddingBottom: Spacing[3],
     paddingHorizontal: Spacing[3.5],
-    lineHeight: 20,
+    lineHeight: 21,
   },
   inputFocused: {
-    borderColor: Colors.brand.primary,       // #1B6B45 on focus
+    borderColor: Colors.brand.primary,       // #176B57 on focus
     borderWidth: 1.5,
   },
   inputError: {
@@ -110,5 +226,9 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     lineHeight: 16,
     marginTop: 2,
+  },
+  helperLg: {
+    fontSize: 12.5,
+    lineHeight: 17,
   },
 });

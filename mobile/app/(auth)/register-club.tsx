@@ -16,38 +16,29 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Building2,
-  Clock,
-  Eye,
-  EyeOff,
-  Globe,
-  Lock,
-  Mail,
-  MapPin,
-  Phone,
-  Sparkles,
-  User,
-} from 'lucide-react-native';
 
 import {
   AppHeader,
   AppText,
   Button,
-  Card,
   FormField,
+  FormRow,
   InternationalPhoneInput,
-  TimePickerInput,
+  RegistrationSectionCard,
+  registrationSharedStyles,
   Screen,
+  SelectionChips,
+  TimePickerInput,
   validateInternationalPhone,
 } from '@/components';
 import { clubApplicationsApi, type SubmitClubApplicationPayload } from '@/services/api';
-import { Colors, Radius, Spacing } from '@/theme';
+import { Colors, Spacing } from '@/theme';
+
+const CLUB_GENDER_OPTIONS = ['Male', 'Female', 'Other', 'Prefer not to say'] as const;
 
 function generateSlug(text: string): string {
   return text
@@ -68,7 +59,6 @@ export default function PublicRegisterClubScreen() {
   const [applicantPhone, setApplicantPhone] = useState('');
   const [applicantGender, setApplicantGender] = useState('');
   const [applicantPassword, setApplicantPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
 
   // Club facility info
   const [name, setName] = useState('');
@@ -99,22 +89,29 @@ export default function PublicRegisterClubScreen() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const clearFieldError = (key: string) => {
+    if (errors[key]) {
+      setErrors((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
   const handleNameChange = (val: string) => {
     setName(val);
     if (!slugManuallyEdited) {
       setSlug(generateSlug(val));
+      clearFieldError('slug');
     }
-    if (errors.name) {
-      setErrors((prev) => ({ ...prev, name: '' }));
-    }
+    clearFieldError('name');
   };
 
   const handleSlugChange = (val: string) => {
     setSlugManuallyEdited(true);
     setSlug(val.toLowerCase().replace(/[^a-z0-9-]/g, ''));
-    if (errors.slug) {
-      setErrors((prev) => ({ ...prev, slug: '' }));
-    }
+    clearFieldError('slug');
   };
 
   const validate = (): boolean => {
@@ -230,363 +227,338 @@ export default function PublicRegisterClubScreen() {
   };
 
   return (
-    <Screen style={styles.screen}>
-      <AppHeader
-        title="Register a Club"
-        showBack
-      />
+    <Screen style={registrationSharedStyles.screen}>
+      <AppHeader title="Register a Club" showBack />
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, 24) + 60 },
+            { paddingBottom: Math.max(insets.bottom, 24) + Spacing[6] },
           ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          {/* Header Card */}
-          <Card style={styles.headerCard}>
-            <View style={styles.headerIconCircle}>
-              <Building2 size={24} color="#18794E" />
-            </View>
-            <View style={styles.headerTextCol}>
-              <AppText variant="heading3" color="primary">
-                Club Facility Application
-              </AppText>
-              <AppText variant="caption" color="secondary" style={styles.headerSub}>
-                Submit your club details for review by the Pickleball platform team. Once approved, you will be able to manage courts, bookings, tournaments, and members.
+          <View style={[registrationSharedStyles.contentColumn, styles.columnGap]}>
+            {/* Compact Introduction */}
+            <View style={styles.introBlock}>
+              <AppText style={styles.introTitle}>Club Registration</AppText>
+              <AppText style={styles.introSubtitle}>
+                Register your facility to manage courts, bookings and competitions.
               </AppText>
             </View>
-          </Card>
 
-          {/* Section 1: Applicant Account */}
-          <Card style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <User size={18} color="#18794E" />
-              <AppText variant="heading3" style={styles.sectionTitle}>
-                Applicant Details
-              </AppText>
-            </View>
-            <AppText variant="caption" color="secondary" style={styles.sectionNotice}>
-              These credentials will become your login once your facility is approved.
-            </AppText>
-
-            <FormField
-              label="Full Name *"
-              value={applicantName}
-              onChangeText={(val) => {
-                setApplicantName(val);
-                if (errors.applicantName) setErrors((prev) => ({ ...prev, applicantName: '' }));
-              }}
-              placeholder="e.g. Jane Doe"
-              error={errors.applicantName}
-            />
-
-            <FormField
-              label="Email Address *"
-              value={applicantEmail}
-              onChangeText={(val) => {
-                setApplicantEmail(val);
-                if (errors.applicantEmail) setErrors((prev) => ({ ...prev, applicantEmail: '' }));
-              }}
-              placeholder="jane@example.com"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              error={errors.applicantEmail}
-            />
-
-            <InternationalPhoneInput
-              label="Phone Number"
-              value={applicantPhone}
-              onChangeText={setApplicantPhone}
-              error={errors.applicantPhone}
-              hint="For account verification & application status notifications"
-            />
-
-            <View style={styles.genderSection}>
-              <AppText style={styles.genderLabel}>Gender</AppText>
-              <View style={styles.genderChipsRow}>
-                {['Male', 'Female', 'Other', 'Prefer not to say'].map((opt) => {
-                  const isSelected = applicantGender === opt;
-                  return (
-                    <TouchableOpacity
-                      key={opt}
-                      style={[styles.genderChip, isSelected && styles.genderChipSelected]}
-                      onPress={() => setApplicantGender(isSelected ? '' : opt)}
-                      activeOpacity={0.75}
-                    >
-                      <AppText style={[styles.genderChipText, isSelected && styles.genderChipTextSelected]}>
-                        {opt}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={styles.passwordContainer}>
+            {/* Section 1: Applicant Details */}
+            <RegistrationSectionCard title="Applicant Details">
               <FormField
-                label="Create Password *"
+                label="Full Name"
+                required
+                inputSize="lg"
+                value={applicantName}
+                onChangeText={(val) => {
+                  setApplicantName(val);
+                  clearFieldError('applicantName');
+                }}
+                placeholder="Jane Doe"
+                autoCapitalize="words"
+                error={errors.applicantName}
+              />
+
+              <FormField
+                label="Email Address"
+                required
+                inputSize="lg"
+                value={applicantEmail}
+                onChangeText={(val) => {
+                  setApplicantEmail(val);
+                  clearFieldError('applicantEmail');
+                }}
+                placeholder="jane@example.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoComplete="email"
+                textContentType="emailAddress"
+                error={errors.applicantEmail}
+              />
+
+              <InternationalPhoneInput
+                label="Phone Number"
+                inputSize="lg"
+                value={applicantPhone}
+                onChangeText={(val) => {
+                  setApplicantPhone(val);
+                  clearFieldError('applicantPhone');
+                }}
+                error={errors.applicantPhone}
+              />
+
+              <SelectionChips
+                label="Gender"
+                options={CLUB_GENDER_OPTIONS}
+                value={applicantGender}
+                onChange={setApplicantGender}
+                allowDeselect
+              />
+
+              <FormField
+                label="Password"
+                required
+                inputSize="lg"
                 value={applicantPassword}
                 onChangeText={(val) => {
                   setApplicantPassword(val);
-                  if (errors.applicantPassword) setErrors((prev) => ({ ...prev, applicantPassword: '' }));
+                  clearFieldError('applicantPassword');
                 }}
                 placeholder="At least 8 characters"
-                secureTextEntry={!showPassword}
+                showPasswordToggle
                 autoCapitalize="none"
-                hint="Used to access your club dashboard after approval"
+                autoComplete="new-password"
+                textContentType="newPassword"
                 error={errors.applicantPassword}
               />
-              <TouchableOpacity
-                style={styles.eyeButton}
-                onPress={() => setShowPassword((prev) => !prev)}
-                activeOpacity={0.7}
-              >
-                {showPassword ? <EyeOff size={18} color="#64748B" /> : <Eye size={18} color="#64748B" />}
-              </TouchableOpacity>
-            </View>
-          </Card>
+            </RegistrationSectionCard>
 
-          {/* Section 2: Club Profile */}
-          <Card style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <Sparkles size={18} color="#18794E" />
-              <AppText variant="heading3" style={styles.sectionTitle}>
-                Club Profile
-              </AppText>
-            </View>
+            {/* Section 2: Club Profile */}
+            <RegistrationSectionCard title="Club Profile">
+              <FormField
+                label="Club Name"
+                required
+                inputSize="lg"
+                value={name}
+                onChangeText={handleNameChange}
+                placeholder="Austin Pickleball Center"
+                autoCapitalize="words"
+                error={errors.name}
+              />
 
-            <FormField
-              label="Club Name *"
-              value={name}
-              onChangeText={handleNameChange}
-              placeholder="e.g. Austin Pickleball Center"
-              error={errors.name}
-            />
+              <FormField
+                label="URL Slug"
+                required
+                inputSize="lg"
+                value={slug}
+                onChangeText={handleSlugChange}
+                placeholder="austin-pickleball-center"
+                error={errors.slug}
+                autoCapitalize="none"
+              />
 
-            <FormField
-              label="URL Slug *"
-              value={slug}
-              onChangeText={handleSlugChange}
-              placeholder="austin-pickleball-center"
-              hint="Unique web address identifier for your facility"
-              error={errors.slug}
-              autoCapitalize="none"
-            />
+              <FormField
+                label="Tagline / Short Summary"
+                inputSize="lg"
+                value={shortDescription}
+                onChangeText={setShortDescription}
+                placeholder="Premier indoor pickleball facility"
+                autoCapitalize="sentences"
+              />
 
-            <FormField
-              label="Tagline / Short Summary"
-              value={shortDescription}
-              onChangeText={setShortDescription}
-              placeholder="Premier indoor pickleball facility in Austin"
-            />
+              <FormField
+                label="Full Description"
+                inputSize="lg"
+                value={description}
+                onChangeText={setDescription}
+                placeholder="Courts, amenities, and community"
+                multiline
+                numberOfLines={4}
+                autoCapitalize="sentences"
+              />
 
-            <FormField
-              label="Full Description"
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Tell players about your facility, courts, amenities, and community..."
-              multiline
-              numberOfLines={4}
-            />
+              <FormField
+                label="Established Year"
+                inputSize="lg"
+                value={establishedYear}
+                onChangeText={(val) => {
+                  setEstablishedYear(val);
+                  clearFieldError('establishedYear');
+                }}
+                placeholder="2023"
+                keyboardType="numeric"
+                maxLength={4}
+                error={errors.establishedYear}
+              />
+            </RegistrationSectionCard>
 
-            <FormField
-              label="Established Year"
-              value={establishedYear}
-              onChangeText={setEstablishedYear}
-              placeholder="e.g. 2023"
-              keyboardType="numeric"
-              error={errors.establishedYear}
-            />
-          </Card>
+            {/* Section 3: Club Contact */}
+            <RegistrationSectionCard title="Club Contact">
+              <FormField
+                label="Facility Email"
+                inputSize="lg"
+                value={contactEmail}
+                onChangeText={setContactEmail}
+                placeholder="info@austinpickleball.com"
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
 
-          {/* Section 3: Contact & Website */}
-          <Card style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <Mail size={18} color="#18794E" />
-              <AppText variant="heading3" style={styles.sectionTitle}>
-                Club Contact
-              </AppText>
-            </View>
+              <InternationalPhoneInput
+                label="Facility Phone"
+                inputSize="lg"
+                value={contactPhone}
+                onChangeText={(val) => {
+                  setContactPhone(val);
+                  clearFieldError('contactPhone');
+                }}
+                error={errors.contactPhone}
+              />
 
-            <FormField
-              label="Facility Email"
-              value={contactEmail}
-              onChangeText={setContactEmail}
-              placeholder="info@austinpickleball.com"
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
+              <FormField
+                label="Official Website"
+                inputSize="lg"
+                value={website}
+                onChangeText={setWebsite}
+                placeholder="https://austinpickleball.com"
+                autoCapitalize="none"
+                keyboardType="url"
+              />
+            </RegistrationSectionCard>
 
-            <InternationalPhoneInput
-              label="Facility Phone"
-              value={contactPhone}
-              onChangeText={setContactPhone}
-              hint="Public contact phone for player inquiries"
-            />
+            {/* Section 4: Location */}
+            <RegistrationSectionCard title="Location">
+              <FormField
+                label="Address Line 1"
+                inputSize="lg"
+                value={addressLine1}
+                onChangeText={setAddressLine1}
+                placeholder="1200 S Congress Ave"
+                autoCapitalize="words"
+              />
 
-            <FormField
-              label="Official Website"
-              value={website}
-              onChangeText={setWebsite}
-              placeholder="https://austinpickleball.com"
-              autoCapitalize="none"
-            />
-          </Card>
+              <FormField
+                label="Address Line 2"
+                inputSize="lg"
+                value={addressLine2}
+                onChangeText={setAddressLine2}
+                placeholder="Suite 100"
+                autoCapitalize="words"
+              />
 
-          {/* Section 4: Location */}
-          <Card style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <MapPin size={18} color="#18794E" />
-              <AppText variant="heading3" style={styles.sectionTitle}>
-                Location
-              </AppText>
-            </View>
-
-            <FormField
-              label="Address Line 1"
-              value={addressLine1}
-              onChangeText={setAddressLine1}
-              placeholder="1200 S Congress Ave"
-            />
-
-            <FormField
-              label="Address Line 2"
-              value={addressLine2}
-              onChangeText={setAddressLine2}
-              placeholder="Suite 100"
-            />
-
-            <View style={styles.row}>
-              <View style={styles.rowCol}>
+              <FormRow breakpoint={480}>
                 <FormField
                   label="City"
+                  inputSize="lg"
                   value={city}
                   onChangeText={setCity}
                   placeholder="Austin"
+                  autoCapitalize="words"
                 />
-              </View>
-              <View style={styles.rowCol}>
                 <FormField
                   label="State"
+                  inputSize="lg"
                   value={state}
                   onChangeText={setState}
                   placeholder="TX"
+                  autoCapitalize="characters"
                 />
-              </View>
-            </View>
+              </FormRow>
 
-            <View style={styles.row}>
-              <View style={styles.rowCol}>
+              <FormRow breakpoint={480}>
                 <FormField
                   label="Postal Code"
+                  inputSize="lg"
                   value={postalCode}
                   onChangeText={setPostalCode}
                   placeholder="78704"
                 />
-              </View>
-              <View style={styles.rowCol}>
                 <FormField
                   label="Country"
+                  inputSize="lg"
                   value={country}
                   onChangeText={setCountry}
                   placeholder="United States"
+                  autoCapitalize="words"
                 />
-              </View>
-            </View>
-          </Card>
+              </FormRow>
+            </RegistrationSectionCard>
 
-          {/* Section 5: Operations */}
-          <Card style={styles.sectionCard}>
-            <View style={styles.sectionHeader}>
-              <Clock size={18} color="#18794E" />
-              <AppText variant="heading3" style={styles.sectionTitle}>
-                Operating Hours
-              </AppText>
-            </View>
+            {/* Section 5: Operating Hours */}
+            <RegistrationSectionCard title="Operating Hours">
+              <FormField
+                label="Operating Days"
+                inputSize="lg"
+                value={operatingDays}
+                onChangeText={setOperatingDays}
+                placeholder="Mon, Tue, Wed, Thu, Fri, Sat, Sun"
+              />
 
-            <FormField
-              label="Operating Days"
-              value={operatingDays}
-              onChangeText={setOperatingDays}
-              placeholder="Monday - Sunday"
-            />
-
-            <View style={styles.row}>
-              <View style={styles.rowCol}>
+              <FormRow breakpoint={360}>
                 <TimePickerInput
                   label="Opening Time"
+                  inputSize="lg"
                   value={openingTime}
                   onChange={setOpeningTime}
                   includeSeconds={true}
                 />
-              </View>
-              <View style={styles.rowCol}>
                 <TimePickerInput
                   label="Closing Time"
+                  inputSize="lg"
                   value={closingTime}
                   onChange={setClosingTime}
                   includeSeconds={true}
                 />
+              </FormRow>
+
+              <FormField
+                label="Timezone"
+                inputSize="lg"
+                value={timezone}
+                onChangeText={setTimezone}
+                placeholder="UTC"
+              />
+
+              <FormField
+                label="Facilities Summary"
+                inputSize="lg"
+                value={facilitiesSummary}
+                onChangeText={setFacilitiesSummary}
+                placeholder="8 indoor courts, pro shop, locker rooms"
+                multiline
+                numberOfLines={2}
+                autoCapitalize="sentences"
+              />
+            </RegistrationSectionCard>
+
+            {/* Submit Action */}
+            <View style={styles.submitContainer}>
+              <Button
+                testID="submit-application-button"
+                label={isSubmitting ? 'Submitting Application...' : 'Submit Club Application'}
+                onPress={handleSubmit}
+                loading={isSubmitting}
+                disabled={isSubmitting}
+                size="lg"
+                fullWidth
+                style={registrationSharedStyles.primaryButton}
+              />
+
+              <View style={styles.termsNoticeWrap}>
+                <AppText style={registrationSharedStyles.termsNoticeText}>
+                  By submitting, you agree to the{' '}
+                  <AppText
+                    style={registrationSharedStyles.termsLink}
+                    onPress={() => router.push('/legal/club_terms' as any)}
+                  >
+                    Club Terms of Service
+                  </AppText>
+                  ,{' '}
+                  <AppText
+                    style={registrationSharedStyles.termsLink}
+                    onPress={() => router.push('/legal/privacy_policy' as any)}
+                  >
+                    Privacy Policy
+                  </AppText>
+                  , and{' '}
+                  <AppText
+                    style={registrationSharedStyles.termsLink}
+                    onPress={() => router.push('/legal/club_agreement' as any)}
+                  >
+                    Club Agreement
+                  </AppText>
+                  .
+                </AppText>
               </View>
-            </View>
-
-            <FormField
-              label="Timezone"
-              value={timezone}
-              onChangeText={setTimezone}
-              placeholder="UTC"
-            />
-
-            <FormField
-              label="Facilities Summary"
-              value={facilitiesSummary}
-              onChangeText={setFacilitiesSummary}
-              placeholder="e.g. 8 indoor cushioned courts, pro shop, locker rooms, lounge"
-            />
-          </Card>
-
-          {/* Submit Action */}
-          <View style={styles.submitContainer}>
-            <Button
-              testID="submit-application-button"
-              label={isSubmitting ? 'Submitting Application...' : 'Submit Club Application'}
-              onPress={handleSubmit}
-              loading={isSubmitting}
-              disabled={isSubmitting}
-            />
-
-            {/* Legal Acceptance Notice */}
-            <View style={styles.termsNoticeWrap}>
-              <AppText style={styles.termsNoticeText}>
-                By submitting this application, you agree to the{' '}
-                <AppText
-                  style={styles.termsLink}
-                  onPress={() => router.push('/legal/club_terms' as any)}
-                >
-                  Club Terms of Service
-                </AppText>
-                , acknowledge our{' '}
-                <AppText
-                  style={styles.termsLink}
-                  onPress={() => router.push('/legal/privacy_policy' as any)}
-                >
-                  Privacy Policy
-                </AppText>
-                , and agree to the{' '}
-                <AppText
-                  style={styles.termsLink}
-                  onPress={() => router.push('/legal/club_agreement' as any)}
-                >
-                  Club / Facility Agreement
-                </AppText>
-                .
-              </AppText>
             </View>
           </View>
         </ScrollView>
@@ -596,10 +568,6 @@ export default function PublicRegisterClubScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
   flex: {
     flex: 1,
   },
@@ -608,133 +576,32 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Spacing[4],
-    paddingTop: Spacing[3],
+    paddingTop: Spacing[4],
+  },
+  columnGap: {
     gap: Spacing[4],
   },
-  headerCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    padding: Spacing[4],
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#DCFCE7',
-    borderRadius: Radius.lg,
-    gap: Spacing[3],
+  introBlock: {
+    gap: Spacing[1],
+    paddingHorizontal: Spacing[0.5],
   },
-  headerIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#DCFCE7',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  headerTextCol: {
-    flex: 1,
-    gap: 4,
-  },
-  headerSub: {
-    lineHeight: 18,
-    color: '#334155',
-  },
-  sectionCard: {
-    padding: Spacing[4],
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: Spacing[3],
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing[2],
-    paddingBottom: Spacing[1],
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  sectionTitle: {
-    color: '#0F172A',
-    fontSize: 16,
-  },
-  sectionNotice: {
-    color: '#64748B',
-    fontSize: 12,
-    marginTop: -4,
-  },
-  passwordContainer: {
-    position: 'relative',
-  },
-  genderSection: {
-    gap: Spacing[2],
-  },
-  genderLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#334155',
-  },
-  genderChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing[2],
-  },
-  genderChip: {
-    paddingHorizontal: Spacing[3],
-    paddingVertical: 8,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-  },
-  genderChipSelected: {
-    borderColor: '#18794E',
-    backgroundColor: '#EAF5EF',
-  },
-  genderChipText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#475569',
-  },
-  genderChipTextSelected: {
-    color: '#18794E',
+  introTitle: {
+    fontSize: 22,
     fontWeight: '700',
+    color: Colors.text.primary,
+    lineHeight: 28,
+    letterSpacing: -0.3,
   },
-  eyeButton: {
-    position: 'absolute',
-    right: 12,
-    top: 36,
-    padding: 6,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: Spacing[3],
-  },
-  rowCol: {
-    flex: 1,
+  introSubtitle: {
+    fontSize: 14,
+    color: Colors.text.secondary,
+    lineHeight: 20,
   },
   submitContainer: {
-    gap: Spacing[2],
-    marginTop: Spacing[2],
+    gap: Spacing[3],
+    marginTop: Spacing[1],
   },
   termsNoticeWrap: {
-    marginTop: Spacing[2],
     paddingHorizontal: Spacing[2],
-  },
-  termsNoticeText: {
-    fontSize: 12,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  termsLink: {
-    color: '#18794E',
-    fontWeight: '700',
-    textDecorationLine: 'underline',
-  },
-  legalNotice: {
-    fontSize: 12,
-    lineHeight: 16,
-    paddingHorizontal: Spacing[4],
   },
 });

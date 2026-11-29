@@ -34,7 +34,7 @@ export const DOMINANT_HAND_OPTIONS = [
 ] as const;
 export type DominantHandOption = (typeof DOMINANT_HAND_OPTIONS)[number];
 
-/** Numerical pickleball skill ratings on the existing DUPR/club scale (2.0 - 5.5). */
+/** Numerical pickleball skill ratings (2.0 - 5.0), aligned with tournament division limits. */
 export const PLAYER_SKILL_RATING_OPTIONS = [
   '2.0',
   '2.5',
@@ -43,7 +43,6 @@ export const PLAYER_SKILL_RATING_OPTIONS = [
   '4.0',
   '4.5',
   '5.0',
-  '5.5',
 ] as const;
 
 export function normalizeGenderOption(value?: string | null): PlayerGenderOption | '' {

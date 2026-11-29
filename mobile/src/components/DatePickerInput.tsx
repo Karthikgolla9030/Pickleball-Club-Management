@@ -40,6 +40,7 @@ interface DatePickerInputProps {
   allowClear?: boolean;
   testID?: string;
   containerStyle?: ViewStyle;
+  inputSize?: 'md' | 'lg';
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -59,6 +60,7 @@ export function DatePickerInput({
   allowClear = true,
   testID,
   containerStyle,
+  inputSize = 'md',
 }: DatePickerInputProps) {
   const [modalVisible, setModalVisible] = useState(false);
   const [viewMode, setViewMode] = useState<'calendar' | 'year'>('calendar');
@@ -163,14 +165,17 @@ export function DatePickerInput({
     setModalVisible(false);
   };
 
+  const isLg = inputSize === 'lg';
+
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={styles.label}>{displayLabel}</Text>}
+      {displayLabel && <Text style={[styles.label, isLg && styles.labelLg]}>{displayLabel}</Text>}
 
       <TouchableOpacity
         testID={testID}
         style={[
           styles.inputRow,
+          isLg && styles.inputRowLg,
           modalVisible && styles.inputFocused,
           !!error && styles.inputError,
           disabled && styles.inputDisabled,
@@ -192,7 +197,15 @@ export function DatePickerInput({
       >
         <Calendar size={18} color={value ? Colors.brand.primary : Colors.text.tertiary} style={styles.leadingIcon} />
 
-        <Text style={[styles.valueText, !value && styles.placeholderText]}>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.valueText,
+            isLg && styles.valueTextLg,
+            !value && styles.placeholderText,
+            !value && isLg && styles.valueTextLg,
+          ]}
+        >
           {displayText || placeholder}
         </Text>
 
@@ -210,9 +223,9 @@ export function DatePickerInput({
       </TouchableOpacity>
 
       {error ? (
-        <Text style={styles.errorText}>{error}</Text>
+        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
       ) : hint ? (
-        <Text style={styles.hintText}>{hint}</Text>
+        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
       ) : null}
 
       {/* Date Picker Modal */}
@@ -409,6 +422,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     letterSpacing: 0.1,
   },
+  labelLg: {
+    fontSize: 14,
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -419,6 +435,9 @@ const styles = StyleSheet.create({
     borderColor: Colors.surface.border,
     paddingHorizontal: Spacing[3.5],
     overflow: 'hidden',
+  },
+  inputRowLg: {
+    height: 52,
   },
   inputFocused: {
     borderColor: Colors.brand.primary,
@@ -441,6 +460,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     fontWeight: Typography.weight.medium,
   },
+  valueTextLg: {
+    fontSize: 15,
+  },
   placeholderText: {
     fontSize: 14,
     color: Colors.text.tertiary,
@@ -459,6 +481,10 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     lineHeight: 16,
     marginTop: 2,
+  },
+  helperLg: {
+    fontSize: 12.5,
+    lineHeight: 17,
   },
 
   // Modal Styles

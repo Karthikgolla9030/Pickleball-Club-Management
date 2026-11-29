@@ -119,6 +119,7 @@ export interface InternationalPhoneInputProps {
   disabled?: boolean;
   testID?: string;
   containerStyle?: ViewStyle;
+  inputSize?: 'md' | 'lg';
 }
 
 export function InternationalPhoneInput({
@@ -133,6 +134,7 @@ export function InternationalPhoneInput({
   disabled = false,
   testID,
   containerStyle,
+  inputSize = 'md',
 }: InternationalPhoneInputProps) {
   const [selectedCountry, setSelectedCountry] = useState<CountryCode>(defaultCountry);
   const [nationalNumber, setNationalNumber] = useState<string>('');
@@ -294,13 +296,16 @@ export function InternationalPhoneInput({
     }
   }, [placeholder, selectedCountry]);
 
+  const isLg = inputSize === 'lg';
+
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={styles.label}>{displayLabel}</Text>}
+      {displayLabel && <Text style={[styles.label, isLg && styles.labelLg]}>{displayLabel}</Text>}
 
       <View
         style={[
           styles.inputRow,
+          isLg && styles.inputRowLg,
           focused && styles.inputFocused,
           !!error && styles.inputError,
           disabled && styles.inputDisabled,
@@ -315,7 +320,7 @@ export function InternationalPhoneInput({
           accessibilityLabel={`Select Country. Currently ${countryItem.name} ${countryItem.dialCode}`}
         >
           <Text style={styles.flagText}>{countryItem.flag}</Text>
-          <Text style={styles.dialCodeText}>{countryItem.dialCode}</Text>
+          <Text style={[styles.dialCodeText, isLg && styles.dialCodeTextLg]}>{countryItem.dialCode}</Text>
           <ChevronDown size={14} color={Colors.text.tertiary} style={styles.chevronIcon} />
         </TouchableOpacity>
 
@@ -325,7 +330,7 @@ export function InternationalPhoneInput({
         <TextInput
           ref={inputRef}
           testID={testID}
-          style={styles.textInput}
+          style={[styles.textInput, isLg && styles.textInputLg]}
           value={nationalNumber}
           onChangeText={handleTextChange}
           placeholder={defaultPlaceholder}
@@ -353,9 +358,9 @@ export function InternationalPhoneInput({
       </View>
 
       {error ? (
-        <Text style={styles.errorText}>{error}</Text>
+        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
       ) : hint ? (
-        <Text style={styles.hintText}>{hint}</Text>
+        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
       ) : null}
 
       {/* Country Selection Modal */}
@@ -448,6 +453,9 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     letterSpacing: 0.1,
   },
+  labelLg: {
+    fontSize: 14,
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -458,6 +466,10 @@ const styles = StyleSheet.create({
     borderColor: Colors.surface.border,
     paddingHorizontal: Spacing[2.5],
     overflow: 'hidden',
+  },
+  inputRowLg: {
+    height: 52,
+    paddingHorizontal: Spacing[3],
   },
   inputFocused: {
     borderColor: Colors.brand.primary,
@@ -487,6 +499,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: Colors.text.primary,
   },
+  dialCodeTextLg: {
+    fontSize: 14.5,
+  },
   chevronIcon: {
     marginLeft: 2,
     flexShrink: 0,
@@ -509,6 +524,9 @@ const styles = StyleSheet.create({
       ? ({ outlineStyle: 'none', boxSizing: 'border-box' } as any)
       : {}),
   },
+  textInputLg: {
+    fontSize: 15,
+  },
   clearButton: {
     padding: Spacing[1.5],
   },
@@ -523,6 +541,10 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     lineHeight: 16,
     marginTop: 2,
+  },
+  helperLg: {
+    fontSize: 12.5,
+    lineHeight: 17,
   },
 
   // Modal Styles

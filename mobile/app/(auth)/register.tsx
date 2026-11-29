@@ -3,14 +3,14 @@
  *
  * Collects Personal Information and Playing Details across 3 focused steps:
  *   Step 1: Account & Identity (First Name, Last Name, Full Name, Display Name, Email, Password)
- *   Step 2: Personal Details (Phone with Country Code, Gender, Date of Birth, Short Bio)
+ *   Step 2: Personal Information (Phone with Country Code, Gender, Date of Birth, Short Bio)
  *   Step 3: Playing Details (Play Style, Preferred Format, Dominant Hand, Numerical Skill Rating)
  *
  * Keeps First Name, Last Name, Full Name, and Display Name strictly distinct.
  * Never copies Full Name into Display Name automatically and never fabricates defaults.
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -21,14 +21,18 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AppText,
   Button,
-  Card,
   DatePickerInput,
+  FormRow,
   Input,
   InternationalPhoneInput,
+  RegistrationSectionCard,
+  registrationSharedStyles,
   Screen,
+  SelectionChips,
   validateInternationalPhone,
 } from '@/components';
 import { useAuth } from '@/hooks';
@@ -46,23 +50,16 @@ import {
 
 type SignupStep = 1 | 2 | 3;
 
-const STEP_META: Record<SignupStep, { title: string; subtitle: string }> = {
-  1: {
-    title: 'Account & Identity',
-    subtitle: 'Set up your login credentials and public vs legal names',
-  },
-  2: {
-    title: 'Personal Information',
-    subtitle: 'Add contact details, date of birth, gender, and a short bio',
-  },
-  3: {
-    title: 'Playing Details',
-    subtitle: 'Select your play style, format preference, hand, and rating',
-  },
+const STEP_TITLES: Record<SignupStep, string> = {
+  1: 'Account & Identity',
+  2: 'Personal Information',
+  3: 'Playing Details',
 };
 
 export default function RegisterScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const scrollRef = useRef<ScrollView>(null);
   const { registerPlayer, isLoading, error, clearError } = useAuth();
 
   const [step, setStep] = useState<SignupStep>(1);
@@ -98,6 +95,11 @@ export default function RegisterScreen() {
   }, []);
 
   const computedAge = useMemo(() => calculateAgeFromDob(dateOfBirth), [dateOfBirth]);
+
+  function goToStep(nextStep: SignupStep) {
+    setStep(nextStep);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }
 
   function clearFieldError(key: string) {
     if (fieldErrors[key]) {
@@ -186,7 +188,7 @@ export default function RegisterScreen() {
 
     const numericSkill = Number(skillRating);
     if (!skillRating || !Number.isFinite(numericSkill) || numericSkill < 1.0 || numericSkill > 7.0) {
-      errs.skillRating = 'Please select your numerical skill rating';
+      errs.skillRating = 'Please select your skill rating';
     }
 
     setFieldErrors(errs);
@@ -196,9 +198,9 @@ export default function RegisterScreen() {
   function handleNext() {
     clearError();
     if (step === 1 && validateStep1()) {
-      setStep(2);
+      goToStep(2);
     } else if (step === 2 && validateStep2()) {
-      setStep(3);
+      goToStep(3);
     }
   }
 
@@ -236,442 +238,396 @@ export default function RegisterScreen() {
           ...prev,
           phone: typeof msg === 'string' && msg ? msg : 'This mobile number is already registered. Please use another number.',
         }));
-        setStep(2);
+        goToStep(2);
       } else if (lower.includes('email')) {
         setFieldErrors((prev) => ({
           ...prev,
           email: typeof msg === 'string' && msg ? msg : 'This email address is already registered. Please log in or use another email.',
         }));
-        setStep(1);
+        goToStep(1);
       }
     }
   }
 
   return (
-    <Screen>
+    <Screen style={registrationSharedStyles.screen}>
       <KeyboardAvoidingView
         style={styles.keyboard}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <ScrollView
-          contentContainerStyle={styles.scroll}
+          ref={scrollRef}
+          contentContainerStyle={[
+            styles.scroll,
+            {
+              paddingTop: Math.max(insets.top, 16) + Spacing[2],
+              paddingBottom: Math.max(insets.bottom, 24) + Spacing[4],
+            },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {/* Logo / Brand */}
-          <View style={styles.header}>
-            <Image
-              source={require('../../assets/pickleball_logo_transparent.png')}
-              style={styles.logoImage}
-              resizeMode="contain"
-              accessibilityLabel="Pickleball"
-            />
-            <AppText variant="title" color="secondary" center>
-              Player Portal
-            </AppText>
-          </View>
-
-          <Card style={styles.card}>
-            {/* Step Progress Header */}
-            <View style={styles.stepHeader}>
-              <View style={styles.stepBadgeRow}>
-                {([1, 2, 3] as const).map((idx) => (
-                  <View
-                    key={idx}
-                    style={[
-                      styles.stepSegment,
-                      idx <= step && styles.stepSegmentActive,
-                    ]}
-                  />
-                ))}
-              </View>
-              <AppText variant="caption" style={styles.stepCounter}>
-                Step {step} of 3 • {STEP_META[step].title}
-              </AppText>
+          <View style={[registrationSharedStyles.contentColumn, styles.columnGap]}>
+            {/* Brand Header */}
+            <View style={styles.header}>
+              <Image
+                source={require('../../assets/pickleball_logo_transparent.png')}
+                style={styles.logoImage}
+                resizeMode="contain"
+                accessibilityLabel="Pickleball"
+              />
+              <AppText style={styles.portalLabel}>Player Portal</AppText>
             </View>
 
-            <AppText variant="heading3" style={styles.cardTitle}>
-              Create Player Account
-            </AppText>
-            <AppText variant="bodySmall" color="secondary" style={styles.cardSubtitle}>
-              {STEP_META[step].subtitle}
-            </AppText>
+            {/* Registration Card */}
+            <RegistrationSectionCard style={styles.card}>
+              {/* Compact Progress & Step Header */}
+              <View style={styles.progressSection}>
+                <View style={styles.titleRow}>
+                  <AppText style={styles.pageTitle}>Create Player Account</AppText>
+                  <AppText style={styles.stepIndicator}>Step {step} of 3</AppText>
+                </View>
 
-            <View style={styles.form}>
-              {step === 1 && (
-                <>
-                  <View style={styles.row}>
-                    <View style={styles.col}>
+                <View style={styles.progressTrack}>
+                  {([1, 2, 3] as const).map((idx) => (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.progressSegment,
+                        idx <= step && styles.progressSegmentActive,
+                      ]}
+                    />
+                  ))}
+                </View>
+
+                <View style={styles.stepTitleRow}>
+                  <AppText style={styles.stepTitle}>{STEP_TITLES[step]}</AppText>
+                </View>
+              </View>
+
+              <View style={styles.form}>
+                {step === 1 && (
+                  <>
+                    <FormRow breakpoint={350}>
                       <Input
                         testID="register-first-name"
                         label="First Name *"
+                        inputSize="lg"
                         value={firstName}
                         onChangeText={handleFirstNameChange}
                         placeholder="Alex"
+                        autoCapitalize="words"
                         error={fieldErrors.firstName}
                       />
-                    </View>
-                    <View style={styles.col}>
                       <Input
                         testID="register-last-name"
                         label="Last Name *"
+                        inputSize="lg"
                         value={lastName}
                         onChangeText={handleLastNameChange}
                         placeholder="Morgan"
+                        autoCapitalize="words"
                         error={fieldErrors.lastName}
                       />
-                    </View>
-                  </View>
+                    </FormRow>
 
-                  <Input
-                    testID="register-name"
-                    label="Full Name *"
-                    value={fullName}
-                    onChangeText={(val) => {
-                      setFullNameTouched(true);
-                      setFullName(val);
-                      clearFieldError('fullName');
-                    }}
-                    placeholder="Alex Morgan"
-                    hint="Complete legal/player name used for club rosters & verified records"
-                    error={fieldErrors.fullName}
-                  />
-
-                  <Input
-                    testID="register-display-name"
-                    label="Display Name *"
-                    value={displayName}
-                    onChangeText={(val) => {
-                      setDisplayName(val);
-                      clearFieldError('displayName');
-                    }}
-                    placeholder="DinkMaster_Alex"
-                    hint="Public name shown in matches & leaderboards (separate from Full Name)"
-                    error={fieldErrors.displayName}
-                  />
-
-                  <Input
-                    testID="register-email"
-                    label="Email Address *"
-                    value={email}
-                    onChangeText={(val) => {
-                      setEmail(val);
-                      clearFieldError('email');
-                    }}
-                    placeholder="you@example.com"
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    autoComplete="email"
-                    textContentType="emailAddress"
-                    error={fieldErrors.email}
-                  />
-
-                  <Input
-                    testID="register-password"
-                    label="Password *"
-                    value={password}
-                    onChangeText={(val) => {
-                      setPassword(val);
-                      clearFieldError('password');
-                    }}
-                    placeholder="Minimum 8 chars (letter + number)"
-                    secureTextEntry
-                    autoComplete="new-password"
-                    textContentType="newPassword"
-                    error={fieldErrors.password}
-                  />
-
-                  <Input
-                    testID="register-confirm-password"
-                    label="Confirm Password *"
-                    value={confirmPassword}
-                    onChangeText={(val) => {
-                      setConfirmPassword(val);
-                      clearFieldError('confirmPassword');
-                    }}
-                    placeholder="Re-enter password"
-                    secureTextEntry
-                    textContentType="newPassword"
-                    error={fieldErrors.confirmPassword}
-                  />
-
-                  <Button
-                    testID="register-next-1"
-                    label="Continue to Personal Info →"
-                    onPress={handleNext}
-                  />
-                </>
-              )}
-
-              {step === 2 && (
-                <>
-                  <InternationalPhoneInput
-                    label="Phone Number"
-                    required
-                    value={phone}
-                    onChangeText={(val) => {
-                      setPhone(val);
-                      clearFieldError('phone');
-                    }}
-                    error={fieldErrors.phone}
-                    hint="Select country calling code and enter mobile number"
-                  />
-
-                  <View style={styles.fieldGroup}>
-                    <AppText style={styles.groupLabel}>Gender *</AppText>
-                    <View style={styles.pillGrid}>
-                      {GENDER_OPTIONS.map((opt) => {
-                        const active = gender === opt;
-                        return (
-                          <TouchableOpacity
-                            key={opt}
-                            style={[styles.pill, active && styles.pillActive]}
-                            onPress={() => {
-                              setGender(opt);
-                              clearFieldError('gender');
-                            }}
-                            activeOpacity={0.75}
-                          >
-                            <AppText style={[styles.pillText, active && styles.pillTextActive]}>
-                              {opt}
-                            </AppText>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    {fieldErrors.gender ? (
-                      <AppText style={styles.inlineError}>{fieldErrors.gender}</AppText>
-                    ) : null}
-                  </View>
-
-                  <DatePickerInput
-                    label="Date of Birth"
-                    required
-                    value={dateOfBirth}
-                    onChange={(val) => {
-                      setDateOfBirth(val);
-                      clearFieldError('dateOfBirth');
-                    }}
-                    maxDate={todayStr}
-                    placeholder="Select your date of birth"
-                    error={fieldErrors.dateOfBirth}
-                  />
-
-                  {computedAge !== null ? (
-                    <View style={styles.ageBadge}>
-                      <AppText style={styles.ageBadgeText}>
-                        Calculated Age: {computedAge} years
-                      </AppText>
-                    </View>
-                  ) : null}
-
-                  <Input
-                    testID="register-bio"
-                    label="Short Bio *"
-                    value={bio}
-                    onChangeText={(val) => {
-                      setBio(val);
-                      clearFieldError('bio');
-                    }}
-                    placeholder="Share your pickleball experience, goals, and favorite shots."
-                    multiline
-                    numberOfLines={3}
-                    error={fieldErrors.bio}
-                  />
-
-                  <View style={styles.stepActionRow}>
-                    <Button
-                      label="← Back"
-                      variant="secondary"
-                      onPress={() => setStep(1)}
-                      style={styles.backBtn}
+                    <Input
+                      testID="register-name"
+                      label="Full Name *"
+                      inputSize="lg"
+                      value={fullName}
+                      onChangeText={(val) => {
+                        setFullNameTouched(true);
+                        setFullName(val);
+                        clearFieldError('fullName');
+                      }}
+                      placeholder="Alex Morgan"
+                      autoCapitalize="words"
+                      error={fieldErrors.fullName}
                     />
-                    <Button
-                      testID="register-next-2"
-                      label="Next: Playing Details →"
-                      onPress={handleNext}
-                      style={styles.nextBtn}
+
+                    <Input
+                      testID="register-display-name"
+                      label="Display Name *"
+                      inputSize="lg"
+                      value={displayName}
+                      onChangeText={(val) => {
+                        setDisplayName(val);
+                        clearFieldError('displayName');
+                      }}
+                      placeholder="DinkMaster_Alex"
+                      error={fieldErrors.displayName}
                     />
-                  </View>
-                </>
-              )}
 
-              {step === 3 && (
-                <>
-                  <View style={styles.fieldGroup}>
-                    <AppText style={styles.groupLabel}>Play Style *</AppText>
-                    <View style={styles.pillGrid}>
-                      {PLAY_STYLE_OPTIONS.map((opt) => {
-                        const active = playStyle === opt;
-                        return (
-                          <TouchableOpacity
-                            key={opt}
-                            style={[styles.pill, active && styles.pillActive]}
-                            onPress={() => {
-                              setPlayStyle(opt);
-                              clearFieldError('playStyle');
-                            }}
-                            activeOpacity={0.75}
-                          >
-                            <AppText style={[styles.pillText, active && styles.pillTextActive]}>
-                              {opt}
-                            </AppText>
-                          </TouchableOpacity>
-                        );
-                      })}
+                    <Input
+                      testID="register-email"
+                      label="Email Address *"
+                      inputSize="lg"
+                      value={email}
+                      onChangeText={(val) => {
+                        setEmail(val);
+                        clearFieldError('email');
+                      }}
+                      placeholder="you@example.com"
+                      keyboardType="email-address"
+                      autoCapitalize="none"
+                      autoComplete="email"
+                      textContentType="emailAddress"
+                      error={fieldErrors.email}
+                    />
+
+                    <Input
+                      testID="register-password"
+                      label="Password *"
+                      inputSize="lg"
+                      value={password}
+                      onChangeText={(val) => {
+                        setPassword(val);
+                        clearFieldError('password');
+                      }}
+                      placeholder="Min. 8 chars (letter + number)"
+                      showPasswordToggle
+                      autoComplete="new-password"
+                      textContentType="newPassword"
+                      error={fieldErrors.password}
+                    />
+
+                    <Input
+                      testID="register-confirm-password"
+                      label="Confirm Password *"
+                      inputSize="lg"
+                      value={confirmPassword}
+                      onChangeText={(val) => {
+                        setConfirmPassword(val);
+                        clearFieldError('confirmPassword');
+                      }}
+                      placeholder="Re-enter password"
+                      showPasswordToggle
+                      textContentType="newPassword"
+                      error={fieldErrors.confirmPassword}
+                    />
+
+                    <View style={styles.singleActionWrap}>
+                      <Button
+                        testID="register-next-1"
+                        label="Next"
+                        size="lg"
+                        fullWidth
+                        onPress={handleNext}
+                        style={registrationSharedStyles.primaryButton}
+                      />
                     </View>
-                    {fieldErrors.playStyle ? (
-                      <AppText style={styles.inlineError}>{fieldErrors.playStyle}</AppText>
-                    ) : null}
-                  </View>
+                  </>
+                )}
 
-                  <View style={styles.fieldGroup}>
-                    <AppText style={styles.groupLabel}>Preferred Format *</AppText>
-                    <View style={styles.pillGrid}>
-                      {PREFERRED_FORMAT_OPTIONS.map((opt) => {
-                        const active = preferredFormat === opt;
-                        return (
-                          <TouchableOpacity
-                            key={opt}
-                            style={[styles.pill, active && styles.pillActive]}
-                            onPress={() => {
-                              setPreferredFormat(opt);
-                              clearFieldError('preferredFormat');
-                            }}
-                            activeOpacity={0.75}
-                          >
-                            <AppText style={[styles.pillText, active && styles.pillTextActive]}>
-                              {opt}
-                            </AppText>
-                          </TouchableOpacity>
-                        );
-                      })}
+                {step === 2 && (
+                  <>
+                    <InternationalPhoneInput
+                      label="Phone Number"
+                      required
+                      inputSize="lg"
+                      value={phone}
+                      onChangeText={(val) => {
+                        setPhone(val);
+                        clearFieldError('phone');
+                      }}
+                      error={fieldErrors.phone}
+                    />
+
+                    <SelectionChips
+                      label="Gender"
+                      required
+                      options={GENDER_OPTIONS}
+                      value={gender}
+                      onChange={(opt) => {
+                        setGender(opt);
+                        clearFieldError('gender');
+                      }}
+                      error={fieldErrors.gender}
+                    />
+
+                    <DatePickerInput
+                      label="Date of Birth"
+                      required
+                      inputSize="lg"
+                      value={dateOfBirth}
+                      onChange={(val) => {
+                        setDateOfBirth(val);
+                        clearFieldError('dateOfBirth');
+                      }}
+                      maxDate={todayStr}
+                      placeholder="Select date of birth"
+                      error={fieldErrors.dateOfBirth}
+                    />
+
+                    {computedAge !== null ? (
+                      <View style={styles.ageBadge}>
+                        <AppText style={styles.ageBadgeText}>
+                          Age: {computedAge} years
+                        </AppText>
+                      </View>
+                    ) : null}
+
+                    <Input
+                      testID="register-bio"
+                      label="Short Bio *"
+                      inputSize="lg"
+                      value={bio}
+                      onChangeText={(val) => {
+                        setBio(val);
+                        clearFieldError('bio');
+                      }}
+                      placeholder="Share your pickleball experience and goals"
+                      multiline
+                      numberOfLines={3}
+                      autoCapitalize="sentences"
+                      error={fieldErrors.bio}
+                    />
+
+                    <View style={styles.stepActionRow}>
+                      <Button
+                        label="Back"
+                        variant="secondary"
+                        size="lg"
+                        fullWidth={false}
+                        onPress={() => goToStep(1)}
+                        style={styles.backBtn}
+                      />
+                      <Button
+                        testID="register-next-2"
+                        label="Next"
+                        size="lg"
+                        fullWidth={false}
+                        onPress={handleNext}
+                        style={styles.nextBtn}
+                      />
                     </View>
-                    {fieldErrors.preferredFormat ? (
-                      <AppText style={styles.inlineError}>{fieldErrors.preferredFormat}</AppText>
-                    ) : null}
-                  </View>
+                  </>
+                )}
 
-                  <View style={styles.fieldGroup}>
-                    <AppText style={styles.groupLabel}>Dominant Hand *</AppText>
-                    <View style={styles.pillGrid}>
-                      {DOMINANT_HAND_OPTIONS.map((opt) => {
-                        const active = dominantHand === opt;
-                        return (
-                          <TouchableOpacity
-                            key={opt}
-                            style={[styles.pill, active && styles.pillActive]}
-                            onPress={() => {
-                              setDominantHand(opt);
-                              clearFieldError('dominantHand');
-                            }}
-                            activeOpacity={0.75}
-                          >
-                            <AppText style={[styles.pillText, active && styles.pillTextActive]}>
-                              {opt}
-                            </AppText>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    {fieldErrors.dominantHand ? (
-                      <AppText style={styles.inlineError}>{fieldErrors.dominantHand}</AppText>
-                    ) : null}
-                  </View>
+                {step === 3 && (
+                  <>
+                    <SelectionChips
+                      label="Play Style"
+                      required
+                      options={PLAY_STYLE_OPTIONS}
+                      value={playStyle}
+                      onChange={(opt) => {
+                        setPlayStyle(opt);
+                        clearFieldError('playStyle');
+                      }}
+                      error={fieldErrors.playStyle}
+                    />
 
-                  <View style={styles.fieldGroup}>
-                    <AppText style={styles.groupLabel}>Skill Rating (DUPR Scale) *</AppText>
-                    <View style={styles.pillGrid}>
-                      {PLAYER_SKILL_RATING_OPTIONS.map((opt) => {
-                        const active = skillRating === opt;
-                        return (
-                          <TouchableOpacity
-                            key={opt}
-                            style={[styles.pill, active && styles.pillActive]}
-                            onPress={() => {
-                              setSkillRating(opt);
-                              clearFieldError('skillRating');
-                            }}
-                            activeOpacity={0.75}
-                          >
-                            <AppText style={[styles.pillText, active && styles.pillTextActive]}>
-                              {opt}
-                            </AppText>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                    {fieldErrors.skillRating ? (
-                      <AppText style={styles.inlineError}>{fieldErrors.skillRating}</AppText>
-                    ) : null}
-                  </View>
+                    <SelectionChips
+                      label="Preferred Format"
+                      required
+                      options={PREFERRED_FORMAT_OPTIONS}
+                      value={preferredFormat}
+                      onChange={(opt) => {
+                        setPreferredFormat(opt);
+                        clearFieldError('preferredFormat');
+                      }}
+                      error={fieldErrors.preferredFormat}
+                    />
 
-                  {error && (
-                    <View style={styles.errorBanner}>
-                      <AppText variant="bodySmall" color="error" center>
-                        {error}
+                    <SelectionChips
+                      label="Dominant Hand"
+                      required
+                      options={DOMINANT_HAND_OPTIONS}
+                      value={dominantHand}
+                      onChange={(opt) => {
+                        setDominantHand(opt);
+                        clearFieldError('dominantHand');
+                      }}
+                      error={fieldErrors.dominantHand}
+                    />
+
+                    <SelectionChips
+                      label="Skill Rating"
+                      required
+                      compact
+                      options={PLAYER_SKILL_RATING_OPTIONS}
+                      value={skillRating}
+                      onChange={(opt) => {
+                        setSkillRating(opt);
+                        clearFieldError('skillRating');
+                      }}
+                      error={fieldErrors.skillRating}
+                    />
+
+                    {error && (
+                      <View style={registrationSharedStyles.errorBanner}>
+                        <AppText style={registrationSharedStyles.errorBannerText}>
+                          {error}
+                        </AppText>
+                      </View>
+                    )}
+
+                    {/* Compact Terms of Service & Privacy Policy Links */}
+                    <View style={styles.termsNoticeWrap}>
+                      <AppText style={registrationSharedStyles.termsNoticeText}>
+                        By signing up, you agree to our{' '}
+                        <AppText
+                          style={registrationSharedStyles.termsLink}
+                          onPress={() => router.push('/legal/player_terms' as any)}
+                        >
+                          Terms of Service
+                        </AppText>
+                        {' '}and{' '}
+                        <AppText
+                          style={registrationSharedStyles.termsLink}
+                          onPress={() => router.push('/legal/privacy_policy' as any)}
+                        >
+                          Privacy Policy
+                        </AppText>
+                        .
                       </AppText>
                     </View>
-                  )}
 
-                  {/* Terms of Service & Privacy Policy Acceptance */}
-                  <View style={styles.termsNoticeWrap}>
-                    <AppText style={styles.termsNoticeText}>
-                      By creating an account, you agree to our{' '}
-                      <AppText
-                        style={styles.termsLink}
-                        onPress={() => router.push('/legal/player_terms' as any)}
-                      >
-                        Terms of Service
-                      </AppText>
-                      {' '}and acknowledge our{' '}
-                      <AppText
-                        style={styles.termsLink}
-                        onPress={() => router.push('/legal/privacy_policy' as any)}
-                      >
-                        Privacy Policy
-                      </AppText>
-                      .
+                    <View style={styles.stepActionRow}>
+                      <Button
+                        label="Back"
+                        variant="secondary"
+                        size="lg"
+                        fullWidth={false}
+                        onPress={() => goToStep(2)}
+                        disabled={isLoading}
+                        style={styles.backBtn}
+                      />
+                      <Button
+                        testID="register-submit"
+                        label={isLoading ? 'Signing Up...' : 'Sign Up'}
+                        size="lg"
+                        fullWidth={false}
+                        onPress={handleRegister}
+                        loading={isLoading}
+                        disabled={isLoading}
+                        style={styles.nextBtn}
+                      />
+                    </View>
+                  </>
+                )}
+
+                <TouchableOpacity
+                  onPress={() => router.push('/(auth)/login' as any)}
+                  style={styles.signInLink}
+                  activeOpacity={0.7}
+                >
+                  <AppText variant="bodySmall" color="secondary" center>
+                    Already have an account?{' '}
+                    <AppText variant="bodySmall" style={styles.signInHighlight}>
+                      Sign In
                     </AppText>
-                  </View>
-
-                  <View style={styles.stepActionRow}>
-                    <Button
-                      label="← Back"
-                      variant="secondary"
-                      onPress={() => setStep(2)}
-                      disabled={isLoading}
-                      style={styles.backBtn}
-                    />
-                    <Button
-                      testID="register-submit"
-                      label={isLoading ? 'Creating Account...' : 'Sign Up as Player'}
-                      onPress={handleRegister}
-                      loading={isLoading}
-                      disabled={isLoading}
-                      style={styles.nextBtn}
-                    />
-                  </View>
-                </>
-              )}
-
-              <TouchableOpacity
-                onPress={() => router.push('/(auth)/login' as any)}
-                style={styles.signInLink}
-              >
-                <AppText variant="bodySmall" color="secondary" center>
-                  Already have an account?{' '}
-                  <AppText variant="bodySmall" style={styles.signInHighlight}>
-                    Sign In
                   </AppText>
-                </AppText>
-              </TouchableOpacity>
-            </View>
-          </Card>
+                </TouchableOpacity>
+              </View>
+            </RegistrationSectionCard>
 
-          <AppText variant="caption" color="tertiary" center style={styles.footer}>
-            Pickleball © 2026
-          </AppText>
+            <AppText variant="caption" color="tertiary" center style={styles.footer}>
+              Pickleball © 2026
+            </AppText>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>
@@ -682,114 +638,94 @@ const styles = StyleSheet.create({
   keyboard: { flex: 1 },
   scroll: {
     flexGrow: 1,
-    justifyContent: 'center',
     paddingHorizontal: Spacing[4],
-    paddingVertical: Spacing[6],
+  },
+  columnGap: {
     gap: Spacing[4],
   },
   header: {
     alignItems: 'center',
-    gap: Spacing[2],
+    gap: Spacing[1],
   },
   logoImage: {
-    width: 200,
-    height: 64,
-    marginBottom: Spacing[1],
+    width: 172,
+    height: 54,
+  },
+  portalLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+    letterSpacing: 0.2,
   },
   card: {
-    gap: Spacing[3],
+    gap: Spacing[3.5],
   },
-  stepHeader: {
-    gap: Spacing[2],
+  progressSection: {
+    gap: Spacing[2.5],
   },
-  stepBadgeRow: {
+  titleRow: {
     flexDirection: 'row',
-    gap: 6,
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: Spacing[2],
+    flexWrap: 'wrap',
   },
-  stepSegment: {
+  pageTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: Colors.text.primary,
+    lineHeight: 28,
+    letterSpacing: -0.3,
+  },
+  stepIndicator: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.brand.primary,
+  },
+  progressTrack: {
+    flexDirection: 'row',
+    gap: Spacing[1.5],
+  },
+  progressSegment: {
     flex: 1,
     height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E2E8F0',
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surface.border,
   },
-  stepSegmentActive: {
+  progressSegmentActive: {
     backgroundColor: Colors.brand.primary,
   },
-  stepCounter: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.brand.primary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
+  stepTitleRow: {
+    paddingTop: Spacing[1],
+    paddingBottom: Spacing[2.5],
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.surface.borderLight,
   },
-  cardTitle: {
-    marginBottom: 2,
-  },
-  cardSubtitle: {
-    marginBottom: Spacing[1],
+  stepTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: Colors.text.primary,
+    lineHeight: 22,
   },
   form: {
-    gap: Spacing[3],
-  },
-  row: {
-    flexDirection: 'row',
-    gap: Spacing[3],
-  },
-  col: {
-    flex: 1,
-  },
-  fieldGroup: {
-    gap: 8,
-  },
-  groupLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F241D',
-  },
-  pillGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#F8FAFC',
-  },
-  pillActive: {
-    borderColor: Colors.brand.primary,
-    backgroundColor: '#DCFCE7',
-  },
-  pillText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  pillTextActive: {
-    color: '#064E3B',
-    fontWeight: '700',
-  },
-  inlineError: {
-    fontSize: 12,
-    color: Colors.status.error,
-    fontWeight: '600',
+    gap: Spacing[3.5],
   },
   ageBadge: {
     alignSelf: 'flex-start',
-    backgroundColor: '#E6F7EE',
-    borderColor: '#A7F3D0',
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: Colors.brand.primary,
     borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingHorizontal: Spacing[2.5],
+    paddingVertical: Spacing[1],
+    borderRadius: Radius.md,
   },
   ageBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#065F46',
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.brand.primaryDark,
+  },
+  singleActionWrap: {
+    marginTop: Spacing[1],
   },
   stepActionRow: {
     flexDirection: 'row',
@@ -798,33 +734,18 @@ const styles = StyleSheet.create({
   },
   backBtn: {
     flex: 1,
+    borderRadius: Radius.lg,
   },
   nextBtn: {
-    flex: 2,
-  },
-  errorBanner: {
-    backgroundColor: Colors.status.errorBg,
-    borderRadius: 8,
-    padding: Spacing[3],
-    borderWidth: 1,
-    borderColor: Colors.status.error,
+    flex: 1.8,
+    borderRadius: Radius.lg,
   },
   termsNoticeWrap: {
-    marginVertical: Spacing[1],
-  },
-  termsNoticeText: {
-    fontSize: 12,
-    color: '#64748B',
-    textAlign: 'center',
-    lineHeight: 18,
-  },
-  termsLink: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
-    textDecorationLine: 'underline',
+    paddingHorizontal: Spacing[1],
   },
   signInLink: {
-    paddingVertical: Spacing[2],
+    paddingTop: Spacing[1],
+    paddingBottom: Spacing[0.5],
     alignItems: 'center',
   },
   signInHighlight: {
@@ -832,6 +753,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   footer: {
-    marginTop: Spacing[2],
+    marginTop: Spacing[1],
   },
 });
