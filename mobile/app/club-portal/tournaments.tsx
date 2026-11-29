@@ -34,7 +34,6 @@ import {
   Clock,
   Search,
   SlidersHorizontal,
-  Trophy,
   Zap,
 } from 'lucide-react-native';
 
@@ -657,28 +656,6 @@ export default function ClubTournamentsScreen() {
     </>
   );
 
-  // Bottom Promotional CTA Card
-  const renderListFooter = () => (
-    <View style={styles.ctaCard}>
-      <View style={styles.ctaIconContainer}>
-        <Trophy size={20} color="#176B57" />
-      </View>
-      <View style={styles.ctaTextContainer}>
-        <AppText style={styles.ctaTitle}>Looking to run a new tournament?</AppText>
-        <AppText style={styles.ctaSubtitle}>
-          Create and manage tournaments for your club.
-        </AppText>
-      </View>
-      <TouchableOpacity
-        style={styles.ctaButton}
-        onPress={handleOpenCreateModal}
-        activeOpacity={0.8}
-      >
-        <AppText style={styles.ctaButtonText}>+ Create Tournament</AppText>
-      </TouchableOpacity>
-    </View>
-  );
-
   return (
     <Screen style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
@@ -707,7 +684,6 @@ export default function ClubTournamentsScreen() {
           data={filteredTournaments}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={renderListHeader}
-          ListFooterComponent={renderListFooter}
           contentContainerStyle={styles.listContent}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} />}
           ListEmptyComponent={
@@ -1132,56 +1108,6 @@ const styles = StyleSheet.create({
     flex: 1,
     marginRight: 8,
     fontSize: 12,
-  },
-
-  // Bottom Promotional CTA Card
-  ctaCard: {
-    backgroundColor: '#EDF7F2',
-    marginTop: 4,
-    marginBottom: 20,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#D5EAE0',
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  ctaIconContainer: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#D9EFE4',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    flexShrink: 0,
-  },
-  ctaTextContainer: {
-    flex: 1,
-    marginRight: 8,
-  },
-  ctaTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#102B2A',
-    marginBottom: 2,
-  },
-  ctaSubtitle: {
-    fontSize: 11,
-    color: '#4A605A',
-    lineHeight: 15,
-  },
-  ctaButton: {
-    backgroundColor: '#176B57',
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    flexShrink: 0,
-  },
-  ctaButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '600',
   },
 
   // Permission Card
