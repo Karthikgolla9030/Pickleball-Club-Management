@@ -30,7 +30,6 @@ import {
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Bell,
   Check,
   ChevronRight,
   Filter,
@@ -268,22 +267,7 @@ export default function PlayerTournamentsScreen() {
   return (
     <Screen safeArea={false} style={styles.screen}>
       {/* ─── PHASE 1: PAGE HEADER ─── */}
-      <PortalSectionHeader
-        title="Tournaments"
-        rightElement={
-          <TouchableOpacity
-            style={styles.headerIconButton}
-            onPress={() => router.push('/player/notifications' as any)}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityLabel="View notifications"
-            accessibilityRole="button"
-          >
-            <Bell size={22} color="#0F2E28" strokeWidth={2.2} />
-            {/* Unread indicator dot */}
-            <View style={styles.notificationDot} />
-          </TouchableOpacity>
-        }
-      />
+      <PortalSectionHeader title="Tournaments" />
 
       <FlatList
         data={filteredTournaments}
@@ -909,26 +893,6 @@ const styles = StyleSheet.create({
   screen: {
     backgroundColor: '#F8FAFC',
     flex: 1,
-  },
-
-  /* ─── Header Right Icon ─── */
-  headerIconButton: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  notificationDot: {
-    position: 'absolute',
-    top: 6,
-    right: 7,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#EF4444',
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
   },
 
   /* ─── Hero Banner ─── */
