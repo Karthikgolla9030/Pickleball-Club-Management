@@ -15,6 +15,7 @@ import { Lock, Search, Star, UserCheck, Users } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
 import { Card } from '@/components/Card';
+import { SearchInput } from '@/components/SearchInput';
 import { getTournamentRegistrationMetrics, parseTournamentConfig } from '@/utils/tournamentCapacity';
 import type { Team, Tournament, TournamentRegistrationItem } from '@/types';
 
@@ -202,16 +203,17 @@ export function PlayerTournamentPlayersTab({
       )}
 
       {/* ─── 4. Search Filter ─── */}
-      <View style={styles.searchContainer}>
-        <Search size={16} color="#94A3B8" />
-        <TextInput
-          style={styles.searchInput}
-          placeholder={`Search ${isSingles ? 'players' : 'teams'}...`}
-          placeholderTextColor="#94A3B8"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-        />
-      </View>
+      <SearchInput
+        containerStyle={styles.searchContainer}
+        inputStyle={styles.searchInput}
+        iconSize={16}
+        iconColor="#94A3B8"
+        placeholder={`Search ${isSingles ? 'players' : 'teams'}...`}
+        placeholderTextColor="#94A3B8"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        clearAccessibilityLabel={`Clear ${isSingles ? 'players' : 'teams'} search`}
+      />
 
       {/* ─── 5. Player / Team Cards List ─── */}
       {filteredEntries.length === 0 ? (

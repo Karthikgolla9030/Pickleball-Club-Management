@@ -24,6 +24,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { DatePickerInput } from '@/components/DatePickerInput';
 import { InternationalPhoneInput } from '@/components/InternationalPhoneInput';
+import { SearchInput } from '@/components/SearchInput';
 import { Colors, Shadows } from '@/theme';
 import type { LeagueEligiblePartner, LeagueSummary, PlayerProfile } from '@/types';
 import {
@@ -487,16 +488,17 @@ export function Step1LeagueRoster({
                 </View>
               ) : (
                 <View>
-                  <View style={styles.searchBox}>
-                    <Search size={15} color="#64748B" />
-                    <TextInput
-                      style={styles.searchInput}
-                      value={memberSearch}
-                      onChangeText={onChangeMemberSearch}
-                      placeholder="Search eligible members by name, email, or #"
-                      placeholderTextColor="#94A3B8"
-                    />
-                  </View>
+                  <SearchInput
+                    containerStyle={styles.searchBox}
+                    inputStyle={styles.searchInput}
+                    iconSize={15}
+                    iconColor="#64748B"
+                    value={memberSearch}
+                    onChangeText={onChangeMemberSearch}
+                    placeholder="Search eligible members by name, email, or #"
+                    placeholderTextColor="#94A3B8"
+                    clearAccessibilityLabel="Clear eligible member search"
+                  />
 
                   {isLoadingPartners ? (
                     <View style={styles.loadingRow}>

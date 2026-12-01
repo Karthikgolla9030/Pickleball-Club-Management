@@ -3,7 +3,7 @@
  * Handles public club exploration with search, location filtering, and pagination.
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { clubsApi } from '@/services/api';
 import type { DiscoverClubsParams, PublicClubDiscoveryResponse } from '@/types';
 
@@ -26,6 +26,7 @@ export function useClubDiscovery(params?: DiscoverClubsParams) {
   } = useQuery<PublicClubDiscoveryResponse, Error>({
     queryKey,
     queryFn: () => clubsApi.discoverPublicClubs(params),
+    placeholderData: keepPreviousData,
     staleTime: 60 * 1000, // 1 minute
   });
 

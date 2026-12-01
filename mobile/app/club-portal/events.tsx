@@ -542,8 +542,8 @@ export default function ClubEventsScreen() {
         <FlatList
           data={filteredEvents}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderListHeader}
-          ListFooterComponent={renderListFooter}
+          ListHeaderComponent={renderListHeader()}
+          ListFooterComponent={renderListFooter()}
           contentContainerStyle={styles.listContent}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
           ListEmptyComponent={

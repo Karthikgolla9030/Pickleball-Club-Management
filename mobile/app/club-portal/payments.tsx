@@ -62,6 +62,7 @@ import {
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
   Screen,
+  SearchInput,
 } from '@/components';
 import {
   useActiveClub,
@@ -452,22 +453,19 @@ export default function ClubPaymentsScreen() {
       {/* ─── 2. Unified Filter Section (Search + 2 Compact Dropdowns) ─── */}
       <View style={styles.filterCard}>
         {/* Full-width Search Input */}
-        <View style={styles.searchInputWrap}>
-          <Search size={15} color="#64748B" />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search by player, ref, or service..."
-            placeholderTextColor="#94A3B8"
-            style={styles.searchInput}
-            clearButtonMode="while-editing"
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
-              <X size={14} color="#94A3B8" />
-            </TouchableOpacity>
-          )}
-        </View>
+        <SearchInput
+          containerStyle={styles.searchInputWrap}
+          inputStyle={styles.searchInput}
+          iconSize={15}
+          iconColor="#64748B"
+          clearIconSize={14}
+          clearIconColor="#94A3B8"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Search by player, ref, or service..."
+          placeholderTextColor="#94A3B8"
+          clearAccessibilityLabel="Clear payment search"
+        />
 
         {/* Two Compact Dropdown Selectors */}
         <View style={styles.dropdownsRow}>
@@ -709,7 +707,8 @@ export default function ClubPaymentsScreen() {
           data={filteredPayments}
           keyExtractor={(item) => item.id}
           renderItem={renderPaymentCard}
-          ListHeaderComponent={renderListHeader}
+          ListHeaderComponent={renderListHeader()}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: insets.bottom + 96 },

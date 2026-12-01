@@ -53,6 +53,7 @@ import {
 
 import { AppText } from '../AppText';
 import { EmptyState } from '../StateViews';
+import { SearchInput } from '../SearchInput';
 import {
   useClubBranding,
   usePlayerMatches,
@@ -1130,17 +1131,18 @@ export function LiveTournamentView({
             </View>
 
             {/* Search Input */}
-            <View style={styles.searchBarContainer}>
-              <Search size={18} color="#94A3B8" style={{ marginRight: 8 }} />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search players by name"
-                placeholderTextColor="#94A3B8"
-                value={playerSearchQuery}
-                onChangeText={setPlayerSearchQuery}
-                autoCorrect={false}
-              />
-            </View>
+            <SearchInput
+              containerStyle={styles.searchBarContainer}
+              inputStyle={styles.searchInput}
+              iconSize={18}
+              iconColor="#94A3B8"
+              iconStyle={{ marginRight: 8 }}
+              placeholder="Search players by name"
+              placeholderTextColor="#94A3B8"
+              value={playerSearchQuery}
+              onChangeText={setPlayerSearchQuery}
+              clearAccessibilityLabel="Clear player search"
+            />
 
             {playersList.length === 0 ? (
               <View style={styles.emptyContainer}>

@@ -72,6 +72,7 @@ import {
   ModalSheet,
   PortalSectionHeader,
   Screen,
+  SearchInput,
 } from '@/components';
 import { useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants';
@@ -1023,28 +1024,24 @@ export default function ClubCourtsScreen() {
 
                     {/* ─── Search + Filter Row ───────────────────────────── */}
                     <View style={styles.searchFilterRow}>
-                      <View style={styles.searchContainer}>
-                        <Search size={18} color="#8E9B9A" strokeWidth={2} />
-                        <TextInput
-                          style={styles.searchInput}
-                          value={searchQuery}
-                          onChangeText={setSearchQuery}
-                          placeholder="Search courts..."
-                          placeholderTextColor="#8E9B9A"
-                          returnKeyType="search"
-                          clearButtonMode="while-editing"
-                          multiline={false}
-                          numberOfLines={1}
-                        />
-                        {searchQuery.length > 0 && Platform.OS !== 'ios' && (
-                          <TouchableOpacity
-                            onPress={() => setSearchQuery('')}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          >
-                            <X size={16} color="#8E9B9A" />
-                          </TouchableOpacity>
-                        )}
-                      </View>
+                      <SearchInput
+                        containerStyle={styles.searchContainer}
+                        inputStyle={styles.searchInput}
+                        iconSize={18}
+                        iconColor="#8E9B9A"
+                        iconStrokeWidth={2}
+                        clearIconSize={16}
+                        clearIconColor="#8E9B9A"
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder="Search courts..."
+                        placeholderTextColor="#8E9B9A"
+                        clearButtonMode="while-editing"
+                        showClearButton={Platform.OS !== 'ios'}
+                        multiline={false}
+                        numberOfLines={1}
+                        clearAccessibilityLabel="Clear court search"
+                      />
 
                       <TouchableOpacity
                         style={[styles.filterButton, isFiltered && styles.filterButtonActive]}

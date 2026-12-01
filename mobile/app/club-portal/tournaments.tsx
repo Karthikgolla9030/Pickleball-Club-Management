@@ -51,6 +51,7 @@ import {
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
   Screen,
+  SearchInput,
   TournamentCard,
   TournamentWizardModal,
   TournamentOptionsMenuModal,
@@ -592,25 +593,19 @@ export default function ClubTournamentsScreen() {
 
       {/* 3. SEARCH + FILTER ROW */}
       <View style={styles.searchFilterRow}>
-        <View style={styles.searchBox}>
-          <Search size={15} color="#8C9BA5" style={styles.searchIcon} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search tournaments..."
-            placeholderTextColor="#8C9BA5"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            returnKeyType="search"
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity
-              onPress={() => setSearchQuery('')}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <AppText style={styles.clearSearchText}>✕</AppText>
-            </TouchableOpacity>
-          )}
-        </View>
+        <SearchInput
+          containerStyle={styles.searchBox}
+          inputStyle={styles.searchInput}
+          iconSize={15}
+          iconColor="#8C9BA5"
+          iconStyle={styles.searchIcon}
+          placeholder="Search tournaments..."
+          placeholderTextColor="#8C9BA5"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          clearIcon={<AppText style={styles.clearSearchText}>✕</AppText>}
+          clearAccessibilityLabel="Clear tournament search"
+        />
 
         <TouchableOpacity
           style={[styles.filterBtn, activeAdvancedFiltersCount > 0 && styles.filterBtnActive]}
@@ -683,7 +678,8 @@ export default function ClubTournamentsScreen() {
         <FlatList
           data={filteredTournaments}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderListHeader}
+          ListHeaderComponent={renderListHeader()}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} />}
           ListEmptyComponent={

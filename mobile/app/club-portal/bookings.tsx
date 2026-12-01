@@ -58,6 +58,7 @@ import {
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
   Screen,
+  SearchInput,
 } from '@/components';
 import {
   useActiveClub,
@@ -521,23 +522,19 @@ export default function ClubStaffBookingsScreen() {
 
       {/* 3. SEARCH + FILTER ROW */}
       <View style={styles.searchRow}>
-        <View style={styles.searchBox}>
-          <Search size={17} color="#7A8C87" />
-          <TextInput
-            placeholder="Search by member, court or booking ID..."
-            placeholderTextColor="#7A8C87"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            style={styles.searchInput}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={8}>
-              <X size={16} color="#7A8C87" />
-            </TouchableOpacity>
-          )}
-        </View>
+        <SearchInput
+          containerStyle={styles.searchBox}
+          inputStyle={styles.searchInput}
+          iconSize={17}
+          iconColor="#7A8C87"
+          clearIconSize={16}
+          clearIconColor="#7A8C87"
+          placeholder="Search by member, court or booking ID..."
+          placeholderTextColor="#7A8C87"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          clearAccessibilityLabel="Clear booking search"
+        />
 
         <TouchableOpacity
           style={[styles.filterIconButton, activeFiltersCount > 0 && styles.filterIconButtonActive]}
@@ -674,7 +671,8 @@ export default function ClubStaffBookingsScreen() {
         data={processedBookings}
         keyExtractor={(item) => item.id}
         renderItem={renderBookingCard}
-        ListHeaderComponent={renderHeaderContent}
+        ListHeaderComponent={renderHeaderContent()}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.listContent,
           {

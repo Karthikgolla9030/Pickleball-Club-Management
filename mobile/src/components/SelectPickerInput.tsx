@@ -34,6 +34,7 @@ import {
 } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
+import { SearchInput } from './SearchInput';
 
 export interface SelectPickerOption {
   value: string;
@@ -254,23 +255,20 @@ export function SelectPickerInput({
 
                 {/* Search Bar (shown when >= 4 options) */}
                 {options.length >= 4 && (
-                  <View style={styles.searchBar}>
-                    <Search size={15} color={Colors.text.tertiary} style={styles.searchIcon} />
-                    <TextInput
-                      style={styles.searchInput}
-                      placeholder="Search options..."
-                      placeholderTextColor={Colors.text.tertiary}
-                      value={searchQuery}
-                      onChangeText={setSearchQuery}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                    />
-                    {searchQuery.length > 0 && (
-                      <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                        <X size={14} color={Colors.text.tertiary} />
-                      </TouchableOpacity>
-                    )}
-                  </View>
+                  <SearchInput
+                    containerStyle={styles.searchBar}
+                    inputStyle={styles.searchInput}
+                    iconSize={15}
+                    iconColor={Colors.text.tertiary}
+                    iconStyle={styles.searchIcon}
+                    clearIconSize={14}
+                    clearIconColor={Colors.text.tertiary}
+                    placeholder="Search options..."
+                    placeholderTextColor={Colors.text.tertiary}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    clearAccessibilityLabel="Clear option search"
+                  />
                 )}
 
                 {/* Options List */}

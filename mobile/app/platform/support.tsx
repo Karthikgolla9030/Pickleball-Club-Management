@@ -60,6 +60,7 @@ import {
   LoadingState,
   PlatformButton,
   PlatformShell,
+  SearchInput,
 } from '@/components';
 import {
   platformApplicationsApi,
@@ -556,27 +557,21 @@ export default function PlatformSupportScreen() {
 
             {/* 4. Full-width Rounded Search Bar */}
             <View style={styles.searchRow}>
-              <View style={styles.searchBar}>
-                <Search size={18} color="#94A3B8" style={styles.searchIcon} />
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Search by ticket #, subject, requester, or keyword"
-                  placeholderTextColor="#94A3B8"
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                {searchQuery.length > 0 && (
-                  <TouchableOpacity
-                    onPress={() => setSearchQuery('')}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    style={styles.searchClearBtn}
-                  >
-                    <X size={16} color="#94A3B8" />
-                  </TouchableOpacity>
-                )}
-              </View>
+              <SearchInput
+                containerStyle={styles.searchBar}
+                inputStyle={styles.searchInput}
+                iconSize={18}
+                iconColor="#94A3B8"
+                iconStyle={styles.searchIcon}
+                clearIconSize={16}
+                clearIconColor="#94A3B8"
+                clearButtonStyle={styles.searchClearBtn}
+                placeholder="Search by ticket #, subject, requester, or keyword"
+                placeholderTextColor="#94A3B8"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                clearAccessibilityLabel="Clear support search"
+              />
             </View>
 
             {/* 5. Filters Toggle & Clear All Controls */}

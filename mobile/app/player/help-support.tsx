@@ -37,6 +37,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { Badge } from '@/components/Badge';
 import { Card } from '@/components/Card';
+import { SearchInput } from '@/components/SearchInput';
 import { RequesterSupportSection } from '@/components/support/RequesterSupportSection';
 import {
   FAQItem,
@@ -212,25 +213,20 @@ export default function PlayerHelpSupportScreen() {
           </View>
 
           {/* Search Box */}
-          <View style={styles.searchContainer}>
-            <Search size={16} color="#64748B" style={styles.searchIcon} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search questions, articles, topics..."
-              placeholderTextColor="#94A3B8"
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              returnKeyType="search"
-            />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity
-                onPress={() => setSearchQuery('')}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={16} color="#64748B" />
-              </TouchableOpacity>
-            )}
-          </View>
+          <SearchInput
+            containerStyle={styles.searchContainer}
+            inputStyle={styles.searchInput}
+            iconSize={16}
+            iconColor="#64748B"
+            iconStyle={styles.searchIcon}
+            clearIconSize={16}
+            clearIconColor="#64748B"
+            placeholder="Search questions, articles, topics..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            clearAccessibilityLabel="Clear help search"
+          />
 
           {/* Categories Pill Selector */}
           <View style={styles.categoriesSection}>

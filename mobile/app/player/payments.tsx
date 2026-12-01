@@ -533,7 +533,7 @@ export default function PlayerPaymentsScreen() {
         <FlatList
           data={filteredPayments}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderListHeader}
+          ListHeaderComponent={renderListHeader()}
           renderItem={({ item }) => (
             <PlayerPaymentCard
               payment={item}

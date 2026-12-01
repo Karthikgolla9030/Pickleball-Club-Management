@@ -1107,7 +1107,7 @@ export default function ClubLessonsScreen() {
         <FlatList
           data={filteredLessons}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderHeader}
+          ListHeaderComponent={renderHeader()}
           ListEmptyComponent={
             isLoadingLessons ? (
               <LoadingState message="Loading lessons..." />
@@ -1140,7 +1140,7 @@ export default function ClubLessonsScreen() {
         <FlatList
           data={coaches}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderHeader}
+          ListHeaderComponent={renderHeader()}
           ListEmptyComponent={
             isLoadingCoaches ? (
               <LoadingState message="Loading coaches..." />
@@ -1267,7 +1267,7 @@ export default function ClubLessonsScreen() {
         <FlatList
           data={lessonTypes}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderHeader}
+          ListHeaderComponent={renderHeader()}
           ListEmptyComponent={
             isLoadingLessonTypes ? (
               <LoadingState message="Loading lesson types..." />

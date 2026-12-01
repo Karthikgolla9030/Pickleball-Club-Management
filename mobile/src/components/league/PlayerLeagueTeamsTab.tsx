@@ -23,6 +23,7 @@ import {
 import { ChevronRight, Search, Users, X } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { SearchInput } from '@/components/SearchInput';
 import type { LeagueStandingRow, LeagueSummary, LeagueTeam } from '@/types';
 
 export interface LeagueParticipantMember {
@@ -155,16 +156,17 @@ export function PlayerLeagueTeamsTab({
     <View style={styles.container}>
       {/* ─── Search input (if list is non-empty) ─── */}
       {entries.length > 5 && (
-        <View style={styles.searchContainer}>
-          <Search size={15} color="#9CA3AF" />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={`Search ${isSingles ? 'players' : 'teams'}...`}
-            placeholderTextColor="#9CA3AF"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-        </View>
+        <SearchInput
+          containerStyle={styles.searchContainer}
+          inputStyle={styles.searchInput}
+          iconSize={15}
+          iconColor="#9CA3AF"
+          placeholder={`Search ${isSingles ? 'players' : 'teams'}...`}
+          placeholderTextColor="#9CA3AF"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          clearAccessibilityLabel={`Clear ${isSingles ? 'players' : 'teams'} search`}
+        />
       )}
 
       {/* ─── Compact Teams/Players Table Card ─── */}

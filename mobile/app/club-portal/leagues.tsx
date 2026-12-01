@@ -407,7 +407,7 @@ export default function ClubLeaguesScreen() {
         <FlatList
           data={filteredLeagues}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderHeader}
+          ListHeaderComponent={renderHeader()}
           contentContainerStyle={styles.listContentContainer}
           renderItem={({ item, index }) => (
             <LeagueCard

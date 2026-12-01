@@ -54,6 +54,7 @@ import {
   LoadingState,
   PlatformButton,
   PlatformShell,
+  SearchInput,
 } from '@/components';
 import {
   ClubApplicationResponse,
@@ -317,25 +318,20 @@ export default function PlatformApplicationsScreen() {
 
               {/* 3. Search and Filter Row */}
               <View style={styles.searchRow}>
-                <View style={styles.searchBar}>
-                  <Search size={18} color="#64748B" style={styles.searchIcon} />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search by club name, applicant name, email, city..."
-                    placeholderTextColor="#94A3B8"
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    autoCapitalize="none"
-                  />
-                  {searchQuery.length > 0 && (
-                    <TouchableOpacity
-                      onPress={() => setSearchQuery('')}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <X size={16} color="#64748B" />
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <SearchInput
+                  containerStyle={styles.searchBar}
+                  inputStyle={styles.searchInput}
+                  iconSize={18}
+                  iconColor="#64748B"
+                  iconStyle={styles.searchIcon}
+                  clearIconSize={16}
+                  clearIconColor="#64748B"
+                  placeholder="Search by club name, applicant name, email, city..."
+                  placeholderTextColor="#94A3B8"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  clearAccessibilityLabel="Clear applications search"
+                />
 
                 <TouchableOpacity
                   style={styles.filterBtn}

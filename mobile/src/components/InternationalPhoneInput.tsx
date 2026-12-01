@@ -36,6 +36,7 @@ import {
 import { ChevronDown, Search, X } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
+import { SearchInput } from './SearchInput';
 
 /**
  * Validate an E.164 international phone string strictly against libphonenumber metadata
@@ -387,23 +388,21 @@ export function InternationalPhoneInput({
                 </View>
 
                 {/* Search Bar */}
-                <View style={styles.searchBar}>
-                  <Search size={16} color={Colors.text.tertiary} />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search by country or dialing code..."
-                    placeholderTextColor={Colors.text.tertiary}
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    autoFocus
-                    clearButtonMode="while-editing"
-                  />
-                  {searchQuery.length > 0 && (
-                    <TouchableOpacity onPress={() => setSearchQuery('')}>
-                      <X size={14} color={Colors.text.tertiary} />
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <SearchInput
+                  containerStyle={styles.searchBar}
+                  inputStyle={styles.searchInput}
+                  iconSize={16}
+                  iconColor={Colors.text.tertiary}
+                  clearIconSize={14}
+                  clearIconColor={Colors.text.tertiary}
+                  placeholder="Search by country or dialing code..."
+                  placeholderTextColor={Colors.text.tertiary}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  autoFocus
+                  clearButtonMode="while-editing"
+                  clearAccessibilityLabel="Clear country search"
+                />
 
                 {/* Country List */}
                 <FlatList

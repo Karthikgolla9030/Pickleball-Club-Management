@@ -63,6 +63,7 @@ import {
   LoadingState,
   PlatformButton,
   PlatformShell,
+  SearchInput,
 } from '@/components';
 import {
   PlatformUserItem,
@@ -459,27 +460,20 @@ export default function PlatformUsersScreen() {
 
             {/* 4. Search Field & Filter Button */}
             <View style={styles.searchRow}>
-              <View style={styles.searchBar}>
-                <Search size={18} color="#94A3B8" style={styles.searchIcon} />
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="Search by full name, email, or user ID"
-                  placeholderTextColor="#94A3B8"
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                />
-                {searchQuery.length > 0 && (
-                  <TouchableOpacity
-                    onPress={() => setSearchQuery('')}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    accessibilityLabel="Clear search input"
-                  >
-                    <X size={16} color="#94A3B8" />
-                  </TouchableOpacity>
-                )}
-              </View>
+              <SearchInput
+                containerStyle={styles.searchBar}
+                inputStyle={styles.searchInput}
+                iconSize={18}
+                iconColor="#94A3B8"
+                iconStyle={styles.searchIcon}
+                clearIconSize={16}
+                clearIconColor="#94A3B8"
+                placeholder="Search by full name, email, or user ID"
+                placeholderTextColor="#94A3B8"
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                clearAccessibilityLabel="Clear search input"
+              />
 
               <TouchableOpacity
                 style={[

@@ -45,6 +45,7 @@ import {
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { SearchInput } from '@/components/SearchInput';
 import { Colors, Radius, Spacing, Typography } from '@/theme';
 
 // ─── 1. PAGE HEADER ──────────────────────────────────────────────────────────
@@ -176,8 +177,8 @@ export function LegalStatusBadge({ status, size = 'sm' }: LegalStatusBadgeProps)
         isPublished
           ? styles.badgePublished
           : isDraft
-          ? styles.badgeDraft
-          : styles.badgeArchived,
+            ? styles.badgeDraft
+            : styles.badgeArchived,
       ]}
     >
       {isPublished ? (
@@ -192,8 +193,8 @@ export function LegalStatusBadge({ status, size = 'sm' }: LegalStatusBadgeProps)
           isPublished
             ? styles.badgeTextPublished
             : isDraft
-            ? styles.badgeTextDraft
-            : styles.badgeTextArchived,
+              ? styles.badgeTextDraft
+              : styles.badgeTextArchived,
         ]}
       >
         {isPublished ? 'Published' : isDraft ? 'Draft' : 'Archived'}
@@ -210,8 +211,8 @@ export function LegalAudienceBadge({ audience }: { audience?: string }) {
     norm === 'player'
       ? 'Players'
       : norm === 'club'
-      ? 'Clubs'
-      : 'All Users';
+        ? 'Clubs'
+        : 'All Users';
 
   return (
     <View style={styles.audienceBadge}>
@@ -249,21 +250,20 @@ export function LegalFilterToolbar({
     <View style={styles.toolbarContainer}>
       {/* Search Input Row with optional refresh */}
       <View style={styles.searchRow}>
-        <View style={styles.searchBar}>
-          <Search size={14} color="#94A3B8" />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={searchPlaceholder}
-            placeholderTextColor="#94A3B8"
-            value={searchQuery}
-            onChangeText={onSearchChange}
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity onPress={() => onSearchChange('')} style={styles.searchClearBtn}>
-              <X size={13} color="#94A3B8" />
-            </TouchableOpacity>
-          )}
-        </View>
+        <SearchInput
+          containerStyle={styles.searchBar}
+          inputStyle={styles.searchInput}
+          iconSize={14}
+          iconColor="#94A3B8"
+          clearIconSize={13}
+          clearIconColor="#94A3B8"
+          clearButtonStyle={styles.searchClearBtn}
+          placeholder={searchPlaceholder}
+          placeholderTextColor="#94A3B8"
+          value={searchQuery}
+          onChangeText={onSearchChange}
+          clearAccessibilityLabel="Clear records search"
+        />
 
         {onRefresh && (
           <TouchableOpacity

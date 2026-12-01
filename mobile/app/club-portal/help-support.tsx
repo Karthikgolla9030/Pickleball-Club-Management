@@ -39,6 +39,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { Badge } from '@/components/Badge';
 import { Card } from '@/components/Card';
+import { SearchInput } from '@/components/SearchInput';
 import { RequesterSupportSection } from '@/components/support/RequesterSupportSection';
 import {
   FAQItem,
@@ -226,22 +227,20 @@ export default function ClubHelpSupportScreen() {
           </View>
 
           {/* Search Box */}
-          <View style={styles.searchContainer}>
-            <Search size={18} color={Colors.text.secondary} style={styles.searchIcon} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search club guides, rules, billing, staff..."
-              placeholderTextColor={Colors.text.secondary}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              returnKeyType="search"
-            />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <X size={18} color={Colors.text.secondary} />
-              </TouchableOpacity>
-            )}
-          </View>
+          <SearchInput
+            containerStyle={styles.searchContainer}
+            inputStyle={styles.searchInput}
+            iconSize={18}
+            iconColor={Colors.text.secondary}
+            iconStyle={styles.searchIcon}
+            clearIconSize={18}
+            clearIconColor={Colors.text.secondary}
+            placeholder="Search club guides, rules, billing, staff..."
+            placeholderTextColor={Colors.text.secondary}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            clearAccessibilityLabel="Clear club help search"
+          />
 
           {/* Categories Pill Selector */}
           <View style={styles.categoriesSection}>

@@ -62,6 +62,7 @@ import {
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
   Screen,
+  SearchInput,
 } from '@/components';
 import { useDrawerStore } from '@/navigation';
 import {
@@ -519,27 +520,21 @@ export default function MembershipsScreen() {
         )
       ) : (
         <View style={styles.subscriberSearchRow}>
-          <View style={styles.searchBox}>
-            <Search size={18} color="#647570" strokeWidth={2} style={styles.searchIcon} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search subscribers by name, email, plan..."
-              placeholderTextColor="#8C9BA5"
-              value={subscriberSearch}
-              onChangeText={setSubscriberSearch}
-              autoCapitalize="none"
-              autoCorrect={false}
-              clearButtonMode="while-editing"
-            />
-            {subscriberSearch.length > 0 && (
-              <TouchableOpacity
-                onPress={() => setSubscriberSearch('')}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={16} color="#647570" />
-              </TouchableOpacity>
-            )}
-          </View>
+          <SearchInput
+            containerStyle={styles.searchBox}
+            inputStyle={styles.searchInput}
+            iconSize={18}
+            iconColor="#647570"
+            iconStrokeWidth={2}
+            iconStyle={styles.searchIcon}
+            clearIconSize={16}
+            clearIconColor="#647570"
+            placeholder="Search subscribers by name, email, plan..."
+            placeholderTextColor="#8C9BA5"
+            value={subscriberSearch}
+            onChangeText={setSubscriberSearch}
+            clearAccessibilityLabel="Clear subscriber search"
+          />
         </View>
       )}
     </View>
@@ -764,7 +759,8 @@ export default function MembershipsScreen() {
         <FlatList
           data={plans}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderListHeader}
+          ListHeaderComponent={renderListHeader()}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContentContainer,
             { paddingBottom: insets.bottom + 115 },
@@ -790,7 +786,8 @@ export default function MembershipsScreen() {
         <FlatList
           data={filteredSubscriptions}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={renderListHeader}
+          ListHeaderComponent={renderListHeader()}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContentContainer,
             { paddingBottom: insets.bottom + 115 },

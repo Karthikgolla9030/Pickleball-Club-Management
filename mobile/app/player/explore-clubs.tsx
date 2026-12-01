@@ -43,6 +43,7 @@ import {
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
   Screen,
+  SearchInput,
 } from '@/components';
 import { useClubDiscovery } from '@/hooks';
 import { resolveMediaUrl } from '@/utils';
@@ -225,39 +226,36 @@ export default function ExploreClubsScreen() {
     <View style={styles.listHeaderContainer}>
       {/* Search Input Bar */}
       <View style={styles.searchBarWrapper}>
-        <View style={styles.searchBar}>
-          <Search size={18} color="#667776" strokeWidth={2} style={styles.searchIcon} />
-          <TextInput
-            value={searchTerm}
-            onChangeText={setSearchTerm}
-            placeholder="Search clubs by name, city, state..."
-            placeholderTextColor="#8A9E98"
-            style={styles.searchInput}
-            returnKeyType="search"
-            autoCorrect={false}
-          />
-          {searchTerm ? (
+        <SearchInput
+          containerStyle={styles.searchBar}
+          inputStyle={styles.searchInput}
+          iconSize={18}
+          iconColor="#667776"
+          iconStrokeWidth={2}
+          iconStyle={styles.searchIcon}
+          clearIconSize={15}
+          clearIconColor="#667776"
+          clearButtonStyle={styles.clearSearchBtn}
+          value={searchTerm}
+          onChangeText={setSearchTerm}
+          placeholder="Search clubs by name, city, state..."
+          placeholderTextColor="#8A9E98"
+          clearAccessibilityLabel="Clear club search"
+          rightElement={
             <TouchableOpacity
-              onPress={() => setSearchTerm('')}
-              style={styles.clearSearchBtn}
+              onPress={() => setShowFilterChips((prev) => !prev)}
+              style={styles.filterIconBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Filter by location"
             >
-              <X size={15} color="#667776" />
+              <SlidersHorizontal
+                size={18}
+                color={selectedCity !== 'All' ? '#176B57' : '#102B2A'}
+                strokeWidth={2}
+              />
             </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity
-            onPress={() => setShowFilterChips((prev) => !prev)}
-            style={styles.filterIconBtn}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            accessibilityLabel="Filter by location"
-          >
-            <SlidersHorizontal
-              size={18}
-              color={selectedCity !== 'All' ? '#176B57' : '#102B2A'}
-              strokeWidth={2}
-            />
-          </TouchableOpacity>
-        </View>
+          }
+        />
 
         {/* Optional Location Filter Chips */}
         {showFilterChips && availableCities.length > 2 ? (
@@ -317,21 +315,22 @@ export default function ExploreClubsScreen() {
     <Screen style={styles.screen}>
       <PortalSectionHeader title="Explore Clubs" />
 
-      {isLoading && clubs.length === 0 ? (
-        <LoadingState message="Discovering clubs..." />
-      ) : error && clubs.length === 0 ? (
-        <ErrorState
-          title="Unable to Load Clubs"
-          message={error.message || 'Network error occurred while fetching clubs.'}
-          onRetry={() => refetch()}
-        />
-      ) : (
-        <FlatList
-          data={clubs}
-          keyExtractor={(item) => item.id}
-          renderItem={renderClubCard}
-          ListHeaderComponent={renderHeader}
-          ListEmptyComponent={
+      <FlatList
+        data={clubs}
+        keyExtractor={(item) => item.id}
+        renderItem={renderClubCard}
+        ListHeaderComponent={renderHeader()}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          isLoading ? (
+            <LoadingState message="Discovering clubs..." />
+          ) : error ? (
+            <ErrorState
+              title="Unable to Load Clubs"
+              message={error.message || 'Network error occurred while fetching clubs.'}
+              onRetry={() => refetch()}
+            />
+          ) : (
             <EmptyState
               title="No Clubs Found"
               description={
@@ -343,27 +342,27 @@ export default function ExploreClubsScreen() {
               onAction={
                 searchTerm
                   ? () => {
-                      setSearchTerm('');
-                      setSelectedCity('All');
-                    }
+                    setSearchTerm('');
+                    setSelectedCity('All');
+                  }
                   : undefined
               }
             />
-          }
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingBottom: Math.max(insets.bottom, 16) + 90 },
-          ]}
-          showsVerticalScrollIndicator={false}
-          refreshControl={
-            <RefreshControl
-              refreshing={isRefetching}
-              onRefresh={refetch}
-              tintColor="#176B57"
-            />
-          }
-        />
-      )}
+          )
+        }
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 90 },
+        ]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefetching}
+            onRefresh={refetch}
+            tintColor="#176B57"
+          />
+        }
+      />
     </Screen>
   );
 }

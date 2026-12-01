@@ -32,7 +32,7 @@ import {
   X,
 } from 'lucide-react-native';
 
-import { AppText, Badge, Button, EmptyState, LoadingState } from '@/components';
+import { AppText, Badge, Button, EmptyState, LoadingState, SearchInput } from '@/components';
 import {
   useClubPlayerMembers,
   useLessonRegistrations,
@@ -400,22 +400,19 @@ export function LessonRosterModal({
                   </AppText>
 
                   {/* Search Input */}
-                  <View style={styles.playerSearchBox}>
-                    <Search size={16} color="#667776" />
-                    <TextInput
-                      style={styles.playerSearchInput}
-                      placeholder="Search club players..."
-                      placeholderTextColor="#889998"
-                      value={playerSearchQuery}
-                      onChangeText={setPlayerSearchQuery}
-                      autoCapitalize="none"
-                    />
-                    {playerSearchQuery ? (
-                      <TouchableOpacity onPress={() => setPlayerSearchQuery('')}>
-                        <X size={15} color="#889998" />
-                      </TouchableOpacity>
-                    ) : null}
-                  </View>
+                  <SearchInput
+                    containerStyle={styles.playerSearchBox}
+                    inputStyle={styles.playerSearchInput}
+                    iconSize={16}
+                    iconColor="#667776"
+                    clearIconSize={15}
+                    clearIconColor="#889998"
+                    placeholder="Search club players..."
+                    placeholderTextColor="#889998"
+                    value={playerSearchQuery}
+                    onChangeText={setPlayerSearchQuery}
+                    clearAccessibilityLabel="Clear club player search"
+                  />
 
                   {/* Player Candidates */}
                   {isLoadingPlayers ? (

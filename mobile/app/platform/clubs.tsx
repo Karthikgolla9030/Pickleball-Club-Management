@@ -71,6 +71,7 @@ import {
   LoadingState,
   PlatformButton,
   PlatformShell,
+  SearchInput,
 } from '@/components';
 import {
   PlatformClubItem,
@@ -410,25 +411,20 @@ export default function PlatformClubsScreen() {
 
               {/* Search Bar & Filter Button */}
               <View style={styles.searchRow}>
-                <View style={styles.searchBox}>
-                  <Search size={18} color="#9CA3AF" style={styles.searchIcon} />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Search by facility name, slug, city, or contact email"
-                    placeholderTextColor="#9CA3AF"
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    autoCapitalize="none"
-                  />
-                  {searchQuery.length > 0 && (
-                    <TouchableOpacity
-                      onPress={() => setSearchQuery('')}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <X size={16} color="#667776" />
-                    </TouchableOpacity>
-                  )}
-                </View>
+                <SearchInput
+                  containerStyle={styles.searchBox}
+                  inputStyle={styles.searchInput}
+                  iconSize={18}
+                  iconColor="#9CA3AF"
+                  iconStyle={styles.searchIcon}
+                  clearIconSize={16}
+                  clearIconColor="#667776"
+                  placeholder="Search by facility name, slug, city, or contact email"
+                  placeholderTextColor="#9CA3AF"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  clearAccessibilityLabel="Clear club search"
+                />
 
                 <TouchableOpacity
                   style={styles.filterBtn}

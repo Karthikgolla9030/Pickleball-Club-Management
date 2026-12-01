@@ -28,6 +28,7 @@ import {
   Users,
 } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
+import { SearchInput } from '@/components/SearchInput';
 import {
   TournamentSectionHeading,
   TournamentTeamCard,
@@ -212,18 +213,18 @@ export function ScramblePlayersTab({
       )}
 
       {/* ── 4. Search Input ── */}
-      <View style={styles.searchBar}>
-        <Search size={18} color="#A3ADB8" style={styles.searchIcon} />
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search players..."
-          placeholderTextColor="#71817E"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-      </View>
+      <SearchInput
+        containerStyle={styles.searchBar}
+        inputStyle={styles.searchInput}
+        iconSize={18}
+        iconColor="#A3ADB8"
+        iconStyle={styles.searchIcon}
+        placeholder="Search players..."
+        placeholderTextColor="#71817E"
+        value={searchQuery}
+        onChangeText={setSearchQuery}
+        clearAccessibilityLabel="Clear scramble player search"
+      />
 
       {/* ── 5. Player List or Empty State ── */}
       {confirmedPlayers.length === 0 ? (

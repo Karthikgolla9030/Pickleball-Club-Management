@@ -64,6 +64,7 @@ import {
   LoadingState,
   PortalSectionHeader,
   Screen,
+  SearchInput,
   validateInternationalPhone,
 } from '@/components';
 import { extractCallingCode } from '@/utils/playerProfile';
@@ -1048,55 +1049,39 @@ export default function ClubMembersScreen() {
           </View>
 
           {/* Search Bar */}
-          <View style={styles.searchContainer}>
-            <Search size={15} color="#64748B" strokeWidth={2} style={styles.searchIcon} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search members by name, email, or ID..."
-              placeholderTextColor="#94A3B8"
-              value={playerSearchQuery}
-              onChangeText={setPlayerSearchQuery}
-              returnKeyType="search"
-              autoCapitalize="none"
-              autoCorrect={false}
-              clearButtonMode="while-editing"
-            />
-            {playerSearchQuery.length > 0 && (
-              <TouchableOpacity
-                onPress={() => setPlayerSearchQuery('')}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={15} color="#94A3B8" />
-              </TouchableOpacity>
-            )}
-          </View>
+          <SearchInput
+            key="members-player-search"
+            containerStyle={styles.searchContainer}
+            inputStyle={styles.searchInput}
+            iconSize={15}
+            iconColor="#64748B"
+            iconStrokeWidth={2}
+            iconStyle={styles.searchIcon}
+            placeholder="Search members by name, email, or ID..."
+            placeholderTextColor="#94A3B8"
+            value={playerSearchQuery}
+            onChangeText={setPlayerSearchQuery}
+            clearAccessibilityLabel="Clear member search"
+          />
         </View>
       ) : (
         /* Staff Controls: Search + Add Staff */
         <View style={styles.controlsGroup}>
           <View style={styles.staffSearchAndAddRow}>
-            <View style={styles.staffSearchBox}>
-              <Search size={15} color="#64748B" strokeWidth={2} style={styles.searchIcon} />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search staff by name, email or role..."
-                placeholderTextColor="#94A3B8"
-                value={staffSearchQuery}
-                onChangeText={setStaffSearchQuery}
-                returnKeyType="search"
-                autoCapitalize="none"
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-              />
-              {staffSearchQuery.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => setStaffSearchQuery('')}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <X size={15} color="#94A3B8" />
-                </TouchableOpacity>
-              )}
-            </View>
+            <SearchInput
+              key="members-staff-search"
+              containerStyle={styles.staffSearchBox}
+              inputStyle={styles.searchInput}
+              iconSize={15}
+              iconColor="#64748B"
+              iconStrokeWidth={2}
+              iconStyle={styles.searchIcon}
+              placeholder="Search staff by name, email or role..."
+              placeholderTextColor="#94A3B8"
+              value={staffSearchQuery}
+              onChangeText={setStaffSearchQuery}
+              clearAccessibilityLabel="Clear staff search"
+            />
 
             {canManageRoles && (
               <TouchableOpacity
@@ -1482,7 +1467,8 @@ export default function ClubMembersScreen() {
           <FlatList
             data={filteredMembers}
             keyExtractor={(item) => item.id}
-            ListHeaderComponent={renderListHeader}
+            ListHeaderComponent={renderListHeader()}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.listContentContainer,
               { paddingBottom: insets.bottom + 100 },
@@ -1517,7 +1503,8 @@ export default function ClubMembersScreen() {
           <FlatList
             data={filteredStaff}
             keyExtractor={(item) => item.id}
-            ListHeaderComponent={renderListHeader}
+            ListHeaderComponent={renderListHeader()}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.listContentContainer,
               { paddingBottom: insets.bottom + 100 },

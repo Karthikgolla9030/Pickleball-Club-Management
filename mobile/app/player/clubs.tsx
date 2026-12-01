@@ -351,7 +351,7 @@ export default function MyClubsScreen() {
         data={activeEnrolledClubs}
         keyExtractor={(item) => item.membership_id || item.club_id}
         renderItem={renderClubItem}
-        ListHeaderComponent={renderHeader}
+        ListHeaderComponent={renderHeader()}
         ListEmptyComponent={
           <View style={styles.emptyStateContainer}>
             <EmptyState

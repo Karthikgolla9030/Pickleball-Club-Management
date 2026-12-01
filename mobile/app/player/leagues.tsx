@@ -33,6 +33,7 @@ import {
   LoadingState,
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
+  SearchInput,
 } from '@/components';
 import {
   LeagueRegistrationDetailsModal,
@@ -180,28 +181,21 @@ export default function PlayerLeaguesScreen() {
 
       {/* Search Input Bar */}
       <View style={styles.searchBarContainer}>
-        <View style={styles.searchBarInner}>
-          <Search size={17} color="#64748B" style={styles.searchIcon} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search leagues or host club..."
-            placeholderTextColor="#94A3B8"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            returnKeyType="search"
-            accessibilityLabel="Search leagues"
-          />
-          {searchQuery.length > 0 && (
-            <TouchableOpacity
-              onPress={() => setSearchQuery('')}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Clear search text"
-              accessibilityRole="button"
-            >
-              <X size={16} color="#64748B" />
-            </TouchableOpacity>
-          )}
-        </View>
+        <SearchInput
+          containerStyle={styles.searchBarInner}
+          inputStyle={styles.searchInput}
+          iconSize={17}
+          iconColor="#64748B"
+          iconStyle={styles.searchIcon}
+          clearIconSize={16}
+          clearIconColor="#64748B"
+          placeholder="Search leagues or host club..."
+          placeholderTextColor="#94A3B8"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          accessibilityLabel="Search leagues"
+          clearAccessibilityLabel="Clear search text"
+        />
       </View>
 
       {/* Status Filter Tabs Row */}

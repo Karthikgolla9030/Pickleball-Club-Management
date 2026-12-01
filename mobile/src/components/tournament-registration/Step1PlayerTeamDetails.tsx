@@ -43,6 +43,7 @@ import {
 
 import { AppText } from '../AppText';
 import { InternationalPhoneInput } from '../InternationalPhoneInput';
+import { SearchInput } from '../SearchInput';
 import { useEligiblePartners } from '@/hooks';
 import type {
   EligiblePartnerItem,
@@ -763,22 +764,20 @@ export function Step1PlayerTeamDetails({
               </TouchableOpacity>
             </View>
 
-            <View style={styles.partnerSearchBox}>
-              <Search size={16} color="#94A3B8" />
-              <TextInput
-                style={styles.partnerSearchInput}
-                placeholder="Search by name, email, or member #"
-                placeholderTextColor="#94A3B8"
-                value={partnerQuery}
-                onChangeText={setPartnerQuery}
-                autoFocus
-              />
-              {partnerQuery.length > 0 && (
-                <TouchableOpacity onPress={() => setPartnerQuery('')}>
-                  <X size={14} color="#94A3B8" />
-                </TouchableOpacity>
-              )}
-            </View>
+            <SearchInput
+              containerStyle={styles.partnerSearchBox}
+              inputStyle={styles.partnerSearchInput}
+              iconSize={16}
+              iconColor="#94A3B8"
+              clearIconSize={14}
+              clearIconColor="#94A3B8"
+              placeholder="Search by name, email, or member #"
+              placeholderTextColor="#94A3B8"
+              value={partnerQuery}
+              onChangeText={setPartnerQuery}
+              autoFocus
+              clearAccessibilityLabel="Clear partner search"
+            />
 
             {isLoadingPartners ? (
               <ActivityIndicator color="#064E3B" style={{ marginVertical: 24 }} />

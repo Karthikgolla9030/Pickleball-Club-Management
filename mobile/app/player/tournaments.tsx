@@ -51,6 +51,7 @@ import {
   PlayerTournamentCard,
   PortalSectionHeader,
   Screen,
+  SearchInput,
 } from '@/components';
 import {
   RegistrationDetailsModal,
@@ -309,49 +310,41 @@ export default function PlayerTournamentsScreen() {
                   </AppText>
 
                   {/* Search Bar Capsule with Filter Button */}
-                  <View style={styles.searchCapsule}>
-                    <Search size={16} color="rgba(255, 255, 255, 0.75)" style={styles.searchIcon} />
-
-                    <TextInput
-                      ref={searchInputRef}
-                      value={searchQuery}
-                      onChangeText={setSearchQuery}
-                      placeholder="Search tournaments, clubs or locations..."
-                      placeholderTextColor="rgba(255, 255, 255, 0.6)"
-                      style={styles.searchInput}
-                      returnKeyType="search"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                    />
-
-                    {searchQuery.length > 0 && (
+                  <SearchInput
+                    ref={searchInputRef}
+                    containerStyle={styles.searchCapsule}
+                    focusVariant="dark"
+                    inputStyle={styles.searchInput}
+                    iconSize={16}
+                    iconColor="rgba(255, 255, 255, 0.75)"
+                    iconStyle={styles.searchIcon}
+                    clearIconSize={15}
+                    clearIconColor="rgba(255, 255, 255, 0.75)"
+                    clearButtonStyle={styles.searchClearBtn}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    placeholder="Search tournaments, clubs or locations..."
+                    placeholderTextColor="rgba(255, 255, 255, 0.6)"
+                    clearAccessibilityLabel="Clear tournament search"
+                    rightElement={
                       <TouchableOpacity
-                        onPress={() => setSearchQuery('')}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        style={styles.searchClearBtn}
+                        onPress={() => setShowFilterModal(true)}
+                        style={[
+                          styles.heroFilterButton,
+                          hasExtraFilters && styles.heroFilterButtonActive,
+                        ]}
+                        activeOpacity={0.8}
+                        accessibilityLabel="Open tournament filters"
+                        accessibilityRole="button"
                       >
-                        <X size={15} color="rgba(255, 255, 255, 0.75)" />
+                        <SlidersHorizontal
+                          size={16}
+                          color={hasExtraFilters ? '#34D399' : '#FFFFFF'}
+                          strokeWidth={2}
+                        />
                       </TouchableOpacity>
-                    )}
-
-                    {/* Filter Button */}
-                    <TouchableOpacity
-                      onPress={() => setShowFilterModal(true)}
-                      style={[
-                        styles.heroFilterButton,
-                        hasExtraFilters && styles.heroFilterButtonActive,
-                      ]}
-                      activeOpacity={0.8}
-                      accessibilityLabel="Open tournament filters"
-                      accessibilityRole="button"
-                    >
-                      <SlidersHorizontal
-                        size={16}
-                        color={hasExtraFilters ? '#34D399' : '#FFFFFF'}
-                        strokeWidth={2}
-                      />
-                    </TouchableOpacity>
-                  </View>
+                    }
+                  />
                 </View>
               </ImageBackground>
             </View>
