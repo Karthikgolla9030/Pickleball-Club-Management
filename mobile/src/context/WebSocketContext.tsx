@@ -68,18 +68,30 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         eventType.startsWith('booking.') ||
         eventType === 'court.availability.changed'
       ) {
+        const eventClubId =
+          clubId || ((event.data as Record<string, unknown> | undefined)?.club_id as string | undefined);
         queryClient.invalidateQueries({ queryKey: ['bookings'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'courts'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'court-availability'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'availability'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'competition-schedule'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'staff-bookings'] });
+        if (eventClubId) {
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'courts'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'player-courts'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'court-availability'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'availability'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'competition-schedule'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'analytics'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', eventClubId, 'staff-bookings'] });
+        } else {
+          queryClient.invalidateQueries({
+            predicate: (query) =>
+              Array.isArray(query.queryKey) &&
+              query.queryKey[0] === 'clubs' &&
+              (query.queryKey[2] === 'availability' ||
+                query.queryKey[2] === 'courts' ||
+                query.queryKey[2] === 'player-courts'),
+          });
         }
       }
 

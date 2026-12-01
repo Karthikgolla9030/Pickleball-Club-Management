@@ -119,6 +119,7 @@ export function useClubCourtAvailability(
     },
     enabled: Boolean(clubId && dateStr),
     staleTime: 15 * 1000,
+    refetchOnMount: 'always',
   });
 
   const createBookingMutation = useMutation({

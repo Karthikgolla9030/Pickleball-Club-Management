@@ -113,6 +113,28 @@ class CourtService:
                 detail="Club is inactive",
             )
 
+    async def _broadcast_court_change(
+        self,
+        club_id: UUID,
+        court_id: UUID | None,
+        action: str,
+    ) -> None:
+        """Broadcast court metadata/availability update so Club & Player schedules stay synced."""
+        try:
+            from app.core.events import EventType, dispatch_event
+
+            await dispatch_event(
+                event_type=EventType.COURT_AVAILABILITY_CHANGED,
+                data={
+                    "club_id": str(club_id),
+                    "court_id": str(court_id) if court_id else None,
+                    "action": action,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
+
     async def create_court(self, club_id: UUID, payload: CourtCreateRequest) -> Court:
         """
         Create a new court for the specified club.
@@ -178,7 +200,7 @@ class CourtService:
                 for day in WEEKDAY_NAMES
             }
 
-        return await self.court_repo.create(
+        court = await self.court_repo.create(
             club_id=club_id,
             name=payload.name,
             display_name=payload.display_name,
@@ -194,6 +216,10 @@ class CourtService:
             operating_hours=operating_hours_dict,
             photo_url=payload.photo_url,
         )
+        await self.db.commit()
+        await self.db.refresh(court)
+        await self._broadcast_court_change(club_id, court.id, "court_created")
+        return court
 
     async def get_court(self, club_id: UUID, court_id: UUID) -> Court:
         """
@@ -319,6 +345,9 @@ class CourtService:
             except Exception:
                 pass
 
+        await self.db.commit()
+        await self.db.refresh(updated_court)
+        await self._broadcast_court_change(club_id, updated_court.id, "court_updated")
         return updated_court
 
     async def deactivate_court(self, club_id: UUID, court_id: UUID) -> Court:
@@ -326,14 +355,22 @@ class CourtService:
         Soft-deactivate court. Never hard-deletes so future booking records remain intact.
         """
         court = await self.get_court(club_id, court_id)
-        return await self.court_repo.update(court, is_active=False, status=CourtStatus.INACTIVE)
+        updated = await self.court_repo.update(court, is_active=False, status=CourtStatus.INACTIVE)
+        await self.db.commit()
+        await self.db.refresh(updated)
+        await self._broadcast_court_change(club_id, updated.id, "court_deactivated")
+        return updated
 
     async def reactivate_court(self, club_id: UUID, court_id: UUID) -> Court:
         """
         Reactivate an inactive court, restoring its player visibility.
         """
         court = await self.get_court(club_id, court_id)
-        return await self.court_repo.update(court, is_active=True, status=CourtStatus.ACTIVE)
+        updated = await self.court_repo.update(court, is_active=True, status=CourtStatus.ACTIVE)
+        await self.db.commit()
+        await self.db.refresh(updated)
+        await self._broadcast_court_change(club_id, updated.id, "court_reactivated")
+        return updated
 
     async def reorder_courts(self, club_id: UUID, payload: CourtReorderRequest) -> list[Court]:
         """
@@ -369,7 +406,10 @@ class CourtService:
                 detail=f"Reorder list must contain all {len(existing_ids)} courts for this club (got {len(court_ids)})",
             )
 
-        return await self.court_repo.reorder(club_id, court_ids)
+        reordered = await self.court_repo.reorder(club_id, court_ids)
+        await self.db.commit()
+        await self._broadcast_court_change(club_id, None, "courts_reordered")
+        return reordered
 
     async def get_court_operating_hours(self, club_id: UUID, court_id: UUID) -> CourtOperatingHoursResponse:
         """
@@ -414,6 +454,8 @@ class CourtService:
 
         court = await self.court_repo.update(court, **update_fields)
         await self.db.commit()
+        await self.db.refresh(court)
+        await self._broadcast_court_change(club_id, court.id, "court_hours_updated")
 
         effective_schedule = build_weekly_schedule_dict(club, court)
         return CourtOperatingHoursResponse(

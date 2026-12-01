@@ -24,7 +24,7 @@
  *   - Tapping an Available slot opens the booking flow pre-filled with court, date, and slot
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   NativeScrollEvent,
@@ -33,6 +33,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { Calendar } from 'lucide-react-native';
 
@@ -42,7 +43,6 @@ import { ModalSheet } from './ModalSheet';
 import { ErrorState, LoadingState } from './StateViews';
 import { useActiveClub, useClubCourtAvailability } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
-import { formatCurrency } from '@/utils';
 import type { CourtEnvironment, SlotStatus } from '@/types';
 
 export interface CourtScheduleProps {
@@ -84,15 +84,27 @@ function formatHeaderDate(dateObj: Date): { dayLabel: string | null; formattedDa
   };
 }
 
-function formatEnv(env?: CourtEnvironment | string): string {
-  if (!env) return 'Indoor';
-  return env.charAt(0).toUpperCase() + env.slice(1).toLowerCase();
+export function formatCourtDisplayName(
+  displayName?: string | null,
+  courtName?: string | null
+): string {
+  const preferred = typeof displayName === 'string' ? displayName.trim() : '';
+  if (preferred) return preferred;
+  const fallback = typeof courtName === 'string' ? courtName.trim() : '';
+  return fallback || 'Court';
 }
 
-function formatSurface(surface?: string | null): string {
-  if (!surface) return 'Acrylic';
-  if (surface.toLowerCase().includes('cushion')) return 'Cushion';
-  return surface.replace(/ surface$/i, '');
+export function formatEnv(env?: CourtEnvironment | string | null): string {
+  if (typeof env !== 'string') return '—';
+  const trimmed = env.trim();
+  if (!trimmed) return '—';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
+export function formatSurface(surface?: string | null): string {
+  if (typeof surface !== 'string') return '—';
+  const trimmed = surface.trim();
+  return trimmed || '—';
 }
 
 function parseSlotTime(isoString: string): {
@@ -184,7 +196,46 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
     isRefetching,
   } = useClubCourtAvailability(clubId, dateStr, 60);
 
+  const { width: screenWidth } = useWindowDimensions();
+  const stickyColWidth = useMemo(
+    () => Math.min(132, Math.max(106, Math.round(screenWidth * 0.34))),
+    [screenWidth]
+  );
+
   const courts = useMemo(() => availability?.courts ?? [], [availability]);
+
+  // Dynamically equalize all court row heights when long names wrap cleanly
+  const courtsSignature = useMemo(
+    () =>
+      `${stickyColWidth}|` +
+      courts
+        .map(
+          (c) =>
+            `${c.court_id}:${c.display_name ?? ''}:${c.court_name}:${c.indoor_outdoor ?? ''}:${c.surface_type ?? ''}:${c.is_closed ? 1 : 0}`
+        )
+        .join('|'),
+    [courts, stickyColWidth]
+  );
+  const [measuredHeights, setMeasuredHeights] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    setMeasuredHeights({});
+  }, [courtsSignature]);
+
+  const handleCourtContentLayout = useCallback((courtId: string, contentHeight: number) => {
+    const required = Math.ceil(contentHeight) + 16;
+    setMeasuredHeights((prev) => {
+      if (prev[courtId] !== undefined && prev[courtId] >= required) {
+        return prev;
+      }
+      return { ...prev, [courtId]: required };
+    });
+  }, []);
+
+  const uniformRowHeight = useMemo(() => {
+    const values = Object.values(measuredHeights);
+    return values.length > 0 ? Math.max(ROW_HEIGHT, ...values) : ROW_HEIGHT;
+  }, [measuredHeights]);
 
   // Generate unified chronological, continuous timeline headers across all courts
   const timeHeaders = useMemo(() => {
@@ -344,7 +395,7 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
         ) : (
           <View style={styles.gridRowLayout}>
             {/* FIXED/STICKY LEFT COLUMN (Courts) */}
-            <View style={styles.stickyColumn}>
+            <View style={[styles.stickyColumn, { width: stickyColWidth }]}>
               {/* Header cell: "Courts" */}
               <View style={styles.stickyHeaderCell}>
                 <AppText style={styles.stickyHeaderTitle}>Courts</AppText>
@@ -353,26 +404,39 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
               {/* Court rows */}
               {courts.map((court, idx) => {
                 const isLast = idx === courts.length - 1;
+                const displayTitle = formatCourtDisplayName(court.display_name, court.court_name);
                 return (
                   <View
                     key={court.court_id}
-                    style={[styles.stickyCourtCell, isLast && styles.lastCellBorder]}
+                    style={[
+                      styles.stickyCourtCell,
+                      { height: uniformRowHeight },
+                      isLast && styles.lastCellBorder,
+                    ]}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <AppText style={styles.courtTitle} numberOfLines={1}>
-                        {court.court_name}
+                    <View
+                      style={styles.courtTextGroup}
+                      onLayout={(e) =>
+                        handleCourtContentLayout(court.court_id, e.nativeEvent.layout.height)
+                      }
+                    >
+                      <View style={styles.courtTitleRow}>
+                        <AppText style={styles.courtTitle}>
+                          {displayTitle}
+                        </AppText>
+                        {court.is_closed && (
+                          <View style={styles.closedBadge}>
+                            <AppText style={styles.closedBadgeText}>CLOSED</AppText>
+                          </View>
+                        )}
+                      </View>
+                      <AppText style={styles.courtSubtitle}>
+                        {formatEnv(court.indoor_outdoor)}
                       </AppText>
-                      {court.is_closed && (
-                        <View style={{ backgroundColor: '#FEE2E2', paddingHorizontal: 5, paddingVertical: 1.5, borderRadius: 4 }}>
-                          <AppText style={{ fontSize: 9.5, fontWeight: '700', color: '#DC2626' }}>CLOSED</AppText>
-                        </View>
-                      )}
+                      <AppText style={styles.courtSubtitle}>
+                        {formatSurface(court.surface_type)}
+                      </AppText>
                     </View>
-                    <AppText style={styles.courtSubtitle} numberOfLines={1}>
-                      {`${formatEnv(court.indoor_outdoor)} • ${formatSurface(court.surface_type)}${
-                        court.price_per_hour != null ? ` • ${formatCurrency(court.price_per_hour)}/hr` : ''
-                      } • ${court.booking_interval_minutes || 60}m`}
-                    </AppText>
                   </View>
                 );
               })}
@@ -401,15 +465,23 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
                 {/* Court Slot Rows */}
                 {courts.map((court, rowIdx) => {
                   const isLastRow = rowIdx === courts.length - 1;
+                  const displayTitle = formatCourtDisplayName(court.display_name, court.court_name);
 
                   if (court.is_closed) {
                     return (
                       <View
                         key={court.court_id}
-                        style={[styles.timelineRow, isLastRow && styles.lastCellBorder]}
+                        style={[
+                          styles.timelineRow,
+                          { height: uniformRowHeight },
+                          isLastRow && styles.lastCellBorder,
+                        ]}
                       >
                         {timeHeaders.map((th) => (
-                          <View key={th.key} style={styles.slotCellWrapper}>
+                          <View
+                            key={th.key}
+                            style={[styles.slotCellWrapper, { height: uniformRowHeight }]}
+                          >
                             <View
                               style={[
                                 styles.slotPill,
@@ -429,7 +501,11 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
                   return (
                     <View
                       key={court.court_id}
-                      style={[styles.timelineRow, isLastRow && styles.lastCellBorder]}
+                      style={[
+                        styles.timelineRow,
+                        { height: uniformRowHeight },
+                        isLastRow && styles.lastCellBorder,
+                      ]}
                     >
                       {timeHeaders.map((th) => {
                         const slot = court.slots
@@ -445,7 +521,10 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
 
                         if (!slot) {
                           return (
-                            <View key={th.key} style={styles.slotCellWrapper}>
+                            <View
+                              key={th.key}
+                              style={[styles.slotCellWrapper, { height: uniformRowHeight }]}
+                            >
                               <View
                                 style={[
                                   styles.slotPill,
@@ -475,7 +554,10 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
                         const isBooked = effectiveStatus === 'BOOKED';
 
                         return (
-                          <View key={th.key} style={styles.slotCellWrapper}>
+                          <View
+                            key={th.key}
+                            style={[styles.slotCellWrapper, { height: uniformRowHeight }]}
+                          >
                             <TouchableOpacity
                               style={[
                                 styles.slotPill,
@@ -500,7 +582,7 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
                                 }
                               }}
                               activeOpacity={isBooked || (isAvailable && !isPast) ? 0.75 : 0.9}
-                              accessibilityLabel={`${court.court_name} ${slot.label || slot.start_time || slot.start_at} ${effectiveStatus}`}
+                              accessibilityLabel={`${displayTitle} ${slot.label || slot.start_time || slot.start_at} ${effectiveStatus}`}
                             >
                               <AppText
                                 style={[styles.slotPillText, getSlotTextStyle(effectiveStatus)]}
@@ -589,9 +671,9 @@ function getSlotTextStyle(status: SlotStatus | string) {
 }
 
 // ─── Dimensions ───────────────────────────────────────────────────────────────
-const STICKY_COL_WIDTH = 98;
+const STICKY_COL_WIDTH = 122;
 const TIME_COL_WIDTH = 60;
-const ROW_HEIGHT = 54;
+const ROW_HEIGHT = 72;
 const HEADER_HEIGHT = 48;
 
 // ─── Stylesheet ───────────────────────────────────────────────────────────────
@@ -692,6 +774,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRightWidth: 1,
     borderRightColor: '#EDF2F7',
+    overflow: 'hidden',
     zIndex: 10,
   },
   stickyHeaderCell: {
@@ -710,18 +793,42 @@ const styles = StyleSheet.create({
     height: ROW_HEIGHT,
     justifyContent: 'center',
     paddingLeft: 12,
-    paddingRight: 6,
+    paddingRight: 8,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#EDF2F7',
+    overflow: 'hidden',
+  },
+  courtTextGroup: {
     gap: 2,
   },
+  courtTitleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 4,
+  },
   courtTitle: {
-    fontSize: 13.5,
+    fontSize: 13,
+    lineHeight: 16,
     fontWeight: '700',
     color: '#102B2A',
+    flexShrink: 1,
+  },
+  closedBadge: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 5,
+    paddingVertical: 1.5,
+    borderRadius: 4,
+  },
+  closedBadgeText: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    color: '#DC2626',
   },
   courtSubtitle: {
     fontSize: 10.5,
+    lineHeight: 13.5,
     color: '#667776',
     fontWeight: '400',
   },
