@@ -529,3 +529,295 @@ async def test_cleanup_script_also_cleans_synthetic_league_partner_memberships(
     assert guest_tms[0].guest_name == "Synth League Partner"
     assert guest_tms[0].registration_snapshot.get("is_guest") is True
     assert (await db_session.execute(select(User).where(User.id == synth_league_partner.id))).scalars().first() is not None
+
+
+@pytest.mark.asyncio
+async def test_dink_buddies_partner_cleanup_preserves_tournaments_matches_and_only_player1(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """
+    Replicates the exact reported club state:
+      - player1@test.com registered as a player and joined the club hours later (genuine Free Member)
+      - tw (b3@test.com), b2 (b2@test.com), rr2 (rr2@test.com) were created by legacy
+        tournament partner auto-enrollment (including reuse across a 2nd tournament & generated matches)
+      - Cleanup removes ONLY the 3 invalid partner memberships, leaving ONLY player1@test.com (count=1)
+        while preserving Teams, Matches, TeamMember guest snapshots, Payments, and Users.
+    """
+    from app.models.competition import Match, MatchStatus
+    from app.models.payment import Payment, PaymentMethod, PaymentPurpose, PaymentStatus
+    from app.models.tournament_registration import RegistrationStatus, TournamentRegistration
+
+    t0 = datetime(2026, 11, 29, 7, 38, 35, tzinfo=timezone.utc)
+    t_join_p1 = datetime(2026, 11, 29, 12, 40, 47, tzinfo=timezone.utc)
+    t_rr2 = datetime(2026, 11, 29, 15, 12, 22, tzinfo=timezone.utc)
+    t_b2 = datetime(2026, 11, 29, 15, 15, 18, tzinfo=timezone.utc)
+    t_tw = datetime(2026, 11, 29, 15, 16, 11, tzinfo=timezone.utc)
+
+    club, owner = await _make_club_with_owner(db_session, "Dink Buddies", "alexo@gmail.com")
+    # Also add manager and director staff
+    mgr = await _make_user(db_session, "dink@manager.com", "club manager")
+    td = await _make_user(db_session, "dink@director.com", "club tournament director")
+    db_session.add_all([
+        ClubMembership(user_id=mgr.id, club_id=club.id, role=ClubRole.CLUB_MANAGER, is_active=True),
+        ClubMembership(user_id=td.id, club_id=club.id, role=ClubRole.TOURNAMENT_DIRECTOR, is_active=True),
+    ])
+
+    # Genuine member player1@test.com
+    p1 = User(
+        email="player1@test.com",
+        hashed_password=hash_password("Pass1234!"),
+        full_name="P 1",
+        is_active=True,
+        is_verified=False,
+        created_at=t0,
+    )
+    db_session.add(p1)
+    await db_session.flush()
+    db_session.add(PlayerProfile(user_id=p1.id, display_name="p1", skill_rating=4.0))
+    pm_p1 = ClubPlayerMembership(
+        club_id=club.id,
+        user_id=p1.id,
+        status=PlayerMembershipStatus.ACTIVE,
+        joined_at=t_join_p1,
+    )
+    db_session.add(pm_p1)
+
+    # Three legacy synthetic partners: rr2, b2, tw
+    async def _add_synth_partner(email: str, name: str, ts: datetime, rating: float):
+        u = User(
+            email=email,
+            hashed_password=hash_password("RandomPass!"),
+            full_name=name,
+            is_active=True,
+            is_verified=False,
+            created_at=ts,
+        )
+        db_session.add(u)
+        await db_session.flush()
+        db_session.add(PlayerProfile(user_id=u.id, display_name=None, skill_rating=rating))
+        pm = ClubPlayerMembership(
+            club_id=club.id,
+            user_id=u.id,
+            status=PlayerMembershipStatus.ACTIVE,
+            joined_at=ts,
+        )
+        db_session.add(pm)
+        await db_session.flush()
+        return u, pm
+
+    u_rr2, pm_rr2 = await _add_synth_partner("rr2@test.com", "rr2", t_rr2, 4.0)
+    u_b2, pm_b2 = await _add_synth_partner("b2@test.com", "b2", t_b2, 3.5)
+    u_tw, pm_tw = await _add_synth_partner("b3@test.com", "tw", t_tw, 3.5)
+
+    # Tournaments + Teams + Matches + Payments
+    tourney_a = Tournament(
+        club_id=club.id,
+        name="Dink Open 1",
+        format=TournamentFormat.ROUND_ROBIN,
+        status=TournamentStatus.IN_PROGRESS,
+        visibility=TournamentVisibility.PUBLIC,
+        start_date=t_rr2 + timedelta(days=1),
+        end_date=t_rr2 + timedelta(days=2),
+        registration_open_at=t0,
+        registration_close_at=t_rr2 + timedelta(hours=5),
+    )
+    tourney_b = Tournament(
+        club_id=club.id,
+        name="Dink Open 2",
+        format=TournamentFormat.BRACKET,
+        status=TournamentStatus.REGISTRATION_OPEN,
+        visibility=TournamentVisibility.PUBLIC,
+        start_date=t_tw + timedelta(days=3),
+        end_date=t_tw + timedelta(days=4),
+        registration_open_at=t0,
+        registration_close_at=t_tw + timedelta(days=2),
+    )
+    db_session.add_all([tourney_a, tourney_b])
+    await db_session.flush()
+
+    # Tournament 1: player1 partners with rr2, and also a team with b2, plus matches
+    db_session.add(TournamentRegistration(tournament_id=tourney_a.id, player_membership_id=pm_p1.id, status=RegistrationStatus.CONFIRMED, registered_at=t_rr2))
+    db_session.add(TournamentRegistration(tournament_id=tourney_a.id, player_membership_id=pm_rr2.id, status=RegistrationStatus.CONFIRMED, registered_at=t_rr2))
+    db_session.add(TournamentRegistration(tournament_id=tourney_a.id, player_membership_id=pm_b2.id, status=RegistrationStatus.CONFIRMED, registered_at=t_b2))
+    db_session.add(Payment(
+        reference=f"PAY-{uuid.uuid4().hex[:8].upper()}",
+        club_id=club.id,
+        player_id=p1.id,
+        tournament_id=tourney_a.id,
+        amount=Decimal("25.00"),
+        currency="USD",
+        status=PaymentStatus.SUCCEEDED,
+        purpose=PaymentPurpose.TOURNAMENT,
+        payment_method=PaymentMethod.ONLINE,
+    ))
+
+    team_1 = Team(tournament_id=tourney_a.id, name="P1 & rr2")
+    team_2 = Team(tournament_id=tourney_a.id, name="P1 & b2")
+    db_session.add_all([team_1, team_2])
+    await db_session.flush()
+    db_session.add_all([
+        TeamMember(team_id=team_1.id, player_membership_id=pm_p1.id),
+        TeamMember(team_id=team_1.id, player_membership_id=pm_rr2.id),
+        TeamMember(team_id=team_2.id, player_membership_id=pm_p1.id),
+        TeamMember(team_id=team_2.id, player_membership_id=pm_b2.id),
+    ])
+    await db_session.flush()
+    db_session.add(Match(
+        tournament_id=tourney_a.id,
+        round_number=1,
+        match_number=1,
+        team_a_id=team_1.id,
+        team_b_id=team_2.id,
+        status=MatchStatus.COMPLETED,
+        score_a=11,
+        score_b=8,
+        winner_team_id=team_1.id,
+    ))
+
+    # Tournament 2: player1 partners with tw, AND reuses b2 later (> 10s after pm_b2.joined_at!)
+    db_session.add(TournamentRegistration(tournament_id=tourney_b.id, player_membership_id=pm_p1.id, status=RegistrationStatus.CONFIRMED, registered_at=t_tw))
+    db_session.add(TournamentRegistration(tournament_id=tourney_b.id, player_membership_id=pm_tw.id, status=RegistrationStatus.CONFIRMED, registered_at=t_tw))
+    db_session.add(TournamentRegistration(tournament_id=tourney_b.id, player_membership_id=pm_b2.id, status=RegistrationStatus.CONFIRMED, registered_at=t_tw + timedelta(minutes=5)))
+    team_3 = Team(tournament_id=tourney_b.id, name="P1 & tw")
+    team_4 = Team(tournament_id=tourney_b.id, name="P1 & b2 (2)")
+    db_session.add_all([team_3, team_4])
+    await db_session.flush()
+    db_session.add_all([
+        TeamMember(team_id=team_3.id, player_membership_id=pm_p1.id),
+        TeamMember(team_id=team_3.id, player_membership_id=pm_tw.id),
+        TeamMember(team_id=team_4.id, player_membership_id=pm_p1.id),
+        TeamMember(team_id=team_4.id, player_membership_id=pm_b2.id),
+    ])
+    await db_session.commit()
+
+    # Before cleanup: 4 Free Members appear
+    before_res = await async_client.get(
+        f"/api/v1/clubs/{club.id}/player-memberships",
+        headers=make_auth_header(owner.id),
+    )
+    assert before_res.status_code == 200
+    assert len(before_res.json()) == 4
+
+    # Dry-run audit identifies all 3 synthetic partner memberships and keeps player1
+    dry = await audit_and_cleanup_club_memberships(db_session, apply=False)
+    assert set(dry.invalid_partner_memberships) == {pm_rr2.id, pm_b2.id, pm_tw.id}
+    assert pm_p1.id not in dry.invalid_partner_memberships
+
+    # Apply cleanup
+    applied = await audit_and_cleanup_club_memberships(db_session, apply=True)
+    assert set(applied.invalid_partner_memberships) == {pm_rr2.id, pm_b2.id, pm_tw.id}
+
+    # After cleanup: ONLY player1@test.com remains!
+    after_all = (await async_client.get(f"/api/v1/clubs/{club.id}/player-memberships", headers=make_auth_header(owner.id))).json()
+    after_free = (await async_client.get(f"/api/v1/clubs/{club.id}/player-memberships?membership_type=free", headers=make_auth_header(owner.id))).json()
+    after_paid = (await async_client.get(f"/api/v1/clubs/{club.id}/player-memberships?membership_type=paid", headers=make_auth_header(owner.id))).json()
+
+    assert [m["user_email"] for m in after_all] == ["player1@test.com"]
+    assert [m["user_email"] for m in after_free] == ["player1@test.com"]
+    assert after_paid == []
+
+    # Public member count and dashboard match 1
+    pub = (await async_client.get(f"/api/v1/clubs/{club.id}/public")).json()
+    assert pub["member_count"] == 1
+    dash = (await async_client.get(f"/api/v1/clubs/{club.id}/dashboard", headers=make_auth_header(owner.id))).json()
+    assert dash["memberships"]["active_players"] == 1
+    assert dash["memberships"]["total_players"] == 1
+
+    # Teams, Matches, guest TeamMembers, Payments, and Users all remain intact!
+    matches_res = await async_client.get(f"/api/v1/clubs/{club.id}/tournaments/{tourney_a.id}/matches", headers=make_auth_header(owner.id))
+    assert matches_res.status_code == 200
+    assert len(matches_res.json()) == 1
+    teams_a = (await async_client.get(f"/api/v1/clubs/{club.id}/tournaments/{tourney_a.id}/teams", headers=make_auth_header(owner.id))).json()
+    assert len(teams_a) == 2
+    guest_names = {m["guest_name"] for t in teams_a for m in t["members"] if m["is_guest"]}
+    assert guest_names == {"rr2", "b2"}
+    assert (await db_session.execute(select(User).where(User.id.in_([u_rr2.id, u_b2.id, u_tw.id])))).scalars().all().__len__() == 3
+
+
+def test_alembic_repair_migration_g1a2b3c4d5e6_idempotent():
+    """Verify the Alembic data repair migration runs cleanly and idempotently on SQLite."""
+    import importlib.util
+    from pathlib import Path
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.core.database import Base
+    from app.models.tournament_registration import RegistrationStatus, TournamentRegistration
+
+    mig_path = (
+        Path(__file__).resolve().parents[1]
+        / "alembic"
+        / "versions"
+        / "g1a2b3c4d5e6_repair_invalid_partner_memberships.py"
+    )
+    spec = importlib.util.spec_from_file_location("mig_g1", mig_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+
+    t0 = datetime(2026, 11, 29, 7, 38, 35, tzinfo=timezone.utc)
+    t_join_p1 = datetime(2026, 11, 29, 12, 40, 47, tzinfo=timezone.utc)
+    t_tw = datetime(2026, 11, 29, 15, 16, 11, tzinfo=timezone.utc)
+
+    with Session(engine) as s:
+        club = Club(name="Dink Buddies", slug="dink-buddies", is_active=True)
+        s.add(club)
+        s.flush()
+        u_p1 = User(email="player1@test.com", hashed_password="h", full_name="P 1", is_active=True, is_verified=False, created_at=t0)
+        u_tw = User(email="b3@test.com", hashed_password="h", full_name="tw", is_active=True, is_verified=False, created_at=t_tw)
+        s.add_all([u_p1, u_tw])
+        s.flush()
+        p1_user_id = u_p1.id
+        pm_p1 = ClubPlayerMembership(club_id=club.id, user_id=p1_user_id, status=PlayerMembershipStatus.ACTIVE, joined_at=t_join_p1)
+        pm_tw = ClubPlayerMembership(club_id=club.id, user_id=u_tw.id, status=PlayerMembershipStatus.ACTIVE, joined_at=t_tw)
+        s.add_all([pm_p1, pm_tw])
+        s.flush()
+        t = Tournament(
+            club_id=club.id,
+            name="Dink Open",
+            format=TournamentFormat.ROUND_ROBIN,
+            status=TournamentStatus.REGISTRATION_OPEN,
+            start_date=t_tw,
+            end_date=t_tw + timedelta(days=1),
+            registration_open_at=t0,
+            registration_close_at=t_tw + timedelta(hours=5),
+        )
+        s.add(t)
+        s.flush()
+        s.add_all([
+            TournamentRegistration(tournament_id=t.id, player_membership_id=pm_p1.id, status=RegistrationStatus.CONFIRMED, registered_at=t_tw),
+            TournamentRegistration(tournament_id=t.id, player_membership_id=pm_tw.id, status=RegistrationStatus.CONFIRMED, registered_at=t_tw),
+        ])
+        team = Team(tournament_id=t.id, name="P1 & tw")
+        s.add(team)
+        s.flush()
+        s.add_all([
+            TeamMember(team_id=team.id, player_membership_id=pm_p1.id),
+            TeamMember(team_id=team.id, player_membership_id=pm_tw.id),
+        ])
+        s.commit()
+
+    # Run migration twice to verify idempotency
+    for _ in range(2):
+        with engine.begin() as conn:
+            mc = MigrationContext.configure(conn)
+            with Operations.context(mc):
+                mod.upgrade()
+
+    with Session(engine) as s:
+        pms = s.query(ClubPlayerMembership).all()
+        assert len(pms) == 1
+        assert pms[0].user_id == p1_user_id
+        tms = s.query(TeamMember).all()
+        assert len(tms) == 2
+        guest_tms = [m for m in tms if m.player_membership_id is None]
+        assert len(guest_tms) == 1
+        assert guest_tms[0].guest_name == "tw"
+        assert guest_tms[0].registration_snapshot.get("is_guest") is True
+        assert s.query(User).count() == 2
+    engine.dispose()

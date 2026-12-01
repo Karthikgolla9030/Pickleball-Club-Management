@@ -782,6 +782,8 @@ class PlayerService:
         seen_pm_ids = set()
 
         for m in memberships:
+            if not m.user or not m.user.is_active or m.club_id != club_id:
+                continue
             if m.user_id in staff_user_ids:
                 continue
             has_sub = (m.id in sub_by_pm_id) or (m.user_id in sub_by_user_id)
@@ -802,7 +804,12 @@ class PlayerService:
         for s in valid_subs:
             if s.player_membership and s.player_membership.id not in seen_pm_ids:
                 pm = s.player_membership
-                if pm.user_id not in staff_user_ids:
+                if (
+                    pm.club_id == club_id
+                    and pm.user
+                    and pm.user.is_active
+                    and pm.user_id not in staff_user_ids
+                ):
                     filtered.append(pm)
                     seen_pm_ids.add(pm.id)
 

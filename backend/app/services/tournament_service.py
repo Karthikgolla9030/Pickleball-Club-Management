@@ -1542,8 +1542,8 @@ class TournamentService:
                         )
                         partner_email = snap.get("email")
                     break
-        elif reg and isinstance(getattr(reg, "registration_snapshot", None), dict):
-            reg_snap = reg.registration_snapshot
+        elif existing and isinstance(getattr(existing, "registration_snapshot", None), dict):
+            reg_snap = existing.registration_snapshot
             if reg_snap.get("partner_name") or reg_snap.get("partner_email"):
                 partner_name = reg_snap.get("partner_name")
                 partner_email = reg_snap.get("partner_email")

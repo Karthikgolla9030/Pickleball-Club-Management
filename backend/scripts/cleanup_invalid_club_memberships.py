@@ -235,76 +235,89 @@ async def audit_and_cleanup_club_memberships(
 
         # Case C: Tournament doubles partner auto-created ClubPlayerMembership
         # Must match ALL strict conditions so free-joined tournament players are NEVER removed:
-        #   - Every TournamentRegistration on pm was created within 10s of pm.joined_at
-        #   - The user belongs to a doubles Team with another member who paid or initiated
-        #   - No Payment exists in this club initiated by pm.user_id for that tournament
+        #   - The earliest TournamentRegistration on pm was created within 10s of pm.joined_at
+        #     (catches both single-tournament and multi-tournament synthetic partner reuse)
+        #   - No Payment exists in this club initiated by pm.user_id for any of those tournaments
+        #   - Every TeamMember row on pm belongs to a doubles Team with a distinct co-member
+        #     (or, if waitlisted/cancelled with no TeamMember, user was auto-created at join time)
         #   - User has no membership_number explicitly assigned
         if t_regs and not subs and not pm.membership_number:
-            all_partner_origin = True
+            join_dt = _ensure_utc(pm.joined_at)
+            earliest_tr_dt = min(
+                (_ensure_utc(tr.registered_at) for tr in t_regs if tr.registered_at is not None),
+                default=None,
+            )
+            user_obj = pm.user
+            user_created_dt = _ensure_utc(getattr(user_obj, "created_at", None)) if user_obj else None
+            user_created_at_join = (
+                user_obj is not None
+                and not getattr(user_obj, "is_verified", True)
+                and user_created_dt is not None
+                and join_dt is not None
+                and abs((user_created_dt - join_dt).total_seconds()) <= 10
+            )
+            all_partner_origin = (
+                join_dt is not None
+                and earliest_tr_dt is not None
+                and abs((earliest_tr_dt - join_dt).total_seconds()) <= 10
+            )
             partner_team_members: list[TeamMember] = []
-            for tr in t_regs:
-                tr_dt = _ensure_utc(tr.registered_at)
-                join_dt = _ensure_utc(pm.joined_at)
-                if not tr_dt or not join_dt:
-                    all_partner_origin = False
-                    break
-                if abs((tr_dt - join_dt).total_seconds()) > 10:
-                    all_partner_origin = False
-                    break
-                # Verify another player paid or registered the team, or this user was added as partner
-                own_payment = await db.scalar(
-                    select(Payment.id).where(
-                        Payment.club_id == pm.club_id,
-                        Payment.tournament_id == tr.tournament_id,
-                        Payment.player_id == pm.user_id,
-                        Payment.purpose == PaymentPurpose.TOURNAMENT,
-                    )
-                )
-                if own_payment:
-                    all_partner_origin = False
-                    break
-                tm_rows = list(
-                    (
-                        await db.execute(
-                            select(TeamMember)
-                            .join(Team, Team.id == TeamMember.team_id)
-                            .where(
-                                Team.tournament_id == tr.tournament_id,
-                                TeamMember.player_membership_id == pm.id,
-                            )
+            if all_partner_origin:
+                for tr in t_regs:
+                    own_payment = await db.scalar(
+                        select(Payment.id).where(
+                            Payment.club_id == pm.club_id,
+                            Payment.tournament_id == tr.tournament_id,
+                            Payment.player_id == pm.user_id,
+                            Payment.purpose == PaymentPurpose.TOURNAMENT,
                         )
                     )
-                    .scalars()
-                    .all()
-                )
-                if not tm_rows:
-                    all_partner_origin = False
-                    break
-                for tm in tm_rows:
-                    # Confirm there is a distinct co-member on the team whose registration preceded/created it
-                    co_members = list(
+                    if own_payment:
+                        all_partner_origin = False
+                        break
+                    tm_rows = list(
                         (
                             await db.execute(
-                                select(TeamMember).where(
-                                    TeamMember.team_id == tm.team_id,
-                                    TeamMember.id != tm.id,
+                                select(TeamMember)
+                                .join(Team, Team.id == TeamMember.team_id)
+                                .where(
+                                    Team.tournament_id == tr.tournament_id,
+                                    TeamMember.player_membership_id == pm.id,
                                 )
                             )
                         )
                         .scalars()
                         .all()
                     )
-                    if not co_members:
-                        all_partner_origin = False
+                    if not tm_rows:
+                        if not user_created_at_join:
+                            all_partner_origin = False
+                            break
+                        continue
+                    for tm in tm_rows:
+                        # Confirm there is a distinct co-member on the team whose registration preceded/created it
+                        co_members = list(
+                            (
+                                await db.execute(
+                                    select(TeamMember).where(
+                                        TeamMember.team_id == tm.team_id,
+                                        TeamMember.id != tm.id,
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        if not co_members:
+                            all_partner_origin = False
+                            break
+                        partner_team_members.append(tm)
+                    if not all_partner_origin:
                         break
-                    partner_team_members.append(tm)
-                if not all_partner_origin:
-                    break
 
-            if all_partner_origin and partner_team_members:
+            if all_partner_origin and (partner_team_members or user_created_at_join):
                 summary.invalid_partner_memberships.append(pm.id)
                 if apply:
-                    user_obj = pm.user
                     guest_display = (
                         user_obj.full_name
                         if user_obj and user_obj.full_name
