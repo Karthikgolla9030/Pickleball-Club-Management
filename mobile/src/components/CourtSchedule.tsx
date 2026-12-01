@@ -42,7 +42,7 @@ import { DateCalendar } from './DateCalendar';
 import { ModalSheet } from './ModalSheet';
 import { ErrorState, LoadingState } from './StateViews';
 import { useActiveClub, useClubCourtAvailability } from '@/hooks';
-import { Colors, Radius, Shadows, Spacing } from '@/theme';
+import { Colors, Shadows, Spacing } from '@/theme';
 import type { CourtEnvironment, SlotStatus } from '@/types';
 
 export interface CourtScheduleProps {
@@ -82,6 +82,16 @@ function formatHeaderDate(dateObj: Date): { dayLabel: string | null; formattedDa
     dayLabel: isToday ? 'Today' : null,
     formattedDate: `${weekday}, ${dayNum} ${monthName} ${yearNum}`,
   };
+}
+
+export function computeCourtsColumnWidth(availableWidth: number): number {
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) {
+    return STICKY_COL_WIDTH;
+  }
+  if (availableWidth < 600) {
+    return Math.min(128, Math.max(120, Math.round(availableWidth * 0.33)));
+  }
+  return Math.min(144, Math.max(128, Math.round(availableWidth * 0.18)));
 }
 
 export function formatCourtDisplayName(
@@ -197,9 +207,11 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
   } = useClubCourtAvailability(clubId, dateStr, 60);
 
   const { width: screenWidth } = useWindowDimensions();
+  const [gridWidth, setGridWidth] = useState<number>(0);
+  const availableGridWidth = gridWidth > 0 ? gridWidth : Math.max(0, screenWidth - 32);
   const stickyColWidth = useMemo(
-    () => Math.min(132, Math.max(106, Math.round(screenWidth * 0.34))),
-    [screenWidth]
+    () => computeCourtsColumnWidth(availableGridWidth),
+    [availableGridWidth]
   );
 
   const courts = useMemo(() => availability?.courts ?? [], [availability]);
@@ -387,7 +399,15 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
       </View>
 
       {/* ─── 3. Schedule Grid Card ─────────────────────────────────────────── */}
-      <View style={styles.gridCard}>
+      <View
+        style={styles.gridCard}
+        onLayout={(e) => {
+          const w = Math.round(e.nativeEvent.layout.width);
+          if (w > 0 && w !== gridWidth) {
+            setGridWidth(w);
+          }
+        }}
+      >
         {courts.length === 0 ? (
           <View style={styles.emptyContainer}>
             <AppText style={styles.emptyText}>No courts configured for this club.</AppText>
@@ -395,7 +415,16 @@ export function CourtSchedule({ clubId: propClubId, onSlotPress }: CourtSchedule
         ) : (
           <View style={styles.gridRowLayout}>
             {/* FIXED/STICKY LEFT COLUMN (Courts) */}
-            <View style={[styles.stickyColumn, { width: stickyColWidth }]}>
+            <View
+              style={[
+                styles.stickyColumn,
+                {
+                  width: stickyColWidth,
+                  minWidth: stickyColWidth,
+                  maxWidth: stickyColWidth,
+                },
+              ]}
+            >
               {/* Header cell: "Courts" */}
               <View style={styles.stickyHeaderCell}>
                 <AppText style={styles.stickyHeaderTitle}>Courts</AppText>
@@ -766,11 +795,16 @@ const styles = StyleSheet.create({
   },
   gridRowLayout: {
     flexDirection: 'row',
+    width: '100%',
   },
 
   // Sticky Left Column
   stickyColumn: {
     width: STICKY_COL_WIDTH,
+    minWidth: STICKY_COL_WIDTH,
+    maxWidth: STICKY_COL_WIDTH,
+    flexGrow: 0,
+    flexShrink: 0,
     backgroundColor: '#FFFFFF',
     borderRightWidth: 1,
     borderRightColor: '#EDF2F7',
@@ -779,8 +813,11 @@ const styles = StyleSheet.create({
   },
   stickyHeaderCell: {
     height: HEADER_HEIGHT,
+    width: '100%',
+    minWidth: 0,
     justifyContent: 'center',
     paddingLeft: 12,
+    paddingRight: 8,
     borderBottomWidth: 1,
     borderBottomColor: '#EDF2F7',
   },
@@ -791,6 +828,8 @@ const styles = StyleSheet.create({
   },
   stickyCourtCell: {
     height: ROW_HEIGHT,
+    width: '100%',
+    minWidth: 0,
     justifyContent: 'center',
     paddingLeft: 12,
     paddingRight: 8,
@@ -800,12 +839,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   courtTextGroup: {
+    width: '100%',
+    minWidth: 0,
     gap: 2,
   },
   courtTitleRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+    minWidth: 0,
     gap: 4,
   },
   courtTitle: {
@@ -814,6 +856,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#102B2A',
     flexShrink: 1,
+    minWidth: 0,
   },
   closedBadge: {
     backgroundColor: '#FEE2E2',
@@ -831,11 +874,15 @@ const styles = StyleSheet.create({
     lineHeight: 13.5,
     color: '#667776',
     fontWeight: '400',
+    flexShrink: 1,
+    minWidth: 0,
   },
 
   // Scrollable Timeline
   timelineScrollView: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   timelineHeaderRow: {
     flexDirection: 'row',
@@ -845,6 +892,9 @@ const styles = StyleSheet.create({
   },
   timeHeaderCell: {
     width: TIME_COL_WIDTH,
+    minWidth: TIME_COL_WIDTH,
+    maxWidth: TIME_COL_WIDTH,
+    flexShrink: 0,
     justifyContent: 'center',
     alignItems: 'center',
     gap: 1,
@@ -868,6 +918,9 @@ const styles = StyleSheet.create({
   },
   slotCellWrapper: {
     width: TIME_COL_WIDTH,
+    minWidth: TIME_COL_WIDTH,
+    maxWidth: TIME_COL_WIDTH,
+    flexShrink: 0,
     height: ROW_HEIGHT,
     justifyContent: 'center',
     alignItems: 'center',
