@@ -1530,10 +1530,23 @@ class TournamentService:
                 if player_membership and m.player_membership_id != player_membership.id:
                     partner_membership_id = m.player_membership_id
                     pm = getattr(m, "player_membership", None)
+                    snap = getattr(m, "registration_snapshot", None) or {}
                     if pm and hasattr(pm, "user") and pm.user:
                         partner_name = pm.user.full_name
                         partner_email = pm.user.email
+                    elif m.player_membership_id is None:
+                        partner_name = (
+                            m.guest_name
+                            or snap.get("full_name")
+                            or snap.get("display_name")
+                        )
+                        partner_email = snap.get("email")
                     break
+        elif reg and isinstance(getattr(reg, "registration_snapshot", None), dict):
+            reg_snap = reg.registration_snapshot
+            if reg_snap.get("partner_name") or reg_snap.get("partner_email"):
+                partner_name = reg_snap.get("partner_name")
+                partner_email = reg_snap.get("partner_email")
 
         # Calculate configured fee
         fee_raw = format_config.get("entry_fee")
@@ -1981,7 +1994,11 @@ class TournamentService:
         partner_membership = None
         partner_user = None
         partner_profile = None
+        partner_is_guest = False
+        guest_partner_email: str | None = None
+        guest_partner_name: str | None = None
         norm_partner_gender = None
+        now_utc = datetime.now(timezone.utc)
         if not is_scramble and not is_singles and payload:
             if payload.partner_membership_id:
                 if payload.partner_membership_id == player_membership.id:
@@ -2000,10 +2017,19 @@ class TournamentService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Selected partner must be an active club member",
                     )
+                p_exp = (
+                    partner_membership.expires_at.replace(tzinfo=timezone.utc)
+                    if (partner_membership.expires_at and partner_membership.expires_at.tzinfo is None)
+                    else partner_membership.expires_at
+                )
+                if p_exp is not None and p_exp < now_utc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Selected partner membership has expired",
+                    )
                 partner_user = partner_membership.user
             elif payload.partner_email and payload.partner_email.strip():
-                from app.core.identity import normalize_email_address, raise_friendly_identity_conflict
-                from sqlalchemy.exc import IntegrityError
+                from app.core.identity import normalize_email_address
 
                 try:
                     target_email = normalize_email_address(payload.partner_email) or payload.partner_email.strip().lower()
@@ -2017,45 +2043,39 @@ class TournamentService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="You cannot select yourself as a partner",
                     )
-                partner_user = await self.user_repo.get_by_email(target_email)
-                if partner_user:
-                    pm = await self.player_membership_repo.get_by_user_and_club(
-                        partner_user.id, tournament.club_id
+                existing_partner_user = await self.user_repo.get_by_email(target_email)
+                existing_club_pm = None
+                if existing_partner_user:
+                    candidate_pm = await self.player_membership_repo.get_by_user_and_club(
+                        existing_partner_user.id, tournament.club_id
                     )
-                    if not pm:
-                        pm = await self.player_membership_repo.create(
-                            user_id=partner_user.id,
-                            club_id=tournament.club_id,
-                            status=PlayerMembershipStatus.ACTIVE,
+                    if candidate_pm and candidate_pm.status == PlayerMembershipStatus.ACTIVE:
+                        cand_exp = (
+                            candidate_pm.expires_at.replace(tzinfo=timezone.utc)
+                            if (candidate_pm.expires_at and candidate_pm.expires_at.tzinfo is None)
+                            else candidate_pm.expires_at
                         )
-                        await self.db.flush()
-                    partner_membership = pm
+                        if cand_exp is None or cand_exp >= now_utc:
+                            existing_club_pm = candidate_pm
+
+                if existing_club_pm is not None:
+                    partner_membership = existing_club_pm
+                    partner_user = existing_partner_user
                 else:
-                    from app.core.security import hash_password
-                    from uuid import uuid4
-                    partner_name = payload.partner_name or "Partner"
-                    try:
-                        async with self.db.begin_nested():
-                            partner_user = await self.user_repo.create(
-                                email=target_email,
-                                hashed_password=hash_password(str(uuid4())),
-                                full_name=partner_name,
-                            )
-                    except IntegrityError as exc:
-                        partner_user = await self.user_repo.get_by_email(target_email)
-                        if not partner_user:
-                            raise_friendly_identity_conflict(exc)
-                    pm = await self.player_membership_repo.get_by_user_and_club(
-                        partner_user.id, tournament.club_id
+                    # Non-member partner (with or without a platform account, or member of another club):
+                    # NEVER auto-create User or ClubPlayerMembership; store as guest partner on this tournament team only.
+                    partner_is_guest = True
+                    guest_partner_email = target_email
+                    guest_partner_name = (
+                        (payload.partner_name.strip() if getattr(payload, "partner_name", None) and payload.partner_name.strip() else None)
+                        or (existing_partner_user.full_name.strip() if existing_partner_user and existing_partner_user.full_name else None)
+                        or target_email.split("@")[0]
+                        or "Partner"
                     )
-                    if not pm:
-                        pm = await self.player_membership_repo.create(
-                            user_id=partner_user.id,
-                            club_id=tournament.club_id,
-                            status=PlayerMembershipStatus.ACTIVE,
-                        )
-                        await self.db.flush()
-                    partner_membership = pm
+            elif getattr(payload, "partner_name", None) and payload.partner_name.strip():
+                partner_is_guest = True
+                guest_partner_name = payload.partner_name.strip()
+
             partner_profile = None
             payload_partner_skill_num: float | None = None
             if payload and getattr(payload, "partner_skill_level", None):
@@ -2063,7 +2083,7 @@ class TournamentService:
                     payload_partner_skill_num = round(float(payload.partner_skill_level.rstrip("+").strip()), 2)
                 except (ValueError, TypeError):
                     payload_partner_skill_num = None
-            if partner_user:
+            if partner_membership and partner_user:
                 partner_profile = await self.profile_repo.get_by_user_id(partner_user.id)
                 norm_payload_partner_gender = (
                     payload.partner_gender.strip().capitalize()
@@ -2147,6 +2167,17 @@ class TournamentService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Selected partner is already registered for this tournament",
                     )
+            elif partner_is_guest and guest_partner_email:
+                existing_teams_check = await self.competition_repo.list_teams_by_tournament(tournament.id)
+                for et in existing_teams_check:
+                    for em in (et.members or []):
+                        esnap = getattr(em, "registration_snapshot", None) or {}
+                        e_email = str(esnap.get("email") or "").strip().lower()
+                        if em.player_membership_id is None and e_email and e_email == guest_partner_email:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Selected partner is already registered for this tournament",
+                            )
 
         # 4. Skill Level Eligibility Validation (strictly per-player individual evaluation)
         caller_rating: float | None = None
@@ -2223,7 +2254,7 @@ class TournamentService:
                     min_val=min_skill_val,
                     max_val=max_skill_val,
                 )
-                if not is_scramble and not is_singles and partner_membership is not None:
+                if not is_scramble and not is_singles and (partner_membership is not None or (partner_is_guest and partner_rating is not None)):
                     _validate_individual_skill_rating(
                         partner_label,
                         partner_rating,
@@ -2246,7 +2277,7 @@ class TournamentService:
 
         if max_p is not None:
             if is_doubles_model:
-                if partner_membership:
+                if partner_membership or partner_is_guest:
                     is_full = (
                         pre_counts.participant_count >= max_p
                         or (pre_counts.confirmed_players_count + 2) > (max_p * team_size)
@@ -2272,6 +2303,12 @@ class TournamentService:
             age=effective_age,
             skill_rating=caller_rating,
         )
+        if partner_is_guest:
+            caller_snapshot = dict(caller_snapshot or {})
+            caller_snapshot["partner_is_guest"] = True
+            caller_snapshot["partner_name"] = guest_partner_name
+            if guest_partner_email:
+                caller_snapshot["partner_email"] = guest_partner_email
 
         if existing:
             if existing.status in (
@@ -2385,6 +2422,54 @@ class TournamentService:
                         team_id=created_team.id,
                         player_membership_id=partner_membership.id,
                     )
+
+        elif partner_is_guest and target_status == RegistrationStatus.CONFIRMED:
+            caller_name = (user.full_name if user and user.full_name else "Player 1").strip()
+            p_disp_name = (guest_partner_name or "Player 2").strip()
+            team_name = (payload.team_name if payload and payload.team_name else f"{caller_name} & {p_disp_name}").strip()
+
+            prior_team = await self.competition_repo.get_player_team_in_tournament(
+                tournament.id, player_membership.id
+            )
+            if prior_team and len(getattr(prior_team, "members", []) or []) < team_size:
+                await self.competition_repo.remove_player_from_teams(tournament.id, player_membership.id)
+
+            existing_player_team = await self.competition_repo.get_player_team_in_tournament(
+                tournament.id, player_membership.id
+            )
+            if existing_player_team:
+                created_team = existing_player_team
+            else:
+                existing_teams = await self.competition_repo.list_teams_by_tournament(tournament.id)
+                existing_names = {t.name.lower() for t in existing_teams}
+                final_team_name = team_name
+                counter = 2
+                while final_team_name.lower() in existing_names:
+                    final_team_name = f"{team_name} {counter}"
+                    counter += 1
+
+                guest_snapshot = {
+                    "full_name": p_disp_name,
+                    "display_name": p_disp_name,
+                    "email": guest_partner_email,
+                    "gender": norm_partner_gender,
+                    "skill_rating": partner_rating,
+                    "is_guest": True,
+                }
+                created_team = await self.competition_repo.create_team(
+                    tournament_id=tournament.id,
+                    name=final_team_name,
+                )
+                await self.competition_repo.create_team_member(
+                    team_id=created_team.id,
+                    player_membership_id=player_membership.id,
+                )
+                await self.competition_repo.create_team_member(
+                    team_id=created_team.id,
+                    player_membership_id=None,
+                    guest_name=p_disp_name,
+                    registration_snapshot=guest_snapshot,
+                )
 
         elif is_singles and target_status == RegistrationStatus.CONFIRMED:
             caller_name = (
@@ -2547,7 +2632,7 @@ class TournamentService:
             team_id=created_team.id if created_team else None,
             team_name=created_team.name if created_team else None,
             partner_membership_id=partner_membership.id if partner_membership else None,
-            partner_name=partner_user.full_name if partner_user else None,
+            partner_name=(partner_user.full_name if partner_user else guest_partner_name),
             fee_amount=calc_fee,
             payment_id=created_payment.id if created_payment else None,
             payment_status=calc_payment_status,

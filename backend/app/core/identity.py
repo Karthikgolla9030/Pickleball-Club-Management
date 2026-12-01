@@ -10,9 +10,10 @@ from email_validator import EmailNotValidError, SPECIAL_USE_DOMAIN_NAMES, valida
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-# Allow .local in test / local dev seeded accounts cleanly
-if "local" in SPECIAL_USE_DOMAIN_NAMES:
-    SPECIAL_USE_DOMAIN_NAMES.remove("local")
+# Allow .local and .test in test / local dev seeded accounts cleanly
+for _reserved_domain in ("local", "test"):
+    if _reserved_domain in SPECIAL_USE_DOMAIN_NAMES:
+        SPECIAL_USE_DOMAIN_NAMES.remove(_reserved_domain)
 
 _LOCAL_PART_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 

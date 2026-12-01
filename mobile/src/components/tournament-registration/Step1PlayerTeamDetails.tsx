@@ -490,7 +490,7 @@ export function Step1PlayerTeamDetails({
                   placeholder="Enter partner's full name"
                   placeholderTextColor="#94A3B8"
                   value={formState.partnerFullName}
-                  onChangeText={(text) => onChange({ partnerFullName: text })}
+                  onChangeText={(text) => onChange({ selectedPartner: null, partnerFullName: text })}
                 />
                 {errors.partnerFullName && <AppText style={styles.errorText}>{errors.partnerFullName}</AppText>}
               </View>
@@ -506,7 +506,7 @@ export function Step1PlayerTeamDetails({
                   keyboardType="email-address"
                   autoCapitalize="none"
                   value={formState.partnerEmail}
-                  onChangeText={(text) => onChange({ partnerEmail: text })}
+                  onChangeText={(text) => onChange({ selectedPartner: null, partnerEmail: text })}
                 />
                 {errors.partnerEmail && <AppText style={styles.errorText}>{errors.partnerEmail}</AppText>}
               </View>

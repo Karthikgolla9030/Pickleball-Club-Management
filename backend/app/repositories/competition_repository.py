@@ -136,11 +136,15 @@ class CompetitionRepository:
     async def create_team_member(
         self,
         team_id: uuid.UUID,
-        player_membership_id: uuid.UUID,
+        player_membership_id: uuid.UUID | None = None,
+        guest_name: str | None = None,
+        registration_snapshot: dict | None = None,
     ) -> TeamMember:
         member = TeamMember(
             team_id=team_id,
             player_membership_id=player_membership_id,
+            guest_name=guest_name,
+            registration_snapshot=registration_snapshot,
         )
         self.db.add(member)
         await self.db.flush()
@@ -179,7 +183,11 @@ class CompetitionRepository:
             remaining_res = await self.db.execute(
                 select(TeamMember).where(TeamMember.team_id == team.id)
             )
-            if not remaining_res.scalars().all():
+            remaining = remaining_res.scalars().all()
+            if not remaining or all(m.player_membership_id is None for m in remaining):
+                for g in remaining:
+                    await self.db.delete(g)
+                await self.db.flush()
                 await self.db.delete(team)
         await self.db.flush()
 

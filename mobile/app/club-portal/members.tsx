@@ -342,7 +342,14 @@ export default function ClubMembersScreen() {
     const map = new Map<string, { planName: string; status: string }>();
     subscriptions.forEach((s) => {
       const effStatus = (s.effective_status || s.status || '').toLowerCase().trim();
-      if (QUALIFYING_STATUSES.has(effStatus)) {
+      const pmtStatus = (s.payment_status || '').toLowerCase().trim();
+      const isUnpaidPending =
+        effStatus === 'scheduled' &&
+        (pmtStatus === 'pending' ||
+          pmtStatus === 'processing' ||
+          pmtStatus === 'failed' ||
+          pmtStatus === 'cancelled');
+      if (!isUnpaidPending && QUALIFYING_STATUSES.has(effStatus)) {
         const info = {
           planName: s.plan_name || 'Membership Plan',
           status: effStatus,
@@ -408,13 +415,17 @@ export default function ClubMembersScreen() {
 
   // ─── Filtered Players List (STRICT STAFF EXCLUSION) ──────────────────────────
 
-  const filteredPlayers = useMemo(() => {
-    // 1. Strictly exclude all staff accounts from player list
-    let list = playerMembers.filter(
+  const nonStaffPlayers = useMemo(() => {
+    return playerMembers.filter(
       (p) =>
         !staffUserIds.has(p.user_id) &&
         !staffEmails.has(p.user_email?.toLowerCase().trim())
     );
+  }, [playerMembers, staffUserIds, staffEmails]);
+
+  const filteredPlayers = useMemo(() => {
+    // 1. Strictly exclude all staff accounts from player list
+    let list = nonStaffPlayers;
 
     // 2. Filter by tab pill
     if (playerFilter === 'subscribers') {
@@ -438,9 +449,7 @@ export default function ClubMembersScreen() {
 
     return list;
   }, [
-    playerMembers,
-    staffUserIds,
-    staffEmails,
+    nonStaffPlayers,
     playerFilter,
     playerSearchQuery,
     isPlayerSubscriber,
@@ -942,7 +951,7 @@ export default function ClubMembersScreen() {
               activeTab === 'players' && styles.tabSelectorBtnTextActive,
             ]}
           >
-            Players ({playerMembers.length})
+            Players ({nonStaffPlayers.length})
           </AppText>
         </TouchableOpacity>
 

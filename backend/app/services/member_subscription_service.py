@@ -400,16 +400,29 @@ class MemberSubscriptionService:
 
         # 3. Status determination & Player membership
         is_free = (plan.price == Decimal("0.00") or plan.price == 0)
+        today = date.today()
+        start_date = payload.start_date or today
+        if start_date < today:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="start_date cannot be in the past",
+            )
         now = datetime.now(timezone.utc)
         pm = await self.player_repo.get_by_user_and_club(user_id=user_id, club_id=club_id)
         if not pm:
+            # Paid plans require confirmed payment before activating club player membership.
+            initial_pm_status = (
+                PlayerMembershipStatus.ACTIVE
+                if (is_free and start_date == today)
+                else PlayerMembershipStatus.INACTIVE
+            )
             pm = await self.player_repo.create(
                 user_id=user_id,
                 club_id=club_id,
-                status=PlayerMembershipStatus.ACTIVE,
+                status=initial_pm_status,
                 joined_at=now,
             )
-        elif pm.status == PlayerMembershipStatus.INACTIVE:
+        elif pm.status == PlayerMembershipStatus.INACTIVE and is_free and start_date == today:
             pm = await self.player_repo.update(
                 pm,
                 status=PlayerMembershipStatus.ACTIVE,
@@ -428,13 +441,6 @@ class MemberSubscriptionService:
             )
 
         # 5. Dates
-        today = date.today()
-        start_date = payload.start_date or today
-        if start_date < today:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="start_date cannot be in the past",
-            )
         end_date = MembershipPlanService.calculate_end_date(
             start=start_date,
             unit=plan.duration_unit,

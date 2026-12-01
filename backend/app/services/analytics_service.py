@@ -16,12 +16,12 @@ from uuid import UUID
 import zoneinfo
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.booking import Booking, BookingStatus
 from app.models.club import Club
-from app.models.club_membership import ClubRole
+from app.models.club_membership import ClubMembership, ClubRole
 from app.models.club_membership_request import ClubMembershipRequest, MembershipRequestStatus
 from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
 from app.models.competition import Team
@@ -294,26 +294,46 @@ class AnalyticsService:
         end_utc: datetime,
     ) -> MembershipAnalyticsSummary:
         """Compute player memberships and plan subscription aggregates."""
-        # Status distribution of club player memberships
-        status_stmt = (
-            select(ClubPlayerMembership.status, func.count(ClubPlayerMembership.id))
-            .where(ClubPlayerMembership.club_id == club_id)
-            .group_by(ClubPlayerMembership.status)
-        )
-        status_res = await self.db.execute(status_stmt)
-        status_map = dict(status_res.all())
+        now = datetime.now(timezone.utc)
+        staff_user_subq = select(ClubMembership.user_id).where(ClubMembership.club_id == club_id)
 
-        total_players = sum(status_map.values())
-        active_count = status_map.get(PlayerMembershipStatus.ACTIVE, 0)
-        inactive_count = status_map.get(PlayerMembershipStatus.INACTIVE, 0)
-        suspended_count = status_map.get(PlayerMembershipStatus.SUSPENDED, 0)
-        expired_count = status_map.get(PlayerMembershipStatus.EXPIRED, 0)
+        # Status distribution of non-staff, confirmed club player memberships
+        pm_stmt = (
+            select(ClubPlayerMembership.status, ClubPlayerMembership.expires_at)
+            .where(
+                ClubPlayerMembership.club_id == club_id,
+                ClubPlayerMembership.status != PlayerMembershipStatus.INACTIVE,
+                ~ClubPlayerMembership.user_id.in_(staff_user_subq),
+            )
+        )
+        pm_rows = (await self.db.execute(pm_stmt)).all()
+
+        active_count = 0
+        inactive_count = 0
+        suspended_count = 0
+        expired_count = 0
+        for st, exp_at in pm_rows:
+            exp_utc = (
+                exp_at.replace(tzinfo=timezone.utc)
+                if (exp_at is not None and exp_at.tzinfo is None)
+                else exp_at
+            )
+            if st == PlayerMembershipStatus.EXPIRED or (exp_utc is not None and exp_utc < now):
+                expired_count += 1
+            elif st == PlayerMembershipStatus.ACTIVE:
+                active_count += 1
+            elif st == PlayerMembershipStatus.SUSPENDED:
+                suspended_count += 1
+
+        total_players = active_count + suspended_count + expired_count
 
         # New members in window
         new_members_stmt = select(func.count(ClubPlayerMembership.id)).where(
             ClubPlayerMembership.club_id == club_id,
+            ClubPlayerMembership.status != PlayerMembershipStatus.INACTIVE,
             ClubPlayerMembership.joined_at >= start_utc,
             ClubPlayerMembership.joined_at <= end_utc,
+            ~ClubPlayerMembership.user_id.in_(staff_user_subq),
         )
         new_members_in_period = (await self.db.scalar(new_members_stmt)) or 0
 
@@ -1063,7 +1083,8 @@ class AnalyticsService:
                 ])
 
         elif report_type_clean == "memberships":
-            # Player memberships export
+            # Player memberships export (non-staff, non-inactive)
+            staff_user_subq = select(ClubMembership.user_id).where(ClubMembership.club_id == club_id)
             stmt = (
                 select(
                     ClubPlayerMembership.id,
@@ -1072,7 +1093,11 @@ class AnalyticsService:
                     ClubPlayerMembership.joined_at,
                     ClubPlayerMembership.expires_at,
                 )
-                .where(ClubPlayerMembership.club_id == club_id)
+                .where(
+                    ClubPlayerMembership.club_id == club_id,
+                    ClubPlayerMembership.status != PlayerMembershipStatus.INACTIVE,
+                    ~ClubPlayerMembership.user_id.in_(staff_user_subq),
+                )
                 .order_by(ClubPlayerMembership.joined_at.desc())
                 .limit(5000)
             )

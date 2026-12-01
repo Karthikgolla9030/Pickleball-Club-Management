@@ -701,6 +701,7 @@ class PlayerService:
             select(MemberSubscription)
             .options(
                 selectinload(MemberSubscription.plan),
+                selectinload(MemberSubscription.payments),
                 selectinload(MemberSubscription.player_membership)
                 .selectinload(ClubPlayerMembership.user)
                 .selectinload(User.player_profile),
@@ -716,12 +717,30 @@ class PlayerService:
         sub_res = await self.db.execute(sub_stmt)
         active_subs = list(sub_res.scalars().all())
 
-        # Determine valid active or scheduled subscriptions using effective_status
+        # Determine valid active or scheduled subscriptions using effective_status,
+        # excluding subscriptions whose checkout payment is still pending/failed/cancelled.
         valid_subs: list[MemberSubscription] = []
         for s in active_subs:
             eff_s = s.effective_status if hasattr(s, "effective_status") else s.status
-            if eff_s in (SubscriptionStatus.ACTIVE, SubscriptionStatus.SCHEDULED):
-                valid_subs.append(s)
+            if eff_s not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.SCHEDULED):
+                continue
+            pmts = list(getattr(s, "payments", None) or [])
+            has_succeeded_pmt = any(
+                p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+                for p in pmts
+            )
+            has_unpaid_pmt = any(
+                p.status in (
+                    PaymentStatus.PENDING,
+                    PaymentStatus.PROCESSING,
+                    PaymentStatus.FAILED,
+                    PaymentStatus.CANCELLED,
+                )
+                for p in pmts
+            )
+            if has_unpaid_pmt and not has_succeeded_pmt:
+                continue
+            valid_subs.append(s)
 
         sub_by_pm_id: dict[UUID, MemberSubscription] = {}
         sub_by_user_id: dict[UUID, MemberSubscription] = {}
@@ -732,9 +751,9 @@ class PlayerService:
                 sub_by_user_id[s.player_membership.user_id] = s
 
         # Include all legitimate club player memberships:
-        # Exclude staff accounts.
-        # Exclude inactive checkouts EXCEPT if they have a qualifying (active or scheduled) subscription.
-        # If a member has a qualifying subscription, they are an active club member.
+        # Exclude staff accounts, inactive/expired memberships, and unconfirmed paid checkouts
+        # EXCEPT if they have a qualifying verified (active or scheduled) subscription.
+        now = datetime.now(timezone.utc)
         filtered: list[ClubPlayerMembership] = []
         seen_pm_ids = set()
 
@@ -742,7 +761,15 @@ class PlayerService:
             if m.user_id in staff_user_ids:
                 continue
             has_sub = (m.id in sub_by_pm_id) or (m.user_id in sub_by_user_id)
-            if m.status == PlayerMembershipStatus.INACTIVE and not has_sub:
+            exp = (
+                m.expires_at.replace(tzinfo=timezone.utc)
+                if (m.expires_at and m.expires_at.tzinfo is None)
+                else m.expires_at
+            )
+            is_expired = exp is not None and exp < now
+            if m.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED) and not has_sub:
+                continue
+            if is_expired and not has_sub:
                 continue
             filtered.append(m)
             seen_pm_ids.add(m.id)

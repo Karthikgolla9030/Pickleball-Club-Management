@@ -97,6 +97,9 @@ export function useSucceedPayment(clubId: string) {
       paymentApi.succeedPayment(clubId, paymentId),
     onSuccess: (_, paymentId) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_SUBSCRIPTIONS(clubId) });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, paymentId),
       });

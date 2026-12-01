@@ -19,10 +19,12 @@ from app.models.competition import MatchStage, MatchStatus
 class TeamMemberResponse(BaseModel):
     id: uuid.UUID
     team_id: uuid.UUID
-    player_membership_id: uuid.UUID
+    player_membership_id: uuid.UUID | None = None
     user_id: uuid.UUID | None = None
     user_email: str | None = None
     display_name: str | None = None
+    guest_name: str | None = None
+    is_guest: bool = False
     membership_number: str | None = None
     skill_rating: float | None = None
     created_at: datetime

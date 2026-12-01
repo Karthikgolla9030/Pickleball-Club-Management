@@ -838,48 +838,22 @@ class LessonService:
                     detail="Cannot register for a lesson that has already started",
                 )
 
-        # 3. Eligibility Check: Active ClubPlayerMembership required
-        membership = await self.cpm_repo.get_by_user_and_club(user_id, lesson.club_id)
-        if not membership or membership.status != PlayerMembershipStatus.ACTIVE:
-            if skip_payment_creation:
-                # Player has completed verified checkout payment; auto-enroll them in club player membership
-                if not membership:
-                    membership = await self.cpm_repo.create(
-                        user_id=user_id,
-                        club_id=lesson.club_id,
-                        status=PlayerMembershipStatus.ACTIVE,
-                    )
-                    await self.db.flush()
-                else:
-                    membership.status = PlayerMembershipStatus.ACTIVE
-                    await self.db.flush()
-            elif is_staff:
-                if not membership:
-                    membership = await self.cpm_repo.create(
-                        user_id=user_id,
-                        club_id=lesson.club_id,
-                        status=PlayerMembershipStatus.ACTIVE,
-                    )
-                    await self.db.flush()
-                else:
-                    membership.status = PlayerMembershipStatus.ACTIVE
-                    await self.db.flush()
-            else:
+        # 3. Eligibility Check: Verified checkout payments and club staff can register
+        # without mutating ClubPlayerMembership; direct free/member registrations still
+        # require an active, non-expired ClubPlayerMembership.
+        if not skip_payment_creation and not is_staff:
+            membership = await self.cpm_repo.get_by_user_and_club(user_id, lesson.club_id)
+            exp = _ensure_utc(membership.expires_at) if membership and membership.expires_at else None
+            has_active_pm = (
+                membership is not None
+                and membership.status == PlayerMembershipStatus.ACTIVE
+                and (exp is None or exp >= now)
+            )
+            if not has_active_pm:
                 from app.repositories.club_membership_repository import ClubMembershipRepository
                 club_mem_repo = ClubMembershipRepository(self.db)
                 staff_mem = await club_mem_repo.get_by_user_and_club(user_id, lesson.club_id)
-                if staff_mem and staff_mem.is_active:
-                    if not membership:
-                        membership = await self.cpm_repo.create(
-                            user_id=user_id,
-                            club_id=lesson.club_id,
-                            status=PlayerMembershipStatus.ACTIVE,
-                        )
-                        await self.db.flush()
-                    elif membership.status != PlayerMembershipStatus.ACTIVE:
-                        membership.status = PlayerMembershipStatus.ACTIVE
-                        await self.db.flush()
-                else:
+                if not (staff_mem and staff_mem.is_active):
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Active club player membership is required to register for lessons",
@@ -1241,17 +1215,20 @@ class LessonService:
         offset: int = 0,
         limit: int = 50,
     ) -> list[PlayerLessonDetailResponse]:
-        # Check if player has membership to this club
+        # Check if player has active membership (or staff role) to this club for eligibility metadata
+        now = datetime.now(timezone.utc)
         membership = await self.cpm_repo.get_by_user_and_club(user_id, club_id)
-        is_member = membership is not None and membership.status == PlayerMembershipStatus.ACTIVE
+        exp = _ensure_utc(membership.expires_at) if membership and membership.expires_at else None
+        is_member = (
+            membership is not None
+            and membership.status == PlayerMembershipStatus.ACTIVE
+            and (exp is None or exp >= now)
+        )
         if not is_member:
             from app.repositories.club_membership_repository import ClubMembershipRepository
             staff_mem = await ClubMembershipRepository(self.db).get_by_user_and_club(user_id, club_id)
             if staff_mem and staff_mem.is_active:
                 is_member = True
-
-        if not is_member:
-            return []
 
         lessons = await self.lesson_repo.list_player_discover(
             club_id=club_id,

@@ -117,6 +117,22 @@ from app.services.competition.score_validator import (
 
 # ─── Response Builders ────────────────────────────────────────────────────────
 
+def _team_member_display_name(m: TeamMember) -> str:
+    """Resolve display name for a club-member or guest TeamMember."""
+    pm = m.player_membership
+    user = pm.user if pm and hasattr(pm, "user") else None
+    profile = user.player_profile if user and hasattr(user, "player_profile") else None
+    snap = m.registration_snapshot or {}
+    return (
+        (profile.display_name if profile and profile.display_name else None)
+        or (user.full_name if user and user.full_name else None)
+        or m.guest_name
+        or snap.get("display_name")
+        or snap.get("full_name")
+        or "Player"
+    )
+
+
 def _build_team_response(team: Team) -> TeamResponse:
     members = []
     for m in (team.members or []):
@@ -125,24 +141,31 @@ def _build_team_response(team: Team) -> TeamResponse:
         profile = None
         if user and hasattr(user, "player_profile"):
             profile = user.player_profile
+        snap = m.registration_snapshot or {}
+        is_guest = (m.player_membership_id is None) or bool(snap.get("is_guest"))
+        raw_skill = (
+            profile.skill_rating
+            if profile and profile.skill_rating is not None
+            else snap.get("skill_rating")
+        )
         members.append(
             TeamMemberResponse(
                 id=m.id,
                 team_id=m.team_id,
                 player_membership_id=m.player_membership_id,
                 user_id=user.id if user else None,
-                user_email=user.email if user else None,
+                user_email=(user.email if user else snap.get("email")),
                 display_name=(
-                    profile.display_name
-                    if profile
-                    else (user.full_name if user else None)
+                    (profile.display_name if profile and profile.display_name else None)
+                    or (user.full_name if user else None)
+                    or m.guest_name
+                    or snap.get("display_name")
+                    or snap.get("full_name")
                 ),
+                guest_name=m.guest_name,
+                is_guest=is_guest,
                 membership_number=pm.membership_number if pm else None,
-                skill_rating=(
-                    float(profile.skill_rating)
-                    if profile and profile.skill_rating is not None
-                    else 3.5
-                ),
+                skill_rating=float(raw_skill) if raw_skill is not None else 3.5,
                 created_at=m.created_at,
             )
         )
@@ -493,7 +516,11 @@ class CompetitionService:
                 len(t.members or []) == expected_size
                 or (not has_explicit_cfg and len(t.members or []) == model_size)
             )
-            and all(m.player_membership_id in confirmed_pm_ids for m in (t.members or []))
+            and all(
+                (m.player_membership_id in confirmed_pm_ids)
+                or (m.player_membership_id is None and bool(m.guest_name or m.registration_snapshot))
+                for m in (t.members or [])
+            )
         ]
 
     async def list_teams(
@@ -756,8 +783,14 @@ class CompetitionService:
             pm = m.player_membership
             user = pm.user if pm and hasattr(pm, "user") else None
             profile = user.player_profile if user and hasattr(user, "player_profile") else None
+            snap = m.registration_snapshot or {}
             if profile and profile.skill_rating is not None:
                 ratings.append(float(profile.skill_rating))
+            elif snap.get("skill_rating") is not None:
+                try:
+                    ratings.append(float(snap["skill_rating"]))
+                except (ValueError, TypeError):
+                    ratings.append(3.5)
             else:
                 ratings.append(3.5)
         if not ratings:
@@ -810,6 +843,7 @@ class CompetitionService:
             m.player_membership_id
             for t in teams
             for m in (t.members or [])
+            if m.player_membership_id is not None
         }
         unassigned = [r for r in confirmed if r.player_membership_id not in assigned_pm_ids]
 
@@ -2527,10 +2561,7 @@ class CompetitionService:
                     members = []
                     if t_obj and t_obj.members:
                         for tm in t_obj.members:
-                            pm = tm.player_membership
-                            u = pm.user if pm and hasattr(pm, "user") else None
-                            p = u.player_profile if u and hasattr(u, "player_profile") else None
-                            members.append(p.display_name if p and p.display_name else (u.full_name if u and u.full_name else "Player"))
+                            members.append(_team_member_display_name(tm))
                     podium_info.append({
                         "rank": r.rank,
                         "team_id": str(r.team_id),
@@ -2583,10 +2614,7 @@ class CompetitionService:
                         members = []
                         if t_obj and t_obj.members:
                             for tm in t_obj.members:
-                                pm = tm.player_membership
-                                u = pm.user if pm and hasattr(pm, "user") else None
-                                p = u.player_profile if u and hasattr(u, "player_profile") else None
-                                members.append(p.display_name if p and p.display_name else (u.full_name if u and u.full_name else "Player"))
+                                members.append(_team_member_display_name(tm))
                         podium_info.append({
                             "rank": r["rank"],
                             "team_id": str(r["team_id"]),
@@ -2646,13 +2674,7 @@ class CompetitionService:
                     def get_mems(t_obj):
                         if not t_obj or not t_obj.members:
                             return []
-                        m_list = []
-                        for tm in t_obj.members:
-                            pm = tm.player_membership
-                            u = pm.user if pm and hasattr(pm, "user") else None
-                            p = u.player_profile if u and hasattr(u, "player_profile") else None
-                            m_list.append(p.display_name if p and p.display_name else (u.full_name if u and u.full_name else "Player"))
-                        return m_list
+                        return [_team_member_display_name(tm) for tm in t_obj.members]
 
                     if winner_team:
                         podium_info.append({
@@ -5322,7 +5344,8 @@ class CompetitionService:
                 "seed": t.seed,
                 "members": [
                     {
-                        "player_membership_id": str(m.player_membership_id),
+                        "player_membership_id": str(m.player_membership_id) if m.player_membership_id else None,
+                        "guest_name": m.guest_name,
                     }
                     for m in (t.members or [])
                 ],

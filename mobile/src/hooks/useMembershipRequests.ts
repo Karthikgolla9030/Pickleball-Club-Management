@@ -31,9 +31,10 @@ export function useMembershipRequests(clubId: string | null | undefined, statusF
       clubsApi.approveMembershipRequest(validClubId, requestId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'membership-requests'] });
-      queryClient.invalidateQueries({ queryKey: ['club-player-members', validClubId] });
-      queryClient.invalidateQueries({ queryKey: ['club-members', validClubId] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'player-memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'members'] });
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
     },
   });
 

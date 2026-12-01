@@ -131,13 +131,18 @@ class BracketEngine:
         for team in teams:
             name = team.get("name", str(team.get("id", "?")))
             members = team.get("members", [])
-            pm_ids = [str(m["player_membership_id"]) for m in members]
 
-            if len(pm_ids) != expected_member_count:
+            if len(members) != expected_member_count:
                 raise BracketConfigurationError(
-                    f"Team '{name}' has {len(pm_ids)} member(s); "
+                    f"Team '{name}' has {len(members)} member(s); "
                     f"bracket requires exactly {expected_member_count} players per team."
                 )
+
+            pm_ids = [
+                str(m["player_membership_id"])
+                for m in members
+                if m.get("player_membership_id") is not None
+            ]
 
             if len(set(pm_ids)) != len(pm_ids):
                 raise BracketConfigurationError(

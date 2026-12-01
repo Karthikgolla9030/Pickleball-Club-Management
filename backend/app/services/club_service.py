@@ -10,7 +10,7 @@ import logging
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -585,6 +585,8 @@ class ClubService:
         from app.models.court import Court, CourtStatus
         from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
 
+        now = datetime.now(timezone.utc)
+        staff_user_subq = select(ClubMembership.user_id).where(ClubMembership.club_id == club.id)
         court_count = await self.db.scalar(
             select(func.count(Court.id)).where(Court.club_id == club.id, Court.status == CourtStatus.ACTIVE)
         )
@@ -592,6 +594,8 @@ class ClubService:
             select(func.count(ClubPlayerMembership.id)).where(
                 ClubPlayerMembership.club_id == club.id,
                 ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                or_(ClubPlayerMembership.expires_at.is_(None), ClubPlayerMembership.expires_at >= now),
+                ~ClubPlayerMembership.user_id.in_(staff_user_subq),
             )
         )
         data = PublicClubResponse.model_validate(club)
@@ -715,11 +719,22 @@ class ClubService:
         today_start = datetime(now.year, now.month, now.day, 0, 0, 0, tzinfo=timezone.utc)
         today_end = today_start + timedelta(days=1)
 
-        # 1. Memberships
+        # 1. Memberships (exclude club staff, unconfirmed INACTIVE checkouts, and expired memberships)
+        staff_user_subq = select(ClubMembership.user_id).where(ClubMembership.club_id == club_id)
         total_players = (
             await self.db.scalar(
                 select(func.count(ClubPlayerMembership.id)).where(
-                    ClubPlayerMembership.club_id == club_id
+                    ClubPlayerMembership.club_id == club_id,
+                    ClubPlayerMembership.status.in_([
+                        PlayerMembershipStatus.ACTIVE,
+                        PlayerMembershipStatus.SUSPENDED,
+                    ]),
+                    or_(
+                        ClubPlayerMembership.status != PlayerMembershipStatus.ACTIVE,
+                        ClubPlayerMembership.expires_at.is_(None),
+                        ClubPlayerMembership.expires_at >= now,
+                    ),
+                    ~ClubPlayerMembership.user_id.in_(staff_user_subq),
                 )
             )
         ) or 0
@@ -728,6 +743,8 @@ class ClubService:
                 select(func.count(ClubPlayerMembership.id)).where(
                     ClubPlayerMembership.club_id == club_id,
                     ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                    or_(ClubPlayerMembership.expires_at.is_(None), ClubPlayerMembership.expires_at >= now),
+                    ~ClubPlayerMembership.user_id.in_(staff_user_subq),
                 )
             )
         ) or 0
@@ -1723,15 +1740,19 @@ class ClubService:
         from app.models.court import Court, CourtStatus
         from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
 
+        now = datetime.now(timezone.utc)
         items = []
         for c in clubs:
             court_count = await self.db.scalar(
                 select(func.count(Court.id)).where(Court.club_id == c.id, Court.status == CourtStatus.ACTIVE)
             )
+            staff_user_subq = select(ClubMembership.user_id).where(ClubMembership.club_id == c.id)
             member_count = await self.db.scalar(
                 select(func.count(ClubPlayerMembership.id)).where(
                     ClubPlayerMembership.club_id == c.id,
                     ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                    or_(ClubPlayerMembership.expires_at.is_(None), ClubPlayerMembership.expires_at >= now),
+                    ~ClubPlayerMembership.user_id.in_(staff_user_subq),
                 )
             )
             item_data = PublicClubResponse.model_validate(c)

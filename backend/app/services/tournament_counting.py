@@ -145,24 +145,30 @@ async def compute_tournaments_counts(
             confirmed_pms_by_tid[tid].add(pm_id)
 
     doubles_tids = [tid for tid, (is_doubles, _) in models_by_tid.items() if is_doubles]
-    teams_by_tid: dict[UUID, dict[UUID, list[UUID]]] = {tid: {} for tid in doubles_tids}
+    teams_by_tid: dict[UUID, dict[UUID, list[tuple[UUID | None, bool]]]] = {
+        tid: {} for tid in doubles_tids
+    }
 
     if doubles_tids:
         team_stmt = (
             select(
                 Team.tournament_id,
                 Team.id,
+                TeamMember.id,
                 TeamMember.player_membership_id,
+                TeamMember.guest_name,
+                TeamMember.registration_snapshot,
             )
             .outerjoin(TeamMember, TeamMember.team_id == Team.id)
             .where(Team.tournament_id.in_(doubles_tids))
         )
         team_res = await db.execute(team_stmt)
-        for tid, team_id, pm_id in team_res.all():
+        for tid, team_id, tm_id, pm_id, guest_name, reg_snap in team_res.all():
             bucket = teams_by_tid.setdefault(tid, {})
             members = bucket.setdefault(team_id, [])
-            if pm_id is not None:
-                members.append(pm_id)
+            if tm_id is not None:
+                is_valid_guest = pm_id is None and bool(guest_name or reg_snap)
+                members.append((pm_id, is_valid_guest))
 
     results: dict[UUID, TournamentCounts] = {}
     for tid in t_ids:
@@ -184,13 +190,23 @@ async def compute_tournaments_counts(
         if team_map:
             valid_teams_count = 0
             all_teamed_pms: set[UUID] = set()
-            for member_ids in team_map.values():
-                unique_members = set(member_ids)
+            valid_guest_count = 0
+            for member_rows in team_map.values():
+                member_pm_ids = [pm_id for pm_id, _ in member_rows if pm_id is not None]
+                unique_members = set(member_pm_ids)
                 all_teamed_pms.update(unique_members)
-                if len(unique_members) == team_size and unique_members.issubset(confirmed_pms):
+                guest_slots = [is_g for pm_id, is_g in member_rows if pm_id is None]
+                if (
+                    len(member_rows) == team_size
+                    and len(unique_members) == len(member_pm_ids)
+                    and unique_members.issubset(confirmed_pms)
+                    and all(guest_slots)
+                ):
                     valid_teams_count += 1
+                    valid_guest_count += len(guest_slots)
             unpaired_never_teamed = len(confirmed_pms - all_teamed_pms)
             confirmed_teams = valid_teams_count + (unpaired_never_teamed // team_size)
+            confirmed_players_count += valid_guest_count
         else:
             confirmed_teams = confirmed_players_count // team_size
 

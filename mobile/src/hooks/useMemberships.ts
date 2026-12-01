@@ -263,6 +263,8 @@ export function usePlayerSubscribe() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_SUBSCRIPTIONS(variables.clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.MEMBERSHIP_PLANS(variables.clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(variables.clubId) });
+      queryClient.invalidateQueries({ queryKey: ['clubs', variables.clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['public-club', variables.clubId] });
     },
   });
 }
