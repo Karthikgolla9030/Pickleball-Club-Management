@@ -309,10 +309,11 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['leagues'] });
       queryClient.invalidateQueries({ queryKey: ['memberships'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
-      if (clubId) {
-        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'player-memberships'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'members'] });
+      const activeClubId = activeMembership?.club_id;
+      if (activeClubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'player-memberships'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'subscriptions'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'members'] });
       }
     });
 
