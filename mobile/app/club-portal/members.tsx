@@ -3,15 +3,15 @@
  *
  * Exact visual match to reference design:
  * - Pale mint/green page background with deep pine teal accents
- * - Header: Hamburger menu icon, "Members" title, and subtitle "Manage staff roles and enrolled players"
- * - 3-button Action Area: [ Players ] [ Staff ] [ + Enroll ]
- * - Filter Pills: All Players, Subscribers, Normal Users + Filter settings button
- * - Full-width search bar: "Search players by name or email..."
+ * - Header: Hamburger menu icon, "Members" title
+ * - Segmented Tabs: [ Members (N) ] [ Staff (M) ]
+ * - Filter Pills under Members: Paid Members (P), Free Members (F)
+ * - Full-width search bar: "Search members by name, email, or ID..."
  * - Member cards: Circular avatar (real profile photo with initials fallback, no screenshot crops),
  *   bold name, muted email, #AUG-P-xxx ID badge, green dot ACTIVE pill, subtle divider,
  *   [Edit Status] | [Message] action buttons
  * - Staff view: Dedicated view with search, + Add Staff, role-badged cards (Owner, Manager, Tournament Director)
- * - Strict separation between Players and Staff (both backend & frontend enforced)
+ * - Strict separation between Members and Staff (both backend & frontend enforced)
  * - Real API queries, mutations, permissions, tenant isolation, and error handling preserved
  */
 
@@ -157,7 +157,7 @@ function MemberAvatar({ imageUrl, name, size = 40 }: MemberAvatarProps) {
 
 // ─── Filter & Role Constants ──────────────────────────────────────────────────
 
-type PlayerFilterType = 'all' | 'subscribers' | 'normal';
+type MemberFilterType = 'paid' | 'free';
 
 export interface BuiltinStaffRole {
   role: 'club_manager' | 'tournament_director';
@@ -268,26 +268,26 @@ export default function ClubMembersScreen() {
   const insets = useSafeAreaInsets();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
   const { clubId } = useActiveClub();
-  const { canManageMembers, canManageRoles } = usePermission();
+  const { canManageMembers, canManageMemberships, canManageRoles } = usePermission();
 
-  const [activeTab, setActiveTab] = useState<'players' | 'staff'>(() => {
-    return params.tab === 'staff' ? 'staff' : 'players';
+  const [activeTab, setActiveTab] = useState<'members' | 'staff'>(() => {
+    return params.tab === 'staff' ? 'staff' : 'members';
   });
 
   // Synchronize activeTab with URL query param (handles deep linking, drawer navigation, refresh)
   useEffect(() => {
     if (params.tab === 'staff' && activeTab !== 'staff') {
       setActiveTab('staff');
-    } else if (params.tab === 'players' && activeTab !== 'players') {
-      setActiveTab('players');
+    } else if ((params.tab === 'members' || params.tab === 'players') && activeTab !== 'members') {
+      setActiveTab('members');
     }
   }, [params.tab]);
 
-  const handleTabChange = (newTab: 'players' | 'staff') => {
+  const handleTabChange = (newTab: 'members' | 'staff') => {
     setActiveTab(newTab);
     router.setParams({ tab: newTab });
   };
-  const [playerFilter, setPlayerFilter] = useState<PlayerFilterType>('all');
+  const [memberFilter, setMemberFilter] = useState<MemberFilterType>('paid');
   const [playerSearchQuery, setPlayerSearchQuery] = useState('');
   const [staffSearchQuery, setStaffSearchQuery] = useState('');
 
@@ -325,20 +325,20 @@ export default function ClubMembersScreen() {
     isUpdatingPlayerMember,
   } = useClubPlayerMembers(clubId);
 
-  // Subscriptions query (for subscriber identification and real-time syncing)
+  // Subscriptions query (secondary fallback for plan display when user has manage_memberships)
   const {
     data: subscriptions = [],
     isLoading: isSubscriptionsLoading,
     isRefetching: isSubscriptionsRefetching,
     error: subscriptionsError,
     refetch: refetchSubscriptions,
-  } = useClubSubscriptions(clubId || '');
+  } = useClubSubscriptions(canManageMemberships && clubId ? clubId : '');
 
-  // Qualifying subscription statuses: both active and scheduled subscriptions qualify as subscribers
+  // Qualifying subscription statuses: both active and scheduled subscriptions qualify
   const QUALIFYING_STATUSES = useMemo(() => new Set(['active', 'scheduled']), []);
 
-  // Multi-key subscriber mapping (user_id, player_membership_id, email)
-  const subscriberMap = useMemo(() => {
+  // Multi-key paid subscription mapping (user_id, player_membership_id, email)
+  const paidSubscriberMap = useMemo(() => {
     const map = new Map<string, { planName: string; status: string }>();
     subscriptions.forEach((s) => {
       const effStatus = (s.effective_status || s.status || '').toLowerCase().trim();
@@ -349,7 +349,10 @@ export default function ClubMembersScreen() {
           pmtStatus === 'processing' ||
           pmtStatus === 'failed' ||
           pmtStatus === 'cancelled');
-      if (!isUnpaidPending && QUALIFYING_STATUSES.has(effStatus)) {
+      const parsedPrice =
+        s.plan_price !== undefined && s.plan_price !== null ? Number(s.plan_price) : null;
+      const isPaidPlan = parsedPrice === null || parsedPrice > 0;
+      if (!isUnpaidPending && QUALIFYING_STATUSES.has(effStatus) && isPaidPlan) {
         const info = {
           planName: s.plan_name || 'Membership Plan',
           status: effStatus,
@@ -373,10 +376,16 @@ export default function ClubMembersScreen() {
 
   const getSubscriberInfo = useCallback(
     (p: ClubPlayerMember) => {
-      if (p.user_id && subscriberMap.has(p.user_id)) return subscriberMap.get(p.user_id);
-      if (p.id && subscriberMap.has(p.id)) return subscriberMap.get(p.id);
-      if (p.user_email && subscriberMap.has(p.user_email.toLowerCase().trim())) {
-        return subscriberMap.get(p.user_email.toLowerCase().trim());
+      if (p.plan_name && p.is_subscriber) {
+        return {
+          planName: p.plan_name,
+          status: (p.subscription_status || 'active').toLowerCase(),
+        };
+      }
+      if (p.user_id && paidSubscriberMap.has(p.user_id)) return paidSubscriberMap.get(p.user_id);
+      if (p.id && paidSubscriberMap.has(p.id)) return paidSubscriberMap.get(p.id);
+      if (p.user_email && paidSubscriberMap.has(p.user_email.toLowerCase().trim())) {
+        return paidSubscriberMap.get(p.user_email.toLowerCase().trim());
       }
       if (p.is_subscriber) {
         return {
@@ -386,17 +395,28 @@ export default function ClubMembersScreen() {
       }
       return null;
     },
-    [subscriberMap]
+    [paidSubscriberMap]
   );
 
-  const isPlayerSubscriber = useCallback(
+  const isPaidMember = useCallback(
     (p: ClubPlayerMember) => {
-      return getSubscriberInfo(p) !== null;
+      if (typeof p.is_paid_member === 'boolean') {
+        return p.is_paid_member;
+      }
+      if (p.user_id && paidSubscriberMap.has(p.user_id)) return true;
+      if (p.id && paidSubscriberMap.has(p.id)) return true;
+      if (p.user_email && paidSubscriberMap.has(p.user_email.toLowerCase().trim())) return true;
+      if (p.is_subscriber) {
+        const parsedPrice =
+          p.plan_price !== undefined && p.plan_price !== null ? Number(p.plan_price) : null;
+        return parsedPrice === null || parsedPrice > 0;
+      }
+      return false;
     },
-    [getSubscriberInfo]
+    [paidSubscriberMap]
   );
 
-  // Set of staff user IDs and emails to strictly exclude from Players section
+  // Set of staff user IDs and emails to strictly exclude from Members section
   const staffUserIds = useMemo(() => {
     const set = new Set<string>();
     staffMembers.forEach((s) => {
@@ -413,9 +433,9 @@ export default function ClubMembersScreen() {
     return set;
   }, [staffMembers]);
 
-  // ─── Filtered Players List (STRICT STAFF EXCLUSION) ──────────────────────────
+  // ─── Filtered Members List (STRICT STAFF EXCLUSION) ──────────────────────────
 
-  const nonStaffPlayers = useMemo(() => {
+  const nonStaffMembers = useMemo(() => {
     return playerMembers.filter(
       (p) =>
         !staffUserIds.has(p.user_id) &&
@@ -423,18 +443,21 @@ export default function ClubMembersScreen() {
     );
   }, [playerMembers, staffUserIds, staffEmails]);
 
-  const filteredPlayers = useMemo(() => {
-    // 1. Strictly exclude all staff accounts from player list
-    let list = nonStaffPlayers;
+  const paidMembers = useMemo(
+    () => nonStaffMembers.filter((p) => isPaidMember(p)),
+    [nonStaffMembers, isPaidMember]
+  );
 
-    // 2. Filter by tab pill
-    if (playerFilter === 'subscribers') {
-      list = list.filter((p) => isPlayerSubscriber(p));
-    } else if (playerFilter === 'normal') {
-      list = list.filter((p) => !isPlayerSubscriber(p));
-    }
+  const freeMembers = useMemo(
+    () => nonStaffMembers.filter((p) => !isPaidMember(p)),
+    [nonStaffMembers, isPaidMember]
+  );
 
-    // 3. Filter by search query
+  const filteredMembers = useMemo(() => {
+    // 1. Select strictly Paid Members or Free Members from club-specific membership records
+    let list = memberFilter === 'paid' ? paidMembers : freeMembers;
+
+    // 2. Filter by search query
     if (playerSearchQuery.trim()) {
       const q = playerSearchQuery.toLowerCase().trim();
       list = list.filter((p) => {
@@ -449,10 +472,10 @@ export default function ClubMembersScreen() {
 
     return list;
   }, [
-    nonStaffPlayers,
-    playerFilter,
+    paidMembers,
+    freeMembers,
+    memberFilter,
     playerSearchQuery,
-    isPlayerSubscriber,
     getSubscriberInfo,
   ]);
 
@@ -903,16 +926,22 @@ export default function ClubMembersScreen() {
   const isLoading =
     isStaffLoading ||
     isPlayersLoading ||
-    (activeTab === 'players' && playerFilter === 'subscribers' && isSubscriptionsLoading && playerMembers.length === 0);
+    (canManageMemberships &&
+      activeTab === 'members' &&
+      memberFilter === 'paid' &&
+      isSubscriptionsLoading &&
+      playerMembers.length === 0);
   const isRefetching = isStaffRefetching || isPlayersRefetching || isSubscriptionsRefetching;
   const currentError =
     activeTab === 'staff'
       ? staffError
-      : playersError || (playerFilter === 'subscribers' ? subscriptionsError : null);
+      : playersError;
   const onRefresh = () => {
     refetchStaff();
     refetchPlayers();
-    refetchSubscriptions();
+    if (canManageMemberships) {
+      refetchSubscriptions();
+    }
   };
 
   if (currentError) {
@@ -933,25 +962,25 @@ export default function ClubMembersScreen() {
 
   const renderListHeader = () => (
     <View style={styles.listHeaderWrapper}>
-      {/* 1. Main Segmented Tab Selector: [ 👥 Players (N) ] [ 👔 Staff (M) ] */}
+      {/* 1. Main Segmented Tab Selector: [ 👥 Members (N) ] [ 👔 Staff (M) ] */}
       <View style={styles.tabSelectorContainer}>
         <TouchableOpacity
-          style={[styles.tabSelectorBtn, activeTab === 'players' && styles.tabSelectorBtnActive]}
-          onPress={() => handleTabChange('players')}
+          style={[styles.tabSelectorBtn, activeTab === 'members' && styles.tabSelectorBtnActive]}
+          onPress={() => handleTabChange('members')}
           activeOpacity={0.8}
         >
           <Users
             size={14}
-            color={activeTab === 'players' ? '#FFFFFF' : '#475569'}
+            color={activeTab === 'members' ? '#FFFFFF' : '#475569'}
             strokeWidth={2.2}
           />
           <AppText
             style={[
               styles.tabSelectorBtnText,
-              activeTab === 'players' && styles.tabSelectorBtnTextActive,
+              activeTab === 'members' && styles.tabSelectorBtnTextActive,
             ]}
           >
-            Players ({nonStaffPlayers.length})
+            Members ({nonStaffMembers.length})
           </AppText>
         </TouchableOpacity>
 
@@ -976,62 +1005,44 @@ export default function ClubMembersScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* 2. Section Controls (Players vs Staff) */}
-      {activeTab === 'players' ? (
+      {/* 2. Section Controls (Members vs Staff) */}
+      {activeTab === 'members' ? (
         <View style={styles.controlsGroup}>
-          {/* Sub-Filters: All Players, Subscribers, Non-Subscribers */}
+          {/* Sub-Filters: Paid Members, Free Members */}
           <View style={styles.subFiltersRow}>
             <TouchableOpacity
               style={[
                 styles.subFilterPill,
-                playerFilter === 'all' && styles.subFilterPillActive,
+                memberFilter === 'paid' && styles.subFilterPillActive,
               ]}
-              onPress={() => setPlayerFilter('all')}
+              onPress={() => setMemberFilter('paid')}
               activeOpacity={0.8}
             >
               <AppText
                 style={[
                   styles.subFilterPillText,
-                  playerFilter === 'all' && styles.subFilterPillTextActive,
+                  memberFilter === 'paid' && styles.subFilterPillTextActive,
                 ]}
               >
-                All Players
+                Paid Members ({paidMembers.length})
               </AppText>
             </TouchableOpacity>
 
             <TouchableOpacity
               style={[
                 styles.subFilterPill,
-                playerFilter === 'subscribers' && styles.subFilterPillActive,
+                memberFilter === 'free' && styles.subFilterPillActive,
               ]}
-              onPress={() => setPlayerFilter('subscribers')}
+              onPress={() => setMemberFilter('free')}
               activeOpacity={0.8}
             >
               <AppText
                 style={[
                   styles.subFilterPillText,
-                  playerFilter === 'subscribers' && styles.subFilterPillTextActive,
+                  memberFilter === 'free' && styles.subFilterPillTextActive,
                 ]}
               >
-                Subscribers
-              </AppText>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.subFilterPill,
-                playerFilter === 'normal' && styles.subFilterPillActive,
-              ]}
-              onPress={() => setPlayerFilter('normal')}
-              activeOpacity={0.8}
-            >
-              <AppText
-                style={[
-                  styles.subFilterPillText,
-                  playerFilter === 'normal' && styles.subFilterPillTextActive,
-                ]}
-              >
-                Non-Subscribers
+                Free Members ({freeMembers.length})
               </AppText>
             </TouchableOpacity>
           </View>
@@ -1041,7 +1052,7 @@ export default function ClubMembersScreen() {
             <Search size={15} color="#64748B" strokeWidth={2} style={styles.searchIcon} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search players by name, email, or ID..."
+              placeholder="Search members by name, email, or ID..."
               placeholderTextColor="#94A3B8"
               value={playerSearchQuery}
               onChangeText={setPlayerSearchQuery}
@@ -1467,9 +1478,9 @@ export default function ClubMembersScreen() {
       <View style={styles.screenInner}>
         {isLoading ? (
           <LoadingState message="Loading club members..." />
-        ) : activeTab === 'players' ? (
+        ) : activeTab === 'members' ? (
           <FlatList
-            data={filteredPlayers}
+            data={filteredMembers}
             keyExtractor={(item) => item.id}
             ListHeaderComponent={renderListHeader}
             contentContainerStyle={[
@@ -1480,15 +1491,17 @@ export default function ClubMembersScreen() {
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
               <EmptyState
-                title={playerFilter === 'subscribers' ? 'No Subscribers Found' : 'No Players Found'}
+                title={
+                  memberFilter === 'paid'
+                    ? 'No Paid Members Found'
+                    : 'No Free Members Found'
+                }
                 description={
                   playerSearchQuery.trim()
-                    ? 'No players matched your search.'
-                    : playerFilter === 'subscribers'
-                    ? 'No players currently have active or scheduled subscriptions in this club.'
-                    : playerFilter === 'normal'
-                    ? 'No normal users currently registered.'
-                    : 'No players have joined this club yet. Players appear here when they join or subscribe.'
+                    ? `No ${memberFilter === 'paid' ? 'paid' : 'free'} members matched your search.`
+                    : memberFilter === 'paid'
+                    ? 'No players currently hold an active paid membership plan in this club.'
+                    : 'No players have joined this club through the free membership process yet.'
                 }
               />
             }
@@ -2470,7 +2483,7 @@ export default function ClubMembersScreen() {
         >
           <Pressable style={styles.filterModalContent} onPress={(e) => e.stopPropagation()}>
             <View style={styles.modalHeaderRow}>
-              <AppText style={styles.modalTitle}>Player Filters</AppText>
+              <AppText style={styles.modalTitle}>Member Filters</AppText>
               <TouchableOpacity
                 onPress={() => {
                   blurActiveElement();
@@ -2482,13 +2495,10 @@ export default function ClubMembersScreen() {
               </TouchableOpacity>
             </View>
             <AppText style={styles.filterExplanation}>
-              • <AppText style={{ fontWeight: '700' }}>All Players</AppText>: Displays all joined facility players. Staff members are strictly excluded.
+              • <AppText style={{ fontWeight: '700' }}>Paid Members</AppText>: Club members who have purchased a verified paid membership plan for this club. Staff members are excluded.
             </AppText>
             <AppText style={styles.filterExplanation}>
-              • <AppText style={{ fontWeight: '700' }}>Subscribers</AppText>: Players who currently have an active membership subscription plan.
-            </AppText>
-            <AppText style={styles.filterExplanation}>
-              • <AppText style={{ fontWeight: '700' }}>Normal Users</AppText>: Joined facility players without an active subscription plan.
+              • <AppText style={{ fontWeight: '700' }}>Free Members</AppText>: Club members who explicitly joined this club through the free membership process. Staff members and activity-only participants are excluded.
             </AppText>
             <TouchableOpacity
               style={[styles.submitModalBtn, { marginTop: 16 }]}

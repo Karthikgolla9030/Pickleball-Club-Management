@@ -18,6 +18,7 @@ Security & Architecture:
 """
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, status
@@ -663,11 +664,18 @@ async def delete_custom_role(
 )
 async def list_club_player_memberships(
     club_id: UUID,
+    membership_type: Literal["paid", "free"] | None = Query(
+        default=None,
+        description="Optional filter: 'paid' (Paid Members) or 'free' (Free Members)",
+    ),
     _: ClubMembership = Depends(require_permission(Permission.MANAGE_MEMBERS)),
     db: AsyncSession = Depends(get_db),
 ) -> list[ClubPlayerMembershipResponse]:
     """Retrieve player memberships registered for this club."""
-    return await PlayerService(db).list_club_player_memberships(club_id=club_id)
+    return await PlayerService(db).list_club_player_memberships(
+        club_id=club_id,
+        membership_type=membership_type,
+    )
 
 
 @router.post(

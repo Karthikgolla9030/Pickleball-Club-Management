@@ -422,11 +422,12 @@ class MemberSubscriptionService:
                 status=initial_pm_status,
                 joined_at=now,
             )
-        elif pm.status == PlayerMembershipStatus.INACTIVE and is_free and start_date == today:
+        elif pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED) and is_free and start_date == today:
             pm = await self.player_repo.update(
                 pm,
                 status=PlayerMembershipStatus.ACTIVE,
                 joined_at=pm.joined_at or now,
+                clear_expires_at=True,
             )
 
         # 4. Verify no conflicting active/scheduled subscription

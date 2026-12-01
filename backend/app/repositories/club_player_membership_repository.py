@@ -100,13 +100,19 @@ class ClubPlayerMembershipRepository:
         membership: ClubPlayerMembership,
         status: PlayerMembershipStatus | None = None,
         membership_number: str | None = None,
+        joined_at: datetime | None = None,
         expires_at: datetime | None = None,
+        clear_expires_at: bool = False,
     ) -> ClubPlayerMembership:
         if status is not None:
             membership.status = status
         if membership_number is not None:
             membership.membership_number = membership_number
-        if expires_at is not None:
+        if joined_at is not None:
+            membership.joined_at = joined_at
+        if clear_expires_at:
+            membership.expires_at = None
+        elif expires_at is not None:
             membership.expires_at = expires_at
 
         await self.db.flush()

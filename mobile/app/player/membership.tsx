@@ -872,6 +872,9 @@ export default function PlayerMembershipScreen() {
             queryClient.invalidateQueries({ queryKey: ['memberships'] });
             if (checkoutMembership?.club_id) {
               queryClient.invalidateQueries({
+                queryKey: ['clubs', checkoutMembership.club_id, 'player-memberships'],
+              });
+              queryClient.invalidateQueries({
                 queryKey: ['clubs', checkoutMembership.club_id, 'subscriptions'],
               });
               queryClient.invalidateQueries({
@@ -880,6 +883,7 @@ export default function PlayerMembershipScreen() {
               queryClient.invalidateQueries({
                 queryKey: ['clubs', checkoutMembership.club_id, 'analytics'],
               });
+              queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
             }
             handleRefresh();
           }}

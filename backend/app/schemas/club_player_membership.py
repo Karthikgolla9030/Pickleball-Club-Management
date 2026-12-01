@@ -5,6 +5,7 @@ Handles player participation at clubs and club-side member enrollment.
 from __future__ import annotations
 
 from datetime import datetime, time
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic import BaseModel, field_validator, model_validator
@@ -126,8 +127,10 @@ class ClubPlayerMembershipResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     is_subscriber: bool = False
+    is_paid_member: bool = False
     subscription_status: str | None = None
     subscription_id: UUID | None = None
     plan_name: str | None = None
+    plan_price: Decimal | None = None
 
     model_config = {"from_attributes": True}

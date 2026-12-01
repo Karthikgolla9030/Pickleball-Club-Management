@@ -252,9 +252,13 @@ export const clubsApi = {
    * Get all player members registered in this club.
    * Allowed for Club Owner and Club Manager (MANAGE_MEMBERS).
    */
-  getClubPlayerMembers(clubId: string): Promise<ClubPlayerMember[]> {
+  getClubPlayerMembers(
+    clubId: string,
+    membershipType?: 'paid' | 'free',
+  ): Promise<ClubPlayerMember[]> {
+    const qs = membershipType ? `?membership_type=${encodeURIComponent(membershipType)}` : '';
     return apiClient.get<ClubPlayerMember[]>(
-      `${API_ENDPOINTS.CLUBS}/${clubId}/player-memberships`,
+      `${API_ENDPOINTS.CLUBS}/${clubId}/player-memberships${qs}`,
     );
   },
 

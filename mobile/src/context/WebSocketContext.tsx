@@ -232,35 +232,43 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       // ─── Memberships & Subscriptions ───────────────────────────────────────
       else if (
         eventType === 'player.membership.updated' ||
+        eventType === 'membership.approved' ||
+        eventType === 'membership.revoked' ||
         eventType === 'club.membership_request.updated' ||
         eventType === 'club.membership_request.created'
       ) {
+        const targetClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
         queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
         queryClient.invalidateQueries({ queryKey: ['my-membership'] });
         queryClient.invalidateQueries({ queryKey: ['memberships'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'player-memberships'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'membership-requests'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'members'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId] });
-          queryClient.invalidateQueries({ queryKey: ['public-club', clubId] });
+        if (targetClubId) {
+          const cidStr = String(targetClubId);
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'player-memberships'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'subscriptions'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'membership-requests'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'members'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'analytics'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr] });
+          queryClient.invalidateQueries({ queryKey: ['public-club', cidStr] });
         }
       }
 
       // ─── Payments & Financial Records ───────────────────────────────────────
       else if (eventType.startsWith('payment.')) {
+        const targetClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
         queryClient.invalidateQueries({ queryKey: ['payments'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+        if (targetClubId) {
+          const cidStr = String(targetClubId);
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'payments'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'analytics'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'player-memberships'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'subscriptions'] });
         }
       }
 
@@ -300,6 +308,12 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['lessons'] });
       queryClient.invalidateQueries({ queryKey: ['leagues'] });
       queryClient.invalidateQueries({ queryKey: ['memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'player-memberships'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'members'] });
+      }
     });
 
     return () => {

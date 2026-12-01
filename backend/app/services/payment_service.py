@@ -2057,11 +2057,12 @@ class PaymentService:
                                 status=PlayerMembershipStatus.ACTIVE,
                                 joined_at=now_dt,
                             )
-                        elif pm.status == PlayerMembershipStatus.INACTIVE:
+                        elif pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED):
                             pm = await self.player_membership_repo.update(
                                 pm,
                                 status=PlayerMembershipStatus.ACTIVE,
                                 joined_at=pm.joined_at or now_dt,
+                                clear_expires_at=True,
                             )
                         sub = await self.subscription_repo.get_active_or_scheduled_for_player_in_club(
                             player_membership_id=pm.id,

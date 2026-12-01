@@ -5,6 +5,7 @@ Ensures tenant isolation, validation, and complete separation from staff roles.
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -82,9 +83,11 @@ def _build_club_player_response(
         profile_img = m.user.player_profile.profile_image_url
 
     is_sub = False
+    is_paid = False
     sub_status: str | None = None
     sub_id: UUID | None = None
     plan_name: str | None = None
+    plan_price: Decimal | None = None
 
     if sub:
         eff_status = (
@@ -97,6 +100,10 @@ def _build_club_player_response(
         sub_id = sub.id
         if getattr(sub, "plan", None):
             plan_name = sub.plan.name
+            if sub.plan.price is not None:
+                plan_price = Decimal(str(sub.plan.price))
+        # Paid membership requires an active/scheduled subscription to a paid plan (price > 0)
+        is_paid = is_sub and (plan_price is None or plan_price > Decimal("0.00"))
 
     eff_status_enum = m.status
     if is_sub and eff_status_enum == PlayerMembershipStatus.INACTIVE:
@@ -117,9 +124,11 @@ def _build_club_player_response(
         created_at=m.created_at,
         updated_at=m.updated_at,
         is_subscriber=is_sub,
+        is_paid_member=is_paid,
         subscription_status=sub_status,
         subscription_id=sub_id,
         plan_name=plan_name,
+        plan_price=plan_price,
     )
 
 
@@ -614,13 +623,20 @@ class PlayerService:
         now = datetime.now(timezone.utc)
         existing = await self.player_membership_repo.get_by_user_and_club(user_id, club_id)
         if existing:
-            if existing.status == PlayerMembershipStatus.ACTIVE:
+            existing_exp = (
+                existing.expires_at.replace(tzinfo=timezone.utc)
+                if (existing.expires_at and existing.expires_at.tzinfo is None)
+                else existing.expires_at
+            )
+            is_existing_expired = existing_exp is not None and existing_exp < now
+            if existing.status == PlayerMembershipStatus.ACTIVE and not is_existing_expired:
                 return _build_player_club_response(existing, club)
-            # Reactivate membership if it was inactive or suspended
+            # Reactivate membership if it was inactive, suspended, or expired
             updated = await self.player_membership_repo.update(
                 existing,
                 status=PlayerMembershipStatus.ACTIVE,
                 joined_at=now,
+                clear_expires_at=True,
             )
             membership = updated
         else:
@@ -685,7 +701,7 @@ class PlayerService:
     # ─── Club-Side Player Administration ────────────────────────────────────────
 
     async def list_club_player_memberships(
-        self, club_id: UUID
+        self, club_id: UUID, membership_type: str | None = None
     ) -> list[ClubPlayerMembershipResponse]:
         """List all player memberships for a club, strictly excluding club staff and unconfirmed checkouts."""
         memberships = await self.player_membership_repo.get_club_player_memberships(
@@ -742,6 +758,14 @@ class PlayerService:
                 continue
             valid_subs.append(s)
 
+        # Sort so paid (>0) and active subscriptions take precedence if multiple exist
+        def _sub_priority(s: MemberSubscription) -> tuple[int, int]:
+            p_price = Decimal(str(s.plan.price)) if (getattr(s, "plan", None) and s.plan.price is not None) else Decimal("0.00")
+            eff_s = s.effective_status if hasattr(s, "effective_status") else s.status
+            return (1 if p_price > Decimal("0.00") else 0, 1 if eff_s == SubscriptionStatus.ACTIVE else 0)
+
+        valid_subs.sort(key=_sub_priority)
+
         sub_by_pm_id: dict[UUID, MemberSubscription] = {}
         sub_by_user_id: dict[UUID, MemberSubscription] = {}
         for s in valid_subs:
@@ -782,13 +806,19 @@ class PlayerService:
                     filtered.append(pm)
                     seen_pm_ids.add(pm.id)
 
-        return [
+        responses = [
             _build_club_player_response(
                 m,
                 sub=sub_by_pm_id.get(m.id) or sub_by_user_id.get(m.user_id),
             )
             for m in filtered
         ]
+
+        if membership_type == "paid":
+            return [r for r in responses if r.is_paid_member]
+        if membership_type == "free":
+            return [r for r in responses if not r.is_paid_member]
+        return responses
 
     async def add_club_player_membership(
         self, club_id: UUID, payload: CreateClubPlayerMembershipRequest

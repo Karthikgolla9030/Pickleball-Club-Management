@@ -684,9 +684,11 @@ export interface ClubPlayerMember {
   created_at: string;
   updated_at: string;
   is_subscriber?: boolean;
+  is_paid_member?: boolean;
   subscription_status?: string | null;
   subscription_id?: string | null;
   plan_name?: string | null;
+  plan_price?: number | string | null;
 }
 
 export interface UpdateClubPlayerMemberPayload {

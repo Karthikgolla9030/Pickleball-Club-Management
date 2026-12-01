@@ -37,6 +37,9 @@ export function useClubPlayerMembers(clubId: string | null, enabled = true) {
     onSuccess: () => {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
     },
   });

@@ -245,7 +245,7 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
       // Club Owner: Full access to all club features & administration
       clubSection1 = [
         { key: 'home', label: 'Home', icon: Home, route: '/club-portal/' },
-        { key: 'members', label: 'Members', icon: Users, route: '/club-portal/members?tab=players' },
+        { key: 'members', label: 'Members', icon: Users, route: '/club-portal/members?tab=members' },
         { key: 'courts', label: 'Courts', icon: LayoutGrid, route: '/club-portal/courts' },
         { key: 'bookings', label: 'Bookings', icon: CalendarDays, route: '/club-portal/bookings' },
         { key: 'memberships', label: 'Memberships', icon: Crown, route: '/club-portal/memberships' },
@@ -269,7 +269,7 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
       // Built-in Club Manager: Operational features (no staff/role management or club ownership)
       clubSection1 = [
         { key: 'home', label: 'Home', icon: Home, route: '/club-portal/' },
-        { key: 'members', label: 'Members', icon: Users, route: '/club-portal/members?tab=players' },
+        { key: 'members', label: 'Members', icon: Users, route: '/club-portal/members?tab=members' },
         { key: 'courts', label: 'Courts', icon: LayoutGrid, route: '/club-portal/courts' },
         { key: 'bookings', label: 'Bookings', icon: CalendarDays, route: '/club-portal/bookings' },
         { key: 'memberships', label: 'Memberships', icon: Crown, route: '/club-portal/memberships' },
@@ -306,7 +306,7 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
         { key: 'home', label: 'Home', icon: Home, route: '/club-portal/' },
       ];
       if (permissions.canManageMembers) {
-        section1.push({ key: 'members', label: 'Members', icon: Users, route: '/club-portal/members?tab=players' });
+        section1.push({ key: 'members', label: 'Members', icon: Users, route: '/club-portal/members?tab=members' });
       }
       if (permissions.canManageCourts) {
         section1.push({ key: 'courts', label: 'Courts', icon: LayoutGrid, route: '/club-portal/courts' });

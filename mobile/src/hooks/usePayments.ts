@@ -117,6 +117,9 @@ export function useFailPayment(clubId: string) {
       paymentApi.failPayment(clubId, paymentId, failureReason),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, variables.paymentId),
       });
@@ -139,6 +142,9 @@ export function useCancelPayment(clubId: string) {
     }) => paymentApi.cancelPayment(clubId, paymentId, cancellationReason),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, variables.paymentId),
       });
@@ -167,6 +173,9 @@ export function useRefundPayment(clubId: string) {
       }),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, variables.paymentId),
       });

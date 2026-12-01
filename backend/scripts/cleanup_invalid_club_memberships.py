@@ -326,6 +326,83 @@ async def audit_and_cleanup_club_memberships(
                     await db.delete(pm)
                 continue
 
+        # Case D: League doubles partner auto-created ClubPlayerMembership
+        # (No tournament regs, no subscriptions, no bookings, no membership_number;
+        # every league TeamMember row on pm was created within 10s of pm.joined_at,
+        # has a co-member on the team, and pm.user_id made no Payment for that league.)
+        if not t_regs and not subs and not pm.membership_number:
+            league_tms = list(
+                (
+                    await db.execute(
+                        select(TeamMember)
+                        .options(selectinload(TeamMember.team))
+                        .join(Team, Team.id == TeamMember.team_id)
+                        .where(
+                            Team.league_id.is_not(None),
+                            TeamMember.player_membership_id == pm.id,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if league_tms:
+                all_league_partner_origin = True
+                for tm in league_tms:
+                    tm_dt = _ensure_utc(tm.created_at)
+                    join_dt = _ensure_utc(pm.joined_at)
+                    if not tm_dt or not join_dt or abs((tm_dt - join_dt).total_seconds()) > 10:
+                        all_league_partner_origin = False
+                        break
+                    own_league_pay = await db.scalar(
+                        select(Payment.id).where(
+                            Payment.club_id == pm.club_id,
+                            Payment.league_id == tm.team.league_id,
+                            Payment.player_id == pm.user_id,
+                            Payment.purpose == PaymentPurpose.LEAGUE,
+                        )
+                    )
+                    if own_league_pay:
+                        all_league_partner_origin = False
+                        break
+                    co_members = list(
+                        (
+                            await db.execute(
+                                select(TeamMember).where(
+                                    TeamMember.team_id == tm.team_id,
+                                    TeamMember.id != tm.id,
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    if not co_members:
+                        all_league_partner_origin = False
+                        break
+                if all_league_partner_origin:
+                    summary.invalid_partner_memberships.append(pm.id)
+                    if apply:
+                        user_obj = pm.user
+                        guest_display = (
+                            user_obj.full_name
+                            if user_obj and user_obj.full_name
+                            else (user_obj.email.split("@")[0] if user_obj and user_obj.email else "Partner")
+                        )
+                        for tm in league_tms:
+                            snap = dict(tm.registration_snapshot or {})
+                            snap["full_name"] = snap.get("full_name") or guest_display
+                            snap["display_name"] = snap.get("display_name") or guest_display
+                            if user_obj and user_obj.email and "email" not in snap:
+                                snap["email"] = user_obj.email
+                            snap["is_guest"] = True
+                            tm.player_membership_id = None
+                            tm.guest_name = tm.guest_name or guest_display
+                            tm.registration_snapshot = snap
+                        await db.flush()
+                        await db.delete(pm)
+                    continue
+
         summary.preserved_legitimate += 1
 
     if apply:

@@ -281,6 +281,8 @@ export function useRenewPlayerSubscription() {
       queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs'] });
     },
   });
 }
