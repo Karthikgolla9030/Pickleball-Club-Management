@@ -89,9 +89,9 @@ export function computeCourtsColumnWidth(availableWidth: number): number {
     return STICKY_COL_WIDTH;
   }
   if (availableWidth < 600) {
-    return Math.min(128, Math.max(120, Math.round(availableWidth * 0.33)));
+    return Math.min(110, Math.max(105, Math.round(availableWidth * 0.3)));
   }
-  return Math.min(144, Math.max(128, Math.round(availableWidth * 0.18)));
+  return Math.min(132, Math.max(112, Math.round(availableWidth * 0.16)));
 }
 
 export function formatCourtDisplayName(
@@ -700,7 +700,7 @@ function getSlotTextStyle(status: SlotStatus | string) {
 }
 
 // ─── Dimensions ───────────────────────────────────────────────────────────────
-const STICKY_COL_WIDTH = 122;
+const STICKY_COL_WIDTH = 108;
 const TIME_COL_WIDTH = 60;
 const ROW_HEIGHT = 72;
 const HEADER_HEIGHT = 48;
