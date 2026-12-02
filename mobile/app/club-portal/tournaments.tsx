@@ -59,6 +59,7 @@ import {
 } from '@/components';
 import {
   useActiveClub,
+  useAuth,
   useClubBranding,
   useClubTournaments,
   usePermission,
@@ -138,6 +139,7 @@ function formatDate(dateStr: string | null | undefined): string {
 }
 
 export default function ClubTournamentsScreen() {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { clubId, clubName } = useActiveClub();
   const { canManageTournaments } = usePermission();
   const { branding } = useClubBranding(clubId);
@@ -196,10 +198,9 @@ export default function ClubTournamentsScreen() {
   // Auto-refresh tournaments whenever this screen gains focus (e.g. returning from tournament workspace)
   useFocusEffect(
     React.useCallback(() => {
-      if (clubId) {
-        void refetch();
-      }
-    }, [clubId, refetch])
+      if (authLoading || !isAuthenticated || !clubId) return;
+      void refetch();
+    }, [authLoading, isAuthenticated, clubId, refetch])
   );
 
   const {

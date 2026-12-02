@@ -75,7 +75,7 @@ import {
 export default function PlayerProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, logout } = useAuth();
+  const { user, logout, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const {
     profile,
@@ -91,8 +91,9 @@ export default function PlayerProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      if (authLoading || !isAuthenticated || isPlatformAdmin) return;
       refetchProfile();
-    }, [refetchProfile]),
+    }, [authLoading, isAuthenticated, isPlatformAdmin, refetchProfile]),
   );
 
   const [refreshing, setRefreshing] = useState(false);

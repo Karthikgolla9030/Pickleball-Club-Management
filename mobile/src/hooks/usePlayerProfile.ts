@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiClientError, playerApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
 import { saveUserCache, useAuthStore } from '@/store';
+import { useAuth } from './useAuth';
 import type {
   CreatePlayerProfilePayload,
   PlayerProfile,
@@ -41,6 +42,7 @@ function invalidateProfileDependents(queryClient: ReturnType<typeof useQueryClie
 
 export function usePlayerProfile() {
   const queryClient = useQueryClient();
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const profileQuery = useQuery<PlayerProfile | null, Error>({
     queryKey: QUERY_KEYS.PLAYER_PROFILE,
@@ -54,6 +56,7 @@ export function usePlayerProfile() {
         throw err;
       }
     },
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 0,
     refetchOnMount: 'always',
   });

@@ -46,7 +46,7 @@ import {
 import { AppText, BookingDetailsModal, PortalSectionHeader } from '@/components';
 import { RegistrationDetailsModal } from '@/components/tournament-registration';
 import { LeagueRegistrationDetailsModal } from '@/components/league-registration';
-import { useActiveClub, usePlayerAllBookings, usePlayerBookings } from '@/hooks';
+import { useActiveClub, useAuth, usePlayerAllBookings, usePlayerBookings } from '@/hooks';
 import { Colors } from '@/theme';
 import { formatCurrency, resolveMediaUrl } from '@/utils';
 import type { Booking, PlayerBookingActivityType, PlayerBookingItem } from '@/types';
@@ -78,6 +78,7 @@ export default function PlayerBookingsScreen() {
     detailType?: string;
   }>();
   const { clubId: selectedClubId } = useActiveClub();
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const resolveValidTab = (v?: string): FilterTab =>
     v === 'past' || v === 'cancelled' || v === 'upcoming' ? v : 'upcoming';
@@ -119,8 +120,9 @@ export default function PlayerBookingsScreen() {
   // Re-fetch bookings whenever player navigates to this screen
   useFocusEffect(
     useCallback(() => {
+      if (authLoading || !isAuthenticated || isPlatformAdmin) return;
       refetchBookings();
-    }, [refetchBookings])
+    }, [authLoading, isAuthenticated, isPlatformAdmin, refetchBookings])
   );
 
   const now = Date.now();

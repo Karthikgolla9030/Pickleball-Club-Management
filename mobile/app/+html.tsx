@@ -73,6 +73,7 @@ export default function Root({ children }: PropsWithChildren) {
           dangerouslySetInnerHTML={{
             __html: `
               if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+                var swRefreshing = false;
                 window.addEventListener('load', function() {
                   navigator.serviceWorker.register('/sw.js').then(function(reg) {
                     reg.update();
@@ -81,9 +82,8 @@ export default function Root({ children }: PropsWithChildren) {
                       if (installingWorker) {
                         installingWorker.onstatechange = function() {
                           if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                            console.log('[PWA] New version available, reloading to apply latest code...');
+                            console.log('[PWA] New version available, applying update...');
                             installingWorker.postMessage({ type: 'SKIP_WAITING' });
-                            window.location.reload();
                           }
                         };
                       }
@@ -93,6 +93,8 @@ export default function Root({ children }: PropsWithChildren) {
                   });
                 });
                 navigator.serviceWorker.addEventListener('controllerchange', function() {
+                  if (swRefreshing) return;
+                  swRefreshing = true;
                   window.location.reload();
                 });
               }

@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants';
 import { lessonApi } from '@/services/api';
+import { useAuth } from './useAuth';
 import type {
   CreateCoachPayload,
   CreateLessonPayload,
@@ -391,18 +392,21 @@ export function useDiscoverLessons(clubId: string) {
 }
 
 export function useMyLessons() {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_MY_LESSONS(),
     queryFn: () => lessonApi.getMyLessons(),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 15 * 1000,
   });
 }
 
 export function usePlayerLessonDetail(lessonId: string) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_LESSON_DETAIL(lessonId),
     queryFn: () => lessonApi.getPlayerLessonDetail(lessonId),
-    enabled: !!lessonId,
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && !!lessonId,
   });
 }
 

@@ -12,11 +12,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/store';
 import { clubsApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
+import { useAuth } from './useAuth';
 import { usePlayerClubs } from './usePlayerClubs';
 import type { MembershipInfo } from '@/types';
 
 export function useActiveClub() {
   const queryClient = useQueryClient();
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const activeMembership = useAuthStore((s) => s.activeMembership);
   const memberships = useAuthStore((s) => s.memberships);
   const setActiveMembership = useAuthStore((s) => s.setActiveMembership);
@@ -29,8 +31,10 @@ export function useActiveClub() {
       ? activeMembership
       : memberships[0] ?? null;
 
-  // Fallback to player's enrolled clubs if user has no staff memberships
-  const { clubs: playerClubs } = usePlayerClubs();
+  // Fallback to player's enrolled clubs only when authenticated without staff memberships
+  const { clubs: playerClubs } = usePlayerClubs({
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && !effectiveMembership,
+  });
   const playerPrimaryClub = playerClubs[0] ?? null;
 
   const resolvedClubId = effectiveMembership?.club_id ?? playerPrimaryClub?.club_id ?? null;
@@ -52,7 +56,7 @@ export function useActiveClub() {
       }
       return await clubsApi.getPublicClub(resolvedClubId);
     },
-    enabled: Boolean(resolvedClubId),
+    enabled: !authLoading && isAuthenticated && Boolean(resolvedClubId),
     staleTime: 30 * 1000,
   });
 
@@ -70,7 +74,7 @@ export function useActiveClub() {
 
   return {
     activeMembership: effectiveMembership,
-    clubId: resolvedClubId,
+    clubId: !authLoading && isAuthenticated ? resolvedClubId : null,
     clubName: liveClubName,
     clubSlug: liveClubSlug,
     clubTimezone: activeClubData?.timezone || 'America/Chicago',

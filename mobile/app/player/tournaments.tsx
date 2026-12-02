@@ -57,7 +57,7 @@ import {
   RegistrationDetailsModal,
   TournamentRegistrationModal,
 } from '@/components/tournament-registration';
-import { useClubDiscovery, usePlayerTournaments, useTournamentFavorites } from '@/hooks';
+import { useAuth, useClubDiscovery, usePlayerTournaments, useTournamentFavorites } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import type { TournamentDiscoveryItem, TournamentFormat } from '@/types';
 
@@ -93,6 +93,7 @@ export default function PlayerTournamentsScreen() {
   }, [paramClubId]);
 
   // Queries & Favorites
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const {
     tournaments,
     isLoading,
@@ -104,8 +105,9 @@ export default function PlayerTournamentsScreen() {
   // Automatically refresh tournaments when player visits or switches back to this screen
   useFocusEffect(
     useCallback(() => {
+      if (authLoading || !isAuthenticated || isPlatformAdmin) return;
       void refetch();
-    }, [refetch])
+    }, [authLoading, isAuthenticated, isPlatformAdmin, refetch])
   );
 
   const { isFavorite, toggleFavorite } = useTournamentFavorites();

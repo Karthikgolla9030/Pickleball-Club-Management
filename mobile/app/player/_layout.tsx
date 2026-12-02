@@ -114,11 +114,11 @@ export default function PlayerLayout() {
       </View>
 
       {/* Global Bottom Navigation for Player */}
-      <AppBottomNav mode="player" />
+      {isAuthorizedPlayer && <AppBottomNav mode="player" />}
 
       {/* Drawer system — renders above the Stack & Bottom Nav */}
-      <DrawerOverlay />
-      <AppDrawer mode="player" />
+      {isAuthorizedPlayer && <DrawerOverlay />}
+      {isAuthorizedPlayer && <AppDrawer mode="player" />}
 
       {!isAuthorizedPlayer && (
         <View style={styles.guardOverlay} pointerEvents="auto">

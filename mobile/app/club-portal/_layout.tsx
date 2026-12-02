@@ -239,11 +239,11 @@ export default function ClubLayout() {
       </View>
 
       {/* Global Bottom Navigation */}
-      <AppBottomNav mode="club" />
+      {isAuthorizedClub && <AppBottomNav mode="club" />}
 
       {/* Drawer system — renders above the Stack & Bottom Nav */}
-      <DrawerOverlay />
-      <AppDrawer mode="club" />
+      {isAuthorizedClub && <DrawerOverlay />}
+      {isAuthorizedClub && <AppDrawer mode="club" />}
 
       {!isAuthorizedClub && (
         <View style={styles.guardOverlay} pointerEvents="auto">

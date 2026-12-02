@@ -310,7 +310,12 @@ setTokenRefreshHandler(async () => {
   try {
     const refreshToken = await getStoredRefreshToken();
     if (!refreshToken) {
-      await useAuthStore.getState().logout();
+      // Only trigger logout & queryClient.clear() when transitioning out of an active session;
+      // firing logout() while already unauthenticated wipes public queries (e.g. banners) in a loop.
+      const state = useAuthStore.getState();
+      if (state.isAuthenticated || state.user) {
+        await state.logout();
+      }
       return null;
     }
     const response = await authApi.refreshToken(refreshToken);
@@ -324,7 +329,10 @@ setTokenRefreshHandler(async () => {
     const isNetworkError = !status && (msg.includes('network') || msg.includes('timeout') || msg.includes('abort') || msg.includes('offline'));
     // Only logout on authentic 400/401/403 credential rejection, NEVER on network timeouts or 5xx server issues
     if (status === 401 || status === 403 || (status === 400 && !isNetworkError)) {
-      await useAuthStore.getState().logout();
+      const state = useAuthStore.getState();
+      if (state.isAuthenticated || state.user) {
+        await state.logout();
+      }
     }
     return null;
   }

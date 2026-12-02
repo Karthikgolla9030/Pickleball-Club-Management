@@ -5,6 +5,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { playerApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
+import { useAuth } from './useAuth';
 import type { UpcomingActivitiesResponse, UpcomingActivityItem } from '@/types';
 
 export interface UseUpcomingActivitiesParams {
@@ -17,6 +18,7 @@ export interface UseUpcomingActivitiesParams {
 
 export function useUpcomingActivities(params?: UseUpcomingActivitiesParams) {
   const { enabled = true, ...apiParams } = params ?? {};
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const query = useQuery<UpcomingActivitiesResponse, Error>({
     queryKey: QUERY_KEYS.PLAYER_UPCOMING_ACTIVITIES(apiParams),
@@ -50,7 +52,7 @@ export function useUpcomingActivities(params?: UseUpcomingActivitiesParams) {
         };
       }
     },
-    enabled,
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && enabled,
     staleTime: 30 * 1000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,

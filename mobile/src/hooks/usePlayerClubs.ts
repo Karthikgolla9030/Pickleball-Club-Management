@@ -1,12 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { playerApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
+import { useAuth } from './useAuth';
 import type { PlayerClub, PlayerClubDetail } from '@/types';
 
-export function usePlayerClubs() {
+export function usePlayerClubs(options?: { enabled?: boolean }) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+  const canFetch =
+    !authLoading &&
+    isAuthenticated &&
+    !isPlatformAdmin &&
+    (options?.enabled ?? true);
+
   const clubsQuery = useQuery<PlayerClub[], Error>({
     queryKey: QUERY_KEYS.PLAYER_CLUBS,
     queryFn: () => playerApi.getClubs(),
+    enabled: canFetch,
     staleTime: 60 * 1000,
   });
 
@@ -17,13 +26,15 @@ export function usePlayerClubs() {
 }
 
 export function usePlayerClubDetail(clubId: string | null) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+
   const detailQuery = useQuery<PlayerClubDetail, Error>({
     queryKey: clubId ? QUERY_KEYS.PLAYER_CLUB_DETAIL(clubId) : ['player', 'clubs', 'none'],
     queryFn: () => {
       if (!clubId) throw new Error('Club ID required');
       return playerApi.getClubDetail(clubId);
     },
-    enabled: Boolean(clubId),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && Boolean(clubId),
     staleTime: 60 * 1000,
   });
 

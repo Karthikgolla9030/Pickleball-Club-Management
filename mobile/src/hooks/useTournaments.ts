@@ -7,6 +7,7 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { tournamentApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
+import { useAuth } from './useAuth';
 import type {
   CreateTournamentPayload,
   EligiblePartnerItem,
@@ -529,6 +530,7 @@ export function usePlayerTournaments(
   const search = typeof params === 'object' ? params?.search : undefined;
   const format = typeof params === 'object' ? params?.format : undefined;
   const status = typeof params === 'object' ? params?.status : undefined;
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const playerTournamentsQuery = useQuery<TournamentDiscoveryItem[], Error>({
     queryKey: [
@@ -539,6 +541,7 @@ export function usePlayerTournaments(
       status ?? 'all',
     ],
     queryFn: () => tournamentApi.discoverTournaments(params),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 5 * 1000,
     // The 5s staleTime ensures instant synchronization when switching between club and player views.
     refetchInterval: false,

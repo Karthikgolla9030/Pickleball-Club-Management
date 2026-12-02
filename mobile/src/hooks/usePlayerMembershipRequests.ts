@@ -5,10 +5,12 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { playerApi } from '@/services/api';
+import { useAuth } from './useAuth';
 import type { CreateMembershipRequestPayload, MembershipRequest } from '@/types';
 
 export function usePlayerMembershipRequests() {
   const queryClient = useQueryClient();
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const {
     data: requests = [],
@@ -19,6 +21,7 @@ export function usePlayerMembershipRequests() {
   } = useQuery<MembershipRequest[], Error>({
     queryKey: ['player-membership-requests'],
     queryFn: () => playerApi.getMembershipRequests(),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 30 * 1000,
   });
 

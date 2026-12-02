@@ -66,6 +66,7 @@ import {
 } from '@/components';
 import {
   useActiveClub,
+  useAuth,
   useCancelPayment,
   useClubPayments,
   usePaymentSummary,
@@ -109,6 +110,7 @@ export default function ClubPaymentsScreen() {
   const { width: windowWidth } = useWindowDimensions();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
 
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { clubId: activeClubId } = useActiveClub();
   const { canManagePayments } = usePermission();
   const clubId = activeClubId ?? '';
@@ -146,9 +148,10 @@ export default function ClubPaymentsScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      if (authLoading || !isAuthenticated || !clubId) return;
       refetchSummary();
       refetchPayments();
-    }, [refetchSummary, refetchPayments])
+    }, [authLoading, isAuthenticated, clubId, refetchSummary, refetchPayments])
   );
 
   // Staff mutations

@@ -157,18 +157,19 @@ export default function PlayerLessonsScreen() {
     refetch: refetchMyLessons,
   } = useMyLessons();
 
+  const { user, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+  const { profile } = usePlayerProfile();
+
   // Auto-refresh when screen gains focus
   useFocusEffect(
     useCallback(() => {
+      if (authLoading || !isAuthenticated || isPlatformAdmin) return;
       if (effectiveClubId) {
         refetchDiscover();
       }
       refetchMyLessons();
-    }, [effectiveClubId, refetchDiscover, refetchMyLessons])
+    }, [authLoading, isAuthenticated, isPlatformAdmin, effectiveClubId, refetchDiscover, refetchMyLessons])
   );
-
-  const { user } = useAuth();
-  const { profile } = usePlayerProfile();
 
   // Selected lesson for detail / registration modal
   const [selectedLesson, setSelectedLesson] = useState<PlayerLessonDetail | null>(null);

@@ -68,7 +68,7 @@ export default function PlayerEventsScreen() {
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
   const { clubId, role } = useActiveClub();
-  const { user } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const { profile } = usePlayerProfile();
   const { clubId: paramClubId, id: paramEventId } = useLocalSearchParams<{ clubId?: string; id?: string }>();
   const effectiveClubId = paramClubId || clubId || '';
@@ -166,7 +166,7 @@ export default function PlayerEventsScreen() {
             setSelectedDetailEvent(detail);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [paramEventId, discoverEvents]);
 
@@ -193,11 +193,12 @@ export default function PlayerEventsScreen() {
   // Auto-refresh when screen gains focus
   useFocusEffect(
     useCallback(() => {
+      if (authLoading || !isAuthenticated || isPlatformAdmin) return;
       if (effectiveClubId) {
         refetchDiscover();
       }
       refetchMyEvents();
-    }, [effectiveClubId, refetchDiscover, refetchMyEvents])
+    }, [authLoading, isAuthenticated, isPlatformAdmin, effectiveClubId, refetchDiscover, refetchMyEvents])
   );
 
   // Quick lookup to check if current player is registered for an event
@@ -515,8 +516,8 @@ export default function PlayerEventsScreen() {
                 {reg.status === 'waitlisted'
                   ? 'Waitlisted'
                   : reg.status === 'cancelled'
-                  ? 'Cancelled'
-                  : 'Registered'}
+                    ? 'Cancelled'
+                    : 'Registered'}
               </AppText>
             </View>
           </View>
@@ -770,37 +771,37 @@ export default function PlayerEventsScreen() {
         actions={
           selectedDetailEvent
             ? [
-                {
-                  label: 'Close',
-                  variant: 'secondary',
-                  onPress: () => {
-                    setSelectedDetailEvent(null);
-                    router.setParams({ id: undefined } as any);
-                  },
+              {
+                label: 'Close',
+                variant: 'secondary',
+                onPress: () => {
+                  setSelectedDetailEvent(null);
+                  router.setParams({ id: undefined } as any);
                 },
-                currentRegistration
-                  ? {
-                      label: 'Cancel Registration',
-                      variant: 'danger',
-                      loading: cancelMutation.isPending,
-                      onPress: () =>
-                        handleCancelRegistration(
-                          selectedDetailEvent.id,
-                          selectedDetailEvent.title
-                        ),
-                    }
-                  : {
-                      label:
-                        selectedDetailEvent.capacity !== null &&
-                        selectedDetailEvent.registered_count >=
-                          selectedDetailEvent.capacity
-                          ? 'Join Waitlist'
-                          : 'Register Now',
-                      variant: 'primary',
-                      loading: registerMutation.isPending,
-                      onPress: () => handleRegister(selectedDetailEvent),
-                    },
-              ]
+              },
+              currentRegistration
+                ? {
+                  label: 'Cancel Registration',
+                  variant: 'danger',
+                  loading: cancelMutation.isPending,
+                  onPress: () =>
+                    handleCancelRegistration(
+                      selectedDetailEvent.id,
+                      selectedDetailEvent.title
+                    ),
+                }
+                : {
+                  label:
+                    selectedDetailEvent.capacity !== null &&
+                      selectedDetailEvent.registered_count >=
+                      selectedDetailEvent.capacity
+                      ? 'Join Waitlist'
+                      : 'Register Now',
+                  variant: 'primary',
+                  loading: registerMutation.isPending,
+                  onPress: () => handleRegister(selectedDetailEvent),
+                },
+            ]
             : undefined
         }
       >

@@ -5,9 +5,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { playerApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
+import { useAuth } from './useAuth';
 import type { PlayerActivityItem } from '@/types';
 
 export function usePlayerActivity() {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+
   const query = useQuery<PlayerActivityItem[], Error>({
     queryKey: QUERY_KEYS.PLAYER_ACTIVITY,
     queryFn: async () => {
@@ -17,6 +20,7 @@ export function usePlayerActivity() {
         return [];
       }
     },
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 30 * 1000,
   });
 

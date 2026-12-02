@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants';
 import { eventApi } from '@/services/api';
+import { useAuth } from './useAuth';
 import type {
   CreateEventPayload,
   EventFilters,
@@ -264,9 +265,11 @@ export function useDiscoverClubEvents(clubId: string) {
  * List all registrations for the current player.
  */
 export function useMyEvents(status?: EventRegistrationStatus) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_MY_EVENTS(status),
     queryFn: () => eventApi.listMyEvents(status),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 60 * 1000,
   });
 }
@@ -275,10 +278,11 @@ export function useMyEvents(status?: EventRegistrationStatus) {
  * Get detailed event information from player perspective.
  */
 export function usePlayerEventDetail(eventId: string) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_EVENT_DETAIL(eventId),
     queryFn: () => eventApi.getPlayerEventDetail(eventId),
-    enabled: !!eventId,
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && !!eventId,
   });
 }
 

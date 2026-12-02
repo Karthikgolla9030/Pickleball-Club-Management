@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants';
 import { paymentApi } from '@/services/api';
+import { useAuth } from './useAuth';
 import type {
   CreatePaymentPayload,
   PaymentFilters,
@@ -22,11 +23,12 @@ import type {
  * List payments for a club with optional filtering.
  */
 export function useClubPayments(clubId: string, filters?: PaymentFilters) {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const filterKey = filters ? JSON.stringify(filters) : 'all';
   return useQuery({
     queryKey: QUERY_KEYS.CLUB_PAYMENTS(clubId, filterKey),
     queryFn: () => paymentApi.listClubPayments(clubId, filters),
-    enabled: !!clubId,
+    enabled: !authLoading && isAuthenticated && !!clubId,
     staleTime: 60 * 1000, // 1 min
     retry: 1,
   });
@@ -36,10 +38,11 @@ export function useClubPayments(clubId: string, filters?: PaymentFilters) {
  * Get club payment summary metrics (totals, status counts, amount collected).
  */
 export function usePaymentSummary(clubId: string) {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.CLUB_PAYMENT_SUMMARY(clubId),
     queryFn: () => paymentApi.getPaymentSummary(clubId),
-    enabled: !!clubId,
+    enabled: !authLoading && isAuthenticated && !!clubId,
     staleTime: 60 * 1000,
     retry: 1,
   });
@@ -199,10 +202,12 @@ export function usePlayerPayments(filters?: {
   limit?: number;
   offset?: number;
 }) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const filterKey = filters ? JSON.stringify(filters) : 'all';
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_PAYMENTS(filterKey),
     queryFn: () => paymentApi.listPlayerPayments(filters),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 15 * 1000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
@@ -213,9 +218,10 @@ export function usePlayerPayments(filters?: {
  * Get single payment detail for caller.
  */
 export function usePlayerPayment(paymentId: string) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_PAYMENT_DETAIL(paymentId),
     queryFn: () => paymentApi.getPlayerPayment(paymentId),
-    enabled: !!paymentId,
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && !!paymentId,
   });
 }

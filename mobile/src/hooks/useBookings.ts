@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { bookingApi, playerApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
+import { useAuth } from './useAuth';
 import type {
   Booking,
   BookingCancelPayload,
@@ -25,6 +26,8 @@ export function usePlayerAllBookings(params?: {
   activityType?: string;
   status?: string;
 }) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+
   const query = useQuery<PlayerBookingsResponse, Error>({
     queryKey: QUERY_KEYS.PLAYER_MY_BOOKINGS({
       activity_type: params?.activityType,
@@ -38,6 +41,7 @@ export function usePlayerAllBookings(params?: {
         status: params?.status,
         limit: 100,
       }),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 10 * 1000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
@@ -59,6 +63,7 @@ export function usePlayerBookings(params?: {
   upcomingOnly?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const bookingsQuery = useQuery<Booking[], Error>({
     queryKey: QUERY_KEYS.PLAYER_BOOKINGS(
@@ -72,6 +77,7 @@ export function usePlayerBookings(params?: {
         status: params?.status,
         upcoming_only: params?.upcomingOnly,
       }),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
     staleTime: 15 * 1000,
   });
 
