@@ -197,7 +197,7 @@ class CashfreeGateway(PaymentGateway):
                         "return_url": "https://pickleball-club-management.vercel.app/(player)/payments?order_id={order_id}",
                         "payment_methods": cf_payment_methods,
                     },
-                    "order_note": f"Aught2 Pickleball - {receipt[:30]}",
+                    "order_note": f"Pickleball - {receipt[:30]}",
                 }
                 with httpx.Client(timeout=15.0) as client:
                     resp = client.post(f"{self.base_url}/orders", json=payload, headers=headers)

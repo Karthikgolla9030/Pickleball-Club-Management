@@ -822,7 +822,7 @@ export default function ClubSettingsScreen() {
             </Card>
 
             <View style={styles.platformVersionCard}>
-              <AppText style={styles.platformVersionTitle}>Aught2 Pickleball Club Management</AppText>
+              <AppText style={styles.platformVersionTitle}>Pickleball Club Management</AppText>
               <AppText style={styles.platformVersionSub}>Version 1.0.0 • Production Release</AppText>
             </View>
           </View>
