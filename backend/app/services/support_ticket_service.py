@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -252,7 +252,16 @@ class SupportTicketService:
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You do not have staff permissions for this club facility.",
                 )
-            access_filter = or_(SupportTicket.club_id == club_id, SupportTicket.requester_id == requester.id)
+            access_filter = or_(
+                and_(
+                    SupportTicket.club_id == club_id,
+                    SupportTicket.source_portal != "player",
+                ),
+                and_(
+                    SupportTicket.requester_id == requester.id,
+                    SupportTicket.source_portal != "player",
+                ),
+            )
         else:
             access_filter = (SupportTicket.requester_id == requester.id)
 
@@ -317,7 +326,11 @@ class SupportTicketService:
             )
 
         has_access = (ticket.requester_id == requester.id)
-        if not has_access and ticket.club_id is not None:
+        if (
+            not has_access
+            and ticket.club_id is not None
+            and ticket.source_portal != "player"
+        ):
             has_access = await self._is_club_staff(requester.id, ticket.club_id)
 
         if not has_access:
@@ -356,7 +369,11 @@ class SupportTicketService:
 
         is_owner = (ticket.requester_id == requester.id)
         is_staff = False
-        if not is_owner and ticket.club_id is not None:
+        if (
+            not is_owner
+            and ticket.club_id is not None
+            and ticket.source_portal != "player"
+        ):
             is_staff = await self._is_club_staff(requester.id, ticket.club_id)
 
         if not (is_owner or is_staff):

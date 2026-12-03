@@ -294,6 +294,42 @@ async def test_club_staff_scope_and_cross_club_isolation(
     assert staff_msg["sender_role"] == "club_staff"
     assert staff_msg["sender_email"] == club_a_manager.email
 
+    # 8. Player submits a Player Side ticket referencing Club A -> must NOT appear in Club A staff queue
+    player_ticket_res = await async_client.post(
+        "/api/v1/support/tickets",
+        json={
+            "subject": "Personal payment inquiry about Club A",
+            "description": "My personal card was charged twice for Saturday court booking.",
+            "category": "billing",
+            "priority": "high",
+            "club_id": str(club_a.id),
+            "source_portal": "player",
+        },
+        headers=make_auth_header(player_user),
+    )
+    assert player_ticket_res.status_code == 201
+    player_ticket_id = player_ticket_res.json()["id"]
+
+    club_list_after = await async_client.get(
+        f"/api/v1/support/tickets?club_id={club_a.id}",
+        headers=make_auth_header(club_a_owner),
+    )
+    assert club_list_after.status_code == 200
+    assert all(t["id"] != player_ticket_id for t in club_list_after.json()["items"])
+
+    club_get_player_ticket = await async_client.get(
+        f"/api/v1/support/tickets/{player_ticket_id}",
+        headers=make_auth_header(club_a_owner),
+    )
+    assert club_get_player_ticket.status_code == 404
+
+    player_own_list = await async_client.get(
+        "/api/v1/support/tickets",
+        headers=make_auth_header(player_user),
+    )
+    assert player_own_list.status_code == 200
+    assert any(t["id"] == player_ticket_id for t in player_own_list.json()["items"])
+
 
 @pytest.mark.asyncio
 async def test_resolved_ticket_reopening_and_notifications(
