@@ -275,12 +275,12 @@ export default function PlayerHomeScreen() {
 
   // ─── Multi-Slide Hero Carousel (Slide 1: Welcome Banner; Slides 2+: Universal Promotional Ads) ───
   const playerHeroSlides = useMemo<BannerSlide[]>(() => {
-    // 1. First slide is ALWAYS the Welcome to Picklora banner
+    // 1. First slide is the global Welcome banner (neutral fallback until dynamic branding loads)
     const welcomeTag = platformName
       ? `WELCOME TO ${platformName.trim().toUpperCase()}`
-      : playerBanner?.title && !playerBanner.title.includes('Aught2')
+      : playerBanner?.title && !/aught\s*2/i.test(playerBanner.title)
       ? playerBanner.title.toUpperCase()
-      : 'WELCOME TO PICKLORA';
+      : 'WELCOME';
 
     const welcomeTitle = `Hello,\n${displayName}`;
     const welcomeDescription =

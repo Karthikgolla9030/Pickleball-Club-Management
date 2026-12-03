@@ -14,6 +14,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.branding import PRODUCT_NAME
 from app.core.config import get_settings
 from app.models.platform_setting import PlatformSetting
 from app.models.user import User
@@ -38,7 +39,7 @@ class PlatformSettingsService:
         setting = result.scalar_one_or_none()
         if not setting:
             setting = PlatformSetting(
-                platform_name="Pickleball",
+                platform_name=PRODUCT_NAME,
                 platform_support_email="support@pickleball.com",
                 allow_new_club_registrations=True,
                 allow_user_registrations=True,
@@ -48,8 +49,8 @@ class PlatformSettingsService:
             self.db.add(setting)
             await self.db.commit()
             await self.db.refresh(setting)
-        elif setting.platform_name == "Aught2 Pickleball":
-            setting.platform_name = "Pickleball"
+        elif "aught" in (setting.platform_name or "").lower():
+            setting.platform_name = PRODUCT_NAME
             await self.db.commit()
             await self.db.refresh(setting)
         return setting

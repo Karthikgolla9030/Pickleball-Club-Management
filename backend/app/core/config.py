@@ -12,6 +12,8 @@ from typing import Any, Union
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.branding import PRODUCT_API_NAME
+
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 
@@ -24,7 +26,7 @@ class Settings(BaseSettings):
     )
 
     # ─── Application ────────────────────────────────────────────
-    APP_NAME: str = "Pickleball API"
+    APP_NAME: str = PRODUCT_API_NAME
     APP_VERSION: str = "1.0.0"
     APP_ENV: str = "development"
     LOG_LEVEL: str = "INFO"

@@ -20,6 +20,7 @@ from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.branding import normalize_product_name
 from app.core.legal_and_help_defaults import (
     DEFAULT_FAQS,
     DEFAULT_HELP_ARTICLES,
@@ -71,6 +72,34 @@ def _slugify(text: str) -> str:
     s = text.strip().lower()
     s = re.sub(r"[^\w\s-]", "", s)
     return re.sub(r"[-\s]+", "-", s).strip("-")
+
+
+def _to_version_response(ver: LegalDocumentVersion) -> LegalDocumentVersionResponse:
+    """Serialize a legal document version with canonical product branding."""
+    resp = LegalDocumentVersionResponse.model_validate(ver)
+    resp.title = normalize_product_name(resp.title)
+    resp.content = normalize_product_name(resp.content)
+    if resp.change_summary:
+        resp.change_summary = normalize_product_name(resp.change_summary)
+    return resp
+
+
+def _to_article_response(article: HelpArticle) -> HelpArticleResponse:
+    """Serialize a help article with canonical product branding."""
+    resp = HelpArticleResponse.model_validate(article)
+    resp.title = normalize_product_name(resp.title)
+    resp.content = normalize_product_name(resp.content)
+    resp.category_name = article.category.name if article.category else None
+    return resp
+
+
+def _to_faq_response(faq: FAQ) -> FAQResponse:
+    """Serialize a help FAQ item with canonical product branding."""
+    resp = FAQResponse.model_validate(faq)
+    resp.question = normalize_product_name(resp.question)
+    resp.answer = normalize_product_name(resp.answer)
+    resp.category_name = faq.category.name if faq.category else None
+    return resp
 
 
 class LegalAndHelpService:
@@ -222,11 +251,7 @@ class LegalAndHelpService:
 
         res = await self.db.execute(stmt)
         faqs = res.scalars().all()
-        items = []
-        for f in faqs:
-            item = FAQResponse.model_validate(f)
-            item.category_name = f.category.name if f.category else None
-            items.append(item)
+        items = [_to_faq_response(f) for f in faqs]
         return FAQsListResponse(items=items, total=len(items))
 
     async def list_articles(
@@ -259,11 +284,7 @@ class LegalAndHelpService:
 
         res = await self.db.execute(stmt)
         articles = res.scalars().all()
-        items = []
-        for a in articles:
-            item = HelpArticleResponse.model_validate(a)
-            item.category_name = a.category.name if a.category else None
-            items.append(item)
+        items = [_to_article_response(a) for a in articles]
         return HelpArticlesListResponse(items=items, total=len(items))
 
     async def get_article(self, slug_or_id: str) -> HelpArticleResponse:
@@ -286,9 +307,7 @@ class LegalAndHelpService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Help article not found or unpublished.",
             )
-        item = HelpArticleResponse.model_validate(article)
-        item.category_name = article.category.name if article.category else None
-        return item
+        return _to_article_response(article)
 
     # ─── Public & Portal Legal Documents ─────────────────────────────────────
 
@@ -354,7 +373,7 @@ class LegalAndHelpService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"No published version found for document '{doc.title}'.",
             )
-        return LegalDocumentVersionResponse.model_validate(ver)
+        return _to_version_response(ver)
 
     async def list_pending_acceptances(
         self,
@@ -435,13 +454,13 @@ class LegalAndHelpService:
                     pending_items.append(
                         PendingAcceptanceItem(
                             document_type=doc.document_type,
-                            document_title=doc.title,
+                            document_title=normalize_product_name(doc.title),
                             document_id=doc.id,
                             version_id=curr_ver.id,
                             version=curr_ver.version,
                             effective_date=curr_ver.effective_date,
                             requires_renewed_acceptance=curr_ver.requires_renewed_acceptance,
-                            content_summary=curr_ver.change_summary or doc.title,
+                            content_summary=normalize_product_name(curr_ver.change_summary or doc.title),
                         )
                     )
 
@@ -618,11 +637,7 @@ class LegalAndHelpService:
         stmt = select(FAQ).options(selectinload(FAQ.category)).order_by(FAQ.display_order.asc(), FAQ.created_at.asc())
         res = await self.db.execute(stmt)
         faqs = res.scalars().all()
-        items = []
-        for f in faqs:
-            item = FAQResponse.model_validate(f)
-            item.category_name = f.category.name if f.category else None
-            items.append(item)
+        items = [_to_faq_response(f) for f in faqs]
         return FAQsListResponse(items=items, total=len(items))
 
     async def admin_create_faq(self, payload: FAQCreateRequest) -> FAQResponse:
@@ -682,11 +697,7 @@ class LegalAndHelpService:
         )
         res = await self.db.execute(stmt)
         articles = res.scalars().all()
-        items = []
-        for a in articles:
-            item = HelpArticleResponse.model_validate(a)
-            item.category_name = a.category.name if a.category else None
-            items.append(item)
+        items = [_to_article_response(a) for a in articles]
         return HelpArticlesListResponse(items=items, total=len(items))
 
     async def admin_create_article(self, payload: HelpArticleCreateRequest) -> HelpArticleResponse:
@@ -764,7 +775,7 @@ class LegalAndHelpService:
             published_vers = [v for v in d.versions if v.status == DocumentVersionStatus.PUBLISHED.value]
             if published_vers:
                 published_vers.sort(key=lambda x: x.published_at or x.created_at, reverse=True)
-                resp.current_version = LegalDocumentVersionResponse.model_validate(published_vers[0])
+                resp.current_version = _to_version_response(published_vers[0])
             out.append(resp)
         return out
 
@@ -784,8 +795,8 @@ class LegalAndHelpService:
         published_vers = [v for v in doc.versions if v.status == DocumentVersionStatus.PUBLISHED.value]
         if published_vers:
             published_vers.sort(key=lambda x: x.published_at or x.created_at, reverse=True)
-            resp.current_version = LegalDocumentVersionResponse.model_validate(published_vers[0])
-        resp.versions = [LegalDocumentVersionResponse.model_validate(v) for v in doc.versions]
+            resp.current_version = _to_version_response(published_vers[0])
+        resp.versions = [_to_version_response(v) for v in doc.versions]
         resp.versions.sort(key=lambda x: x.created_at, reverse=True)
         return resp
 
@@ -809,8 +820,8 @@ class LegalAndHelpService:
         published_vers = [v for v in doc.versions if v.status == DocumentVersionStatus.PUBLISHED.value]
         if published_vers:
             published_vers.sort(key=lambda x: x.published_at or x.created_at, reverse=True)
-            resp.current_version = LegalDocumentVersionResponse.model_validate(published_vers[0])
-        resp.versions = [LegalDocumentVersionResponse.model_validate(v) for v in doc.versions]
+            resp.current_version = _to_version_response(published_vers[0])
+        resp.versions = [_to_version_response(v) for v in doc.versions]
         resp.versions.sort(key=lambda x: x.created_at, reverse=True)
         return resp
 

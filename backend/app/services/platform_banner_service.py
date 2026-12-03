@@ -19,6 +19,7 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.branding import PRODUCT_NAME
 from app.models.platform_banner import PlatformBanner
 from app.schemas.platform_banner import (
     PlatformBannerResponse,
@@ -160,7 +161,7 @@ class PlatformBannerService:
             setting = await PlatformSettingsService(self.db).get_or_create_settings()
             p_name = setting.platform_name
         except Exception:
-            p_name = "Pickleball"
+            p_name = PRODUCT_NAME
 
         if not banner:
             defaults = DEFAULT_BANNER_CONFIGS.get(clean_type, {})
@@ -189,7 +190,7 @@ class PlatformBannerService:
             setting = await PlatformSettingsService(self.db).get_or_create_settings()
             p_name = setting.platform_name
         except Exception:
-            p_name = "Pickleball"
+            p_name = PRODUCT_NAME
         resp = PlatformBannerResponse.model_validate(banner)
         resp.platform_name = p_name
         builtin_url = BUILTIN_BANNER_URLS.get(banner.banner_type)
@@ -293,7 +294,7 @@ class PlatformBannerService:
             setting = await PlatformSettingsService(self.db).get_or_create_settings()
             p_name = setting.platform_name
         except Exception:
-            p_name = "Pickleball"
+            p_name = PRODUCT_NAME
 
         if banner.banner_type in ("owner_home", "player_home"):
             banner.title = f"Welcome to {p_name}"

@@ -74,7 +74,7 @@ export function ClubHeroCarousel({
     const ownerBannerImage = resolveOwnerBanner(platformBanner);
 
     let resolvedTitle = 'Play Together\nGrow Stronger';
-    if (platformBanner?.title && !platformBanner.title.includes('Aught2')) {
+    if (platformBanner?.title && !/aught\s*2/i.test(platformBanner.title)) {
       resolvedTitle = platformBanner.title;
     } else if (effectiveClubName) {
       resolvedTitle = `Welcome to\n${effectiveClubName}`;
@@ -83,7 +83,7 @@ export function ClubHeroCarousel({
     let resolvedTag = 'COMMUNITY';
     if (platformName && platformName.trim().length > 0) {
       resolvedTag = platformName.trim().toUpperCase();
-    } else if (platformBanner?.title && !platformBanner.title.includes('Aught2')) {
+    } else if (platformBanner?.title && !/aught\s*2/i.test(platformBanner.title)) {
       const match = platformBanner.title.match(/Welcome to (.+)/i);
       if (match && match[1]) {
         resolvedTag = match[1].trim().toUpperCase();

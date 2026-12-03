@@ -27,6 +27,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { Badge } from '@/components/Badge';
 import { Card } from '@/components/Card';
+import { sanitizeProductBranding } from '@/constants';
 import {
   PendingAcceptanceItem,
   legalApi,
@@ -141,12 +142,16 @@ export function PendingAcceptancesModal() {
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
             {pendingDocs.map((doc) => {
               const isChecked = Boolean(acceptedDocIds[doc.version_id]);
+              const cleanDocTitle = sanitizeProductBranding(doc.document_title);
+              const cleanSummary = doc.content_summary
+                ? sanitizeProductBranding(doc.content_summary)
+                : '';
               return (
                 <View key={doc.version_id} style={styles.docItem}>
                   <View style={styles.docHeader}>
                     <View style={styles.docTitleRow}>
                       <FileText size={16} color={Colors.brand.primary} />
-                      <AppText style={styles.docTitle}>{doc.document_title}</AppText>
+                      <AppText style={styles.docTitle}>{cleanDocTitle}</AppText>
                       <Badge variant="success" size="sm" label={doc.version} />
                     </View>
 
@@ -160,8 +165,8 @@ export function PendingAcceptancesModal() {
                     </TouchableOpacity>
                   </View>
 
-                  {doc.content_summary ? (
-                    <AppText style={styles.docSummary}>{doc.content_summary}</AppText>
+                  {cleanSummary ? (
+                    <AppText style={styles.docSummary}>{cleanSummary}</AppText>
                   ) : null}
 
                   {doc.effective_date && (
@@ -180,7 +185,7 @@ export function PendingAcceptancesModal() {
                       {isChecked && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
                     </View>
                     <AppText style={styles.checkboxLabel}>
-                      I have read and agree to the updated {doc.document_title} ({doc.version})
+                      I have read and agree to the updated {cleanDocTitle} ({doc.version})
                     </AppText>
                   </TouchableOpacity>
                 </View>

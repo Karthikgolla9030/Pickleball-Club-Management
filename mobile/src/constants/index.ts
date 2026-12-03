@@ -1,8 +1,11 @@
 /**
- * Aught2 Pickleball — Application Constants
+ * Pickleball — Application Constants
  */
 
 import Constants from 'expo-constants';
+import { PRODUCT_NAME, PRODUCT_FULL_TITLE, sanitizeProductBranding } from './branding';
+
+export { PRODUCT_NAME, PRODUCT_FULL_TITLE, sanitizeProductBranding };
 
 declare const __DEV__: boolean;
 declare const process: { env: { [key: string]: string | undefined } };
@@ -16,7 +19,7 @@ function resolveApiBase(): string {
     const cleanUrl = envUrl.replace(/\/+$/, '');
     if (!isDev && (cleanUrl.startsWith('http://localhost') || cleanUrl.startsWith('http://127.0.0.1'))) {
       console.warn(
-        `[Aught2 PWA Warning] Production build is using local URL (${cleanUrl}). ` +
+        `[${PRODUCT_NAME} PWA Warning] Production build is using local URL (${cleanUrl}). ` +
         'Browsers will block HTTP requests on HTTPS PWA deployments. ' +
         'Ensure EXPO_PUBLIC_API_URL is set to your production HTTPS backend.'
       );
@@ -27,7 +30,7 @@ function resolveApiBase(): string {
   // 2. Production build without EXPO_PUBLIC_API_URL
   if (!isDev) {
     const errorMsg =
-      '[Aught2 PWA Configuration Error] EXPO_PUBLIC_API_URL is missing! ' +
+      `[${PRODUCT_NAME} PWA Configuration Error] EXPO_PUBLIC_API_URL is missing! ` +
       'Please set EXPO_PUBLIC_API_URL in your Vercel Project Environment Variables to your HTTPS FastAPI backend URL.';
     const g = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : {};
     const win = g.window as { location?: { origin?: string } } | undefined;
@@ -511,7 +514,7 @@ export const APP_BRANDING = {
 } as const;
 
 export const APP_CONFIG = {
-  NAME: 'Pickleball',
+  NAME: PRODUCT_NAME,
   VERSION: '1.0.0',
   /** Timeout for read (GET) requests */
   API_TIMEOUT_MS: 30000,

@@ -65,6 +65,8 @@ export type { BannerSlide } from './PlayerHeroBanner';
 export * from './platform';
 export { LegalAndHelpManager } from './platform/LegalAndHelpManager';
 export { PendingAcceptancesModal } from './legal/PendingAcceptancesModal';
+export { LegalDocumentLayout } from './legal/LegalDocumentLayout';
+export { LegalMarkdownBody } from './legal/LegalMarkdownBody';
 export { RequesterSupportSection } from './support/RequesterSupportSection';
 export { KnowledgeBaseSection } from './support/KnowledgeBaseSection';
 export { HelpSupportScreen } from './support/HelpSupportScreen';

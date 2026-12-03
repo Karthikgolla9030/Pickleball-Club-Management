@@ -155,7 +155,7 @@ async def test_platform_settings_no_secret_exposure(
     runtime = data["runtime_settings"]
     readonly = data["read_only_config"]
 
-    assert runtime["platform_name"] == "Aught2 Pickleball"
+    assert runtime["platform_name"] == "Pickleball"
     assert runtime["allow_new_club_registrations"] is True
     assert runtime["max_upload_size_mb"] == 5
 
@@ -212,7 +212,7 @@ async def test_platform_settings_update_and_audit(
     assert audit_entry.actor_email == platform_owner.email
     assert audit_entry.reason == "Scheduled infrastructure maintenance window"
     assert "platform_name" in audit_entry.details["changed_keys"]
-    assert audit_entry.details["before"]["platform_name"] == "Aught2 Pickleball"
+    assert audit_entry.details["before"]["platform_name"] == "Pickleball"
     assert audit_entry.details["after"]["platform_name"] == "Pickleball World Global"
 
 
@@ -310,3 +310,38 @@ async def test_runtime_enforcement_club_and_user_registrations(
     assert re_enable_resp.status_code == 200
     assert re_enable_resp.json()["runtime_settings"]["allow_new_club_registrations"] is True
     assert re_enable_resp.json()["runtime_settings"]["allow_user_registrations"] is True
+
+
+@pytest.mark.asyncio
+async def test_legal_documents_normalize_legacy_product_name(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """Verify legal endpoints normalize legacy Aught2 product branding to Pickleball."""
+    from app.models.legal_and_help import DocumentVersionStatus, LegalDocument, LegalDocumentVersion
+    from app.services.legal_and_help_service import LegalAndHelpService
+
+    await LegalAndHelpService(db_session).seed_defaults_if_empty()
+
+    # Simulate legacy DB row containing Aught2 Pickleball
+    doc_res = await db_session.execute(
+        select(LegalDocument).where(LegalDocument.document_type == "privacy_policy")
+    )
+    doc = doc_res.scalar_one()
+    ver_res = await db_session.execute(
+        select(LegalDocumentVersion).where(
+            LegalDocumentVersion.document_id == doc.id,
+            LegalDocumentVersion.status == DocumentVersionStatus.PUBLISHED.value,
+        )
+    )
+    ver = ver_res.scalar_one()
+    ver.content = ver.content.replace("Pickleball", "Aught2 Pickleball")
+    db_session.add(ver)
+    await db_session.commit()
+
+    resp = await async_client.get("/api/v1/legal/documents/privacy_policy")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "Aught2" not in data["content"]
+    assert "Pickleball — Privacy Policy" in data["content"]
+    assert data["version"] == ver.version
