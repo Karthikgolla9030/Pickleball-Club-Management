@@ -83,7 +83,10 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
     normalizedPath === '/player/courts' ||
     normalizedPath === '/player/book-court-club';
   const isPlayerEventsActive = normalizedPath === '/player/events';
-  const isPlayerProfileActive = normalizedPath === '/player/profile';
+  const isPlayerProfileActive =
+    normalizedPath === '/player/profile' ||
+    normalizedPath === '/player/personal-info' ||
+    normalizedPath === '/player/playing-details';
 
   // Active checks for Club
   const isClubHomeActive = normalizedPath === '/club-portal' || normalizedPath === '/club-portal/index';
@@ -91,7 +94,10 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
   const isClubTournamentsActive = normalizedPath === '/club-portal/tournaments';
   const isClubLeaguesActive = normalizedPath === '/club-portal/leagues';
   const isClubEventsActive = normalizedPath === '/club-portal/events';
-  const isClubProfileActive = normalizedPath === '/club-portal/profile';
+  const isClubProfileActive =
+    normalizedPath === '/club-portal/profile' ||
+    normalizedPath === '/club-portal/personal-info' ||
+    normalizedPath === '/club-portal/club-details';
 
   const handleNavigate = (route: string) => {
     const cleanTarget = route.replace(/\/$/, '') || '/';

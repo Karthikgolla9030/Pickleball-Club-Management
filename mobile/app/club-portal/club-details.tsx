@@ -491,6 +491,38 @@ export default function ClubDetailsScreen() {
       <PortalSectionHeader
         title="Club Details"
         showBack={router.canGoBack()}
+        fallbackRoute="/club-portal/profile"
+        onBack={() => {
+          const goBack = () => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace('/club-portal/profile' as any);
+            }
+          };
+          if (isEditing && hasUnsavedEdits) {
+            if (Platform.OS === 'web' && typeof window !== 'undefined') {
+              if (
+                window.confirm(
+                  'You have unsaved club detail changes. Discard changes and leave?'
+                )
+              ) {
+                goBack();
+              }
+              return;
+            }
+            Alert.alert(
+              'Unsaved Changes',
+              'You have unsaved club detail changes. Discard them?',
+              [
+                { text: 'Keep Editing', style: 'cancel' },
+                { text: 'Discard', style: 'destructive', onPress: goBack },
+              ]
+            );
+            return;
+          }
+          goBack();
+        }}
         bottomGap
       />
 

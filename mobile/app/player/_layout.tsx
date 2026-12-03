@@ -91,6 +91,8 @@ export default function PlayerLayout() {
         >
           <Stack.Screen name="index" />
           <Stack.Screen name="profile" />
+          <Stack.Screen name="personal-info" />
+          <Stack.Screen name="playing-details" />
           <Stack.Screen name="explore-clubs" />
           <Stack.Screen name="club-details" />
           <Stack.Screen name="clubs" />

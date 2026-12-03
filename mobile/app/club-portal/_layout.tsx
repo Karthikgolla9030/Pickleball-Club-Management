@@ -241,6 +241,7 @@ export default function ClubLayout() {
           <Stack.Screen name="preferences" />
           <Stack.Screen name="notification-settings" />
           <Stack.Screen name="profile" />
+          <Stack.Screen name="personal-info" />
           <Stack.Screen name="club-details" />
           <Stack.Screen name="club-policies" />
           <Stack.Screen name="help-support" />
