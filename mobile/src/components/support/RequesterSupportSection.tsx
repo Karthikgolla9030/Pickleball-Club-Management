@@ -136,8 +136,8 @@ export function RequesterSupportSection({
 
   const [activeSubTab, setActiveSubTab] = useState<'tickets' | 'submit'>(initialSubTab);
 
-  // Allow parent (e.g. Knowledge Base "New Ticket" CTA) to switch cleanly to New Ticket
-  const lastSignalRef = useRef(subTabSignal);
+  // Allow parent (e.g. Knowledge Base "Contact Support" CTA) to switch cleanly to New Ticket
+  const lastSignalRef = useRef(0);
   useEffect(() => {
     if (subTabSignal !== lastSignalRef.current) {
       lastSignalRef.current = subTabSignal;

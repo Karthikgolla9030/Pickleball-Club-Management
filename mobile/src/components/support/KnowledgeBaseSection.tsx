@@ -1,16 +1,15 @@
 /**
- * KnowledgeBaseSection — Clean, role-aware Knowledge Base for Club & Player Help & Support.
+ * KnowledgeBaseSection — Minimal, category-driven Knowledge Base for Player & Club Help & Support.
  *
- * Features:
- * - Compact role-contextual intro (zero oversized promotional banners)
- * - Continuous-typing SearchInput filtering FAQs, Guides, and Categories
- * - Responsive Browse-by-Topic grid (2 columns on mobile, 3 on tablet/desktop)
- * - Grouped FAQ sections with clear category headings and unified hairline cards
- * - Interactive Article Reader modal with formatted Markdown guide content
- * - Role-specific Legal & Policies links and quiet Support Ticket escalation
+ * Structure:
+ * - Stationary full-width FAQ search input ("Search help topics...") preserving focus on continuous typing
+ * - Overview: Vertically stacked role-relevant categories (icon, medium title, regular description, chevron)
+ * - Category Detail View: Back navigation, category title & description, expandable FAQ list, & guides
+ * - Fixed compact bottom support bar ("Need more help?" / "Raise a support ticket" + "Contact Support")
+ * - Zero legal document navigation inside Help & Support (legal docs stay in Profile & Settings)
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   LayoutAnimation,
@@ -21,28 +20,25 @@ import {
   StyleSheet,
   TouchableOpacity,
   UIManager,
-  useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 import {
   AlertCircle,
   ArrowLeft,
   Award,
+  BarChart3,
+  Bell,
   BookOpen,
   Building2,
   Calendar,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
+  Compass,
   CreditCard,
-  FileCheck,
-  FileText,
   GraduationCap,
   HelpCircle,
-  LifeBuoy,
   RefreshCw,
-  Shield,
   ShieldCheck,
   Trophy,
   UserCheck,
@@ -57,7 +53,7 @@ import {
   HelpCategoryItem,
   helpApi,
 } from '@/services/api';
-import { Colors, Radius, Spacing, getBottomNavPadding } from '@/theme';
+import { Colors, Radius, Spacing } from '@/theme';
 import { ArticleReaderModal } from './ArticleReaderModal';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -67,6 +63,8 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 export interface KnowledgeBaseSectionProps {
   mode: 'club' | 'player';
   clubName?: string | null;
+  selectedCategoryId?: string | null;
+  onSelectCategory?: (categoryId: string | null) => void;
   onContactSupport: () => void;
 }
 
@@ -74,31 +72,62 @@ const CONTENT_MAX_WIDTH = 680;
 
 function getCategoryIcon(slug: string, name: string) {
   const key = `${slug} ${name}`.toLowerCase();
+  if (key.includes('getting-started') || key.includes('started')) return Compass;
   if (key.includes('booking') || key.includes('court-booking')) return Calendar;
   if (key.includes('payment') || key.includes('billing') || key.includes('refund')) return CreditCard;
   if (key.includes('membership') || key.includes('plan')) return Award;
-  if (key.includes('tournament') || key.includes('league')) return Trophy;
+  if (key.includes('tournament') || key.includes('league') || key.includes('rating')) return Trophy;
+  if (key.includes('event')) return CalendarDays;
   if (key.includes('lesson') || key.includes('coach')) return GraduationCap;
+  if (key.includes('notification') || key.includes('alert')) return Bell;
   if (key.includes('account') || key.includes('profile')) return UserCheck;
+  if (key.includes('report') || key.includes('analytic')) return BarChart3;
   if (key.includes('club-op') || key.includes('facility') || key.includes('court')) return Building2;
   if (key.includes('staff') || key.includes('role') || key.includes('permission')) return ShieldCheck;
   return HelpCircle;
 }
 
+function matchesSearchTokens(haystackParts: Array<string | null | undefined>, query: string): boolean {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  const haystack = haystackParts
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  if (haystack.includes(normalized)) return true;
+  const tokens = normalized.split(/\s+/).filter(Boolean);
+  return tokens.length > 1 && tokens.every((t) => haystack.includes(t));
+}
+
 export function KnowledgeBaseSection({
   mode,
   clubName,
+  selectedCategoryId: controlledCategoryId,
+  onSelectCategory,
   onContactSupport,
 }: KnowledgeBaseSectionProps) {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
-
+  const scrollRef = useRef<ScrollView>(null);
   const isClub = mode === 'club';
+
+  const [internalCategoryId, setInternalCategoryId] = useState<string | null>(null);
+  const selectedCategoryId =
+    controlledCategoryId !== undefined ? controlledCategoryId : internalCategoryId;
+
+  const setSelectedCategory = useCallback(
+    (categoryId: string | null) => {
+      if (onSelectCategory) {
+        onSelectCategory(categoryId);
+      } else {
+        setInternalCategoryId(categoryId);
+      }
+      setExpandedFaqId(null);
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    },
+    [onSelectCategory]
+  );
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categories, setCategories] = useState<HelpCategoryItem[]>([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [articles, setArticles] = useState<HelpArticleItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -129,7 +158,7 @@ export function KnowledgeBaseSection({
         const msg =
           err?.response?.data?.detail ||
           err?.message ||
-          'Unable to load help articles right now.';
+          'Unable to load help topics right now.';
         setLoadError(msg);
       } finally {
         setIsLoading(false);
@@ -143,61 +172,89 @@ export function KnowledgeBaseSection({
     loadKnowledgeBase(false);
   }, [loadKnowledgeBase]);
 
-  // Precompute counts per category
+  useEffect(() => {
+    setExpandedFaqId(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [selectedCategoryId]);
+
+  const categoryById = useMemo(() => {
+    const map = new Map<string, HelpCategoryItem>();
+    categories.forEach((c) => map.set(c.id, c));
+    return map;
+  }, [categories]);
+
+  // Precompute role-filtered FAQ & article counts per category
   const countsByCategory = useMemo(() => {
     const map: Record<string, { faqs: number; articles: number }> = {};
     faqs.forEach((f) => {
-      const cid = f.category_id || '__uncategorized__';
+      const cid = f.category_id || '__general__';
       if (!map[cid]) map[cid] = { faqs: 0, articles: 0 };
       map[cid].faqs += 1;
     });
     articles.forEach((a) => {
-      const cid = a.category_id || '__uncategorized__';
+      const cid = a.category_id || '__general__';
       if (!map[cid]) map[cid] = { faqs: 0, articles: 0 };
       map[cid].articles += 1;
     });
     return map;
   }, [faqs, articles]);
 
+  // Display categories that have content for this audience (fall back to all if completely empty)
+  const visibleCategories = useMemo(() => {
+    const hasAnyContent = faqs.length > 0 || articles.length > 0;
+    if (!hasAnyContent) return categories;
+    return categories.filter((c) => {
+      const counts = countsByCategory[c.id];
+      return counts && counts.faqs + counts.articles > 0;
+    });
+  }, [categories, countsByCategory, faqs.length, articles.length]);
+
   const selectedCategory = useMemo(
-    () => categories.find((c) => c.id === selectedCategoryId) || null,
-    [categories, selectedCategoryId]
+    () => (selectedCategoryId ? categoryById.get(selectedCategoryId) || null : null),
+    [categoryById, selectedCategoryId]
   );
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const normalizedQuery = searchQuery.trim();
   const isSearching = normalizedQuery.length > 0;
 
   const filteredFaqs = useMemo(() => {
     return faqs.filter((faq) => {
       const matchesCat = !selectedCategoryId || faq.category_id === selectedCategoryId;
       if (!matchesCat) return false;
-      if (!normalizedQuery) return true;
-      return (
-        faq.question.toLowerCase().includes(normalizedQuery) ||
-        faq.answer.toLowerCase().includes(normalizedQuery) ||
-        (faq.category_name || '').toLowerCase().includes(normalizedQuery)
+      if (!isSearching) return true;
+      const cat = faq.category_id ? categoryById.get(faq.category_id) : undefined;
+      return matchesSearchTokens(
+        [faq.question, faq.answer, faq.category_name, cat?.name, cat?.description],
+        normalizedQuery
       );
     });
-  }, [faqs, selectedCategoryId, normalizedQuery]);
+  }, [faqs, selectedCategoryId, isSearching, normalizedQuery, categoryById]);
 
   const filteredArticles = useMemo(() => {
     return articles.filter((art) => {
       const matchesCat = !selectedCategoryId || art.category_id === selectedCategoryId;
       if (!matchesCat) return false;
-      if (!normalizedQuery) return true;
-      return (
-        art.title.toLowerCase().includes(normalizedQuery) ||
-        art.content.toLowerCase().includes(normalizedQuery) ||
-        (art.category_name || '').toLowerCase().includes(normalizedQuery)
+      if (!isSearching) return true;
+      const cat = art.category_id ? categoryById.get(art.category_id) : undefined;
+      return matchesSearchTokens(
+        [art.title, art.content, art.category_name, cat?.name, cat?.description],
+        normalizedQuery
       );
     });
-  }, [articles, selectedCategoryId, normalizedQuery]);
+  }, [articles, selectedCategoryId, isSearching, normalizedQuery, categoryById]);
 
-  // Group filtered FAQs cleanly by category order
+  const uncategorizedFaqs = useMemo(
+    () => faqs.filter((f) => !f.category_id),
+    [faqs]
+  );
+
+  const uncategorizedArticles = useMemo(
+    () => articles.filter((a) => !a.category_id),
+    [articles]
+  );
+
+  // Group filtered FAQs cleanly by category display order
   const groupedFaqSections = useMemo(() => {
-    const catById = new Map<string, HelpCategoryItem>();
-    categories.forEach((c) => catById.set(c.id, c));
-
     const buckets = new Map<
       string,
       { id: string; title: string; slug: string; order: number; items: FAQItem[] }
@@ -205,7 +262,7 @@ export function KnowledgeBaseSection({
 
     filteredFaqs.forEach((faq) => {
       const cid = faq.category_id || '__general__';
-      const cat = faq.category_id ? catById.get(faq.category_id) : undefined;
+      const cat = faq.category_id ? categoryById.get(faq.category_id) : undefined;
       if (!buckets.has(cid)) {
         buckets.set(cid, {
           id: cid,
@@ -219,7 +276,14 @@ export function KnowledgeBaseSection({
     });
 
     return Array.from(buckets.values()).sort((a, b) => a.order - b.order);
-  }, [filteredFaqs, categories]);
+  }, [filteredFaqs, categoryById]);
+
+  const matchingCategories = useMemo(() => {
+    if (!isSearching || selectedCategoryId) return [];
+    return visibleCategories.filter((cat) =>
+      matchesSearchTokens([cat.name, cat.description], normalizedQuery)
+    );
+  }, [isSearching, selectedCategoryId, visibleCategories, normalizedQuery]);
 
   const toggleFaq = (id: string) => {
     if (Platform.OS !== 'web') {
@@ -228,63 +292,155 @@ export function KnowledgeBaseSection({
     setExpandedFaqId((prev) => (prev === id ? null : id));
   };
 
-  // Responsive topic grid calculations (prevents overflow at 320px and awkward stretching on desktop)
-  const contentWidth = Math.max(280, Math.min(windowWidth, CONTENT_MAX_WIDTH) - Spacing[4] * 2);
-  const gridCols = windowWidth >= 600 ? 3 : 2;
-  const gridGap = 10;
-  const tileWidth = Math.floor((contentWidth - gridGap * (gridCols - 1)) / gridCols);
+  const renderFaqCard = (items: FAQItem[]) => (
+    <View style={styles.groupedCard}>
+      <View style={styles.groupedCardInner}>
+        {items.map((faq, index) => {
+          const isExpanded = expandedFaqId === faq.id;
+          const isLast = index === items.length - 1;
+          return (
+            <View
+              key={faq.id}
+              style={!isLast ? styles.rowBorderBottom : undefined}
+            >
+              <TouchableOpacity
+                style={styles.faqQuestionRow}
+                onPress={() => toggleFaq(faq.id)}
+                activeOpacity={0.72}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: isExpanded }}
+              >
+                <AppText
+                  style={[
+                    styles.faqQuestionText,
+                    isExpanded && styles.faqQuestionTextActive,
+                  ]}
+                >
+                  {faq.question}
+                </AppText>
+                <View
+                  style={[
+                    styles.faqChevronWrap,
+                    Platform.OS === 'web' &&
+                      ({
+                        transitionProperty: 'transform',
+                        transitionDuration: '180ms',
+                        transitionTimingFunction: 'ease-out',
+                        transform: [{ rotate: isExpanded ? '90deg' : '0deg' }],
+                      } as any),
+                  ]}
+                >
+                  {Platform.OS === 'web' ? (
+                    <ChevronRight
+                      size={17}
+                      color={isExpanded ? Colors.brand.primary : Colors.text.tertiary}
+                      strokeWidth={1.9}
+                    />
+                  ) : isExpanded ? (
+                    <ChevronDown
+                      size={17}
+                      color={Colors.brand.primary}
+                      strokeWidth={1.9}
+                    />
+                  ) : (
+                    <ChevronRight
+                      size={17}
+                      color={Colors.text.tertiary}
+                      strokeWidth={1.9}
+                    />
+                  )}
+                </View>
+              </TouchableOpacity>
 
-  const legalLinks = isClub
-    ? [
-        {
-          key: 'club_terms',
-          title: 'Club Terms of Service',
-          subtitle: 'Platform terms for club operators and staff',
-          route: '/legal/club_terms',
-          icon: FileText,
-        },
-        {
-          key: 'privacy_policy',
-          title: 'Privacy Policy',
-          subtitle: 'Member data handling and privacy standards',
-          route: '/legal/privacy_policy',
-          icon: ShieldCheck,
-        },
-        {
-          key: 'club_agreement',
-          title: 'Club / Facility Agreement',
-          subtitle: 'Facility onboarding and operational guidelines',
-          route: '/legal/club_agreement',
-          icon: FileCheck,
-        },
-      ]
-    : [
-        {
-          key: 'player_terms',
-          title: 'Terms of Service',
-          subtitle: 'Player terms, bookings, and community rules',
-          route: '/legal/player_terms',
-          icon: FileText,
-        },
-        {
-          key: 'privacy_policy',
-          title: 'Privacy Policy',
-          subtitle: 'Data protection and account privacy rights',
-          route: '/legal/privacy_policy',
-          icon: Shield,
-        },
-      ];
+              {isExpanded ? (
+                <View style={styles.faqAnswerBox}>
+                  <AppText style={styles.faqAnswerText}>{faq.answer}</AppText>
+                </View>
+              ) : null}
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  const renderArticlesCard = (items: HelpArticleItem[]) => (
+    <View style={styles.groupedCard}>
+      <View style={styles.groupedCardInner}>
+        {items.map((article, idx) => {
+          const isLast = idx === items.length - 1;
+          return (
+            <TouchableOpacity
+              key={article.id}
+              style={[styles.guideRow, !isLast && styles.rowBorderBottom]}
+              onPress={() => setSelectedArticle(article)}
+              activeOpacity={0.7}
+              accessibilityRole="button"
+              accessibilityLabel={`Read guide: ${article.title}`}
+            >
+              <View style={styles.guideIconWrap}>
+                <BookOpen size={16} color={Colors.brand.primary} strokeWidth={2} />
+              </View>
+              <View style={styles.guideTextCol}>
+                <AppText style={styles.guideTitle}>{article.title}</AppText>
+                {article.category_name ? (
+                  <AppText style={styles.guideMeta}>{article.category_name}</AppText>
+                ) : null}
+              </View>
+              <ChevronRight size={17} color={Colors.text.tertiary} strokeWidth={1.9} />
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
 
   const totalSearchMatches = filteredFaqs.length + filteredArticles.length;
 
   return (
-    <>
+    <View style={styles.root}>
+      {/* Fixed Search Field Wrapper (never unmounted — preserves typing focus) */}
+      <View style={styles.searchHeaderWrap}>
+        <View style={styles.searchHeaderInner}>
+          <SearchInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search help topics..."
+            placeholderTextColor={Colors.text.tertiary}
+            containerStyle={styles.searchBox}
+            inputStyle={styles.searchInputText}
+            iconSize={17}
+            iconColor={Colors.text.secondary}
+            clearIconSize={16}
+            clearIconColor={Colors.text.secondary}
+            clearAccessibilityLabel="Clear search"
+          />
+
+          {isSearching ? (
+            <View style={styles.searchSummaryRow}>
+              <AppText style={styles.searchSummaryText}>
+                {totalSearchMatches} {totalSearchMatches === 1 ? 'result' : 'results'} for "
+                {normalizedQuery}"
+                {selectedCategory ? ` in ${selectedCategory.name}` : ''}
+              </AppText>
+              <Pressable
+                onPress={() => setSearchQuery('')}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <AppText style={styles.clearLink}>Clear</AppText>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </View>
+
+      {/* Scrollable Content Above Fixed Bottom Bar */}
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: getBottomNavPadding(insets.bottom) + 32 },
-        ]}
+        contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -297,64 +453,10 @@ export function KnowledgeBaseSection({
         }
       >
         <View style={styles.innerContainer}>
-          {/* Compact Role Intro */}
-          <View style={styles.introBlock}>
-            {isClub && clubName ? (
-              <View style={styles.contextPill}>
-                <Building2 size={12} color={Colors.brand.primary} strokeWidth={2.2} />
-                <AppText style={styles.contextPillText} numberOfLines={1}>
-                  {clubName}
-                </AppText>
-              </View>
-            ) : null}
-            <AppText style={styles.introText}>
-              {isClub
-                ? 'Answers and operational guides for court scheduling, members, billing, and club staff.'
-                : 'Answers on booking courts, memberships, payments, tournaments, events, and your account.'}
-            </AppText>
-          </View>
-
-          {/* Search Field (stable position, never remounted) */}
-          <SearchInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder={
-              isClub
-                ? 'Search club guides, courts, billing, staff...'
-                : 'Search bookings, payments, memberships...'
-            }
-            placeholderTextColor={Colors.text.tertiary}
-            containerStyle={styles.searchBox}
-            inputStyle={styles.searchInputText}
-            iconSize={17}
-            iconColor={Colors.text.secondary}
-            clearIconSize={16}
-            clearIconColor={Colors.text.secondary}
-            clearAccessibilityLabel="Clear knowledge base search"
-          />
-
-          {/* Search Status Line */}
-          {isSearching ? (
-            <View style={styles.searchSummaryRow}>
-              <AppText style={styles.searchSummaryText}>
-                {totalSearchMatches} {totalSearchMatches === 1 ? 'result' : 'results'} for "
-                {searchQuery.trim()}"
-                {selectedCategory ? ` in ${selectedCategory.name}` : ''}
-              </AppText>
-              <Pressable
-                onPress={() => setSearchQuery('')}
-                hitSlop={8}
-                accessibilityRole="button"
-              >
-                <AppText style={styles.clearLink}>Clear</AppText>
-              </Pressable>
-            </View>
-          ) : null}
-
           {isLoading ? (
             <View style={styles.stateBox}>
               <ActivityIndicator size="small" color={Colors.brand.primary} />
-              <AppText style={styles.stateText}>Loading help content...</AppText>
+              <AppText style={styles.stateText}>Loading help topics...</AppText>
             </View>
           ) : loadError ? (
             <View style={styles.errorBox}>
@@ -371,165 +473,67 @@ export function KnowledgeBaseSection({
                 onPress={() => loadKnowledgeBase(false)}
               />
             </View>
-          ) : (
-            <>
-              {/* Active Category Breadcrumb OR Topic Grid */}
-              {!isSearching && selectedCategory ? (
-                <View style={styles.activeCategorySection}>
-                  <Pressable
-                    style={styles.backToTopicsBtn}
-                    onPress={() => {
-                      setSelectedCategoryId(null);
-                      setExpandedFaqId(null);
-                    }}
-                    hitSlop={8}
-                    accessibilityRole="button"
-                  >
-                    <ArrowLeft size={15} color={Colors.brand.primary} strokeWidth={2.2} />
-                    <AppText style={styles.backToTopicsText}>All Topics</AppText>
-                  </Pressable>
+          ) : selectedCategory ? (
+            /* DEDICATED CATEGORY DETAIL VIEW */
+            <View style={styles.sectionStack}>
+              <Pressable
+                style={styles.backToCategoriesBtn}
+                onPress={() => setSelectedCategory(null)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Back to help categories"
+              >
+                <ArrowLeft size={16} color={Colors.brand.primary} strokeWidth={2} />
+                <AppText style={styles.backToCategoriesText}>Back to Categories</AppText>
+              </Pressable>
 
-                  <View style={styles.activeCategoryCard}>
-                    {(() => {
-                      const Icon = getCategoryIcon(selectedCategory.slug, selectedCategory.name);
-                      return (
-                        <View style={styles.topicIconBox}>
-                          <Icon size={18} color={Colors.brand.primary} strokeWidth={2} />
-                        </View>
-                      );
-                    })()}
-                    <View style={styles.activeCategoryText}>
-                      <AppText style={styles.activeCategoryTitle}>{selectedCategory.name}</AppText>
-                      {selectedCategory.description ? (
-                        <AppText style={styles.activeCategoryDesc}>
-                          {selectedCategory.description}
-                        </AppText>
-                      ) : null}
-                    </View>
-                  </View>
-                </View>
-              ) : null}
-
-              {!isSearching && !selectedCategory && categories.length > 0 ? (
-                <View style={styles.sectionBlock}>
-                  <AppText style={styles.eyebrowHeading}>Browse by Topic</AppText>
-                  <View style={[styles.topicGrid, { gap: gridGap }]}>
-                    {categories.map((cat) => {
-                      const Icon = getCategoryIcon(cat.slug, cat.name);
-                      const counts = countsByCategory[cat.id] || { faqs: 0, articles: 0 };
-                      const parts: string[] = [];
-                      if (counts.faqs > 0) parts.push(`${counts.faqs} FAQ${counts.faqs !== 1 ? 's' : ''}`);
-                      if (counts.articles > 0)
-                        parts.push(`${counts.articles} guide${counts.articles !== 1 ? 's' : ''}`);
-                      const metaLabel = parts.length > 0 ? parts.join(' · ') : 'Topic overview';
-
-                      return (
-                        <TouchableOpacity
-                          key={cat.id}
-                          style={[styles.topicTile, { width: tileWidth }]}
-                          onPress={() => {
-                            setSelectedCategoryId(cat.id);
-                            setExpandedFaqId(null);
-                          }}
-                          activeOpacity={0.75}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Browse ${cat.name}`}
-                        >
-                          <View style={styles.topicIconBox}>
-                            <Icon size={17} color={Colors.brand.primary} strokeWidth={2} />
-                          </View>
-                          <AppText style={styles.topicTitle} numberOfLines={2}>
-                            {cat.name}
-                          </AppText>
-                          <AppText style={styles.topicMeta} numberOfLines={1}>
-                            {metaLabel}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Grouped FAQs */}
-              {groupedFaqSections.length > 0 ? (
-                <View style={styles.faqGroupsStack}>
-                  {groupedFaqSections.map((group) => {
-                    const GroupIcon = getCategoryIcon(group.slug, group.title);
-                    return (
-                      <View key={group.id} style={styles.sectionBlock}>
-                        <View style={styles.groupHeaderRow}>
-                          <View style={styles.groupTitleLeft}>
-                            <GroupIcon size={15} color={Colors.brand.primary} strokeWidth={2.2} />
-                            <AppText style={styles.groupHeading}>{group.title}</AppText>
-                          </View>
-                          <AppText style={styles.groupCount}>
-                            {group.items.length} {group.items.length === 1 ? 'question' : 'questions'}
-                          </AppText>
-                        </View>
-
-                        <View style={styles.groupedCard}>
-                          {group.items.map((faq, index) => {
-                            const isExpanded = expandedFaqId === faq.id;
-                            const isLast = index === group.items.length - 1;
-                            return (
-                              <View
-                                key={faq.id}
-                                style={!isLast ? styles.rowBorderBottom : undefined}
-                              >
-                                <TouchableOpacity
-                                  style={styles.faqQuestionRow}
-                                  onPress={() => toggleFaq(faq.id)}
-                                  activeOpacity={0.7}
-                                  accessibilityRole="button"
-                                  accessibilityState={{ expanded: isExpanded }}
-                                >
-                                  <AppText
-                                    style={[
-                                      styles.faqQuestionText,
-                                      isExpanded && styles.faqQuestionTextActive,
-                                    ]}
-                                  >
-                                    {faq.question}
-                                  </AppText>
-                                  {isExpanded ? (
-                                    <ChevronDown
-                                      size={18}
-                                      color={Colors.brand.primary}
-                                      strokeWidth={2.2}
-                                    />
-                                  ) : (
-                                    <ChevronRight
-                                      size={18}
-                                      color={Colors.text.tertiary}
-                                      strokeWidth={2}
-                                    />
-                                  )}
-                                </TouchableOpacity>
-
-                                {isExpanded ? (
-                                  <View style={styles.faqAnswerBox}>
-                                    <AppText style={styles.faqAnswerText}>{faq.answer}</AppText>
-                                  </View>
-                                ) : null}
-                              </View>
-                            );
-                          })}
-                        </View>
+              <View style={styles.categoryHeaderCard}>
+                {(() => {
+                  const Icon = getCategoryIcon(selectedCategory.slug, selectedCategory.name);
+                  return (
+                    <View style={styles.categoryHeaderTop}>
+                      <View style={styles.categoryIconBox}>
+                        <Icon size={18} color={Colors.brand.primary} strokeWidth={1.9} />
                       </View>
-                    );
-                  })}
+                      <View style={styles.categoryHeaderText}>
+                        <AppText style={styles.categoryHeaderTitle}>
+                          {selectedCategory.name}
+                        </AppText>
+                        <AppText style={styles.categoryHeaderCount}>
+                          {filteredFaqs.length}{' '}
+                          {filteredFaqs.length === 1 ? 'question' : 'questions'}
+                          {filteredArticles.length > 0
+                            ? ` · ${filteredArticles.length} ${
+                                filteredArticles.length === 1 ? 'guide' : 'guides'
+                              }`
+                            : ''}
+                        </AppText>
+                      </View>
+                    </View>
+                  );
+                })()}
+                {selectedCategory.description ? (
+                  <AppText style={styles.categoryHeaderDesc}>
+                    {selectedCategory.description}
+                  </AppText>
+                ) : null}
+              </View>
+
+              {filteredFaqs.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <AppText style={styles.eyebrowHeading}>Questions & Answers</AppText>
+                  {renderFaqCard(filteredFaqs)}
                 </View>
               ) : filteredArticles.length === 0 ? (
                 <View style={styles.emptyCard}>
-                  <HelpCircle size={26} color={Colors.text.tertiary} strokeWidth={1.8} />
+                  <HelpCircle size={24} color={Colors.text.tertiary} strokeWidth={1.8} />
                   <AppText style={styles.emptyTitle}>
-                    {isSearching ? 'No matching results' : 'No articles in this topic yet'}
+                    {isSearching ? 'No matching questions' : 'No questions in this category yet'}
                   </AppText>
                   <AppText style={styles.emptySubtitle}>
                     {isSearching
-                      ? 'Try different keywords or clear your search to browse all topics.'
-                      : 'Select another topic or reach out to our support team for direct assistance.'}
+                      ? 'Try a different keyword or clear search to view all questions in this category.'
+                      : 'Browse another topic or create a support ticket for direct help.'}
                   </AppText>
                   <View style={styles.emptyActions}>
                     {isSearching ? (
@@ -539,16 +543,16 @@ export function KnowledgeBaseSection({
                         size="sm"
                         onPress={() => setSearchQuery('')}
                       />
-                    ) : selectedCategory ? (
+                    ) : (
                       <Button
-                        label="Show All Topics"
+                        label="Back to Categories"
                         variant="outline"
                         size="sm"
-                        onPress={() => setSelectedCategoryId(null)}
+                        onPress={() => setSelectedCategory(null)}
                       />
-                    ) : null}
+                    )}
                     <Button
-                      label="Open Support Ticket"
+                      label="Contact Support"
                       variant="primary"
                       size="sm"
                       onPress={onContactSupport}
@@ -557,139 +561,291 @@ export function KnowledgeBaseSection({
                 </View>
               ) : null}
 
-              {/* Guides & Walkthroughs */}
               {filteredArticles.length > 0 ? (
                 <View style={styles.sectionBlock}>
-                  <View style={styles.groupHeaderRow}>
-                    <View style={styles.groupTitleLeft}>
-                      <BookOpen size={15} color={Colors.brand.primary} strokeWidth={2.2} />
-                      <AppText style={styles.groupHeading}>
-                        {isClub ? 'Operations Guides' : 'Help Guides'}
-                      </AppText>
-                    </View>
-                    <AppText style={styles.groupCount}>
-                      {filteredArticles.length} {filteredArticles.length === 1 ? 'guide' : 'guides'}
-                    </AppText>
-                  </View>
-
-                  <View style={styles.groupedCard}>
-                    {filteredArticles.map((article, idx) => {
-                      const isLast = idx === filteredArticles.length - 1;
-                      return (
-                        <TouchableOpacity
-                          key={article.id}
-                          style={[styles.guideRow, !isLast && styles.rowBorderBottom]}
-                          onPress={() => setSelectedArticle(article)}
-                          activeOpacity={0.7}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Read guide: ${article.title}`}
-                        >
-                          <View style={styles.guideIconWrap}>
-                            <BookOpen size={16} color={Colors.brand.primary} strokeWidth={2} />
-                          </View>
-                          <View style={styles.guideTextCol}>
-                            <AppText style={styles.guideTitle} numberOfLines={2}>
-                              {article.title}
-                            </AppText>
-                            {article.category_name ? (
-                              <AppText style={styles.guideMeta} numberOfLines={1}>
-                                {article.category_name}
-                              </AppText>
-                            ) : null}
-                          </View>
-                          <ChevronRight size={17} color={Colors.text.tertiary} strokeWidth={2} />
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+                  <AppText style={styles.eyebrowHeading}>
+                    {isClub ? 'Operations Guides' : 'Step-by-Step Guides'}
+                  </AppText>
+                  {renderArticlesCard(filteredArticles)}
                 </View>
               ) : null}
-
-              {/* Legal & Policies (shown on main overview for clean structure) */}
-              {!isSearching && !selectedCategory ? (
+            </View>
+          ) : isSearching ? (
+            /* SEARCH RESULTS VIEW */
+            <View style={styles.sectionStack}>
+              {matchingCategories.length > 0 && filteredFaqs.length === 0 ? (
                 <View style={styles.sectionBlock}>
-                  <AppText style={styles.eyebrowHeading}>Legal & Policies</AppText>
+                  <AppText style={styles.eyebrowHeading}>Matching Categories</AppText>
                   <View style={styles.groupedCard}>
-                    {legalLinks.map((item, idx) => {
-                      const Icon = item.icon;
-                      const isLast = idx === legalLinks.length - 1;
-                      return (
-                        <TouchableOpacity
-                          key={item.key}
-                          style={[styles.guideRow, !isLast && styles.rowBorderBottom]}
-                          onPress={() => router.push(item.route as any)}
-                          activeOpacity={0.7}
-                          accessibilityRole="button"
-                          accessibilityLabel={item.title}
-                        >
-                          <View style={styles.legalIconWrap}>
-                            <Icon size={17} color={Colors.text.primary} strokeWidth={1.8} />
-                          </View>
-                          <View style={styles.guideTextCol}>
-                            <AppText style={styles.guideTitle}>{item.title}</AppText>
-                            <AppText style={styles.guideMeta} numberOfLines={2}>
-                              {item.subtitle}
-                            </AppText>
-                          </View>
-                          <ChevronRight size={17} color={Colors.text.tertiary} strokeWidth={2} />
-                        </TouchableOpacity>
-                      );
-                    })}
+                    <View style={styles.groupedCardInner}>
+                      {matchingCategories.map((cat, index) => {
+                        const Icon = getCategoryIcon(cat.slug, cat.name);
+                        const isLast = index === matchingCategories.length - 1;
+                        return (
+                          <TouchableOpacity
+                            key={cat.id}
+                            style={[styles.categoryRow, !isLast && styles.rowBorderBottom]}
+                            onPress={() => {
+                              setSearchQuery('');
+                              setSelectedCategory(cat.id);
+                            }}
+                            activeOpacity={0.72}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${cat.name}`}
+                          >
+                            <View style={styles.categoryIconBox}>
+                              <Icon size={18} color={Colors.brand.primary} strokeWidth={1.9} />
+                            </View>
+                            <View style={styles.categoryTextCol}>
+                              <AppText style={styles.categoryRowTitle}>{cat.name}</AppText>
+                              {cat.description ? (
+                                <AppText style={styles.categoryRowDesc}>
+                                  {cat.description}
+                                </AppText>
+                              ) : null}
+                            </View>
+                            <ChevronRight
+                              size={17}
+                              color={Colors.text.tertiary}
+                              strokeWidth={1.9}
+                            />
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
                   </View>
                 </View>
               ) : null}
 
-              {/* Restrained Support Escalation Row */}
-              <View style={styles.escalationRow}>
-                <View style={styles.escalationLeft}>
-                  <View style={styles.escalationIconBox}>
-                    <LifeBuoy size={17} color={Colors.brand.primary} strokeWidth={2} />
-                  </View>
-                  <View style={styles.escalationTextCol}>
-                    <AppText style={styles.escalationTitle}>Still need help?</AppText>
-                    <AppText style={styles.escalationSub}>
-                      {isClub
-                        ? 'Contact platform support for your facility.'
-                        : 'Submit a ticket and track replies anytime.'}
-                    </AppText>
+              {groupedFaqSections.length > 0 ? (
+                <View style={styles.faqGroupsStack}>
+                  {groupedFaqSections.map((group) => {
+                    const GroupIcon = getCategoryIcon(group.slug, group.title);
+                    return (
+                      <View key={group.id} style={styles.sectionBlock}>
+                        <View style={styles.groupHeaderRow}>
+                          <View style={styles.groupTitleLeft}>
+                            <GroupIcon size={15} color={Colors.brand.primary} strokeWidth={2} />
+                            <AppText style={styles.groupHeading}>{group.title}</AppText>
+                          </View>
+                          <AppText style={styles.groupCount}>
+                            {group.items.length}{' '}
+                            {group.items.length === 1 ? 'question' : 'questions'}
+                          </AppText>
+                        </View>
+                        {renderFaqCard(group.items)}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : filteredArticles.length === 0 && matchingCategories.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <HelpCircle size={24} color={Colors.text.tertiary} strokeWidth={1.8} />
+                  <AppText style={styles.emptyTitle}>No matching help topics</AppText>
+                  <AppText style={styles.emptySubtitle}>
+                    Try different keywords or clear search to browse all help categories.
+                  </AppText>
+                  <View style={styles.emptyActions}>
+                    <Button
+                      label="Clear Search"
+                      variant="outline"
+                      size="sm"
+                      onPress={() => setSearchQuery('')}
+                    />
+                    <Button
+                      label="Contact Support"
+                      variant="primary"
+                      size="sm"
+                      onPress={onContactSupport}
+                    />
                   </View>
                 </View>
-                <Button
-                  label="New Ticket"
-                  variant="outline"
-                  size="sm"
-                  onPress={onContactSupport}
-                />
-              </View>
-            </>
+              ) : null}
+
+              {filteredArticles.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <AppText style={styles.eyebrowHeading}>
+                    {isClub ? 'Operations Guides' : 'Step-by-Step Guides'}
+                  </AppText>
+                  {renderArticlesCard(filteredArticles)}
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            /* DEFAULT OVERVIEW: CLEAN STACKED CATEGORIES */
+            <View style={styles.sectionStack}>
+              {isClub && clubName ? (
+                <View style={styles.contextPill}>
+                  <Building2 size={12} color={Colors.brand.primary} strokeWidth={2} />
+                  <AppText style={styles.contextPillText} numberOfLines={1}>
+                    {clubName}
+                  </AppText>
+                </View>
+              ) : null}
+
+              {visibleCategories.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <AppText style={styles.eyebrowHeading}>Help Topics</AppText>
+                  <View style={styles.groupedCard}>
+                    <View style={styles.groupedCardInner}>
+                      {visibleCategories.map((cat, index) => {
+                        const Icon = getCategoryIcon(cat.slug, cat.name);
+                        const isLast = index === visibleCategories.length - 1;
+                        return (
+                          <TouchableOpacity
+                            key={cat.id}
+                            style={[styles.categoryRow, !isLast && styles.rowBorderBottom]}
+                            onPress={() => setSelectedCategory(cat.id)}
+                            activeOpacity={0.72}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open ${cat.name} help category`}
+                          >
+                            <View style={styles.categoryIconBox}>
+                              <Icon size={18} color={Colors.brand.primary} strokeWidth={1.9} />
+                            </View>
+                            <View style={styles.categoryTextCol}>
+                              <AppText style={styles.categoryRowTitle}>{cat.name}</AppText>
+                              {cat.description ? (
+                                <AppText style={styles.categoryRowDesc}>
+                                  {cat.description}
+                                </AppText>
+                              ) : null}
+                            </View>
+                            <ChevronRight
+                              size={17}
+                              color={Colors.text.tertiary}
+                              strokeWidth={1.9}
+                            />
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.emptyCard}>
+                  <HelpCircle size={24} color={Colors.text.tertiary} strokeWidth={1.8} />
+                  <AppText style={styles.emptyTitle}>No help categories available</AppText>
+                  <AppText style={styles.emptySubtitle}>
+                    Our support team is available if you need help with your account or club.
+                  </AppText>
+                  <Button
+                    label="Contact Support"
+                    variant="primary"
+                    size="sm"
+                    onPress={onContactSupport}
+                  />
+                </View>
+              )}
+
+              {uncategorizedFaqs.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <AppText style={styles.eyebrowHeading}>General Questions</AppText>
+                  {renderFaqCard(uncategorizedFaqs)}
+                </View>
+              ) : null}
+
+              {uncategorizedArticles.length > 0 ? (
+                <View style={styles.sectionBlock}>
+                  <AppText style={styles.eyebrowHeading}>
+                    {isClub ? 'Operations Guides' : 'Help Guides'}
+                  </AppText>
+                  {renderArticlesCard(uncategorizedArticles)}
+                </View>
+              ) : null}
+            </View>
           )}
         </View>
       </ScrollView>
+
+      {/* Fixed Compact Bottom Support Action Bar */}
+      <View style={styles.bottomActionBar}>
+        <View style={styles.bottomActionInner}>
+          <View style={styles.bottomActionTextCol}>
+            <AppText style={styles.bottomActionTitle}>Need more help?</AppText>
+            <AppText style={styles.bottomActionSubtitle}>Raise a support ticket</AppText>
+          </View>
+          <Button
+            label="Contact Support"
+            variant="primary"
+            size="sm"
+            onPress={onContactSupport}
+            style={styles.bottomActionBtn}
+          />
+        </View>
+      </View>
 
       <ArticleReaderModal
         article={selectedArticle}
         onClose={() => setSelectedArticle(null)}
       />
-    </>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  searchHeaderWrap: {
+    paddingHorizontal: Spacing[4],
+    paddingTop: Spacing[1.5],
+    paddingBottom: Spacing[2.5],
+    backgroundColor: Colors.background.primary,
+  },
+  searchHeaderInner: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
+    gap: 8,
+  },
+  searchBox: {
+    height: 44,
+    backgroundColor: Colors.surface.default,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.lg,
+    paddingHorizontal: 12,
+    gap: 8,
+  },
+  searchInputText: {
+    fontSize: 14.5,
+    fontWeight: '400',
+    color: Colors.text.primary,
+  },
+  searchSummaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+    gap: 10,
+  },
+  searchSummaryText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '400',
+    color: Colors.text.secondary,
+  },
+  clearLink: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.brand.primary,
+  },
   scroll: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: Spacing[4],
-    paddingTop: Spacing[3],
+    paddingTop: Spacing[1],
+    paddingBottom: Spacing[6],
   },
   innerContainer: {
     width: '100%',
     maxWidth: CONTENT_MAX_WIDTH,
     alignSelf: 'center',
-    gap: Spacing[4],
   },
-  introBlock: {
-    gap: 6,
+  sectionStack: {
+    gap: Spacing[4],
   },
   contextPill: {
     alignSelf: 'flex-start',
@@ -705,44 +861,8 @@ const styles = StyleSheet.create({
   },
   contextPillText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '500',
     color: Colors.text.primary,
-  },
-  introText: {
-    fontSize: 13.5,
-    lineHeight: 19,
-    color: Colors.text.secondary,
-  },
-  searchBox: {
-    height: 44,
-    backgroundColor: Colors.surface.default,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    borderRadius: Radius.lg,
-    paddingHorizontal: 12,
-    gap: 8,
-  },
-  searchInputText: {
-    fontSize: 14,
-    color: Colors.text.primary,
-  },
-  searchSummaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: -6,
-    paddingHorizontal: 2,
-    gap: 10,
-  },
-  searchSummaryText: {
-    flex: 1,
-    fontSize: 12.5,
-    color: Colors.text.secondary,
-  },
-  clearLink: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: Colors.brand.primary,
   },
   stateBox: {
     paddingVertical: Spacing[8],
@@ -751,7 +871,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   stateText: {
-    fontSize: 13,
+    fontSize: 13.5,
     color: Colors.text.secondary,
   },
   errorBox: {
@@ -770,105 +890,138 @@ const styles = StyleSheet.create({
   },
   errorTitle: {
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.status.error,
   },
   errorMessage: {
-    fontSize: 13,
+    fontSize: 13.5,
     color: Colors.text.secondary,
     lineHeight: 19,
   },
   sectionBlock: {
-    gap: 10,
+    gap: 8,
   },
   eyebrowHeading: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.text.secondary,
     textTransform: 'uppercase',
     letterSpacing: 0.6,
+    paddingHorizontal: 2,
   },
-  topicGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'stretch',
-  },
-  topicTile: {
+  groupedCard: {
     backgroundColor: Colors.surface.default,
     borderWidth: 1,
     borderColor: Colors.surface.border,
     borderRadius: Radius.lg,
-    padding: 12,
-    gap: 6,
+    shadowColor: '#101828',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 1,
   },
-  topicIconBox: {
-    width: 32,
-    height: 32,
+  groupedCardInner: {
+    borderRadius: Radius.lg - 1,
+    overflow: 'hidden',
+  },
+  rowBorderBottom: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.surface.borderLight,
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  categoryIconBox: {
+    width: 36,
+    height: 36,
     borderRadius: Radius.md,
     backgroundColor: Colors.brand.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  topicTitle: {
-    fontSize: 13.5,
-    fontWeight: '600',
+  categoryTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  categoryRowTitle: {
+    fontSize: 15,
+    fontWeight: '500',
     color: Colors.text.primary,
+    lineHeight: 20,
+  },
+  categoryRowDesc: {
+    fontSize: 13,
+    fontWeight: '400',
+    color: Colors.text.secondary,
     lineHeight: 18,
   },
-  topicMeta: {
-    fontSize: 11.5,
-    color: Colors.text.secondary,
-  },
-  activeCategorySection: {
-    gap: 10,
-  },
-  backToTopicsBtn: {
+  backToCategoriesBtn: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingVertical: 4,
+    paddingRight: 8,
   },
-  backToTopicsText: {
+  backToCategoriesText: {
     fontSize: 13.5,
-    fontWeight: '600',
+    fontWeight: '500',
     color: Colors.brand.primary,
   },
-  activeCategoryCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+  categoryHeaderCard: {
     backgroundColor: Colors.surface.default,
     borderWidth: 1,
     borderColor: Colors.surface.border,
-    borderLeftWidth: 3,
-    borderLeftColor: Colors.brand.primary,
     borderRadius: Radius.lg,
-    padding: 14,
+    padding: 16,
+    gap: 10,
+    shadowColor: '#101828',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 6,
+    elevation: 1,
   },
-  activeCategoryText: {
+  categoryHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  categoryHeaderText: {
     flex: 1,
     minWidth: 0,
     gap: 2,
   },
-  activeCategoryTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+  categoryHeaderTitle: {
+    fontSize: 16.5,
+    fontWeight: '600',
     color: Colors.text.primary,
+    lineHeight: 22,
   },
-  activeCategoryDesc: {
+  categoryHeaderCount: {
     fontSize: 12.5,
+    fontWeight: '400',
     color: Colors.text.secondary,
-    lineHeight: 18,
+  },
+  categoryHeaderDesc: {
+    fontSize: 13.5,
+    fontWeight: '400',
+    color: Colors.text.secondary,
+    lineHeight: 19,
   },
   faqGroupsStack: {
-    gap: Spacing[4],
+    gap: 16,
   },
   groupHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    paddingHorizontal: 2,
     gap: 8,
   },
   groupTitleLeft: {
@@ -880,63 +1033,59 @@ const styles = StyleSheet.create({
   },
   groupHeading: {
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: '500',
     color: Colors.text.primary,
+    lineHeight: 20,
   },
   groupCount: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '400',
     color: Colors.text.secondary,
     flexShrink: 0,
-  },
-  groupedCard: {
-    backgroundColor: Colors.surface.default,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    borderRadius: Radius.lg,
-    overflow: 'hidden',
-  },
-  rowBorderBottom: {
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.surface.borderLight,
   },
   faqQuestionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 15,
-    paddingVertical: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
     gap: 12,
-    minHeight: 48,
+    minHeight: 52,
   },
   faqQuestionText: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: '600',
+    minWidth: 0,
+    fontSize: 15,
+    fontWeight: '400',
     color: Colors.text.primary,
-    lineHeight: 20,
+    lineHeight: 22,
   },
   faqQuestionTextActive: {
+    fontWeight: '500',
     color: Colors.brand.primaryDark,
   },
+  faqChevronWrap: {
+    flexShrink: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   faqAnswerBox: {
-    backgroundColor: '#F8FBFA',
+    backgroundColor: '#FAFDFB',
     borderTopWidth: 1,
     borderTopColor: Colors.surface.borderLight,
-    borderLeftWidth: 3,
-    borderLeftColor: Colors.brand.primary,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
   },
   faqAnswerText: {
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 14,
+    fontWeight: '400',
+    lineHeight: 21,
     color: Colors.text.secondary,
   },
   guideRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     paddingVertical: 13,
     gap: 12,
   },
@@ -949,30 +1098,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
-  legalIconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.background.primary,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
   guideTextCol: {
     flex: 1,
     minWidth: 0,
     gap: 2,
   },
   guideTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '500',
     color: Colors.text.primary,
-    lineHeight: 19,
+    lineHeight: 20,
   },
   guideMeta: {
-    fontSize: 12,
+    fontSize: 12.5,
+    fontWeight: '400',
     color: Colors.text.secondary,
   },
   emptyCard: {
@@ -986,12 +1125,13 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.text.primary,
     textAlign: 'center',
   },
   emptySubtitle: {
-    fontSize: 13,
+    fontSize: 13.5,
+    fontWeight: '400',
     color: Colors.text.secondary,
     textAlign: 'center',
     lineHeight: 19,
@@ -1003,46 +1143,41 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 6,
   },
-  escalationRow: {
+  bottomActionBar: {
+    backgroundColor: Colors.surface.default,
+    borderTopWidth: 1,
+    borderTopColor: Colors.surface.border,
+    paddingHorizontal: Spacing[4],
+    paddingTop: 10,
+    paddingBottom: 20,
+  },
+  bottomActionInner: {
+    width: '100%',
+    maxWidth: CONTENT_MAX_WIDTH,
+    alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
     gap: 12,
-    backgroundColor: Colors.surface.default,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    borderRadius: Radius.lg,
-    padding: 14,
   },
-  escalationLeft: {
-    flex: 1,
-    minWidth: 180,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  escalationIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.brand.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  escalationTextCol: {
+  bottomActionTextCol: {
     flex: 1,
     minWidth: 0,
     gap: 1,
   },
-  escalationTitle: {
+  bottomActionTitle: {
     fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '500',
     color: Colors.text.primary,
+    lineHeight: 18,
   },
-  escalationSub: {
+  bottomActionSubtitle: {
     fontSize: 12,
+    fontWeight: '400',
     color: Colors.text.secondary,
+    lineHeight: 16,
+  },
+  bottomActionBtn: {
+    flexShrink: 0,
   },
 });

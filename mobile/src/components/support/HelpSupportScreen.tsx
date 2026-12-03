@@ -2,9 +2,9 @@
  * HelpSupportScreen — Unified, role-aware Help & Support layout for Club Side and Player Side.
  *
  * Composes:
- * - Standardized AppHeader ("Help & Support", back navigation, zero clutter)
+ * - Standardized AppHeader ("Help & Support", "Find answers and get assistance", back navigation)
  * - Level-1 SegmentedTabs ("Knowledge Base" | "Support Tickets")
- * - KnowledgeBaseSection (search, topic grid, grouped FAQs, guides, legal links)
+ * - KnowledgeBaseSection (search, stacked categories, category detail view, fixed bottom CTA)
  * - RequesterSupportSection (role-isolated tickets, new ticket form, conversation modal)
  */
 
@@ -45,6 +45,10 @@ export function HelpSupportScreen({
     params.subtab === 'submit' ? 'submit' : 'tickets';
 
   const [activeTab, setActiveTab] = useState<MainTab>(initialMainTab);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [ticketSubTabIntent, setTicketSubTabIntent] = useState<'tickets' | 'submit'>(
+    initialTicketSubTab
+  );
   const [submitSignal, setSubmitSignal] = useState(0);
 
   useEffect(() => {
@@ -54,22 +58,39 @@ export function HelpSupportScreen({
       setActiveTab('kb');
     }
     if (params.subtab === 'submit') {
+      setTicketSubTabIntent('submit');
       setActiveTab('tickets');
       setSubmitSignal((n) => n + 1);
     }
   }, [params.tab, params.subtab]);
 
+  const handleTabChange = (tab: MainTab) => {
+    if (tab === 'tickets') {
+      setTicketSubTabIntent('tickets');
+    }
+    setActiveTab(tab);
+  };
+
   const handleOpenNewTicket = () => {
+    setTicketSubTabIntent('submit');
     setActiveTab('tickets');
     setSubmitSignal((n) => n + 1);
   };
+
+  const isCategoryDetailOpen = activeTab === 'kb' && selectedCategoryId !== null;
 
   return (
     <Screen safeArea edges={['left', 'right']}>
       <AppHeader
         title="Help & Support"
+        subtitle="Find answers and get assistance"
         showBack={true}
         showMenu={false}
+        onBack={
+          isCategoryDetailOpen
+            ? () => setSelectedCategoryId(null)
+            : undefined
+        }
         fallbackRoute={
           mode === 'club' ? '/club-portal/settings' : '/player/profile'
         }
@@ -81,7 +102,7 @@ export function HelpSupportScreen({
           <SegmentedTabs
             tabs={MAIN_TABS}
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={handleTabChange}
           />
         </View>
       </View>
@@ -92,6 +113,8 @@ export function HelpSupportScreen({
           <KnowledgeBaseSection
             mode={mode}
             clubName={clubName}
+            selectedCategoryId={selectedCategoryId}
+            onSelectCategory={setSelectedCategoryId}
             onContactSupport={handleOpenNewTicket}
           />
         ) : (
@@ -99,7 +122,7 @@ export function HelpSupportScreen({
             mode={mode}
             defaultClubId={mode === 'club' ? clubId : null}
             clubName={mode === 'club' ? clubName : null}
-            initialSubTab={initialTicketSubTab}
+            initialSubTab={ticketSubTabIntent}
             subTabSignal={submitSignal}
           />
         )}
