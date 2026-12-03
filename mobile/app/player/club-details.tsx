@@ -320,7 +320,7 @@ export default function PublicClubDetailScreen() {
         style={styles.scroll}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom, 24) + 110 },
+          { paddingBottom: Math.max(insets.bottom + 28, 36) },
         ]}
         refreshControl={
           <RefreshControl
@@ -720,7 +720,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 4,
+    paddingTop: 12,
   },
 
   // Modals

@@ -265,11 +265,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: -45,
     paddingHorizontal: Spacing[4],
-    marginBottom: 14,
+    marginBottom: 18,
   },
   avatarWrapper: {
     position: 'relative',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   avatarCircle: {
     width: 90,
@@ -333,7 +333,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sectionBlock: {
-    gap: 6,
+    gap: 9,
   },
   sectionHeaderTitle: {
     fontSize: 12,
@@ -355,9 +355,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 15,
-    paddingVertical: 13,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    gap: 12,
   },
   rowLeft: {
     flex: 1,
@@ -375,7 +375,7 @@ const styles = StyleSheet.create({
   },
   rowTextCol: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
   rowLabel: {
     fontSize: 14.5,
@@ -385,12 +385,12 @@ const styles = StyleSheet.create({
   rowSubLabel: {
     fontSize: 12.5,
     color: Colors.text.secondary,
-    lineHeight: 17,
+    lineHeight: 17.5,
   },
   rowDivider: {
     height: 1,
     backgroundColor: Colors.surface.border,
-    marginLeft: 63,
+    marginLeft: 64,
   },
   photoMenuContent: {
     paddingVertical: 4,

@@ -435,13 +435,13 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: '#E8EFEA',
-    padding: 13,
-    marginBottom: 14,
+    padding: 15,
+    marginBottom: 16,
     ...Shadows.sm,
   },
   contentRow: {
     flexDirection: 'row',
-    gap: 13,
+    gap: 14,
   },
   imageWrapper: {
     width: 104,

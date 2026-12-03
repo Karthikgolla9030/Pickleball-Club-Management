@@ -911,7 +911,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   contentColumn: {
-    gap: 14,
+    gap: 18,
   },
   loadingContainer: {
     alignItems: 'center',
@@ -928,11 +928,11 @@ const styles = StyleSheet.create({
   // ─── Compact Membership Overview ───────────────────────────────────────────
   overviewCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: '#DCE8E2',
-    padding: 14,
-    gap: 8,
+    padding: 16,
+    gap: 10,
     ...Shadows.sm,
   },
   overviewTopRow: {
@@ -1043,11 +1043,11 @@ const styles = StyleSheet.create({
   // ─── Club Card ─────────────────────────────────────────────────────────────
   clubCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: '#DCE8E2',
-    padding: 14,
-    gap: 10,
+    padding: 16,
+    gap: 12,
     ...Shadows.sm,
   },
   clubCardTop: {

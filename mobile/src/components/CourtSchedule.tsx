@@ -708,7 +708,7 @@ const HEADER_HEIGHT = 48;
 // ─── Stylesheet ───────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   scrollContainer: {
-    paddingBottom: 110, // Clears fixed bottom navigation
+    paddingBottom: 36,
   },
   centerContainer: {
     flex: 1,
@@ -724,8 +724,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    marginTop: 6,
-    marginBottom: 12,
+    marginTop: 12,
+    marginBottom: 14,
   },
   dateTextCol: {
     gap: 1,
@@ -765,7 +765,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 22,
-    marginBottom: 14,
+    marginBottom: 16,
   },
   legendItem: {
     flexDirection: 'row',

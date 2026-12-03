@@ -110,9 +110,11 @@ export const Dimensions = {
 } as const;
 
 export const Layout = {
-  screenHorizontal: 16,     // 16dp
-  sectionSpacing: 20,       // 20dp
-  cardPadding: 20,          // 20px internal card padding (exact)
+  screenHorizontal: 18,     // 18px horizontal breathing room
+  sectionSpacing: 22,       // 22px between major page sections
+  sectionHeaderGap: 14,     // 14px between section header & content
+  cardPadding: 20,          // 20px generous internal card padding
+  compactCardPadding: 16,   // 16px internal padding for dense list/discovery cards
   cardGap: 16,              // 16px card-to-card gap
   cardTitleBadgeGap: 12,    // 12px between title and badges
   cardBadgeDescGap: 12,     // 12px between badges and description/divider

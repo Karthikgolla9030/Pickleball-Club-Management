@@ -990,7 +990,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: SECTION_HEADER_CONTENT_GAP,
-    paddingBottom: 110,
+    paddingBottom: 36,
     maxWidth: 680,
     width: '100%',
     alignSelf: 'center',
@@ -1003,7 +1003,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2ECE7',
     padding: 3,
-    marginBottom: 18,
+    marginBottom: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
@@ -1039,7 +1039,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   sectionTitle: {
     fontSize: 17,
@@ -1067,8 +1067,8 @@ const styles = StyleSheet.create({
   eventCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    padding: 12,
-    marginBottom: 12,
+    padding: 14,
+    marginBottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
@@ -1129,7 +1129,7 @@ const styles = StyleSheet.create({
   },
   cardDetails: {
     flex: 1,
-    paddingLeft: 12,
+    paddingLeft: 14,
     justifyContent: 'center',
   },
   cardHeaderRow: {
@@ -1201,12 +1201,12 @@ const styles = StyleSheet.create({
   hostCard: {
     backgroundColor: '#F8FAF8',
     borderRadius: 18,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginBottom: 20,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    marginBottom: 22,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 14,
     borderWidth: 1,
     borderColor: '#E2ECE7',
   },

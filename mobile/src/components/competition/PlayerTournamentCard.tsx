@@ -663,8 +663,8 @@ const styles = StyleSheet.create({
   /* ─── Info Section Below Banner ─── */
   infoSection: {
     paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 16,
+    paddingTop: 16,
+    paddingBottom: 18,
     backgroundColor: '#FFFFFF',
     width: '100%',
   },

@@ -978,7 +978,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: SECTION_HEADER_CONTENT_GAP,
-    paddingBottom: 110,
+    paddingBottom: 36,
     maxWidth: 680,
     width: '100%',
     alignSelf: 'center',
@@ -992,7 +992,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2ECE7',
     padding: 3,
-    marginBottom: 18,
+    marginBottom: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
@@ -1030,8 +1030,8 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: '#EEF3F0',
-    padding: 14,
-    marginBottom: 12,
+    padding: 16,
+    marginBottom: 14,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
@@ -1057,7 +1057,7 @@ const styles = StyleSheet.create({
   },
   cardRightCol: {
     flex: 1,
-    marginLeft: 12,
+    marginLeft: 14,
     justifyContent: 'space-between',
   },
   titlePriceRow: {

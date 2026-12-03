@@ -893,8 +893,8 @@ const styles = StyleSheet.create({
   /* ─── Hero Banner ─── */
   heroWrapper: {
     marginHorizontal: 16,
-    marginTop: 12,
-    marginBottom: 12,
+    marginTop: 16,
+    marginBottom: 16,
     borderRadius: 20,
     overflow: 'hidden',
     backgroundColor: '#064E3B',
@@ -917,7 +917,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(6, 78, 59, 0.72)',
   },
   heroContent: {
-    padding: 18,
+    padding: 20,
     zIndex: 2,
   },
   heroTag: {
@@ -936,8 +936,8 @@ const styles = StyleSheet.create({
   heroSubtitle: {
     fontSize: 12.5,
     color: 'rgba(255, 255, 255, 0.82)',
-    lineHeight: 17,
-    marginBottom: 16,
+    lineHeight: 17.5,
+    marginBottom: 18,
   },
   searchCapsule: {
     flexDirection: 'row',
@@ -1057,7 +1057,7 @@ const styles = StyleSheet.create({
 
   /* ─── List ─── */
   listContent: {
-    paddingBottom: 110,
+    paddingBottom: 36,
   },
 
   /* ─── Modal Sheet ─── */

@@ -385,7 +385,7 @@ const styles = StyleSheet.create({
 
   // ─── Search Bar ─────────────────────────────────────────────────────────────
   searchBarWrapper: {
-    marginBottom: 14,
+    marginBottom: 16,
   },
   searchBar: {
     flexDirection: 'row',
@@ -512,7 +512,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2EAE6',
     padding: 16,
-    marginBottom: 14,
+    marginBottom: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,

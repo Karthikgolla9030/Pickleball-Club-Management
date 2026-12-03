@@ -258,7 +258,7 @@ export default function BookCourtClubScreen() {
           }
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: insets.bottom + 96 },
+            { paddingBottom: Math.max(insets.bottom + 28, 36) },
           ]}
           ListHeaderComponent={
             <View style={styles.listHeader}>
@@ -366,7 +366,7 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: 16,
     paddingTop: SECTION_HEADER_CONTENT_GAP,
-    gap: 12,
+    gap: 14,
   },
   listHeader: {
     flexDirection: 'row',
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 10,
     paddingHorizontal: 2,
-    marginBottom: 2,
+    marginBottom: 4,
   },
   listHeaderCount: {
     fontSize: 13,

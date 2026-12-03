@@ -568,7 +568,7 @@ const styles = StyleSheet.create({
   // List
   listContent: {
     padding: 16,
-    gap: 12,
+    gap: 14,
   },
 
   // Activity Card
@@ -576,7 +576,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    padding: 12,
+    padding: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E2ECE6',
@@ -585,7 +585,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
-    gap: 12,
+    gap: 14,
   },
   cardPressed: {
     opacity: 0.9,

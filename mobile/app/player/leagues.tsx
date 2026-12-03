@@ -560,8 +560,8 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.xs,
-    paddingBottom: 24,
+    paddingTop: Spacing.sm,
+    paddingBottom: 32,
   },
   filterBanner: {
     paddingHorizontal: Spacing.lg,

@@ -27,7 +27,7 @@ import { Spacing } from '@/theme';
 import { safeGoBack } from '@/utils';
 
 /** Consistent top gap between standardized header and first content block */
-export const SECTION_HEADER_CONTENT_GAP = Spacing[3];
+export const SECTION_HEADER_CONTENT_GAP = Spacing[4];
 
 export interface PortalSectionHeaderProps {
   title: string;
@@ -76,7 +76,7 @@ export function PortalSectionHeader({
     <View
       style={[
         styles.headerContainer,
-        { paddingTop: insets.top + 6 },
+        { paddingTop: insets.top + 8 },
         bottomGap && styles.headerBottomGap,
         style,
       ]}
@@ -141,11 +141,11 @@ const styles = StyleSheet.create({
     marginBottom: SECTION_HEADER_CONTENT_GAP,
   },
   headerInner: {
-    minHeight: 52,
+    minHeight: 54,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 6,
+    paddingVertical: 8,
     justifyContent: 'space-between',
     width: '100%',
   },

@@ -443,8 +443,8 @@ export default function PlayerHomeScreen() {
         contentContainerStyle={[
           styles.scrollContainer,
           {
-            paddingTop: 8,
-            paddingBottom: insets.bottom + 100,
+            paddingTop: 12,
+            paddingBottom: Math.max(insets.bottom + 28, 36),
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -867,7 +867,7 @@ const styles = StyleSheet.create({
   },
   scrollContainer: {
     paddingHorizontal: 16,
-    gap: 18,
+    gap: 22,
   },
 
   // Header
@@ -876,7 +876,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingBottom: 16,
+    paddingBottom: 12,
     backgroundColor: '#F4F9F6',
     zIndex: 10,
   },
@@ -886,17 +886,17 @@ const styles = StyleSheet.create({
   },
   logoImage: {
     width: 106,
-    height: 46,
+    height: 44,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   headerIconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
@@ -923,25 +923,25 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
     marginTop: 2,
-    marginBottom: -4,
+    marginBottom: 0,
   },
   welcomeTextCol: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: 4,
   },
   welcomeSub: {
     fontSize: 14,
     color: '#5E736E',
     fontWeight: '500',
-    lineHeight: 18,
+    lineHeight: 19,
   },
   welcomeMain: {
-    fontSize: 24,
+    fontSize: 23,
     fontWeight: '800',
     color: '#102F2B',
-    lineHeight: 30,
-    letterSpacing: -0.3,
+    lineHeight: 29,
+    letterSpacing: -0.35,
   },
   locationPill: {
     flexDirection: 'row',
@@ -950,31 +950,32 @@ const styles = StyleSheet.create({
     backgroundColor: '#E6F5EE',
     borderColor: '#D0EADB',
     borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    borderRadius: 18,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    marginTop: 2,
     flexShrink: 0,
     alignSelf: 'flex-start',
   },
   locationTextStack: {
-    gap: 0.5,
+    gap: 1,
   },
   locationTitle: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '700',
     color: '#18794E',
-    lineHeight: 12,
+    lineHeight: 13,
   },
   locationSubtitle: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '500',
     color: '#18794E',
-    lineHeight: 12,
+    lineHeight: 13,
   },
 
   // Hero Banner
   heroSection: {
-    marginTop: 2,
+    marginTop: 0,
   },
   heroCard: {
     borderRadius: 22,
@@ -1054,7 +1055,7 @@ const styles = StyleSheet.create({
 
   // Section Headers
   sectionContainer: {
-    gap: 11,
+    gap: 13,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -1063,19 +1064,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   sectionTitle: {
-    fontSize: 17,
+    fontSize: 17.5,
     fontWeight: '800',
     color: '#102B2A',
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   sectionTitleBlock: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
   sectionSubtitle: {
     fontSize: 12.5,
     fontWeight: '500',
     color: '#64748B',
+    lineHeight: 17,
   },
   viewAllRow: {
     flexDirection: 'row',
@@ -1100,7 +1102,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    padding: 14,
+    padding: 16,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E2ECE6',
@@ -1145,7 +1147,8 @@ const styles = StyleSheet.create({
   },
   bookingDetailsCol: {
     flex: 1,
-    gap: 4,
+    minWidth: 0,
+    gap: 5,
   },
   bookingTypeTitle: {
     fontSize: 15,
@@ -1166,8 +1169,8 @@ const styles = StyleSheet.create({
   bookingBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
+    gap: 8,
+    marginTop: 4,
   },
   confirmedPill: {
     alignSelf: 'flex-start',
@@ -1201,13 +1204,13 @@ const styles = StyleSheet.create({
 
   // Upcoming Activities (Discovery)
   activityListCol: {
-    gap: 12,
+    gap: 14,
   },
   activityDiscoveryCard: {
     flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    padding: 12,
+    padding: 14,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#E2ECE6',
@@ -1216,7 +1219,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
-    gap: 12,
+    gap: 14,
   },
   activityThumbnail: {
     width: 90,
@@ -1232,7 +1235,8 @@ const styles = StyleSheet.create({
   },
   activityContentCol: {
     flex: 1,
-    gap: 4,
+    minWidth: 0,
+    gap: 5,
   },
   activityItemTitle: {
     fontSize: 14.5,
@@ -1245,6 +1249,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
+    marginTop: 1,
     marginBottom: 2,
   },
   activityTypeBadge: {
@@ -1403,8 +1408,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 12,
+    paddingVertical: 15,
+    gap: 14,
   },
   activityRowBorder: {
     borderBottomWidth: 1,
@@ -1435,7 +1440,8 @@ const styles = StyleSheet.create({
   },
   activityTextCol: {
     flex: 1,
-    gap: 2,
+    minWidth: 0,
+    gap: 3,
   },
   activityTitle: {
     fontSize: 14.5,
@@ -1462,7 +1468,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     backgroundColor: '#EBF6F1',
     borderRadius: 18,
-    padding: 16,
+    padding: 18,
     alignItems: 'center',
     borderWidth: 1,
     borderColor: '#D7ECE1',
@@ -1479,7 +1485,8 @@ const styles = StyleSheet.create({
   },
   discoverTextCol: {
     flex: 1,
-    gap: 3,
+    minWidth: 0,
+    gap: 4,
   },
   discoverTitle: {
     fontSize: 15,
@@ -1487,9 +1494,9 @@ const styles = StyleSheet.create({
     color: '#102B2A',
   },
   discoverDescription: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#526662',
-    lineHeight: 16.5,
+    lineHeight: 17.5,
   },
   maintenanceBanner: {
     flexDirection: 'row',

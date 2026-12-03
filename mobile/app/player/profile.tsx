@@ -212,7 +212,7 @@ export default function PlayerProfileScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.container,
-          { paddingBottom: getBottomNavPadding(insets.bottom) + 36 },
+          { paddingBottom: getBottomNavPadding(insets.bottom) + 16 },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
     maxWidth: 680,
     alignSelf: 'center',
     paddingHorizontal: Spacing[4],
-    gap: 18,
+    gap: 20,
   },
   signOutBtn: {
     flexDirection: 'row',
