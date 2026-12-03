@@ -307,6 +307,13 @@ async def get_player_club_detail(
     )
 
 
+from pydantic import BaseModel as _PlayerBaseModel
+
+
+class ClubJoinRequest(_PlayerBaseModel):
+    accepted_policy_version_ids: list[UUID] | None = None
+
+
 @router.post(
     "/clubs/{club_id}/join",
     response_model=PlayerClubResponse,
@@ -320,6 +327,7 @@ async def get_player_club_detail(
 )
 async def join_club(
     club_id: UUID,
+    payload: ClubJoinRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PlayerClubResponse:
@@ -327,6 +335,7 @@ async def join_club(
     return await PlayerService(db).join_club(
         user_id=current_user.id,
         club_id=club_id,
+        accepted_policy_version_ids=payload.accepted_policy_version_ids if payload else None,
     )
 
 
@@ -692,6 +701,7 @@ async def submit_club_membership_request(
         club_id=club_id,
         user_id=current_user.id,
         message=payload.message if payload else None,
+        accepted_policy_version_ids=payload.accepted_policy_version_ids if payload else None,
     )
 
 

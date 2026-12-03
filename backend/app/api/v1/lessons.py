@@ -636,11 +636,13 @@ async def player_register(
 ) -> LessonRegistrationResponse:
     service = LessonService(db)
     notes = payload.notes if payload else None
+    accepted_ids = payload.accepted_policy_version_ids if payload else None
     return await service.register_player(
         lesson_id=lesson_id,
         user_id=current_user.id,
         notes=notes,
         is_staff=False,
+        accepted_policy_version_ids=accepted_ids,
     )
 
 

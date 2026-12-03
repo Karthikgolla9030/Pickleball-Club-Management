@@ -41,6 +41,10 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 
 import { AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from '@/components';
+import {
+  TransactionPolicyAgreementBlock,
+  type PolicyAgreementState,
+} from '@/components/club-policies/TransactionPolicyAgreementBlock';
 import { eventApi } from '@/services/api';
 import {
   useActiveClub,
@@ -79,6 +83,13 @@ export default function PlayerEventsScreen() {
   const [activeTab, setActiveTab] = useState<MainTab>('discover');
   const [selectedDetailEvent, setSelectedDetailEvent] = useState<ClubEvent | null>(null);
   const [checkoutEvent, setCheckoutEvent] = useState<ClubEvent | null>(null);
+  const [waitlistPolicyState, setWaitlistPolicyState] = useState<PolicyAgreementState>({
+    isLoading: false,
+    canProceed: true,
+    hasPolicies: false,
+    mandatoryPendingCount: 0,
+    acceptedVersionIds: [],
+  });
 
   const eventBannerSlides: BannerSlide[] = useMemo(
     () => [
@@ -254,7 +265,11 @@ export default function PlayerEventsScreen() {
             text: 'Join Waitlist',
             onPress: async () => {
               try {
-                await registerMutation.mutateAsync({});
+                await registerMutation.mutateAsync({
+                  ...(waitlistPolicyState.acceptedVersionIds.length > 0
+                    ? { accepted_policy_version_ids: waitlistPolicyState.acceptedVersionIds }
+                    : {}),
+                });
                 refetchDiscover();
                 refetchMyEvents();
                 setSelectedDetailEvent(null);
@@ -799,6 +814,11 @@ export default function PlayerEventsScreen() {
                       : 'Register Now',
                   variant: 'primary',
                   loading: registerMutation.isPending,
+                  disabled:
+                    selectedDetailEvent.capacity !== null &&
+                    selectedDetailEvent.registered_count >=
+                      selectedDetailEvent.capacity &&
+                    !waitlistPolicyState.canProceed,
                   onPress: () => handleRegister(selectedDetailEvent),
                 },
             ]
@@ -863,6 +883,18 @@ export default function PlayerEventsScreen() {
                 </View>
               )}
             </View>
+
+            {!currentRegistration &&
+            selectedDetailEvent.capacity !== null &&
+            selectedDetailEvent.registered_count >=
+              selectedDetailEvent.capacity &&
+            selectedDetailEvent.club_id ? (
+              <TransactionPolicyAgreementBlock
+                clubId={selectedDetailEvent.club_id}
+                activity="event"
+                onStateChange={setWaitlistPolicyState}
+              />
+            ) : null}
           </View>
         )}
       </ModalSheet>

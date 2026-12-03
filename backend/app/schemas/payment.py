@@ -526,6 +526,7 @@ class CheckoutInitiateRequest(BaseModel):
     currency: str = Field(default="USD", min_length=3, max_length=3)
     notes: str | None = Field(default=None, max_length=1000)
     preview_only: bool = Field(default=False, description="Validate & compute server pricing without creating a transaction or fulfilling free registration")
+    accepted_policy_version_ids: list[UUID] | None = Field(default=None, description="Published club policy version IDs explicitly accepted by the player")
     metadata: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
 
     @field_validator("currency")
@@ -559,6 +560,7 @@ class CheckoutVerifyRequest(BaseModel):
     provider_order_id: str
     provider_signature: str | None = None
     collect_payment: bool = Field(default=True, description="False when confirming booking/registration without an active payment gateway")
+    accepted_policy_version_ids: list[UUID] | None = Field(default=None, description="Published club policy version IDs accepted during checkout")
 
 
 class CheckoutVerifyResponse(BaseModel):

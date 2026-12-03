@@ -90,6 +90,7 @@ export default function ClubLayout() {
         '/club-portal/lessons',
         '/club-portal/lesson-details',
         '/club-portal/club-details',
+        '/club-portal/club-policies',
       ];
       if (tdRestricted.some((r) => pathname.startsWith(r))) {
         router.replace('/club-portal' as any);
@@ -156,6 +157,10 @@ export default function ClubLayout() {
       return;
     }
     if (pathname.startsWith('/club-portal/club-details') && !permissions.canManageClub) {
+      router.replace(fallbackRoute as any);
+      return;
+    }
+    if (pathname.startsWith('/club-portal/club-policies') && !permissions.canManagePolicies) {
       router.replace(fallbackRoute as any);
       return;
     }
@@ -237,6 +242,7 @@ export default function ClubLayout() {
           <Stack.Screen name="notification-settings" />
           <Stack.Screen name="profile" />
           <Stack.Screen name="club-details" />
+          <Stack.Screen name="club-policies" />
           <Stack.Screen name="help-support" />
         </Stack>
       </View>

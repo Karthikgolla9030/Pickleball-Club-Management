@@ -1782,6 +1782,17 @@ class TournamentService:
                 detail="Tournament not found",
             )
 
+        if not skip_payment_creation:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+                club_id=tournament.club_id,
+                user_id=user_id,
+                activity="tournament",
+                accepted_policy_version_ids=(
+                    payload.accepted_policy_version_ids if payload else None
+                ),
+            )
+
         if tournament.status != TournamentStatus.REGISTRATION_OPEN:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -2600,6 +2611,19 @@ class TournamentService:
             calc_payment_status = "PENDING"
         else:
             calc_payment_status = "NOT_COLLECTED"
+
+        if not skip_payment_creation and payload and payload.accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=tournament.club_id,
+                user_id=user_id,
+                activity="tournament",
+                accepted_policy_version_ids=payload.accepted_policy_version_ids,
+                transaction_type="tournament",
+                transaction_id=reg.id,
+                transaction_reference=reg.reference_number,
+                commit=False,
+            )
 
         await self.db.commit()
 

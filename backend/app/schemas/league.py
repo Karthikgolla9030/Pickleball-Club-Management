@@ -127,6 +127,7 @@ class PlayerLeagueRegisterRequest(BaseModel):
     age: int | None = Field(None, ge=1, le=120)
     notes: str | None = Field(None, max_length=1000)
     payment_collected: bool | None = Field(None, description="False when confirmed via standardized checkout without an active gateway")
+    accepted_policy_version_ids: list[uuid.UUID] | None = Field(None, description="Published club policy version IDs accepted for this league registration")
 
 
 class LeagueEligiblePartnerResponse(BaseModel):

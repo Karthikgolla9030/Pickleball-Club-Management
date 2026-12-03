@@ -47,6 +47,7 @@ export function usePermission() {
     canManageUsers: hasPermission('manage_users'),
     canManageRoles: hasPermission('manage_roles'),
     canManageSettings: hasPermission('manage_settings'),
+    canManagePolicies: hasPermission('manage_policies'),
     canManagePayments: hasPermission('manage_payments'),
     canManageEvents: hasPermission('manage_events'),
     canManageLessons: hasPermission('manage_lessons'),

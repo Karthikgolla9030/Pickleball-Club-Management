@@ -1066,6 +1066,10 @@ class PaymentService:
             "purpose": payload.purpose.value,
             "user_id": str(user_id),
         }
+        if payload.accepted_policy_version_ids:
+            meta_dict["accepted_policy_version_ids"] = [
+                str(vid) for vid in payload.accepted_policy_version_ids
+            ]
 
         # Validate activity rules and pricing based on purpose
         if payload.purpose == PaymentPurpose.COURT_BOOKING:
@@ -1378,6 +1382,15 @@ class PaymentService:
 
         reference = await self.payment_repo.generate_reference()
 
+        # Verify mandatory club policy acceptances before charging or fulfilling free activities
+        from app.services.club_policy_service import ClubPolicyService
+        await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+            club_id=payload.club_id,
+            user_id=user_id,
+            activity=payload.purpose.value,
+            accepted_policy_version_ids=payload.accepted_policy_version_ids,
+        )
+
         # Handle zero-dollar or free activity
         if is_free:
             payment = Payment(
@@ -1654,6 +1667,10 @@ class PaymentService:
 
         if not payload.collect_payment:
             # No active payment gateway connected: preserve PENDING status without faking payment completion
+            if payload.accepted_policy_version_ids:
+                meta["accepted_policy_version_ids"] = [
+                    str(vid) for vid in payload.accepted_policy_version_ids
+                ]
             payment.status = PaymentStatus.PENDING
             payment.paid_at = None
             payment.provider_payment_id = None
@@ -1696,6 +1713,11 @@ class PaymentService:
             valid = True
             if not payload.provider_payment_id:
                 payload.provider_payment_id = f"direct_{uuid.uuid4().hex[:12]}"
+
+        if payload.accepted_policy_version_ids:
+            meta["accepted_policy_version_ids"] = [
+                str(vid) for vid in payload.accepted_policy_version_ids
+            ]
 
         payment.status = PaymentStatus.SUCCEEDED
         payment.paid_at = now
@@ -2120,6 +2142,38 @@ class PaymentService:
             )
         except Exception:
             pass
+
+        # Record auditable club policy acceptances linked to this fulfilled transaction
+        try:
+            from app.services.club_policy_service import ClubPolicyService
+            accepted_ids = [
+                UUID(str(vid))
+                for vid in (meta.get("accepted_policy_version_ids") or [])
+                if vid
+            ]
+            raw_tx_id = (
+                booking_or_reg.get("booking_id")
+                or booking_or_reg.get("registration_id")
+                or booking_or_reg.get("subscription_id")
+                or booking_or_reg.get("team_id")
+                or booking_or_reg.get("id")
+                or payment.id
+            )
+            tx_id = UUID(str(raw_tx_id)) if raw_tx_id else payment.id
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=payment.club_id,
+                user_id=user_id,
+                activity=payment.purpose.value,
+                accepted_policy_version_ids=accepted_ids,
+                transaction_type=payment.purpose.value,
+                transaction_id=tx_id,
+                transaction_reference=payment.reference,
+                commit=False,
+            )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning(f"Policy acceptance recording error during payment fulfillment: {e}")
 
         await self.db.commit()
 

@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 class MembershipRequestCreate(BaseModel):
     message: str | None = Field(None, max_length=1000, description="Optional note or application details")
+    accepted_policy_version_ids: list[UUID] | None = Field(None, description="Published club policy version IDs accepted by the player")
 
 
 class MembershipRequestReject(BaseModel):

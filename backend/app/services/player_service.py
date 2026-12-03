@@ -602,7 +602,12 @@ class PlayerService:
             updated_at=membership.updated_at,
         )
 
-    async def join_club(self, user_id: UUID, club_id: UUID) -> PlayerClubResponse:
+    async def join_club(
+        self,
+        user_id: UUID,
+        club_id: UUID,
+        accepted_policy_version_ids: list[UUID] | None = None,
+    ) -> PlayerClubResponse:
         """
         Player joins a club directly.
         Automatically activates ordinary player club membership without manual staff approval.
@@ -619,6 +624,14 @@ class PlayerService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This club does not permit free joining. Please choose a membership plan.",
             )
+
+        from app.services.club_policy_service import ClubPolicyService
+        await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+            club_id=club_id,
+            user_id=user_id,
+            activity="membership",
+            accepted_policy_version_ids=accepted_policy_version_ids,
+        )
 
         now = datetime.now(timezone.utc)
         existing = await self.player_membership_repo.get_by_user_and_club(user_id, club_id)
@@ -659,6 +672,19 @@ class PlayerService:
             pr.status = MembershipRequestStatus.APPROVED
             pr.reviewed_at = now
             pr.updated_at = now
+
+        if accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=club_id,
+                user_id=user_id,
+                activity="membership",
+                accepted_policy_version_ids=accepted_policy_version_ids,
+                transaction_type="club_join",
+                transaction_id=membership.id,
+                transaction_reference=club.name,
+                commit=False,
+            )
 
         await self.db.commit()
 

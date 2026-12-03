@@ -438,11 +438,13 @@ async def player_register_for_event(
 ) -> EventRegistrationResponse:
     service = EventService(db)
     notes = payload.notes if payload else None
+    accepted_ids = payload.accepted_policy_version_ids if payload else None
     return await service.register_player(
         event_id=event_id,
         user_id=current_user.id,
         notes=notes,
         is_staff=False,
+        accepted_policy_version_ids=accepted_ids,
     )
 
 

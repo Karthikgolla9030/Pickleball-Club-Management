@@ -28,6 +28,7 @@ class BookingCreateRequest(BaseModel):
     end_at: datetime = Field(..., description="End timestamp (timezone-aware UTC)")
     notes: str | None = Field(None, max_length=500, description="Optional booking notes")
     player_count: int | None = Field(None, ge=1, le=50, description="Optional expected number of players")
+    accepted_policy_version_ids: list[uuid.UUID] | None = Field(None, description="Published club policy version IDs accepted for this booking")
 
     @model_validator(mode="after")
     def validate_timestamps(self) -> BookingCreateRequest:

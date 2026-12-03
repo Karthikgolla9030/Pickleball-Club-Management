@@ -52,6 +52,10 @@ import {
 import { AppText } from '../AppText';
 import { Button } from '../Button';
 import { Card } from '../Card';
+import {
+  TransactionPolicyAgreementBlock,
+  type PolicyAgreementState,
+} from '../club-policies/TransactionPolicyAgreementBlock';
 import { paymentApi } from '@/services/api';
 import { Colors, Radius, Shadows } from '@/theme';
 import type {
@@ -114,6 +118,7 @@ export interface CheckoutModalProps {
     initData: CheckoutInitiateResponse | null;
     isFree: boolean;
     gatewayReady: boolean;
+    acceptedPolicyVersionIds: string[];
   }) => Promise<CheckoutCustomConfirmResult>;
   onSuccess: (result: CheckoutVerifyResponse) => void;
   onCancel?: () => void;
@@ -179,6 +184,13 @@ export function CheckoutModal({
   const [confirmedState, setConfirmedState] = useState<CheckoutCustomConfirmResult | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [policyState, setPolicyState] = useState<PolicyAgreementState>({
+    isLoading: false,
+    canProceed: true,
+    hasPolicies: false,
+    mandatoryPendingCount: 0,
+    acceptedVersionIds: [],
+  });
 
   const buildCheckoutPayload = (previewOnly: boolean) => ({
     club_id: clubId,
@@ -189,6 +201,9 @@ export function CheckoutModal({
     payment_method: 'online' as const,
     currency: 'USD',
     preview_only: previewOnly,
+    ...(!previewOnly && policyState.acceptedVersionIds.length > 0
+      ? { accepted_policy_version_ids: policyState.acceptedVersionIds }
+      : {}),
     metadata: {
       activity_title: activityTitle,
       activity_subtitle: activitySubtitle,
@@ -347,6 +362,16 @@ export function CheckoutModal({
 
   const handleConfirm = async () => {
     if (step === 'processing') return;
+    if (policyState.isLoading) {
+      setAgreementError('Checking applicable club policies. Please wait a moment.');
+      return;
+    }
+    if (!policyState.canProceed) {
+      setAgreementError(
+        'Please read and accept all required club policies before continuing.'
+      );
+      return;
+    }
     if (requiresAgreement && !agreementChecked) {
       setAgreementError('Please agree to the rules and cancellation policy to continue.');
       return;
@@ -359,7 +384,12 @@ export function CheckoutModal({
 
       // Path A: Domain-specific registration handler (Tournament, League, Membership Subscribe, Waitlist)
       if (onConfirmSubmit) {
-        const customRes = await onConfirmSubmit({ initData, isFree, gatewayReady });
+        const customRes = await onConfirmSubmit({
+          initData,
+          isFree,
+          gatewayReady,
+          acceptedPolicyVersionIds: policyState.acceptedVersionIds,
+        });
         setConfirmedState(customRes);
         setStep('confirmed');
 
@@ -449,6 +479,9 @@ export function CheckoutModal({
         provider_order_id: session.provider_order_id || `order_${Date.now()}`,
         provider_payment_id: shouldCollectPayment ? `gw_${Date.now()}` : undefined,
         collect_payment: shouldCollectPayment,
+        ...(policyState.acceptedVersionIds.length > 0
+          ? { accepted_policy_version_ids: policyState.acceptedVersionIds }
+          : {}),
       });
 
       const isPaid = verifyRes.payment?.status === 'succeeded';
@@ -729,6 +762,13 @@ export function CheckoutModal({
                   </Card>
                 ) : null}
 
+                {/* Club-Specific Policies & Required Acceptance */}
+                <TransactionPolicyAgreementBlock
+                  clubId={clubId}
+                  activity={purpose}
+                  onStateChange={setPolicyState}
+                />
+
                 {/* Optional Terms Agreement (when required by service rules) */}
                 {requiresAgreement ? (
                   <Card variant="default" style={styles.card}>
@@ -751,6 +791,11 @@ export function CheckoutModal({
                       <AppText style={styles.agreementErrorText}>{agreementError}</AppText>
                     ) : null}
                   </Card>
+                ) : agreementError ? (
+                  <View style={styles.inlineErrorBox}>
+                    <AlertCircle size={15} color={Colors.status.error} />
+                    <AppText style={styles.inlineErrorText}>{agreementError}</AppText>
+                  </View>
                 ) : null}
 
                 {/* Inline Error Banner */}
@@ -906,10 +951,11 @@ export function CheckoutModal({
               <TouchableOpacity
                 style={[
                   styles.stickyCtaBtn,
-                  step === 'processing' && styles.stickyCtaBtnDisabled,
+                  (step === 'processing' || !policyState.canProceed) &&
+                    styles.stickyCtaBtnDisabled,
                 ]}
                 onPress={handleConfirm}
-                disabled={step === 'processing'}
+                disabled={step === 'processing' || !policyState.canProceed}
                 activeOpacity={0.85}
                 accessibilityRole="button"
                 accessibilityLabel={getPrimaryActionLabel()}

@@ -8,6 +8,7 @@ from app.api.v1.bookings import (
     staff_bookings_router,
 )
 from app.api.v1.clubs import router as clubs_router
+from app.api.v1.club_policies import router as club_policies_router
 from app.api.v1.club_assets import (
     media_router,
     promotional_ads_router,
@@ -71,6 +72,7 @@ api_router.include_router(ws_router)
 api_router.include_router(notifications_router)
 api_router.include_router(auth_router)
 api_router.include_router(clubs_router)
+api_router.include_router(club_policies_router)
 api_router.include_router(club_assets_router)
 api_router.include_router(media_router)
 api_router.include_router(promotional_ads_router)

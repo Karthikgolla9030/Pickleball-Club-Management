@@ -446,6 +446,7 @@ export interface DiscoverClubsParams {
 
 export interface CreateMembershipRequestPayload {
   message?: string;
+  accepted_policy_version_ids?: string[];
 }
 
 export interface RejectMembershipRequestPayload {
@@ -705,6 +706,7 @@ export type ClubPermission =
   | 'manage_users'
   | 'manage_roles'
   | 'manage_settings'
+  | 'manage_policies'
   | 'manage_payments'
   | 'manage_events'
   | 'manage_lessons'
@@ -728,6 +730,7 @@ export const ROLE_PERMISSIONS: Record<ClubRole, readonly ClubPermission[]> = {
     'manage_users',
     'manage_roles',
     'manage_settings',
+    'manage_policies',
     'manage_payments',
     'manage_events',
     'manage_lessons',
@@ -2133,6 +2136,7 @@ export interface PlayerSubscribePayload {
   auto_renew?: boolean;
   start_date?: string;
   notes?: string | null;
+  accepted_policy_version_ids?: string[];
 }
 
 /** Player-facing read-only membership view */
@@ -2324,6 +2328,7 @@ export interface CheckoutInitiatePayload {
   currency?: string;
   notes?: string | null;
   preview_only?: boolean;
+  accepted_policy_version_ids?: string[];
   metadata?: Record<string, any>;
 }
 
@@ -2352,6 +2357,7 @@ export interface CheckoutVerifyPayload {
   provider_order_id: string;
   provider_signature?: string;
   collect_payment?: boolean;
+  accepted_policy_version_ids?: string[];
 }
 
 export interface CheckoutVerifyResponse {
@@ -2500,6 +2506,7 @@ export interface StaffRegisterPlayerPayload {
 
 export interface PlayerRegisterPayload {
   notes?: string | null;
+  accepted_policy_version_ids?: string[];
 }
 
 export interface PlayerEventDetail extends ClubEvent {

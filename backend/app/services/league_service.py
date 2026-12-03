@@ -2489,6 +2489,15 @@ class LeagueService:
         clean_name: str = prep["clean_name"]
         members_data: list[dict[str, Any]] = prep["members_data"]
 
+        if not skip_payment_creation:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+                club_id=league.club_id,
+                user_id=user.id,
+                activity="league",
+                accepted_policy_version_ids=payload.accepted_policy_version_ids,
+            )
+
         team = await self.league_repo.create_team(
             league_id=league_id,
             name=clean_name,
@@ -2524,6 +2533,19 @@ class LeagueService:
                 await pay_repo.create(created_payment)
             except Exception:
                 created_payment = None
+
+        if not skip_payment_creation and payload.accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=league.club_id,
+                user_id=user.id,
+                activity="league",
+                accepted_policy_version_ids=payload.accepted_policy_version_ids,
+                transaction_type="league",
+                transaction_id=team.id,
+                transaction_reference=created_payment.reference if created_payment else clean_name,
+                commit=False,
+            )
 
         await self.db.commit()
         try:

@@ -74,8 +74,12 @@ export const playerApi = {
    * Directly join a club as an active player member.
    * Auto-activates player membership without manual staff approval.
    */
-  joinClub(clubId: string): Promise<PlayerClub> {
-    return apiClient.post<PlayerClub>(`${API_ENDPOINTS.PLAYER_CLUBS}/${clubId}/join`, {});
+  joinClub(clubId: string, acceptedPolicyVersionIds?: string[]): Promise<PlayerClub> {
+    return apiClient.post<PlayerClub>(`${API_ENDPOINTS.PLAYER_CLUBS}/${clubId}/join`, {
+      ...(acceptedPolicyVersionIds && acceptedPolicyVersionIds.length > 0
+        ? { accepted_policy_version_ids: acceptedPolicyVersionIds }
+        : {}),
+    });
   },
 
   /**

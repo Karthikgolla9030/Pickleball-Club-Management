@@ -49,6 +49,7 @@ import { AppText } from './AppText';
 import { Button } from './Button';
 import { Card } from './Card';
 import { PromotionalAdsCarousel } from './PromotionalAdsCarousel';
+import { PlayerClubPoliciesSection } from './club-policies/PlayerClubPoliciesSection';
 import { formatClubOperatingSchedule, formatCurrency, resolveMediaUrl } from '@/utils';
 import type {
   Club,
@@ -795,6 +796,9 @@ export function PlayerClubProfileView({
             </View>
           )}
         </View>
+
+        {/* ─── F.5. Club Policies Section ─────────────────────────────────── */}
+        <PlayerClubPoliciesSection clubId={club.id} />
 
         {/* ─── G. About This Club ────────────────────────────────────────── */}
         <TouchableOpacity

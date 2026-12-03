@@ -797,6 +797,7 @@ class LessonService:
         notes: str | None = None,
         is_staff: bool = False,
         skip_payment_creation: bool = False,
+        accepted_policy_version_ids: list[UUID] | None = None,
     ) -> LessonRegistrationResponse:
         # Use get_for_update to lock lesson row and serialize capacity check
         lesson = await self.lesson_repo.get_for_update(lesson_id)
@@ -804,6 +805,15 @@ class LessonService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Lesson not found",
+            )
+
+        if not is_staff and not skip_payment_creation:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+                club_id=lesson.club_id,
+                user_id=user_id,
+                activity="lesson",
+                accepted_policy_version_ids=accepted_policy_version_ids,
             )
 
         # 1. Lesson Status Check
@@ -899,6 +909,19 @@ class LessonService:
         )
         registration.registration_snapshot = snapshot
         await self.db.flush()
+
+        if not is_staff and not skip_payment_creation and accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=lesson.club_id,
+                user_id=user_id,
+                activity="lesson",
+                accepted_policy_version_ids=accepted_policy_version_ids,
+                transaction_type="lesson",
+                transaction_id=registration.id,
+                transaction_reference=lesson.title,
+                commit=False,
+            )
 
         pmt = None
         # Record canonical payment (paid or $0.00 free) when payment creation is not skipped

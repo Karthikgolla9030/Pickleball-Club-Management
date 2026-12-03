@@ -245,6 +245,7 @@ const PERMISSION_GROUPS = [
     permissions: [
       { key: 'manage_club', label: 'Club Details', description: 'Update facility profile, contact, and hours' },
       { key: 'manage_settings', label: 'Club Settings', description: 'Configure general club preferences' },
+      { key: 'manage_policies', label: 'Club Policies', description: 'Create, publish, and archive club-specific policies' },
       { key: 'manage_reports', label: 'Reports & Analytics', description: 'Access operational, membership, and financial reports' },
       { key: 'manage_roles', label: 'Staff & Role Management', description: 'Create custom roles and manage staff permissions' },
     ],

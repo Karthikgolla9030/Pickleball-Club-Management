@@ -23,6 +23,9 @@ class EventType(str, Enum):
 
     # Clubs
     CLUB_UPDATED = "club.updated"
+    CLUB_POLICY_PUBLISHED = "club.policy.published"
+    CLUB_POLICY_UPDATED = "club.policy.updated"
+    CLUB_POLICY_ARCHIVED = "club.policy.archived"
 
     # Court Bookings & Availability
     BOOKING_CREATED = "booking.created"

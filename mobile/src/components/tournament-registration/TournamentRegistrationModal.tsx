@@ -583,9 +583,11 @@ export function TournamentRegistrationModal({
   const handleCheckoutConfirm = async ({
     isFree,
     gatewayReady,
+    acceptedPolicyVersionIds,
   }: {
     isFree: boolean;
     gatewayReady: boolean;
+    acceptedPolicyVersionIds: string[];
   }) => {
     const partnerNotes = formState.selectedPartner
       ? `Partner: ${formState.selectedPartner.full_name} (${formState.selectedPartner.email})`
@@ -641,6 +643,9 @@ export function TournamentRegistrationModal({
         payment_method: isFree ? 'free' : 'other',
         payment_collected: isFree || gatewayReady,
         notes: [formState.notes.trim(), partnerNotes].filter(Boolean).join(' | ') || null,
+        ...(acceptedPolicyVersionIds && acceptedPolicyVersionIds.length > 0
+          ? { accepted_policy_version_ids: acceptedPolicyVersionIds }
+          : {}),
       };
 
       const res = await register(payload);

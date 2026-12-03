@@ -40,6 +40,10 @@ import {
 
 import { AppText, Button, Card, CheckoutModal, ErrorState, LoadingState, PlayerClubProfileView, Screen } from '@/components';
 import {
+  TransactionPolicyAgreementBlock,
+  type PolicyAgreementState,
+} from '@/components/club-policies/TransactionPolicyAgreementBlock';
+import {
   useClubCarouselSlides,
   usePlayerClubMembershipRequest,
   usePlayerClubs,
@@ -185,11 +189,28 @@ export default function PublicClubDetailScreen() {
   const [joinChoiceModalVisible, setJoinChoiceModalVisible] = useState(false);
   const [applicationMessage, setApplicationMessage] = useState('');
   const [selectedPlanForSubscribe, setSelectedPlanForSubscribe] = useState<MembershipPlan | null>(null);
+  const [joinPolicyState, setJoinPolicyState] = useState<PolicyAgreementState>({
+    isLoading: false,
+    canProceed: true,
+    hasPolicies: false,
+    mandatoryPendingCount: 0,
+    acceptedVersionIds: [],
+  });
+  const [reqPolicyState, setReqPolicyState] = useState<PolicyAgreementState>({
+    isLoading: false,
+    canProceed: true,
+    hasPolicies: false,
+    mandatoryPendingCount: 0,
+    acceptedVersionIds: [],
+  });
 
   const handleJoinClub = async () => {
-    if (!clubId || isJoiningClub) return;
+    if (!clubId || isJoiningClub || !joinPolicyState.canProceed) return;
     try {
-      await joinClub(clubId);
+      await joinClub({
+        clubId,
+        acceptedPolicyVersionIds: joinPolicyState.acceptedVersionIds,
+      });
       await Promise.all([
         refetchMyClubs(),
         refetchClub(),
@@ -208,11 +229,16 @@ export default function PublicClubDetailScreen() {
   };
 
   const handleSubmitApplication = async () => {
-    if (!clubId || isSubmitting) return;
+    if (!clubId || isSubmitting || !reqPolicyState.canProceed) return;
     try {
       await submitRequest({
         clubId,
-        payload: { message: applicationMessage.trim() || undefined },
+        payload: {
+          message: applicationMessage.trim() || undefined,
+          ...(reqPolicyState.acceptedVersionIds.length > 0
+            ? { accepted_policy_version_ids: reqPolicyState.acceptedVersionIds }
+            : {}),
+        },
       });
       setModalVisible(false);
       setApplicationMessage('');
@@ -389,13 +415,21 @@ export default function PublicClubDetailScreen() {
                 numberOfLines={3}
                 style={styles.messageInput}
               />
+
+              {clubId ? (
+                <TransactionPolicyAgreementBlock
+                  clubId={clubId}
+                  activity="membership"
+                  onStateChange={setReqPolicyState}
+                />
+              ) : null}
             </View>
 
             <View style={styles.modalFooter}>
               <Button
                 label={isSubmitting ? 'Submitting...' : 'Submit Application'}
                 onPress={handleSubmitApplication}
-                disabled={isSubmitting}
+                disabled={isSubmitting || !reqPolicyState.canProceed}
                 style={{ width: '100%' }}
               />
             </View>
@@ -439,12 +473,15 @@ export default function PublicClubDetailScreen() {
               icon: 'calendar',
             },
           ]}
-          onConfirmSubmit={async ({ isFree, gatewayReady }) => {
+          onConfirmSubmit={async ({ isFree, gatewayReady, acceptedPolicyVersionIds }) => {
             const sub = await subscribeToPlan({
               clubId,
               planId: selectedPlanForSubscribe.id,
               payload: {
                 payment_method: isFree ? 'free' : 'other',
+                ...(acceptedPolicyVersionIds.length > 0
+                  ? { accepted_policy_version_ids: acceptedPolicyVersionIds }
+                  : {}),
               },
             });
             await refetchMyClubs();
@@ -530,11 +567,25 @@ export default function PublicClubDetailScreen() {
                         <AppText style={styles.choiceCheckText}>Upgrade to a paid membership at any later time</AppText>
                       </View>
                     </View>
+                    {clubId ? (
+                      <View style={{ marginBottom: 12 }}>
+                        <TransactionPolicyAgreementBlock
+                          clubId={clubId}
+                          activity="membership"
+                          onStateChange={setJoinPolicyState}
+                        />
+                      </View>
+                    ) : null}
                     <TouchableOpacity
-                      style={styles.joinFreeBtn}
+                      style={[
+                        styles.joinFreeBtn,
+                        (isJoiningClub || !joinPolicyState.canProceed) && { opacity: 0.55 },
+                      ]}
                       onPress={handleJoinClub}
-                      disabled={isJoiningClub}
+                      disabled={isJoiningClub || !joinPolicyState.canProceed}
                       activeOpacity={0.88}
+                      accessibilityRole="button"
+                      accessibilityLabel="Join Club for Free"
                     >
                       <AppText style={styles.joinFreeBtnText}>
                         {isJoiningClub ? 'Joining...' : 'Join Club for Free'}

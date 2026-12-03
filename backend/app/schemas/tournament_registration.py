@@ -65,6 +65,7 @@ class PlayerSelfRegistrationRequest(BaseModel):
     payment_method: str | None = Field(default=None, max_length=50)
     payment_collected: bool | None = None
     notes: str | None = Field(default=None, max_length=1000)
+    accepted_policy_version_ids: list[UUID] | None = None
 
     @field_validator(
         "team_name",

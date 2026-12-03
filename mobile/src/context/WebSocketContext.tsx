@@ -215,7 +215,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // ─── Clubs ─────────────────────────────────────────────────────────────
+      // ─── Clubs & Club Policies ─────────────────────────────────────────────
       else if (eventType === 'club.updated') {
         const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
         queryClient.invalidateQueries({ queryKey: ['clubs'] });
@@ -226,6 +226,18 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ['clubs', cidStr] });
           queryClient.invalidateQueries({ queryKey: ['public-club', cidStr] });
           queryClient.invalidateQueries({ queryKey: ['public-membership-plans', cidStr] });
+        }
+      } else if (eventType.startsWith('club.policy.')) {
+        const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
+        if (eventClubId) {
+          const cidStr = String(eventClubId);
+          queryClient.invalidateQueries({ queryKey: ['club-policies', cidStr] });
+          queryClient.invalidateQueries({ queryKey: ['club-policy-detail', cidStr] });
+          queryClient.invalidateQueries({ queryKey: ['public-club-policies', cidStr] });
+          queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', cidStr] });
+        } else {
+          queryClient.invalidateQueries({ queryKey: ['club-policies'] });
+          queryClient.invalidateQueries({ queryKey: ['public-club-policies'] });
         }
       }
 

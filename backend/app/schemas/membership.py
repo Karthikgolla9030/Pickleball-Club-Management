@@ -328,6 +328,7 @@ class PlayerSubscribeRequest(BaseModel):
     auto_renew: bool = False
     start_date: date | None = None
     notes: str | None = None
+    accepted_policy_version_ids: list[UUID] | None = None
 
     @model_validator(mode="after")
     def validate_subscribe_payload(self) -> "PlayerSubscribeRequest":

@@ -398,6 +398,14 @@ class MemberSubscriptionService:
                 detail="Cannot subscribe to an inactive membership plan",
             )
 
+        from app.services.club_policy_service import ClubPolicyService
+        await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+            club_id=club_id,
+            user_id=user_id,
+            activity="membership",
+            accepted_policy_version_ids=payload.accepted_policy_version_ids,
+        )
+
         # 3. Status determination & Player membership
         is_free = (plan.price == Decimal("0.00") or plan.price == 0)
         today = date.today()
@@ -506,6 +514,19 @@ class MemberSubscriptionService:
             )
         await pay_repo.create(payment)
         sub.payments = [payment]
+
+        if payload.accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=club_id,
+                user_id=user_id,
+                activity="membership",
+                accepted_policy_version_ids=payload.accepted_policy_version_ids,
+                transaction_type="membership",
+                transaction_id=sub.id,
+                transaction_reference=payment.reference,
+                commit=False,
+            )
 
         await self.db.commit()
 

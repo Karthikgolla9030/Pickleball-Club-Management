@@ -32,6 +32,7 @@ class Permission(str, enum.Enum):
     MANAGE_USERS = "manage_users"
     MANAGE_ROLES = "manage_roles"
     MANAGE_SETTINGS = "manage_settings"
+    MANAGE_POLICIES = "manage_policies"
     MANAGE_PAYMENTS = "manage_payments"
 
     # Operations

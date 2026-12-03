@@ -231,6 +231,7 @@ class StaffRegisterPlayerRequest(BaseModel):
 
 class PlayerRegisterRequest(BaseModel):
     notes: str | None = None
+    accepted_policy_version_ids: list[UUID] | None = None
 
 
 class LessonRegistrationResponse(BaseModel):

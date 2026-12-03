@@ -10,9 +10,10 @@ import React, { useEffect } from 'react';
 import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, ChevronRight, Lock, SlidersHorizontal } from 'lucide-react-native';
+import { Bell, ChevronRight, Lock, ScrollText, SlidersHorizontal } from 'lucide-react-native';
 
 import { AppHeader, AppText, Screen } from '@/components';
+import { usePermission } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing, getBottomNavPadding } from '@/theme';
 
 export interface SettingsDirectoryViewProps {
@@ -27,6 +28,8 @@ export function SettingsDirectoryView({ mode }: SettingsDirectoryViewProps) {
   const params = useLocalSearchParams<{ tab?: string }>();
   const isClub = mode === 'club';
   const base = isClub ? '/club-portal' : '/player';
+  const permissions = usePermission();
+  const canManageClubPolicies = isClub && (permissions.canManagePolicies || permissions.isOwner);
 
   useEffect(() => {
     const tab = (params.tab || '').toLowerCase();
@@ -110,6 +113,32 @@ export function SettingsDirectoryView({ mode }: SettingsDirectoryViewProps) {
               );
             })}
           </View>
+
+          {canManageClubPolicies ? (
+            <View style={{ marginTop: 18, gap: 8 }}>
+              <AppText style={styles.sectionEyebrow}>Club Settings</AppText>
+              <View style={styles.groupCard}>
+                <TouchableOpacity
+                  style={styles.row}
+                  onPress={() => router.push('/club-portal/club-policies' as any)}
+                  activeOpacity={0.72}
+                  accessibilityRole="button"
+                  accessibilityLabel="Club Policies"
+                >
+                  <View style={styles.rowIconBox}>
+                    <ScrollText size={18} color={Colors.brand.primary} strokeWidth={1.9} />
+                  </View>
+                  <View style={styles.rowTextCol}>
+                    <AppText style={styles.rowTitle}>Club Policies</AppText>
+                    <AppText style={styles.rowSubtitle}>
+                      Manage booking, refund, membership, and activity rules for players
+                    </AppText>
+                  </View>
+                  <ChevronRight size={17} color={Colors.text.tertiary} strokeWidth={1.9} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
     </Screen>

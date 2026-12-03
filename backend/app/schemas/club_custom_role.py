@@ -32,6 +32,7 @@ ALLOWED_CUSTOM_PERMISSIONS = {
     Permission.MANAGE_PAYMENTS.value,
     Permission.MANAGE_CLUB.value,
     Permission.MANAGE_SETTINGS.value,
+    Permission.MANAGE_POLICIES.value,
 }
 
 

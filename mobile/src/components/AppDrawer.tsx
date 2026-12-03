@@ -42,6 +42,7 @@ import {
   LogOut,
   Medal,
   PlusCircle,
+  ScrollText,
   Settings,
   ShieldCheck,
   Trophy,
@@ -256,6 +257,7 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
       ];
       clubSection2 = [
         { key: 'club_details', label: 'Club Details', icon: Building2, route: '/club-portal/club-details' },
+        { key: 'club_policies', label: 'Club Policies', icon: ScrollText, route: '/club-portal/club-policies' },
         { key: 'staff', label: 'Staff & Permissions', icon: ShieldCheck, route: '/club-portal/members?tab=staff' },
         { key: 'payments', label: 'Payments', icon: CreditCard, route: '/club-portal/payments' },
         { key: 'analytics', label: 'Analytics & Reports', icon: FileText, route: '/club-portal/analytics' },
@@ -334,6 +336,9 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
       const section2: NavItemConfig[] = [];
       if (permissions.canManageClub) {
         section2.push({ key: 'club_details', label: 'Club Details', icon: Building2, route: '/club-portal/club-details' });
+      }
+      if (permissions.canManagePolicies) {
+        section2.push({ key: 'club_policies', label: 'Club Policies', icon: ScrollText, route: '/club-portal/club-policies' });
       }
       if (permissions.canManageRoles) {
         section2.push({ key: 'staff', label: 'Staff & Permissions', icon: ShieldCheck, route: '/club-portal/members?tab=staff' });

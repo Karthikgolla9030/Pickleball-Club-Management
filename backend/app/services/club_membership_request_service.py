@@ -78,6 +78,7 @@ class ClubMembershipRequestService:
         club_id: UUID,
         user_id: UUID,
         message: str | None = None,
+        accepted_policy_version_ids: list[UUID] | None = None,
     ) -> MembershipRequestResponse:
         """
         Player submits a membership request for a club.
@@ -90,6 +91,14 @@ class ClubMembershipRequestService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Club not found or inactive",
             )
+
+        from app.services.club_policy_service import ClubPolicyService
+        await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+            club_id=club_id,
+            user_id=user_id,
+            activity="membership",
+            accepted_policy_version_ids=accepted_policy_version_ids,
+        )
 
         # 2. Check if user already has an active player membership in this club
         mem_stmt = select(ClubPlayerMembership).where(
@@ -125,6 +134,21 @@ class ClubMembershipRequestService:
             updated_at=datetime.now(timezone.utc),
         )
         self.db.add(req)
+        await self.db.flush()
+
+        if accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=club_id,
+                user_id=user_id,
+                activity="membership",
+                accepted_policy_version_ids=accepted_policy_version_ids,
+                transaction_type="membership_request",
+                transaction_id=req.id,
+                transaction_reference=club.name,
+                commit=False,
+            )
+
         await self.db.commit()
         await self.db.refresh(req)
 

@@ -437,6 +437,14 @@ class BookingService:
                 detail="Active club player membership required to book courts at this club",
             )
 
+        from app.services.club_policy_service import ClubPolicyService
+        await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+            club_id=club_id,
+            user_id=user_id,
+            activity="court_booking",
+            accepted_policy_version_ids=payload.accepted_policy_version_ids,
+        )
+
         # 4. Check active booking limit (plan-aware — Phase 12 integration)
         max_bookings, max_horizon = await self._get_player_booking_limits(user_id=user_id, club_id=club_id)
         active_count = await self.booking_repo.count_active_upcoming_by_player(user_id)
@@ -564,6 +572,19 @@ class BookingService:
             created_by_user_id=user_id,
         )
         await pay_repo.create(payment)
+
+        if payload.accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=club_id,
+                user_id=user_id,
+                activity="court_booking",
+                accepted_policy_version_ids=payload.accepted_policy_version_ids,
+                transaction_type="court_booking",
+                transaction_id=booking.id,
+                transaction_reference=payment.reference,
+                commit=False,
+            )
 
         resp = self._serialize_booking(booking)
         await self.db.commit()

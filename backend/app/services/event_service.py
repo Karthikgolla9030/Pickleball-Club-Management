@@ -338,6 +338,7 @@ class EventService:
         is_staff: bool = False,
         skip_payment_creation: bool = False,
         payment_collected: bool | None = None,
+        accepted_policy_version_ids: list[UUID] | None = None,
     ) -> EventRegistrationResponse:
         """
         Register a player for an event.
@@ -353,6 +354,15 @@ class EventService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Event not found",
+            )
+
+        if not is_staff and not skip_payment_creation:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+                club_id=event.club_id,
+                user_id=user_id,
+                activity="event",
+                accepted_policy_version_ids=accepted_policy_version_ids,
             )
 
         # 1. Event Status Check
@@ -443,6 +453,19 @@ class EventService:
         resp = self._to_registration_response(full_reg or registration)
 
         # Record canonical payment for registered players (paid or $0.00 free) when not handled by checkout
+        if not is_staff and not skip_payment_creation and accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=event.club_id,
+                user_id=user_id,
+                activity="event",
+                accepted_policy_version_ids=accepted_policy_version_ids,
+                transaction_type="event",
+                transaction_id=registration.id,
+                transaction_reference=event.title,
+                commit=True,
+            )
+
         created_payment = None
         if not skip_payment_creation and initial_status == EventRegistrationStatus.REGISTERED:
             from sqlalchemy import select

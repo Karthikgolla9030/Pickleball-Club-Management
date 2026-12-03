@@ -19,6 +19,15 @@ from app.models.club_membership_request import (
     MembershipRequestStatus,
 )
 from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
+from app.models.club_policy import (
+    CLUB_POLICY_CATEGORY_LABELS,
+    ClubPolicy,
+    ClubPolicyAcceptance,
+    ClubPolicyActivity,
+    ClubPolicyCategory,
+    ClubPolicyVersion,
+    ClubPolicyVersionStatus,
+)
 from app.models.competition import (
     Match,
     MatchParticipant,
@@ -127,6 +136,13 @@ __all__ = [
     "ClubCustomRole",
     "ClubMembershipRequest",
     "ClubPlayerMembership",
+    "ClubPolicy",
+    "ClubPolicyAcceptance",
+    "ClubPolicyActivity",
+    "ClubPolicyCategory",
+    "ClubPolicyVersion",
+    "ClubPolicyVersionStatus",
+    "CLUB_POLICY_CATEGORY_LABELS",
     "ClubRole",
     "Coach",
     "Court",
