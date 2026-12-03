@@ -20,6 +20,7 @@ import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE_KEYS, isPlatformAdminEmail } from '@/constants';
 import { authApi, isJwtExpired, setTokenProvider, setTokenRefreshHandler } from '@/services/api';
 import type { AuthPortal, AuthSession, MembershipInfo, PlayerSignupPayload } from '@/types';
+import { usePreferencesStore } from './preferencesStore';
 
 interface AuthStoreState extends AuthSession {
   // Actions
@@ -384,6 +385,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
         if (!accessToken && !refreshToken) {
           await clearActivePortal();
           await clearUserCache();
+          await usePreferencesStore.getState().setActiveUser(null);
           set({
             user: null,
             memberships: [],
@@ -462,6 +464,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
           await saveActivePortal(resolvedPortal);
           await saveUserCache(response.user, response.memberships);
+          await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
 
           set({
             user: response.user,
@@ -526,6 +529,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
                 ? 'club'
                 : 'player';
 
+            await usePreferencesStore.getState().setActiveUser(cachedSession.user?.id ?? null);
             set({
               user: cachedSession.user,
               memberships: cachedSession.memberships || [],
@@ -574,6 +578,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
           : 'player';
       await saveActivePortal(portal);
       await saveUserCache(response.user, response.memberships);
+      await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
 
       set({
         user: response.user,
@@ -603,6 +608,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       await saveTokens(response.access_token, response.refresh_token);
       await saveActivePortal('club');
       await saveUserCache(response.user, response.memberships);
+      await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
       const activeMembership = response.memberships[0] ?? null;
 
       set({
@@ -644,6 +650,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
       await saveActivePortal(portal);
       await saveUserCache(response.user, response.memberships || []);
+      await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
 
       set({
         user: response.user,
@@ -673,6 +680,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       await saveTokens(response.access_token, response.refresh_token);
       await saveActivePortal('platform');
       await saveUserCache(response.user, []);
+      await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
 
       set({
         user: response.user,
@@ -701,6 +709,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       await saveTokens(response.access_token, response.refresh_token);
       await saveActivePortal('player');
       await saveUserCache(response.user, []);
+      await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
 
       set({
         user: response.user,
@@ -725,6 +734,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
   logout: async () => {
     await clearTokens();
     await clearActivePortal();
+    await usePreferencesStore.getState().setActiveUser(null);
     _onLogoutCallbacks.forEach((cb) => {
       try {
         cb();
@@ -777,6 +787,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
         await saveUserCache(currentUser, response.memberships);
       }
       await saveActivePortal(resolvedPortal);
+      await usePreferencesStore.getState().setActiveUser(response.user?.id ?? null);
 
       set({
         user: response.user,

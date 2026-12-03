@@ -32,10 +32,11 @@ import {
   ChevronRight,
   Crown,
   Edit3,
+  FileCheck,
+  FileText,
   HelpCircle,
   Lock,
   LogOut,
-  Settings as SettingsIcon,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -87,6 +88,7 @@ export default function ClubProfileScreen() {
   const [editPhone, setEditPhone] = useState('');
   const [editGender, setEditGender] = useState('');
   const [editBio, setEditBio] = useState('');
+  const [editModalError, setEditModalError] = useState<string | null>(null);
 
   // Sync edit form with profile data
   useEffect(() => {
@@ -116,6 +118,11 @@ export default function ClubProfileScreen() {
     'Club Staff Member';
   const email = user?.email || '—';
   const profileImageUrl = profile?.profile_image_url || (user as any)?.avatar_url;
+  const initials = (() => {
+    const parts = displayName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+    return (displayName.slice(0, 2) || 'CS').toUpperCase();
+  })();
 
   // Determine user role badge
   let roleLabel = 'Staff Member';
@@ -223,12 +230,13 @@ export default function ClubProfileScreen() {
   // ─── Profile Update Handler ─────────────────────────────────────────────────
 
   const handleSaveProfile = async () => {
+    setEditModalError(null);
     if (!editDisplayName.trim()) {
-      Alert.alert('Validation Error', 'Display name cannot be empty.');
+      setEditModalError('Display name cannot be empty.');
       return;
     }
     if (editPhone.trim() && !validateInternationalPhone(editPhone)) {
-      Alert.alert('Validation Error', 'Please enter a valid mobile number.');
+      setEditModalError('Please enter a valid mobile number.');
       return;
     }
 
@@ -241,11 +249,11 @@ export default function ClubProfileScreen() {
         gender: editGender.trim() || null,
         bio: editBio.trim() || null,
       });
+      await refetchProfile();
       setIsEditModalVisible(false);
-      Alert.alert('Success', 'Profile information updated successfully.');
     } catch (err: unknown) {
       const msg = (err as any)?.response?.data?.detail || (err instanceof Error ? err.message : 'Could not save profile changes.');
-      Alert.alert('Update Failed', msg);
+      setEditModalError(String(msg));
     }
   };
 
@@ -292,16 +300,6 @@ export default function ClubProfileScreen() {
               <AppText style={styles.headerTitle}>My Profile</AppText>
               <AppText style={styles.headerSubtitle}>Personal identity & contact details</AppText>
             </View>
-
-            <TouchableOpacity
-              style={styles.settingsIconBtn}
-              onPress={() => router.push('/club-portal/settings' as any)}
-              activeOpacity={0.75}
-              accessibilityLabel="Open Settings"
-              accessibilityRole="button"
-            >
-              <SettingsIcon size={20} color="#FFFFFF" strokeWidth={2} />
-            </TouchableOpacity>
           </View>
         </View>
 
@@ -317,9 +315,7 @@ export default function ClubProfileScreen() {
                 />
               ) : (
                 <View style={styles.avatarFallback}>
-                  <AppText style={styles.avatarInitials}>
-                    {displayName.charAt(0).toUpperCase()}
-                  </AppText>
+                  <AppText style={styles.avatarInitials}>{initials}</AppText>
                 </View>
               )}
             </View>
@@ -353,8 +349,10 @@ export default function ClubProfileScreen() {
           </View>
         </View>
 
-        {/* ─── 3. PERSONAL INFORMATION CARD ─── */}
+        {/* ─── SECTION A: PROFILE ─── */}
         <View style={styles.contentPadding}>
+          <AppText style={styles.sectionHeaderTitle}>Profile</AppText>
+
           <Card style={styles.infoCard}>
             <View style={styles.cardHeaderRow}>
               <View style={styles.cardHeaderTitleGroup}>
@@ -363,7 +361,10 @@ export default function ClubProfileScreen() {
               </View>
               <TouchableOpacity
                 style={styles.editActionBtn}
-                onPress={() => setIsEditModalVisible(true)}
+                onPress={() => {
+                  setEditModalError(null);
+                  setIsEditModalVisible(true);
+                }}
                 activeOpacity={0.75}
                 accessibilityRole="button"
                 accessibilityLabel="Edit personal information"
@@ -374,6 +375,13 @@ export default function ClubProfileScreen() {
             </View>
 
             <View style={styles.infoDivider} />
+
+            <View style={styles.infoFieldRow}>
+              <AppText style={styles.infoFieldLabel}>Display Name</AppText>
+              <AppText style={styles.infoFieldValue}>{displayName}</AppText>
+            </View>
+
+            <View style={styles.infoRowDivider} />
 
             <View style={styles.infoFieldRow}>
               <AppText style={styles.infoFieldLabel}>Full Name</AppText>
@@ -390,7 +398,9 @@ export default function ClubProfileScreen() {
               <AppText style={styles.infoFieldLabel}>Email Address</AppText>
               <View style={styles.emailValueRow}>
                 <AppText style={styles.infoFieldValue}>{email}</AppText>
-                <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                {Boolean(user?.email_verified ?? user?.is_verified) ? (
+                  <CheckCircle2 size={14} color={Colors.status.success} strokeWidth={2} />
+                ) : null}
               </View>
             </View>
 
@@ -425,73 +435,142 @@ export default function ClubProfileScreen() {
             ) : null}
           </Card>
 
-          {/* ─── 4. ACCOUNT & PREFERENCES QUICK LINKS ─── */}
-          <AppText style={styles.sectionHeaderTitle}>Account & Settings</AppText>
+          {/* ─── SECTION B: ACCOUNT & APP ─── */}
+          <AppText style={styles.sectionHeaderTitle}>Account & App</AppText>
           <View style={styles.groupCard}>
-            {/* Settings & Preferences */}
             <TouchableOpacity
               style={styles.settingRow}
-              onPress={() => router.push('/club-portal/settings' as any)}
-              activeOpacity={0.7}
-              accessibilityRole="button"
-              accessibilityLabel="Settings and Preferences"
-            >
-              <View style={styles.rowLeft}>
-                <SlidersHorizontal size={18} color="#293D38" strokeWidth={1.8} />
-                <AppText style={styles.rowLabel}>Settings & Preferences</AppText>
-              </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
-            </TouchableOpacity>
-
-            <View style={styles.rowDivider} />
-
-            {/* Account & Security */}
-            <TouchableOpacity
-              style={styles.settingRow}
-              onPress={() => router.push('/club-portal/settings?tab=security' as any)}
-              activeOpacity={0.7}
+              onPress={() => router.push('/club-portal/account-security' as any)}
+              activeOpacity={0.72}
               accessibilityRole="button"
               accessibilityLabel="Account and Security"
             >
               <View style={styles.rowLeft}>
-                <Lock size={18} color="#293D38" strokeWidth={1.8} />
-                <AppText style={styles.rowLabel}>Account & Security</AppText>
+                <View style={styles.rowIconBox}>
+                  <Lock size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <View style={styles.rowTextCol}>
+                  <AppText style={styles.rowLabel}>Account & Security</AppText>
+                  <AppText style={styles.rowSubLabel}>Verification, password & session</AppText>
+                </View>
               </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
             </TouchableOpacity>
 
             <View style={styles.rowDivider} />
 
-            {/* Notifications */}
             <TouchableOpacity
               style={styles.settingRow}
-              onPress={() => router.push('/club-portal/settings?tab=notifications' as any)}
-              activeOpacity={0.7}
+              onPress={() => router.push('/club-portal/preferences' as any)}
+              activeOpacity={0.72}
               accessibilityRole="button"
-              accessibilityLabel="Notification Settings"
+              accessibilityLabel="Preferences"
             >
               <View style={styles.rowLeft}>
-                <Bell size={18} color="#293D38" strokeWidth={1.8} />
-                <AppText style={styles.rowLabel}>Notification Settings</AppText>
+                <View style={styles.rowIconBox}>
+                  <SlidersHorizontal size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <View style={styles.rowTextCol}>
+                  <AppText style={styles.rowLabel}>Preferences</AppText>
+                  <AppText style={styles.rowSubLabel}>Date, time & regional format</AppText>
+                </View>
               </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
             </TouchableOpacity>
 
             <View style={styles.rowDivider} />
 
-            {/* Help & Support */}
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/club-portal/notification-settings' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Notifications"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <Bell size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <View style={styles.rowTextCol}>
+                  <AppText style={styles.rowLabel}>Notifications</AppText>
+                  <AppText style={styles.rowSubLabel}>Booking, payment, staff & facility alerts</AppText>
+                </View>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+          </View>
+
+          {/* ─── SECTION C: SUPPORT & LEGAL ─── */}
+          <AppText style={styles.sectionHeaderTitle}>Support & Legal</AppText>
+          <View style={styles.groupCard}>
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/club-portal/help-support' as any)}
-              activeOpacity={0.7}
+              activeOpacity={0.72}
               accessibilityRole="button"
               accessibilityLabel="Help and Support"
             >
               <View style={styles.rowLeft}>
-                <HelpCircle size={18} color="#293D38" strokeWidth={1.8} />
+                <View style={styles.rowIconBox}>
+                  <HelpCircle size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
                 <AppText style={styles.rowLabel}>Help & Support</AppText>
               </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/legal/club_terms' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Club and Facility Terms of Service"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <FileText size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <AppText style={styles.rowLabel}>Club & Facility Terms of Service</AppText>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/legal/privacy_policy' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Privacy Policy"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <ShieldCheck size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <AppText style={styles.rowLabel}>Privacy Policy</AppText>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/legal/club_agreement' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Club and Facility Operating Agreement"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <FileCheck size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <AppText style={styles.rowLabel}>Club/Facility Operating Agreement</AppText>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
             </TouchableOpacity>
           </View>
 
@@ -577,6 +656,10 @@ export default function ClubProfileScreen() {
             multiline
             numberOfLines={3}
           />
+
+          {editModalError ? (
+            <AppText style={styles.modalErrorText}>{editModalError}</AppText>
+          ) : null}
 
           <Button
             label="Save Changes"
@@ -669,14 +752,6 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.85)',
     fontWeight: '400',
   },
-  settingsIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 
   // 2. Identity Section
   identitySection: {
@@ -763,6 +838,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 14,
     marginTop: 6,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
   },
   infoCard: {
     backgroundColor: '#FFFFFF',
@@ -844,20 +922,20 @@ const styles = StyleSheet.create({
 
   // 4. Quick Links Group Card
   sectionHeaderTitle: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
     color: '#667776',
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     marginTop: 4,
     marginLeft: 4,
   },
   groupCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
-    paddingVertical: 4,
     borderWidth: 1,
     borderColor: Colors.surface.border,
+    overflow: 'hidden',
     ...Shadows.sm,
   },
   settingRow: {
@@ -865,17 +943,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 13,
+    gap: 12,
   },
   rowLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
+  rowIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  rowTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
   rowLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#2A4540',
+    fontSize: 14.5,
+    fontWeight: '500',
+    color: '#102B2A',
+  },
+  rowSubLabel: {
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#667776',
   },
   rowDivider: {
     height: 1,
@@ -954,6 +1054,11 @@ const styles = StyleSheet.create({
   },
   modalSaveBtn: {
     marginTop: Spacing.xs,
+  },
+  modalErrorText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: Colors.status.error,
   },
   photoMenuContent: {
     padding: Spacing.md,

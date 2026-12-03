@@ -27,14 +27,16 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import {
+  Bell,
   Camera,
   CheckCircle2,
   ChevronRight,
   FileText,
   HelpCircle,
+  Lock,
   LogOut,
-  Settings as SettingsIcon,
   Shield,
+  SlidersHorizontal,
   Trash2,
   Trophy,
   User,
@@ -452,19 +454,9 @@ export default function PlayerProfileScreen() {
             <View style={styles.headerTitleBlock}>
               <AppText style={styles.headerTitle}>My Profile</AppText>
               <AppText style={styles.headerSubtitle}>
-                Personal identity & playing profile
+                Personal identity, playing details & account
               </AppText>
             </View>
-
-            <TouchableOpacity
-              style={styles.settingsIconBtn}
-              onPress={() => router.push('/player/settings' as any)}
-              activeOpacity={0.75}
-              accessibilityLabel="Open Settings"
-              accessibilityRole="button"
-            >
-              <SettingsIcon size={20} color="#FFFFFF" strokeWidth={2} />
-            </TouchableOpacity>
           </View>
         </View>
 
@@ -513,6 +505,9 @@ export default function PlayerProfileScreen() {
         </View>
 
         <View style={styles.contentPadding}>
+          {/* ─── SECTION A: PROFILE ─── */}
+          <AppText style={styles.sectionHeaderTitle}>Profile</AppText>
+
           {/* ─── 3. PERSONAL INFORMATION CARD (Save → Saved → Edit) ─── */}
           <Card style={styles.infoCard}>
             <View style={styles.cardHeaderRow}>
@@ -1101,21 +1096,88 @@ export default function PlayerProfileScreen() {
             )}
           </Card>
 
-          {/* ─── 5. SUPPORT & LEGAL QUICK LINKS ─── */}
+          {/* ─── SECTION B: ACCOUNT & APP ─── */}
+          <AppText style={styles.sectionHeaderTitle}>Account & App</AppText>
+          <View style={styles.groupCard}>
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/player/account-security' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Account and Security"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <Lock size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <View style={styles.rowTextCol}>
+                  <AppText style={styles.rowLabel}>Account & Security</AppText>
+                  <AppText style={styles.rowSubLabel}>Verification, password & session</AppText>
+                </View>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/player/preferences' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Preferences"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <SlidersHorizontal size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <View style={styles.rowTextCol}>
+                  <AppText style={styles.rowLabel}>Preferences</AppText>
+                  <AppText style={styles.rowSubLabel}>Date, time & regional format</AppText>
+                </View>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+
+            <View style={styles.rowDivider} />
+
+            <TouchableOpacity
+              style={styles.settingRow}
+              onPress={() => router.push('/player/notification-settings' as any)}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityLabel="Notifications"
+            >
+              <View style={styles.rowLeft}>
+                <View style={styles.rowIconBox}>
+                  <Bell size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
+                <View style={styles.rowTextCol}>
+                  <AppText style={styles.rowLabel}>Notifications</AppText>
+                  <AppText style={styles.rowSubLabel}>Booking, match & payment alerts</AppText>
+                </View>
+              </View>
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
+            </TouchableOpacity>
+          </View>
+
+          {/* ─── SECTION C: SUPPORT & LEGAL ─── */}
           <AppText style={styles.sectionHeaderTitle}>Support & Legal</AppText>
           <View style={styles.groupCard}>
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/player/help-support' as any)}
-              activeOpacity={0.7}
+              activeOpacity={0.72}
               accessibilityRole="button"
               accessibilityLabel="Help and Support"
             >
               <View style={styles.rowLeft}>
-                <HelpCircle size={18} color="#293D38" strokeWidth={1.8} />
+                <View style={styles.rowIconBox}>
+                  <HelpCircle size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
                 <AppText style={styles.rowLabel}>Help & Support</AppText>
               </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
             </TouchableOpacity>
 
             <View style={styles.rowDivider} />
@@ -1123,15 +1185,17 @@ export default function PlayerProfileScreen() {
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/legal/player_terms' as any)}
-              activeOpacity={0.7}
+              activeOpacity={0.72}
               accessibilityRole="button"
-              accessibilityLabel="Player Terms of Service"
+              accessibilityLabel="Terms of Service"
             >
               <View style={styles.rowLeft}>
-                <FileText size={18} color="#293D38" strokeWidth={1.8} />
+                <View style={styles.rowIconBox}>
+                  <FileText size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
                 <AppText style={styles.rowLabel}>Terms of Service</AppText>
               </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
             </TouchableOpacity>
 
             <View style={styles.rowDivider} />
@@ -1139,15 +1203,17 @@ export default function PlayerProfileScreen() {
             <TouchableOpacity
               style={styles.settingRow}
               onPress={() => router.push('/legal/privacy_policy' as any)}
-              activeOpacity={0.7}
+              activeOpacity={0.72}
               accessibilityRole="button"
               accessibilityLabel="Privacy Policy"
             >
               <View style={styles.rowLeft}>
-                <Shield size={18} color="#293D38" strokeWidth={1.8} />
+                <View style={styles.rowIconBox}>
+                  <Shield size={17} color={Colors.brand.primary} strokeWidth={1.9} />
+                </View>
                 <AppText style={styles.rowLabel}>Privacy Policy</AppText>
               </View>
-              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} />
+              <ChevronRight size={17} color="#94A3B8" strokeWidth={1.9} />
             </TouchableOpacity>
           </View>
 
@@ -1245,14 +1311,6 @@ const styles = StyleSheet.create({
     color: 'rgba(255, 255, 255, 0.85)',
     fontWeight: '400',
   },
-  settingsIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 
   identitySection: {
     alignItems: 'center',
@@ -1345,6 +1403,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     gap: 14,
     marginTop: 6,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
   },
   infoCard: {
     backgroundColor: '#FFFFFF',
@@ -1533,20 +1594,20 @@ const styles = StyleSheet.create({
   },
 
   sectionHeaderTitle: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
     color: '#667776',
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     marginTop: 4,
     marginLeft: 4,
   },
   groupCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: Radius.xl,
-    paddingVertical: 4,
     borderWidth: 1,
     borderColor: Colors.surface.border,
+    overflow: 'hidden',
     ...Shadows.sm,
   },
   settingRow: {
@@ -1554,17 +1615,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 13,
+    gap: 12,
   },
   rowLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
+  rowIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  rowTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
   rowLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#2A4540',
+    fontSize: 14.5,
+    fontWeight: '500',
+    color: '#102B2A',
+  },
+  rowSubLabel: {
+    fontSize: 12,
+    fontWeight: '400',
+    color: '#667776',
   },
   rowDivider: {
     height: 1,

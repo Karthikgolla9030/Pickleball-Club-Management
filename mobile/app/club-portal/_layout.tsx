@@ -232,6 +232,9 @@ export default function ClubLayout() {
           <Stack.Screen name="competition-setup" />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="settings" />
+          <Stack.Screen name="account-security" />
+          <Stack.Screen name="preferences" />
+          <Stack.Screen name="notification-settings" />
           <Stack.Screen name="profile" />
           <Stack.Screen name="club-details" />
           <Stack.Screen name="help-support" />

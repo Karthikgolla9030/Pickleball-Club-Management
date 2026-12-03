@@ -92,7 +92,7 @@ export function HelpSupportScreen({
             : undefined
         }
         fallbackRoute={
-          mode === 'club' ? '/club-portal/settings' : '/player/profile'
+          mode === 'club' ? '/club-portal/profile' : '/player/profile'
         }
       />
 

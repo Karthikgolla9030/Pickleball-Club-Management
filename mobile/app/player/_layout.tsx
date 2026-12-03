@@ -109,6 +109,9 @@ export default function PlayerLayout() {
           <Stack.Screen name="lessons" />
           <Stack.Screen name="notifications" />
           <Stack.Screen name="settings" />
+          <Stack.Screen name="account-security" />
+          <Stack.Screen name="preferences" />
+          <Stack.Screen name="notification-settings" />
           <Stack.Screen name="help-support" />
         </Stack>
       </View>

@@ -226,9 +226,9 @@ export function LegalDocumentLayout({ documentType, version }: LegalDocumentLayo
   const handleBack = useCallback(() => {
     const fallback =
       activePortal === 'club' || activeMembership
-        ? '/club-portal/settings'
+        ? '/club-portal/profile'
         : isAuthenticated
-          ? '/player/settings'
+          ? '/player/profile'
           : '/(auth)/login';
     safeGoBack(router, fallback);
   }, [router, activePortal, activeMembership, isAuthenticated]);
