@@ -488,6 +488,38 @@ class RazorpayGateway(PaymentGateway):
         ).hexdigest()
         return hmac.compare_digest(expected, signature_header)
 
+    def verify_order_status(
+        self,
+        order_id: str,
+        expected_amount: Optional[Decimal] = None,
+        expected_currency: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        if not self.is_sandbox and self._client:
+            try:
+                order = self._client.order.fetch(order_id)
+                order_status = str(order.get("status") or "").upper()
+                amount_paid = order.get("amount_paid") or order.get("amount")
+                currency = str(order.get("currency") or "").upper()
+                if expected_amount is not None and amount_paid is not None:
+                    expected_subunits = int(round(Decimal(str(expected_amount)) * 100))
+                    if int(amount_paid) != expected_subunits:
+                        return False, None, f"Amount mismatch: expected {expected_subunits}, got {amount_paid}", "AMOUNT_MISMATCH"
+                if expected_currency and currency and currency != expected_currency.upper():
+                    return False, None, f"Currency mismatch: expected {expected_currency}, got {currency}", "CURRENCY_MISMATCH"
+                if order_status == "PAID":
+                    payments_res = self._client.order.payments(order_id)
+                    items = (payments_res or {}).get("items") or []
+                    captured = next((p for p in items if p.get("status") == "captured"), items[0] if items else None)
+                    pay_id = captured.get("id") if captured else None
+                    return True, pay_id, None, "PAID"
+                if order_status in ("ATTEMPTED", "CREATED"):
+                    return False, None, "Razorpay order payment is still pending.", "PENDING"
+                return False, None, f"Razorpay order status is {order_status}", order_status or "FAILED"
+            except Exception as exc:
+                logger.warning(f"Razorpay verify_order_status failed for {order_id}: {exc}")
+                return False, None, f"Unable to verify Razorpay order: {exc}", "ERROR"
+        return False, None, "Razorpay order status check requires live credentials or client signature", "PENDING"
+
 
 class StripeGateway(PaymentGateway):
     """
@@ -589,14 +621,70 @@ class StripeGateway(PaymentGateway):
         except Exception:
             return False
 
+    def verify_order_status(
+        self,
+        order_id: str,
+        expected_amount: Optional[Decimal] = None,
+        expected_currency: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        if not self.is_sandbox and self.secret_key:
+            try:
+                import stripe
+                stripe.api_key = self.secret_key
+                intent = stripe.PaymentIntent.retrieve(order_id)
+                st = str(getattr(intent, "status", "") or "").lower()
+                amt_rec = getattr(intent, "amount_received", None) or getattr(intent, "amount", None)
+                curr = str(getattr(intent, "currency", "") or "").upper()
+                if expected_amount is not None and amt_rec is not None:
+                    expected_subunits = int(round(Decimal(str(expected_amount)) * 100))
+                    if int(amt_rec) != expected_subunits:
+                        return False, None, f"Amount mismatch: expected {expected_subunits}, got {amt_rec}", "AMOUNT_MISMATCH"
+                if expected_currency and curr and curr != expected_currency.upper():
+                    return False, None, f"Currency mismatch: expected {expected_currency}, got {curr}", "CURRENCY_MISMATCH"
+                if st in ("succeeded", "requires_capture"):
+                    return True, getattr(intent, "latest_charge", None) or order_id, None, "PAID"
+                if st in ("processing", "requires_action", "requires_confirmation", "requires_payment_method"):
+                    return False, None, "Stripe payment is still pending completion.", "PENDING"
+                return False, None, f"Stripe PaymentIntent status is {st}", "FAILED"
+            except Exception as exc:
+                logger.warning(f"Stripe verify_order_status failed for {order_id}: {exc}")
+                return False, None, f"Unable to verify Stripe payment: {exc}", "ERROR"
+        return False, None, "Stripe order status check requires live credentials or client signature", "PENDING"
+
 
 class DirectPaymentGateway(PaymentGateway):
     """
-    Direct payment gateway implementation for payment-free & on-site booking confirmation.
-    Atomically creates orders and verifies payments without third-party redirects.
+    Built-in sandbox & direct payment gateway with server-side HMAC-SHA256
+    cryptographic signature issuance and verification.
     """
 
     name: str = "direct"
+
+    @staticmethod
+    def _signing_secret() -> bytes:
+        secret = get_settings().JWT_SECRET_KEY or "dev-direct-gateway-signing-secret"
+        return secret.encode("utf-8")
+
+    @classmethod
+    def sign_payment(
+        cls,
+        *,
+        order_id: str,
+        payment_id: str,
+        amount_display: Decimal,
+        currency: str = "USD",
+    ) -> str:
+        """Issue a cryptographic HMAC-SHA256 payment verification signature bound to amount & order."""
+        normalized_amt = f"{Decimal(str(amount_display)).quantize(Decimal('0.01'))}"
+        msg = f"{order_id}|{payment_id}|{normalized_amt}|{currency.upper()}".encode("utf-8")
+        digest = hmac.new(cls._signing_secret(), msg, hashlib.sha256).hexdigest()
+        return f"dir_sig_{digest}"
+
+    @classmethod
+    def sign_webhook(cls, payload: bytes, timestamp_header: Optional[str] = None) -> str:
+        """Issue an HMAC-SHA256 webhook signature for direct sandbox webhook tests/callbacks."""
+        signed_bytes = (f"{timestamp_header}".encode("utf-8") + payload) if timestamp_header else payload
+        return hmac.new(cls._signing_secret(), signed_bytes, hashlib.sha256).hexdigest()
 
     def create_order(
         self,
@@ -625,8 +713,20 @@ class DirectPaymentGateway(PaymentGateway):
         payment_id: str,
         order_id: str,
         signature: str,
+        expected_amount: Optional[Decimal] = None,
+        expected_currency: Optional[str] = None,
     ) -> bool:
-        return True
+        if not payment_id or not order_id or not signature:
+            return False
+        if expected_amount is None or not expected_currency:
+            return False
+        expected_sig = self.sign_payment(
+            order_id=order_id,
+            payment_id=payment_id,
+            amount_display=expected_amount,
+            currency=expected_currency,
+        )
+        return hmac.compare_digest(expected_sig, signature)
 
     def verify_order_status(
         self,
@@ -634,7 +734,7 @@ class DirectPaymentGateway(PaymentGateway):
         expected_amount: Optional[Decimal] = None,
         expected_currency: Optional[str] = None,
     ) -> tuple[bool, Optional[str], Optional[str], str]:
-        return True, f"pay_{uuid.uuid4().hex[:12]}", None, "SUCCESS"
+        return False, None, "Server authorization signature required for sandbox gateway completion", "PENDING"
 
     def verify_webhook_signature(
         self,
@@ -642,7 +742,10 @@ class DirectPaymentGateway(PaymentGateway):
         signature_header: str,
         timestamp_header: Optional[str] = None,
     ) -> bool:
-        return True
+        if not signature_header:
+            return False
+        expected = self.sign_webhook(payload, timestamp_header=timestamp_header)
+        return hmac.compare_digest(expected, signature_header)
 
 
 def get_payment_gateway(provider_name: Optional[str] = None) -> PaymentGateway:

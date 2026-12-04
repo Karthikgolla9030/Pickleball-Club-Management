@@ -160,7 +160,9 @@ export const API_ENDPOINTS = {
   PLAYER_PAYMENTS: `${API_BASE}/api/v1/payments`,
   PLAYER_PAYMENT: (paymentId: string) => `${API_BASE}/api/v1/payments/${paymentId}`,
   CHECKOUT_INITIATE: `${API_BASE}/api/v1/payments/checkout/initiate`,
+  CHECKOUT_AUTHORIZE: `${API_BASE}/api/v1/payments/checkout/authorize`,
   CHECKOUT_VERIFY: `${API_BASE}/api/v1/payments/checkout/verify`,
+  CHECKOUT_STATUS: (paymentId: string) => `${API_BASE}/api/v1/payments/checkout/${paymentId}/status`,
 
   // Events (Phase 14)
   CLUB_EVENTS: (clubId: string) => `${API_BASE}/api/v1/clubs/${clubId}/events`,

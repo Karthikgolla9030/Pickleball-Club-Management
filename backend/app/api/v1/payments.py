@@ -38,8 +38,11 @@ from app.models.payment import PaymentMethod, PaymentPurpose, PaymentStatus
 from app.models.user import User
 from app.permissions import Permission
 from app.schemas.payment import (
+    CheckoutAuthorizeRequest,
+    CheckoutAuthorizeResponse,
     CheckoutInitiateRequest,
     CheckoutInitiateResponse,
+    CheckoutStatusResponse,
     CheckoutVerifyRequest,
     CheckoutVerifyResponse,
     CreatePaymentRequest,
@@ -412,6 +415,30 @@ async def initiate_checkout(
 
 
 @player_payments_router.post(
+    "/checkout/authorize",
+    response_model=CheckoutAuthorizeResponse,
+    summary="Authorize sandbox checkout payment with cryptographic signature",
+    description="Validates player ownership and plan pricing on the server, records chosen payment method, and issues an HMAC-SHA256 payment verification signature for /checkout/verify.",
+    responses={
+        400: {"description": "Order or pricing validation error"},
+        401: {"description": "Not authenticated"},
+        403: {"description": "Unauthorized or sandbox mode disabled"},
+        404: {"description": "Payment not found"},
+    },
+)
+async def authorize_sandbox_checkout(
+    payload: CheckoutAuthorizeRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CheckoutAuthorizeResponse:
+    """Server-verified sandbox payment authorization."""
+    return await PaymentService(db).authorize_sandbox_checkout(
+        user_id=current_user.id,
+        payload=payload,
+    )
+
+
+@player_payments_router.post(
     "/checkout/verify",
     response_model=CheckoutVerifyResponse,
     summary="Verify checkout payment and confirm booking",
@@ -432,6 +459,29 @@ async def verify_checkout(
     return await PaymentService(db).verify_checkout(
         user_id=current_user.id,
         payload=payload,
+    )
+
+
+@player_payments_router.get(
+    "/checkout/{payment_id}/status",
+    response_model=CheckoutStatusResponse,
+    summary="Reconcile and retrieve checkout payment and membership activation status",
+    description="Checks live gateway order status if payment is still pending and returns current reconciled status.",
+    responses={
+        401: {"description": "Not authenticated"},
+        403: {"description": "Unauthorized"},
+        404: {"description": "Payment not found"},
+    },
+)
+async def get_checkout_status(
+    payment_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CheckoutStatusResponse:
+    """Reconcile pending payment status with configured gateway."""
+    return await PaymentService(db).reconcile_checkout_status(
+        user_id=current_user.id,
+        payment_id=payment_id,
     )
 
 

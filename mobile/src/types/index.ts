@@ -2360,7 +2360,34 @@ export interface CheckoutInitiateResponse {
   activity_summary: Record<string, any>;
   is_free: boolean;
   gateway_ready?: boolean;
+  instant_checkout_available?: boolean;
+  checkout_flow_mode?: string;
   booking_or_registration?: Record<string, any> | null;
+}
+
+export interface CheckoutAuthorizePayload {
+  payment_id: string;
+  provider_order_id: string;
+  selected_method?: string | null;
+  outcome?: 'succeeded' | 'failed';
+}
+
+export interface CheckoutAuthorizeResponse {
+  payment_id: string;
+  provider: string;
+  provider_order_id: string;
+  provider_payment_id?: string | null;
+  provider_signature?: string | null;
+  amount: number | string;
+  currency: string;
+  gateway_status: string;
+}
+
+export interface CheckoutStatusResponse {
+  payment: PlayerPayment;
+  reconciled: boolean;
+  membership_status?: string | null;
+  subscription_id?: string | null;
 }
 
 export interface CheckoutVerifyPayload {

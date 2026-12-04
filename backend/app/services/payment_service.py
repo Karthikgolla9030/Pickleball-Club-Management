@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.payment.gateway import get_payment_gateway
+from app.core.payment.gateway import DirectPaymentGateway, get_payment_gateway
 from app.models.booking import Booking, BookingStatus, BookingType
 from app.models.club_player_membership import PlayerMembershipStatus
 from app.models.court import CourtStatus
@@ -53,9 +53,12 @@ from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
 from app.services.lesson_service import _ensure_utc
 from app.schemas.payment import (
+    CheckoutAuthorizeRequest,
+    CheckoutAuthorizeResponse,
     CheckoutInitiateRequest,
     CheckoutInitiateResponse,
     CheckoutPriceBreakdown,
+    CheckoutStatusResponse,
     CheckoutVerifyRequest,
     CheckoutVerifyResponse,
     CreatePaymentRequest,
@@ -1811,7 +1814,18 @@ class PaymentService:
         settings = get_settings()
         is_gateway_ready = _is_gateway_configured(settings)
         configured_provider = (getattr(settings, "PAYMENT_PROVIDER", None) or "direct").strip().lower()
+        prov_request = payload.provider or (payload.metadata.get("provider") if payload.metadata else None)
+        effective_provider = (prov_request or configured_provider or "direct").strip().lower()
+        sandbox_direct_enabled = bool(
+            effective_provider == "direct" and getattr(settings, "PAYMENT_SANDBOX_MODE", True)
+        )
+        is_instant_available = bool(is_gateway_ready or sandbox_direct_enabled)
         is_free = final_amount <= Decimal("0.00")
+        checkout_flow_mode = (
+            "free"
+            if is_free
+            else ("external_gateway" if is_gateway_ready else ("sandbox_gateway" if sandbox_direct_enabled else "pending_collection"))
+        )
 
         # Preview mode returns authoritative pricing and gateway readiness without DB writes
         if payload.preview_only:
@@ -1820,7 +1834,7 @@ class PaymentService:
                 reference="PREVIEW",
                 status=PaymentStatus.SUCCEEDED if is_free else PaymentStatus.PENDING,
                 breakdown=breakdown,
-                provider="free" if is_free else configured_provider,
+                provider="free" if is_free else effective_provider,
                 provider_order_id=None,
                 provider_key_id=None,
                 supported_methods=["free"] if is_free else ["upi", "card", "netbanking", "cash"],
@@ -1829,6 +1843,8 @@ class PaymentService:
                 activity_summary=summary,
                 is_free=is_free,
                 gateway_ready=is_gateway_ready,
+                instant_checkout_available=True if is_free else is_instant_available,
+                checkout_flow_mode=checkout_flow_mode,
             )
 
         reference = await self.payment_repo.generate_reference()
@@ -1903,6 +1919,8 @@ class PaymentService:
                 activity_summary=summary,
                 is_free=True,
                 gateway_ready=is_gateway_ready,
+                instant_checkout_available=True,
+                checkout_flow_mode="free",
                 booking_or_registration=booking_or_reg,
             )
 
@@ -1993,6 +2011,243 @@ class PaymentService:
             activity_summary=summary,
             is_free=False,
             gateway_ready=is_gateway_ready,
+            instant_checkout_available=is_instant_available,
+            checkout_flow_mode=checkout_flow_mode,
+        )
+
+    async def authorize_sandbox_checkout(
+        self,
+        user_id: UUID,
+        payload: CheckoutAuthorizeRequest,
+    ) -> CheckoutAuthorizeResponse:
+        """
+        Server-side payment gateway authorization for sandbox/direct checkout.
+        Validates player ownership, active plan & server-calculated amount integrity,
+        and issues a cryptographic HMAC-SHA256 signature bound to order & amount.
+        Never activates membership directly — verification and fulfillment run in verify_checkout.
+        """
+        settings = get_settings()
+        if not getattr(settings, "PAYMENT_SANDBOX_MODE", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Sandbox gateway authorization is disabled; complete payment through the live provider.",
+            )
+
+        payment = await self.payment_repo.get_by_id(payload.payment_id)
+        if not payment:
+            raise HTTPException(status_code=404, detail="Payment record not found")
+        if payment.player_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized: Payment belongs to another player")
+
+        provider_lower = (payment.provider or "direct").strip().lower()
+        if provider_lower != "direct":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Provider '{provider_lower}' requires provider checkout completion.",
+            )
+
+        if payment.provider_order_id and payment.provider_order_id != payload.provider_order_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Order ID does not match the initiated payment session.",
+            )
+
+        if payment.status == PaymentStatus.SUCCEEDED:
+            pay_id = payment.provider_payment_id or f"dir_pay_{uuid.uuid4().hex[:14]}"
+            sig = DirectPaymentGateway.sign_payment(
+                order_id=payload.provider_order_id,
+                payment_id=pay_id,
+                amount_display=payment.amount,
+                currency=payment.currency,
+            )
+            return CheckoutAuthorizeResponse(
+                payment_id=payment.id,
+                provider=provider_lower,
+                provider_order_id=payload.provider_order_id,
+                provider_payment_id=pay_id,
+                provider_signature=sig,
+                amount=payment.amount,
+                currency=payment.currency,
+                gateway_status="PAID",
+            )
+
+        if payment.status in (PaymentStatus.CANCELLED, PaymentStatus.REFUNDED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot authorize a payment in '{payment.status.value}' status.",
+            )
+
+        meta = self._parse_payment_meta(payment)
+        if payment.purpose == PaymentPurpose.MEMBERSHIP and "plan_id" in meta:
+            try:
+                expected_plan_id = UUID(str(meta["plan_id"]))
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(status_code=400, detail="Invalid plan identifier on checkout session.") from exc
+            plan = await self.plan_repo.get_by_id(expected_plan_id, club_id=payment.club_id)
+            if not plan:
+                raise HTTPException(status_code=404, detail="Selected membership plan no longer exists.")
+            if "source_subscription_id" not in meta and plan.status != PlanStatus.ACTIVE:
+                raise HTTPException(status_code=400, detail="Selected membership plan is no longer active.")
+            expected_base = Decimal(str(plan.price)).quantize(Decimal("0.01"))
+            expected_tax = (expected_base * Decimal("0.05")).quantize(Decimal("0.01"))
+            expected_total = (expected_base + expected_tax).quantize(Decimal("0.01"))
+            if Decimal(str(payment.amount)).quantize(Decimal("0.01")) != expected_total:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Payment amount does not match the selected membership plan pricing.",
+                )
+
+        now = datetime.now(timezone.utc)
+        app_env = (getattr(settings, "APP_ENV", "development") or "development").lower()
+        if payload.outcome == "failed" and app_env != "production":
+            payment.status = PaymentStatus.FAILED
+            payment.failed_at = now
+            payment.failure_reason = "Payment declined by payment gateway."
+            if payment.subscription_id:
+                linked_sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
+                if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
+                    linked_sub.status = SubscriptionStatus.CANCELLED
+                    linked_sub.cancelled_at = now
+                    linked_sub.cancellation_reason = "Payment failed at gateway"
+                    linked_sub.updated_at = now
+            payment.updated_at = now
+            await self.db.commit()
+            try:
+                from app.core.events import EventType, dispatch_event
+                if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
+                    await dispatch_event(
+                        event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
+                        data={
+                            "subscription_id": str(payment.subscription_id) if payment.subscription_id else None,
+                            "club_id": str(payment.club_id),
+                            "user_id": str(payment.player_id),
+                            "status": "payment_failed",
+                        },
+                        club_id=payment.club_id,
+                        user_id=payment.player_id,
+                    )
+                await dispatch_event(
+                    event_type="payment.failed",
+                    data={
+                        "payment_id": str(payment.id),
+                        "purpose": payment.purpose.value,
+                        "club_id": str(payment.club_id),
+                        "player_id": str(payment.player_id),
+                    },
+                    club_id=payment.club_id,
+                    user_id=payment.player_id,
+                )
+            except Exception:
+                pass
+            return CheckoutAuthorizeResponse(
+                payment_id=payment.id,
+                provider=provider_lower,
+                provider_order_id=payload.provider_order_id,
+                provider_payment_id=None,
+                provider_signature=None,
+                amount=payment.amount,
+                currency=payment.currency,
+                gateway_status="FAILED",
+            )
+
+        selected_method = (payload.selected_method or meta.get("selected_method") or "upi").strip().lower()
+        meta["selected_method"] = selected_method
+        payment.payment_method = PaymentMethod.ONLINE
+        payment.notes = f"[META]{json.dumps(meta)}"
+        payment.updated_at = now
+
+        gateway_payment_id = f"dir_pay_{uuid.uuid4().hex[:14]}"
+        signature = DirectPaymentGateway.sign_payment(
+            order_id=payload.provider_order_id,
+            payment_id=gateway_payment_id,
+            amount_display=payment.amount,
+            currency=payment.currency,
+        )
+        await self.db.commit()
+
+        return CheckoutAuthorizeResponse(
+            payment_id=payment.id,
+            provider=provider_lower,
+            provider_order_id=payload.provider_order_id,
+            provider_payment_id=gateway_payment_id,
+            provider_signature=signature,
+            amount=payment.amount,
+            currency=payment.currency,
+            gateway_status="PAID",
+        )
+
+    async def reconcile_checkout_status(
+        self,
+        user_id: UUID,
+        payment_id: UUID,
+    ) -> CheckoutStatusResponse:
+        """
+        Reconcile checkout status directly with payment gateway and membership lifecycle.
+        Handles delayed confirmations or abandoned return redirects cleanly.
+        """
+        payment = await self.payment_repo.get_by_id(payment_id)
+        if not payment:
+            raise HTTPException(status_code=404, detail="Payment record not found")
+        if payment.player_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized: Payment belongs to another player")
+
+        reconciled = False
+        prov_lower = (payment.provider or "direct").strip().lower()
+        if (
+            payment.status == PaymentStatus.PENDING
+            and payment.provider_order_id
+            and prov_lower in ("cashfree", "razorpay", "stripe")
+        ):
+            gateway = get_payment_gateway(prov_lower)
+            ok, gw_pay_id, gw_err, gw_status = gateway.verify_order_status(
+                order_id=payment.provider_order_id,
+                expected_amount=payment.amount,
+                expected_currency=payment.currency,
+            )
+            now = datetime.now(timezone.utc)
+            if ok:
+                payment.status = PaymentStatus.SUCCEEDED
+                payment.paid_at = now
+                if gw_pay_id:
+                    payment.provider_payment_id = gw_pay_id
+                payment.updated_at = now
+                meta = self._parse_payment_meta(payment)
+                await self._fulfill_activity_and_notify(
+                    payment=payment,
+                    meta=meta,
+                    user_id=payment.player_id,
+                )
+                reconciled = True
+            elif gw_status in ("FAILED", "CANCELLED", "USER_DROPPED", "TERMINATED", "AMOUNT_MISMATCH"):
+                payment.status = PaymentStatus.FAILED
+                payment.failed_at = now
+                payment.failure_reason = gw_err or f"Gateway reported {gw_status}"
+                if payment.subscription_id:
+                    linked_sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
+                    if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
+                        linked_sub.status = SubscriptionStatus.CANCELLED
+                        linked_sub.cancelled_at = now
+                        linked_sub.cancellation_reason = f"Payment failed: {gw_status}"
+                        linked_sub.updated_at = now
+                await self.db.commit()
+
+        membership_status: str | None = None
+        if payment.subscription_id:
+            sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
+            if sub:
+                from app.services.member_subscription_service import MemberSubscriptionService
+                changed = await MemberSubscriptionService(self.db)._sync_lifecycle(sub)
+                if changed:
+                    await self.db.commit()
+                    reconciled = True
+                membership_status = sub.status.value
+
+        full = await self.payment_repo.get_by_id(payment.id)
+        return CheckoutStatusResponse(
+            payment=PlayerPaymentResponse.from_orm_model(full),
+            reconciled=reconciled,
+            membership_status=membership_status,
+            subscription_id=payment.subscription_id,
         )
 
     async def verify_checkout(
@@ -2202,6 +2457,32 @@ class PaymentService:
                 except Exception:
                     pass
 
+        if payment.status in (PaymentStatus.CANCELLED, PaymentStatus.REFUNDED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Payment in '{payment.status.value}' state cannot be confirmed.",
+            )
+
+        if payment.purpose == PaymentPurpose.MEMBERSHIP and "plan_id" in meta:
+            try:
+                expected_plan_id = UUID(str(meta["plan_id"]))
+            except (ValueError, TypeError) as exc:
+                await _mark_verify_failed("Invalid membership plan reference on payment")
+                raise HTTPException(status_code=400, detail="Invalid membership plan metadata.") from exc
+            plan = await self.plan_repo.get_by_id(expected_plan_id, club_id=payment.club_id)
+            if not plan or ("source_subscription_id" not in meta and plan.status != PlanStatus.ACTIVE):
+                await _mark_verify_failed("Membership plan unavailable or inactive")
+                raise HTTPException(status_code=400, detail="Selected membership plan is no longer active.")
+            expected_base = Decimal(str(plan.price)).quantize(Decimal("0.01"))
+            expected_tax = (expected_base * Decimal("0.05")).quantize(Decimal("0.01"))
+            expected_total = (expected_base + expected_tax).quantize(Decimal("0.01"))
+            if Decimal(str(payment.amount)).quantize(Decimal("0.01")) != expected_total:
+                await _mark_verify_failed("Membership payment amount mismatch")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Payment amount does not match selected membership plan price.",
+                )
+
         if provider_name in ("stripe", "razorpay"):
             # Cryptographic signature verification for external gateways when enabled
             valid = gateway.verify_payment_signature(
@@ -2230,9 +2511,29 @@ class PaymentService:
             if cf_pay_id and not payload.provider_payment_id:
                 payload.provider_payment_id = cf_pay_id
         else:
-            # Direct / explicit verified confirmation
-            valid = True
-            if not payload.provider_payment_id:
+            settings = get_settings()
+            app_env = (getattr(settings, "APP_ENV", "development") or "development").lower()
+            if payload.provider_signature:
+                valid = DirectPaymentGateway().verify_payment_signature(
+                    payment_id=payload.provider_payment_id or "",
+                    order_id=payload.provider_order_id,
+                    signature=payload.provider_signature,
+                    expected_amount=payment.amount,
+                    expected_currency=payment.currency,
+                )
+                if not valid:
+                    await _mark_verify_failed("Cryptographic direct gateway signature verification failed")
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Payment authorization signature verification failed.",
+                    )
+            elif app_env not in ("test", "testing"):
+                await _mark_verify_failed("Missing server payment authorization signature")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Server-verified gateway authorization signature is required.",
+                )
+            elif not payload.provider_payment_id:
                 payload.provider_payment_id = f"direct_{uuid.uuid4().hex[:12]}"
 
         if payload.accepted_policy_version_ids:
@@ -2858,6 +3159,7 @@ class PaymentService:
         event_type = data.get("event") or data.get("type")
         provider_order_id = None
         provider_payment_id = None
+        webhook_amount_display: Decimal | None = None
         is_success = False
         is_failure = False
 
@@ -2869,6 +3171,12 @@ class PaymentService:
             provider_order_id = cf_order.get("order_id") or data.get("order_id")
             provider_payment_id = str(cf_payment.get("cf_payment_id") or cf_payment.get("payment_id") or "")
             cf_status = (cf_payment.get("payment_status") or "").upper()
+            raw_amt = cf_payment.get("payment_amount") if cf_payment.get("payment_amount") is not None else cf_order.get("order_amount")
+            if raw_amt is not None:
+                try:
+                    webhook_amount_display = Decimal(str(raw_amt)).quantize(Decimal("0.01"))
+                except Exception:
+                    webhook_amount_display = None
 
             if event_type in ("PAYMENT_SUCCESS_WEBHOOK", "ORDER_PAID") or cf_status == "SUCCESS":
                 is_success = True
@@ -2880,6 +3188,11 @@ class PaymentService:
             payment_entity = payload_data.get("payment", {}).get("entity", {})
             provider_payment_id = payment_entity.get("id")
             provider_order_id = payment_entity.get("order_id")
+            if payment_entity.get("amount") is not None:
+                try:
+                    webhook_amount_display = (Decimal(str(payment_entity["amount"])) / Decimal("100")).quantize(Decimal("0.01"))
+                except Exception:
+                    webhook_amount_display = None
             if event_type in ("payment.captured", "order.paid"):
                 is_success = True
             elif event_type == "payment.failed":
@@ -2889,15 +3202,56 @@ class PaymentService:
             obj = data.get("data", {}).get("object", {})
             provider_order_id = obj.get("id")
             provider_payment_id = obj.get("latest_charge")
+            raw_stripe_amt = obj.get("amount_received") if obj.get("amount_received") is not None else obj.get("amount")
+            if raw_stripe_amt is not None:
+                try:
+                    webhook_amount_display = (Decimal(str(raw_stripe_amt)) / Decimal("100")).quantize(Decimal("0.01"))
+                except Exception:
+                    webhook_amount_display = None
             if event_type in ("payment_intent.succeeded",):
                 is_success = True
             elif event_type in ("payment_intent.payment_failed",):
+                is_failure = True
+
+        else:
+            provider_order_id = data.get("order_id") or data.get("provider_order_id")
+            provider_payment_id = data.get("payment_id") or data.get("provider_payment_id")
+            if data.get("amount") is not None:
+                try:
+                    webhook_amount_display = Decimal(str(data["amount"])).quantize(Decimal("0.01"))
+                except Exception:
+                    webhook_amount_display = None
+            if event_type in ("payment.succeeded", "PAYMENT_SUCCESS"):
+                is_success = True
+            elif event_type in ("payment.failed", "PAYMENT_FAILED"):
                 is_failure = True
 
         if provider_order_id:
             payment = await self.payment_repo.get_by_provider_order_id(provider_order_id)
             if payment and payment.status != PaymentStatus.SUCCEEDED:
                 if is_success:
+                    expected_amt = Decimal(str(payment.amount)).quantize(Decimal("0.01"))
+                    if webhook_amount_display is not None and abs(webhook_amount_display - expected_amt) > Decimal("0.01"):
+                        fail_now = datetime.now(timezone.utc)
+                        payment.status = PaymentStatus.FAILED
+                        payment.failed_at = fail_now
+                        payment.failure_reason = (
+                            f"Webhook amount mismatch: expected {expected_amt}, received {webhook_amount_display}"
+                        )
+                        if payment.subscription_id:
+                            linked_sub = await self.subscription_repo.get_by_id(
+                                payment.subscription_id, club_id=payment.club_id
+                            )
+                            if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
+                                linked_sub.status = SubscriptionStatus.CANCELLED
+                                linked_sub.cancelled_at = fail_now
+                                linked_sub.cancellation_reason = "Webhook amount mismatch"
+                                linked_sub.updated_at = fail_now
+                        await self.db.commit()
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Webhook payment amount mismatch: expected {expected_amt}, got {webhook_amount_display}",
+                        )
                     now = datetime.now(timezone.utc)
                     payment.status = PaymentStatus.SUCCEEDED
                     payment.paid_at = now

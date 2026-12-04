@@ -7,8 +7,11 @@
 import { API_ENDPOINTS } from '@/constants';
 import { apiClient } from './client';
 import type {
+  CheckoutAuthorizePayload,
+  CheckoutAuthorizeResponse,
   CheckoutInitiatePayload,
   CheckoutInitiateResponse,
+  CheckoutStatusResponse,
   CheckoutVerifyPayload,
   CheckoutVerifyResponse,
   CreatePaymentPayload,
@@ -154,10 +157,24 @@ export const paymentApi = {
   },
 
   /**
+   * Authorize built-in sandbox payment gateway with server-issued cryptographic signature.
+   */
+  authorizeSandboxCheckout(payload: CheckoutAuthorizePayload): Promise<CheckoutAuthorizeResponse> {
+    return apiClient.post<CheckoutAuthorizeResponse>(API_ENDPOINTS.CHECKOUT_AUTHORIZE, payload);
+  },
+
+  /**
    * Cryptographically verify payment with provider and confirm activity booking.
    */
   verifyCheckout(payload: CheckoutVerifyPayload): Promise<CheckoutVerifyResponse> {
     return apiClient.post<CheckoutVerifyResponse>(API_ENDPOINTS.CHECKOUT_VERIFY, payload);
+  },
+
+  /**
+   * Reconcile checkout payment status with gateway (for interrupted/delayed payments).
+   */
+  getCheckoutStatus(paymentId: string): Promise<CheckoutStatusResponse> {
+    return apiClient.get<CheckoutStatusResponse>(API_ENDPOINTS.CHECKOUT_STATUS(paymentId));
   },
 
 };

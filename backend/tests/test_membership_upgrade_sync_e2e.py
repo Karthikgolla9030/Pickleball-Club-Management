@@ -37,6 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.payment.gateway import CashfreeGateway, DirectPaymentGateway, ProviderOrderResponse
 from app.core.security import hash_password
 from app.models.club import Club
 from app.models.club_membership import ClubMembership, ClubRole
@@ -970,4 +971,360 @@ async def test_unpaid_player_has_no_discount_or_access_and_expired_revokes_benef
         user_id=player.id, club_id=club_a.id
     )
     assert limits_expired != (8, 45)
+
+
+@pytest.mark.asyncio
+async def test_automated_sandbox_gateway_checkout_activates_without_staff_action(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    sync_clubs: dict,
+):
+    """
+    Validates end-to-end automated payment & activation via the built-in sandbox gateway
+    WITHOUT requiring club staff approval:
+      - initiate returns instant_checkout_available=True, checkout_flow_mode='sandbox_gateway'
+      - forged signature on /verify is rejected (400) & marks payment FAILED
+      - tampered payment amount in DB vs plan price is rejected (400)
+      - genuine /checkout/authorize -> /checkout/verify immediately activates membership
+        across Player Side and Club Side subscribers APIs with zero staff action.
+    """
+    club_a: Club = sync_clubs["club_a"]
+    owner_a: User = sync_clubs["owner_a"]
+    player: User = sync_clubs["player"]
+
+    owner_headers = make_auth_header(owner_a)
+    player_headers = make_auth_header(player)
+
+    await async_client.post(f"/api/v1/player/clubs/{club_a.id}/join", headers=player_headers, json={})
+    paid_plan = (
+        await async_client.post(
+            f"/api/v1/clubs/{club_a.id}/membership-plans",
+            headers=owner_headers,
+            json={
+                "name": "Pro Automated Plan",
+                "price": 149.00,
+                "duration_unit": "monthly",
+                "benefits": ["Unlimited open play", "10% discount"],
+            },
+        )
+    ).json()
+
+    # 1. Initiate checkout -> verify instant checkout capability without needing external live gateway
+    init_bad = await async_client.post(
+        "/api/v1/payments/checkout/initiate",
+        headers=player_headers,
+        json={"club_id": str(club_a.id), "purpose": "membership", "activity_id": paid_plan["id"]},
+    )
+    assert init_bad.status_code == 201, init_bad.text
+    bad_session = init_bad.json()
+    assert bad_session["instant_checkout_available"] is True
+    assert bad_session["checkout_flow_mode"] == "sandbox_gateway"
+
+    # 2. Forged signature is strictly rejected & marks payment FAILED without granting membership
+    forged_res = await async_client.post(
+        "/api/v1/payments/checkout/verify",
+        headers=player_headers,
+        json={
+            "payment_id": bad_session["payment_id"],
+            "provider": "direct",
+            "provider_order_id": bad_session["provider_order_id"],
+            "provider_payment_id": "dir_pay_forged",
+            "provider_signature": "dir_sig_forged_invalid",
+            "collect_payment": True,
+        },
+    )
+    assert forged_res.status_code == 400
+    bad_pay = (
+        await db_session.execute(select(Payment).where(Payment.id == uuid.UUID(bad_session["payment_id"])))
+    ).scalar_one()
+    await db_session.refresh(bad_pay)
+    assert bad_pay.status == PaymentStatus.FAILED
+
+    # 3. Amount tampering between initiated payment and plan price is rejected cleanly
+    init_tamper = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={"club_id": str(club_a.id), "purpose": "membership", "activity_id": paid_plan["id"]},
+        )
+    ).json()
+    tamper_row = (
+        await db_session.execute(select(Payment).where(Payment.id == uuid.UUID(init_tamper["payment_id"])))
+    ).scalar_one()
+    tamper_row.amount = Decimal("1.00")
+    await db_session.commit()
+
+    auth_tamper = await async_client.post(
+        "/api/v1/payments/checkout/authorize",
+        headers=player_headers,
+        json={
+            "payment_id": init_tamper["payment_id"],
+            "provider_order_id": init_tamper["provider_order_id"],
+            "selected_method": "upi",
+        },
+    )
+    assert auth_tamper.status_code == 400
+
+    # 4. Clean end-to-end automated flow: initiate -> /authorize -> /verify (zero staff action!)
+    init_ok = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={
+                "club_id": str(club_a.id),
+                "purpose": "membership",
+                "activity_id": paid_plan["id"],
+                "selected_method": "card",
+            },
+        )
+    ).json()
+
+    auth_ok = await async_client.post(
+        "/api/v1/payments/checkout/authorize",
+        headers=player_headers,
+        json={
+            "payment_id": init_ok["payment_id"],
+            "provider_order_id": init_ok["provider_order_id"],
+            "selected_method": "card",
+        },
+    )
+    assert auth_ok.status_code == 200, auth_ok.text
+    auth_data = auth_ok.json()
+    assert auth_data["gateway_status"] == "PAID"
+    assert auth_data["provider_signature"].startswith("dir_sig_")
+
+    verify_ok = await async_client.post(
+        "/api/v1/payments/checkout/verify",
+        headers=player_headers,
+        json={
+            "payment_id": init_ok["payment_id"],
+            "provider": "direct",
+            "provider_order_id": auth_data["provider_order_id"],
+            "provider_payment_id": auth_data["provider_payment_id"],
+            "provider_signature": auth_data["provider_signature"],
+            "collect_payment": True,
+        },
+    )
+    assert verify_ok.status_code == 200, verify_ok.text
+    ver_json = verify_ok.json()
+    assert ver_json["payment"]["status"] == "succeeded"
+    assert ver_json["booking_or_registration"]["status"] == "active"
+    assert ver_json["booking_or_registration"]["lifecycle_state"] == "active"
+
+    # Both Player Side and Club Side immediately show ACTIVE without ANY club staff confirmation
+    p_subs = (
+        await async_client.get(f"/api/v1/player/memberships?club_id={club_a.id}", headers=player_headers)
+    ).json()
+    assert len(p_subs) == 1
+    assert p_subs[0]["status"] == "active"
+    assert p_subs[0]["lifecycle_state"] == "active"
+    assert p_subs[0]["payment_status"] == "succeeded"
+
+    c_subs = (
+        await async_client.get(f"/api/v1/clubs/{club_a.id}/subscriptions", headers=owner_headers)
+    ).json()
+    sub_match = next(s for s in c_subs if s["id"] == ver_json["booking_or_registration"]["subscription_id"])
+    assert sub_match["status"] == "active"
+    assert sub_match["lifecycle_state"] == "active"
+    assert sub_match["payment_status"] == "succeeded"
+
+    c_members = (
+        await async_client.get(f"/api/v1/clubs/{club_a.id}/player-memberships", headers=owner_headers)
+    ).json()
+    pm_match = next(m for m in c_members if m["user_id"] == str(player.id))
+    assert pm_match["is_paid_member"] is True
+    assert pm_match["plan_name"] == "Pro Automated Plan"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_checkout_reconciliation_and_direct_webhook_amount_guard(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    sync_clubs: dict,
+):
+    """
+    Verifies:
+      1. If a player closes the app after paying at Cashfree while client /verify never runs,
+         GET /api/v1/payments/checkout/{payment_id}/status reconciles server-to-server
+         and automatically activates the membership.
+      2. Webhook amount mismatch is rejected (400 + FAILED).
+      3. Valid HMAC-signed webhook activates membership automatically & idempotently.
+      4. Active membership renewal extends without staff intervention.
+    """
+    from unittest.mock import patch
+
+    club_a: Club = sync_clubs["club_a"]
+    owner_a: User = sync_clubs["owner_a"]
+    player: User = sync_clubs["player"]
+    owner_headers = make_auth_header(owner_a)
+    player_headers = make_auth_header(player)
+
+    await async_client.post(f"/api/v1/player/clubs/{club_a.id}/join", headers=player_headers, json={})
+    paid_plan = (
+        await async_client.post(
+            f"/api/v1/clubs/{club_a.id}/membership-plans",
+            headers=owner_headers,
+            json={"name": "Gold Plan", "price": 200.00, "duration_unit": "monthly"},
+        )
+    ).json()
+
+    # Scenario A: Cashfree payment succeeds while app closed -> status reconciliation activates automatically
+    cf_mock_order = ProviderOrderResponse(
+        provider="cashfree",
+        order_id="cf_reconcile_mem_001",
+        amount_subunits=21000,
+        amount_display=Decimal("210.00"),
+        currency="USD",
+        key_id="cf_test_key",
+        payment_session_id="cf_sess_mem_001",
+        receipt="rcpt_mem_001",
+        notes={},
+    )
+    with patch.object(CashfreeGateway, "create_order", return_value=cf_mock_order):
+        init_cf = (
+            await async_client.post(
+                "/api/v1/payments/checkout/initiate",
+                headers=player_headers,
+                json={
+                    "club_id": str(club_a.id),
+                    "purpose": "membership",
+                    "activity_id": paid_plan["id"],
+                    "provider": "cashfree",
+                },
+            )
+        ).json()
+
+    with patch.object(
+        CashfreeGateway,
+        "verify_order_status",
+        return_value=(True, "cf_pay_mem_778899", None, "PAID"),
+    ):
+        status_res = await async_client.get(
+            f"/api/v1/payments/checkout/{init_cf['payment_id']}/status",
+            headers=player_headers,
+        )
+    assert status_res.status_code == 200, status_res.text
+    st_json = status_res.json()
+    assert st_json["reconciled"] is True
+    assert st_json["payment"]["status"] == "succeeded"
+    assert st_json["membership_status"] == "active"
+
+    # Scenario B: Renewal via webhook rejects mismatched amount, then valid signed webhook activates renewal
+    renew_init = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={
+                "club_id": str(club_a.id),
+                "purpose": "membership",
+                "activity_id": st_json["subscription_id"],
+                "provider": "direct",
+            },
+        )
+    ).json()
+    bad_wh_bytes = json.dumps({
+        "event": "payment.succeeded",
+        "order_id": renew_init["provider_order_id"],
+        "payment_id": "dir_wh_pay_low",
+        "amount": "1.00",
+    }).encode("utf-8")
+    bad_wh_sig = DirectPaymentGateway.sign_webhook(bad_wh_bytes)
+    bad_wh_res = await async_client.post(
+        "/api/v1/payments/webhook/direct",
+        content=bad_wh_bytes,
+        headers={"Content-Type": "application/json", "X-Webhook-Signature": bad_wh_sig},
+    )
+    assert bad_wh_res.status_code == 400
+    assert "mismatch" in bad_wh_res.json()["detail"].lower()
+
+    # Valid signed webhook on fresh renewal order fulfills automatically & idempotently
+    renew_init2 = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={
+                "club_id": str(club_a.id),
+                "purpose": "membership",
+                "activity_id": st_json["subscription_id"],
+                "provider": "direct",
+            },
+        )
+    ).json()
+    ok_wh_bytes = json.dumps({
+        "event": "payment.succeeded",
+        "order_id": renew_init2["provider_order_id"],
+        "payment_id": "dir_wh_pay_ok",
+        "amount": str(renew_init2["breakdown"]["final_amount"]),
+    }).encode("utf-8")
+    ok_wh_sig = DirectPaymentGateway.sign_webhook(ok_wh_bytes)
+    wh1 = await async_client.post(
+        "/api/v1/payments/webhook/direct",
+        content=ok_wh_bytes,
+        headers={"Content-Type": "application/json", "X-Webhook-Signature": ok_wh_sig},
+    )
+    assert wh1.status_code == 200, wh1.text
+    wh2 = await async_client.post(
+        "/api/v1/payments/webhook/direct",
+        content=ok_wh_bytes,
+        headers={"Content-Type": "application/json", "X-Webhook-Signature": ok_wh_sig},
+    )
+    assert wh2.status_code == 200
+
+    player_subs = (
+        await async_client.get(f"/api/v1/player/memberships?club_id={club_a.id}", headers=player_headers)
+    ).json()
+    assert any(
+        s["status"] == "scheduled"
+        and s["lifecycle_state"] == "scheduled"
+        and s["payment_status"] == "succeeded"
+        for s in player_subs
+    )
+
+    # Scenario C: Expired subscription renewed via direct authorize + verify activates immediately
+    for sub_row in (
+        await db_session.execute(select(MemberSubscription).where(MemberSubscription.club_id == club_a.id))
+    ).scalars().all():
+        sub_row.status = SubscriptionStatus.EXPIRED
+        sub_row.end_date = date.today() - timedelta(days=1)
+    await db_session.commit()
+
+    exp_renew_init = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={
+                "club_id": str(club_a.id),
+                "purpose": "membership",
+                "activity_id": st_json["subscription_id"],
+                "provider": "direct",
+            },
+        )
+    ).json()
+    exp_auth = (
+        await async_client.post(
+            "/api/v1/payments/checkout/authorize",
+            headers=player_headers,
+            json={
+                "payment_id": exp_renew_init["payment_id"],
+                "provider_order_id": exp_renew_init["provider_order_id"],
+                "selected_method": "netbanking",
+            },
+        )
+    ).json()
+    exp_ver = await async_client.post(
+        "/api/v1/payments/checkout/verify",
+        headers=player_headers,
+        json={
+            "payment_id": exp_renew_init["payment_id"],
+            "provider": "direct",
+            "provider_order_id": exp_auth["provider_order_id"],
+            "provider_payment_id": exp_auth["provider_payment_id"],
+            "provider_signature": exp_auth["provider_signature"],
+            "collect_payment": True,
+        },
+    )
+    assert exp_ver.status_code == 200, exp_ver.text
+    assert exp_ver.json()["booking_or_registration"]["status"] == "active"
+
+
 

@@ -558,7 +558,34 @@ class CheckoutInitiateResponse(BaseModel):
     activity_summary: dict[str, str | int | float | bool | None]
     is_free: bool = False
     gateway_ready: bool = False
+    instant_checkout_available: bool = False
+    checkout_flow_mode: str = "pending_collection"
     booking_or_registration: dict[str, Any] | None = None
+
+
+class CheckoutAuthorizeRequest(BaseModel):
+    payment_id: UUID
+    provider_order_id: str
+    selected_method: str | None = Field(default=None, description="Selected online payment method: upi, card, netbanking")
+    outcome: str = Field(default="succeeded", pattern="^(succeeded|failed)$")
+
+
+class CheckoutAuthorizeResponse(BaseModel):
+    payment_id: UUID
+    provider: str
+    provider_order_id: str
+    provider_payment_id: str | None = None
+    provider_signature: str | None = None
+    amount: Decimal
+    currency: str
+    gateway_status: str
+
+
+class CheckoutStatusResponse(BaseModel):
+    payment: PlayerPaymentResponse
+    reconciled: bool = False
+    membership_status: str | None = None
+    subscription_id: UUID | None = None
 
 
 class CheckoutVerifyRequest(BaseModel):

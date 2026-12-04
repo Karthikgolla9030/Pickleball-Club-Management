@@ -424,19 +424,19 @@ export default function MembershipsScreen() {
     if (!sub.payment_id) return;
     const subscriberName = sub.player?.user_full_name ?? sub.player?.user_email ?? 'Subscriber';
     Alert.alert(
-      'Confirm Payment Received',
-      `Mark the pending payment from ${subscriberName} for "${sub.plan_name || 'Membership'}" as paid? This will immediately activate the membership.`,
+      'Record Offline Payment',
+      `Mark the unpaid offline/pending charge from ${subscriberName} for "${sub.plan_name || 'Membership'}" as paid? Online gateway payments activate automatically without staff action.`,
       [
         { text: 'Back', style: 'cancel' },
         {
-          text: 'Confirm Paid',
+          text: 'Record Paid',
           onPress: async () => {
             try {
               await succeedPaymentMutation.mutateAsync(sub.payment_id!);
               invalidateMembershipQueries();
               subsQuery.refetch();
             } catch (e: any) {
-              Alert.alert('Error', e?.response?.data?.detail ?? e?.message ?? 'Failed to confirm payment.');
+              Alert.alert('Error', e?.response?.data?.detail ?? e?.message ?? 'Failed to record payment.');
             }
           },
         },
@@ -466,7 +466,7 @@ export default function MembershipsScreen() {
 
     if (lifecycle.state === 'payment_pending' && sub.payment_id) {
       actions.push({
-        text: 'Confirm Payment Received',
+        text: 'Record Offline Payment',
         onPress: () => handleConfirmSubPayment(sub),
       });
     }

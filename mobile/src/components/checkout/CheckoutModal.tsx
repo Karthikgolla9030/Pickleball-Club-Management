@@ -22,6 +22,7 @@ import {
   ActivityIndicator,
   Clipboard,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
@@ -39,6 +40,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  CreditCard,
   Info,
   MapPin,
   ShieldCheck,
@@ -154,6 +156,30 @@ const SERVICE_NOUNS: Record<PaymentPurpose, string> = {
   membership: 'membership enrollment',
 };
 
+const PAYMENT_METHODS: Array<{ key: 'upi' | 'card' | 'netbanking'; label: string }> = [
+  { key: 'upi', label: 'UPI' },
+  { key: 'card', label: 'Card' },
+  { key: 'netbanking', label: 'NetBanking' },
+];
+
+const loadExternalScript = (src: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    if (typeof document === 'undefined') {
+      resolve(false);
+      return;
+    }
+    if (document.querySelector(`script[src="${src}"]`)) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = src;
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+
 export function CheckoutModal({
   visible,
   onClose,
@@ -186,6 +212,7 @@ export function CheckoutModal({
   const [confirmedState, setConfirmedState] = useState<CheckoutCustomConfirmResult | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [selectedPayMethod, setSelectedPayMethod] = useState<'upi' | 'card' | 'netbanking'>('upi');
   const [policyState, setPolicyState] = useState<PolicyAgreementState>(() => ({
     isLoading: Boolean(clubId),
     canProceed: !clubId,
@@ -201,6 +228,7 @@ export function CheckoutModal({
     start_at: startAt || null,
     end_at: endAt || null,
     payment_method: 'online' as const,
+    selected_method: selectedPayMethod,
     currency: 'USD',
     preview_only: previewOnly,
     ...(!previewOnly && policyState.acceptedVersionIds.length > 0
@@ -287,6 +315,12 @@ export function CheckoutModal({
   const finalAmount = Number(breakdown.final_amount) || 0;
   const isFree = Boolean(initData?.is_free) || finalAmount <= 0;
   const gatewayReady = Boolean(initData?.gateway_ready);
+  const canPayOnline = Boolean(
+    gatewayReady ||
+      initData?.instant_checkout_available ||
+      initData?.checkout_flow_mode === 'sandbox_gateway' ||
+      initData?.checkout_flow_mode === 'external_gateway'
+  );
   const hasDiscount = Number(breakdown.discount_amount) > 0;
   const hasTax = Number(breakdown.tax_amount) > 0;
   const hasServiceFee = Number(breakdown.service_fee) > 0;
@@ -365,16 +399,20 @@ export function CheckoutModal({
 
   const getPrimaryActionLabel = (): string => {
     if (step === 'processing') {
+      if (purpose === 'membership') return 'Processing Payment...';
       return purpose === 'court_booking' ? 'Confirming Booking...' : 'Confirming...';
     }
-    if (errorMessage) return 'Retry';
+    if (errorMessage) return 'Retry Payment';
     if (purpose === 'court_booking') {
-      return gatewayReady && !isFree ? 'Pay & Confirm Booking' : 'Confirm Booking';
+      return canPayOnline && !isFree ? 'Pay & Confirm Booking' : 'Confirm Booking';
     }
-    if (isFree || !gatewayReady) {
-      return 'Confirm Registration';
+    if (purpose === 'membership' && !isFree && canPayOnline) {
+      return 'Pay & Activate Membership';
     }
-    return 'Continue';
+    if (!isFree && canPayOnline) {
+      return 'Pay & Confirm';
+    }
+    return 'Confirm Registration';
   };
 
   const invalidateAfterCheckout = () => {
@@ -549,18 +587,124 @@ export function CheckoutModal({
         return;
       }
 
-      // Paid activity: only collect/mark payment succeeded when an active gateway is connected
-      const shouldCollectPayment = Boolean(session.gateway_ready);
-      const verifyRes = await paymentApi.verifyCheckout({
-        payment_id: session.payment_id,
-        provider: session.provider || 'direct',
-        provider_order_id: session.provider_order_id || `order_${Date.now()}`,
-        provider_payment_id: shouldCollectPayment ? `gw_${Date.now()}` : undefined,
-        collect_payment: shouldCollectPayment,
-        ...(policyState.acceptedVersionIds.length > 0
+      // Paid activity: execute configured payment gateway (external SDK or server-signed sandbox gateway)
+      let verifyRes: CheckoutVerifyResponse;
+      const providerLower = (session.provider || 'direct').toLowerCase();
+      const acceptsPayload =
+        policyState.acceptedVersionIds.length > 0
           ? { accepted_policy_version_ids: policyState.acceptedVersionIds }
-          : {}),
-      });
+          : {};
+
+      if (
+        providerLower === 'razorpay' &&
+        session.gateway_ready &&
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined'
+      ) {
+        const sdkLoaded = await loadExternalScript('https://checkout.razorpay.com/v1/checkout.js');
+        const RazorpayCtor = (window as any)?.Razorpay;
+        if (!sdkLoaded || !RazorpayCtor) {
+          throw new Error('Unable to load Razorpay payment gateway. Please try again.');
+        }
+        const rzpPayload = await new Promise<{
+          provider_payment_id: string;
+          provider_order_id: string;
+          provider_signature: string;
+        }>((resolve, reject) => {
+          const rzp = new RazorpayCtor({
+            key: session.provider_key_id,
+            amount: Math.round(Number(session.breakdown.final_amount) * 100),
+            currency: session.breakdown.currency || 'USD',
+            name: resolvedClubName || 'Club Checkout',
+            description: activityTitle || SERVICE_NOUNS[purpose],
+            order_id: session.provider_order_id,
+            handler: (resp: any) => {
+              resolve({
+                provider_payment_id: resp.razorpay_payment_id,
+                provider_order_id: resp.razorpay_order_id || session.provider_order_id || '',
+                provider_signature: resp.razorpay_signature,
+              });
+            },
+            modal: {
+              ondismiss: () => reject(new Error('Payment was closed before completion.')),
+            },
+          });
+          rzp.on('payment.failed', (err: any) => {
+            reject(new Error(err?.error?.description || 'Payment failed at Razorpay gateway.'));
+          });
+          rzp.open();
+        });
+        verifyRes = await paymentApi.verifyCheckout({
+          payment_id: session.payment_id,
+          provider: 'razorpay',
+          provider_order_id: rzpPayload.provider_order_id,
+          provider_payment_id: rzpPayload.provider_payment_id,
+          provider_signature: rzpPayload.provider_signature,
+          collect_payment: true,
+          ...acceptsPayload,
+        });
+      } else if (
+        providerLower === 'cashfree' &&
+        session.gateway_ready &&
+        session.payment_session_id &&
+        Platform.OS === 'web' &&
+        typeof window !== 'undefined'
+      ) {
+        const sdkLoaded = await loadExternalScript('https://sdk.cashfree.com/js/v3/cashfree.js');
+        const CashfreeCtor = (window as any)?.Cashfree;
+        if (!sdkLoaded || !CashfreeCtor) {
+          throw new Error('Unable to load Cashfree payment gateway. Please try again.');
+        }
+        const mode = String(session.payment_session_id).includes('prod') ? 'production' : 'sandbox';
+        const cf = CashfreeCtor({ mode });
+        const cfResult = await cf.checkout({
+          paymentSessionId: session.payment_session_id,
+          redirectTarget: '_modal',
+        });
+        if (cfResult?.error) {
+          throw new Error(cfResult.error.message || 'Payment failed or was cancelled.');
+        }
+        verifyRes = await paymentApi.verifyCheckout({
+          payment_id: session.payment_id,
+          provider: 'cashfree',
+          provider_order_id: session.provider_order_id || '',
+          collect_payment: true,
+          ...acceptsPayload,
+        });
+      } else if (
+        providerLower === 'direct' &&
+        Boolean(session.instant_checkout_available || session.checkout_flow_mode === 'sandbox_gateway')
+      ) {
+        const authRes = await paymentApi.authorizeSandboxCheckout({
+          payment_id: session.payment_id,
+          provider_order_id: session.provider_order_id || '',
+          selected_method: selectedPayMethod,
+          outcome: 'succeeded',
+        });
+        if (authRes.gateway_status !== 'PAID' || !authRes.provider_signature) {
+          invalidateAfterCheckout();
+          throw new Error('Payment authorization was declined by gateway. Please try again.');
+        }
+        verifyRes = await paymentApi.verifyCheckout({
+          payment_id: session.payment_id,
+          provider: 'direct',
+          provider_order_id: authRes.provider_order_id,
+          provider_payment_id: authRes.provider_payment_id || undefined,
+          provider_signature: authRes.provider_signature,
+          collect_payment: true,
+          ...acceptsPayload,
+        });
+      } else {
+        const shouldCollectPayment = Boolean(session.gateway_ready);
+        verifyRes = await paymentApi.verifyCheckout({
+          payment_id: session.payment_id,
+          provider: session.provider || 'direct',
+          provider_order_id: session.provider_order_id || `order_${Date.now()}`,
+          provider_payment_id: shouldCollectPayment ? `gw_${Date.now()}` : undefined,
+          collect_payment: shouldCollectPayment,
+          ...acceptsPayload,
+        });
+      }
 
       const isPaid = verifyRes.payment?.status === 'succeeded';
       const verifiedSubStatus = String(verifyRes.booking_or_registration?.status || '').toLowerCase();
@@ -609,6 +753,7 @@ export function CheckoutModal({
       onSuccess(verifyRes);
     } catch (err: any) {
       setStep('ready');
+      invalidateAfterCheckout();
       const rawMsg =
         err?.response?.data?.detail ||
         err?.detail ||
@@ -840,23 +985,58 @@ export function CheckoutModal({
                   </View>
                 </Card>
 
-                {/* D. Payment Section (only for paid items; keeps architecture gateway-ready) */}
+                {/* D. Payment Section (only for paid items; server-verified online payment or fallback pending) */}
                 {!isFree ? (
                   <Card variant="default" style={styles.card}>
                     <View style={styles.paymentHeaderRow}>
-                      <AppText style={styles.sectionTitleNoMargin}>Payment</AppText>
-                      <View style={gatewayReady ? styles.gatewayReadyPill : styles.gatewayPendingPill}>
-                        <AppText style={gatewayReady ? styles.gatewayReadyText : styles.gatewayPendingText}>
-                          {gatewayReady ? 'Gateway Ready' : 'Payment Pending'}
+                      <View style={styles.paymentTitleRow}>
+                        <CreditCard size={15} color={Colors.brand.primary} />
+                        <AppText style={styles.sectionTitleNoMargin}>Payment Method</AppText>
+                      </View>
+                      <View style={canPayOnline ? styles.gatewayReadyPill : styles.gatewayPendingPill}>
+                        <AppText style={canPayOnline ? styles.gatewayReadyText : styles.gatewayPendingText}>
+                          {gatewayReady
+                            ? 'Gateway Verified'
+                            : canPayOnline
+                            ? purpose === 'membership'
+                              ? 'Instant Activation'
+                              : 'Online Payment'
+                            : 'Payment Pending'}
                         </AppText>
                       </View>
                     </View>
 
+                    {canPayOnline ? (
+                      <View style={styles.methodChipsRow}>
+                        {PAYMENT_METHODS.map((m) => {
+                          const isSelected = selectedPayMethod === m.key;
+                          return (
+                            <TouchableOpacity
+                              key={m.key}
+                              style={[styles.methodChip, isSelected && styles.methodChipActive]}
+                              onPress={() => setSelectedPayMethod(m.key)}
+                              activeOpacity={0.8}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected: isSelected }}
+                            >
+                              <AppText
+                                style={[styles.methodChipText, isSelected && styles.methodChipTextActive]}
+                              >
+                                {m.label}
+                              </AppText>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+
                     <View style={styles.paymentNoticeBox}>
                       <Info size={15} color={Colors.brand.primary} style={{ marginTop: 1 }} />
                       <AppText style={styles.paymentNoticeText}>
-                        {gatewayReady
-                          ? `You will complete payment of ${totalFormatted} via the configured payment gateway.`
+                        {canPayOnline
+                          ? purpose === 'membership'
+                            ? `Pay ${totalFormatted} securely via ${PAYMENT_METHODS.find((m) => m.key === selectedPayMethod)?.label || 'Online'}. Your membership activates automatically once verified.`
+                            : `You will complete payment of ${totalFormatted} via verified online checkout (${PAYMENT_METHODS.find((m) => m.key === selectedPayMethod)?.label || 'Online'}).`
                           : `Online payment collection is not active yet. Confirming now saves your ${SERVICE_NOUNS[purpose]} with payment pending.`}
                       </AppText>
                     </View>
@@ -1391,6 +1571,39 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
     marginBottom: 10,
+  },
+  paymentTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  methodChipsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 10,
+  },
+  methodChip: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    backgroundColor: Colors.background.primary,
+    alignItems: 'center',
+  },
+  methodChipActive: {
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: Colors.brand.primary,
+  },
+  methodChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+  },
+  methodChipTextActive: {
+    color: Colors.brand.primary,
+    fontWeight: '700',
   },
   gatewayPendingPill: {
     backgroundColor: '#FEF3C7',
