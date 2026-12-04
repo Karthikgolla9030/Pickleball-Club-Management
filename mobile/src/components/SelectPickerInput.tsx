@@ -63,6 +63,7 @@ export interface SelectPickerInputProps {
   required?: boolean;
   disabled?: boolean;
   hint?: string;
+  compact?: boolean;
   testID?: string;
   containerStyle?: ViewStyle;
 }
@@ -86,6 +87,7 @@ export function SelectPickerInput({
   required = false,
   disabled = false,
   hint,
+  compact = false,
   testID,
   containerStyle,
 }: SelectPickerInputProps) {
@@ -133,6 +135,7 @@ export function SelectPickerInput({
         testID={testID}
         style={[
           styles.inputRow,
+          compact && styles.inputRowCompact,
           modalVisible && styles.inputFocused,
           !!error && styles.inputError,
           isControlDisabled && styles.inputDisabled,
@@ -154,17 +157,20 @@ export function SelectPickerInput({
             <Text style={styles.placeholderText}>{loadingMessage}</Text>
           ) : selectedOption ? (
             <View style={styles.selectedValueCol}>
-              <Text style={styles.valueText} numberOfLines={2}>
+              <Text
+                style={[styles.valueText, compact && styles.valueTextCompact]}
+                numberOfLines={compact ? 1 : 2}
+              >
                 {selectedOption.label}
               </Text>
-              {selectedOption.subtitle ? (
+              {!compact && selectedOption.subtitle ? (
                 <Text style={styles.valueSubtitle} numberOfLines={2}>
                   {selectedOption.subtitle}
                 </Text>
               ) : null}
             </View>
           ) : (
-            <Text style={styles.placeholderText} numberOfLines={2}>
+            <Text style={styles.placeholderText} numberOfLines={compact ? 1 : 2}>
               {placeholder}
             </Text>
           )}
@@ -316,6 +322,9 @@ export function SelectPickerInput({
                           onPress={() => !opt.disabled && handleSelect(opt.value)}
                           activeOpacity={0.7}
                           disabled={opt.disabled}
+                          accessibilityRole="button"
+                          accessibilityLabel={opt.label}
+                          accessibilityState={{ selected: isSelected, disabled: !!opt.disabled }}
                         >
                           <View style={styles.optionContentCol}>
                             <View style={styles.optionTitleRow}>
@@ -404,6 +413,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing[3.5],
     paddingVertical: Spacing[2],
   },
+  inputRowCompact: {
+    minHeight: 46,
+    paddingVertical: 0,
+  },
   inputFocused: {
     borderColor: Colors.brand.primary,
     borderWidth: 1.5,
@@ -432,6 +445,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: Colors.text.primary,
+  },
+  valueTextCompact: {
+    fontWeight: '500',
   },
   valueSubtitle: {
     fontSize: 12,

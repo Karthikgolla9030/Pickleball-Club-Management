@@ -213,7 +213,12 @@ export function ClubPolicyVersionHistoryModal({
                 {policyTitle}
               </AppText>
             </View>
-            <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeBtn}
+              accessibilityRole="button"
+              accessibilityLabel="Close version history"
+            >
               <X size={18} color="#475569" />
             </TouchableOpacity>
           </View>
@@ -360,6 +365,8 @@ export function ClubPolicyConfirmModal({
               style={styles.cancelConfirmBtn}
               onPress={onCancel}
               disabled={isLoading}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel confirmation"
             >
               <AppText style={styles.cancelConfirmBtnText}>Cancel</AppText>
             </TouchableOpacity>
@@ -371,6 +378,8 @@ export function ClubPolicyConfirmModal({
               ]}
               onPress={onConfirm}
               disabled={isLoading}
+              accessibilityRole="button"
+              accessibilityLabel={isPublish ? 'Confirm and Publish' : 'Confirm Archive'}
             >
               {isLoading ? (
                 <ActivityIndicator size="small" color="#FFFFFF" />

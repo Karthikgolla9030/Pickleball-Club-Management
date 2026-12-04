@@ -1,16 +1,14 @@
 /**
  * Club Portal — Club Policies Management Screen
  *
- * Route: /club-portal/club-policies (linked from Club Settings -> Club Policies and AppDrawer)
- * Separate from Profile -> Support & Legal (which remains global platform legal documents).
- *
- * Features:
- * - Clean Header ("Club Policies", subtitle, "+ Add Policy" primary button)
- * - Status tabs: All, Published, Drafts, Archived + live search + category filter
- * - Structured cards with Status pill, Category chip, Version pill, Mandatory/Informational badge,
- *   Applicable Activities tags, Effective/Updated date, and inline action buttons
- * - Add/Edit Policy modal (live Markdown Preview via LegalMarkdownBody, Save Draft, Publish)
- * - Publish & Archive confirmation modals, Version History viewer, and Discard Draft action
+ * Route: /club-portal/club-policies
+ * Clean, spacious facility-management list experience featuring:
+ * - Compact introductory header with Add Policy CTA & live summary counts
+ * - Unified Search & Filters bar (shared SearchInput, single-line Status tabs with counts, compact Category selector)
+ * - Clean, uncluttered policy cards with contextual ••• action menu (PolicyActionMenuSheet)
+ * - Contextual empty states for every filter & status combination
+ * - Mobile full-screen editor navigation (/club-portal/club-policy-editor) & Desktop modal editor
+ * - Dedicated policy details view (/club-portal/club-policy-details)
  */
 
 import React, { useMemo, useState } from 'react';
@@ -19,31 +17,30 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Archive,
-  ArrowLeft,
   CheckCircle2,
   Clock,
-  Edit3,
-  Eye,
-  History,
+  MoreVertical,
   Plus,
-  RotateCcw,
   ScrollText,
-  Search,
-  Send,
   ShieldAlert,
-  Trash2,
-  X,
+  Tag,
 } from 'lucide-react-native';
 
-import { AppHeader, AppText, Screen } from '@/components';
+import {
+  AppHeader,
+  AppText,
+  Screen,
+  SearchInput,
+  SelectPickerInput,
+  SelectPickerOption,
+} from '@/components';
 import {
   ClubPolicyEditorModal,
   type ClubPolicyFormValues,
@@ -53,6 +50,15 @@ import {
   ClubPolicyReaderModal,
   ClubPolicyVersionHistoryModal,
 } from '@/components/club-policies/ClubPolicyReaderAndHistoryModal';
+import { PolicyActionMenuSheet } from '@/components/club-policies/PolicyActionMenuSheet';
+import {
+  extractPolicyApiError,
+  formatPolicyShortDate,
+  getActivityShortLabel,
+  getPolicyStatusMeta,
+  toEffectiveDateIso,
+} from '@/components/club-policies/policyHelpers';
+import { useActiveClub, usePermission } from '@/hooks';
 import {
   useArchiveClubPolicy,
   useClubPolicies,
@@ -63,9 +69,7 @@ import {
   useRestoreClubPolicy,
   useUpdateClubPolicy,
 } from '@/hooks/useClubPolicies';
-import { useActiveClub, usePermission } from '@/hooks';
 import {
-  CLUB_POLICY_ACTIVITY_OPTIONS,
   CLUB_POLICY_CATEGORY_OPTIONS,
   type ClubPolicyItem,
   type ClubPolicyVersionItem,
@@ -81,33 +85,13 @@ const STATUS_TABS: ReadonlyArray<{ key: StatusTabKey; label: string }> = [
   { key: 'archived', label: 'Archived' },
 ];
 
-function formatShortDate(iso?: string | null): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
-function getActivityShortLabel(key: string): string {
-  return CLUB_POLICY_ACTIVITY_OPTIONS.find((a) => a.key === key)?.shortLabel || key;
-}
-
-function extractApiErrorMessage(err: any): string {
-  const detail = err?.response?.data?.detail;
-  if (typeof detail === 'string') return detail;
-  if (Array.isArray(detail) && detail.length > 0 && detail[0]?.msg) {
-    return String(detail[0].msg);
-  }
-  return err?.message || 'Operation failed. Please try again.';
-}
-
 export default function ClubPoliciesScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const isDesktop = windowWidth >= 768;
+  const wrapStatusTabs = windowWidth < 365;
+
   const { clubId } = useActiveClub();
   const permissions = usePermission();
 
@@ -115,24 +99,15 @@ export default function ClubPoliciesScreen() {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Modal state
+  // Desktop Editor Modal state (mobile uses dedicated full-screen route)
   const [editorVisible, setEditorVisible] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<ClubPolicyItem | null>(null);
   const [editorError, setEditorError] = useState<string | null>(null);
 
-  const [readerState, setReaderState] = useState<{
-    visible: boolean;
-    title: string;
-    categoryLabel?: string;
-    versionLabel?: string;
-    effectiveDate?: string | null;
-    publishedAt?: string | null;
-    content: string;
-    applicableActivities?: string[];
-    isMandatory?: boolean;
-  }>({ visible: false, title: '', content: '' });
-
+  // Contextual Menu, History & Reader states
+  const [menuPolicy, setMenuPolicy] = useState<ClubPolicyItem | null>(null);
   const [historyPolicyId, setHistoryPolicyId] = useState<string | null>(null);
+  const [historyReader, setHistoryReader] = useState<ClubPolicyVersionItem | null>(null);
 
   const [confirmState, setConfirmState] = useState<{
     visible: boolean;
@@ -173,6 +148,29 @@ export default function ClubPoliciesScreen() {
     return { all: allPolicies.length, published, draft, archived };
   }, [allPolicies]);
 
+  const categoryFilterOptions = useMemo<SelectPickerOption[]>(
+    () => [
+      {
+        value: 'all',
+        label: 'All Categories',
+        subtitle: `Show policies across all categories (${allPolicies.length})`,
+      },
+      ...CLUB_POLICY_CATEGORY_OPTIONS.map((c) => {
+        const countInCat = allPolicies.filter((p) => p.category === c.key).length;
+        return {
+          value: c.key,
+          label: c.label,
+          badge: countInCat > 0 ? String(countInCat) : undefined,
+        };
+      }),
+    ],
+    [allPolicies]
+  );
+
+  const selectedCategoryLabel =
+    CLUB_POLICY_CATEGORY_OPTIONS.find((c) => c.key === selectedCategory)?.label ||
+    'Selected category';
+
   const filteredPolicies = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allPolicies.filter((p) => {
@@ -201,58 +199,31 @@ export default function ClubPoliciesScreen() {
     }, 3600);
   };
 
-  const openCreateModal = () => {
-    setEditingPolicy(null);
-    setEditorError(null);
-    setEditorVisible(true);
+  const openCreatePolicy = () => {
+    if (isDesktop) {
+      setEditingPolicy(null);
+      setEditorError(null);
+      setEditorVisible(true);
+    } else {
+      router.push('/club-portal/club-policy-editor' as any);
+    }
   };
 
-  const openEditModal = (policy: ClubPolicyItem) => {
-    setEditingPolicy(policy);
-    setEditorError(null);
-    setEditorVisible(true);
+  const openEditPolicy = (policy: ClubPolicyItem) => {
+    if (isDesktop) {
+      setEditingPolicy(policy);
+      setEditorError(null);
+      setEditorVisible(true);
+    } else {
+      router.push(`/club-portal/club-policy-editor?policyId=${policy.id}` as any);
+    }
   };
 
-  const handleOpenPreview = (policy: ClubPolicyItem) => {
-    const ver =
-      policy.latest_draft_version ||
-      policy.current_published_version ||
-      policy.latest_version;
-    setReaderState({
-      visible: true,
-      title: ver?.title || policy.title,
-      categoryLabel: ver?.category_label || policy.category_label,
-      versionLabel: ver?.version_label || '1.0',
-      effectiveDate: ver?.effective_date,
-      publishedAt: ver?.published_at,
-      content: ver?.content || '',
-      applicableActivities: ver?.applicable_activities || policy.applicable_activities,
-      isMandatory: ver?.is_mandatory ?? policy.is_mandatory,
-    });
+  const openPolicyDetails = (policy: ClubPolicyItem) => {
+    router.push(`/club-portal/club-policy-details?policyId=${policy.id}` as any);
   };
 
-  const handleInspectVersion = (ver: ClubPolicyVersionItem) => {
-    setHistoryPolicyId(null);
-    setReaderState({
-      visible: true,
-      title: ver.title,
-      categoryLabel: ver.category_label,
-      versionLabel: ver.version_label,
-      effectiveDate: ver.effective_date,
-      publishedAt: ver.published_at,
-      content: ver.content,
-      applicableActivities: ver.applicable_activities,
-      isMandatory: ver.is_mandatory,
-    });
-  };
-
-  const toEffectiveDateIso = (dateStr: string): string | null => {
-    const trimmed = dateStr.trim();
-    if (!trimmed) return null;
-    return `${trimmed}T00:00:00Z`;
-  };
-
-  const handleSaveDraft = async (values: ClubPolicyFormValues) => {
+  const handleSaveDesktopDraft = async (values: ClubPolicyFormValues) => {
     setEditorError(null);
     try {
       if (!editingPolicy) {
@@ -296,34 +267,8 @@ export default function ClubPoliciesScreen() {
       }
       setEditorVisible(false);
     } catch (err: any) {
-      setEditorError(extractApiErrorMessage(err));
+      setEditorError(extractPolicyApiError(err));
     }
-  };
-
-  const handleRequestPublishFromEditor = (values: ClubPolicyFormValues) => {
-    setEditorVisible(false);
-    setConfirmState({
-      visible: true,
-      mode: 'publish',
-      policy: editingPolicy,
-      pendingFormValues: values,
-    });
-  };
-
-  const handleRequestPublishCard = (policy: ClubPolicyItem) => {
-    setConfirmState({
-      visible: true,
-      mode: 'publish',
-      policy,
-    });
-  };
-
-  const handleRequestArchiveCard = (policy: ClubPolicyItem) => {
-    setConfirmState({
-      visible: true,
-      mode: 'archive',
-      policy,
-    });
   };
 
   const handleConfirmAction = async () => {
@@ -394,7 +339,7 @@ export default function ClubPoliciesScreen() {
       setConfirmState({ visible: false, mode: 'publish', policy: null });
     } catch (err: any) {
       setConfirmState({ visible: false, mode: 'publish', policy: null });
-      showToast(extractApiErrorMessage(err));
+      showToast(extractPolicyApiError(err));
     }
   };
 
@@ -403,7 +348,7 @@ export default function ClubPoliciesScreen() {
       await restoreMutation.mutateAsync(policy.id);
       showToast(`Restored "${policy.title}" as Draft.`);
     } catch (err: any) {
-      showToast(extractApiErrorMessage(err));
+      showToast(extractPolicyApiError(err));
     }
   };
 
@@ -412,8 +357,90 @@ export default function ClubPoliciesScreen() {
       await discardDraftMutation.mutateAsync(policy.id);
       showToast(`Discarded draft changes for "${policy.title}".`);
     } catch (err: any) {
-      showToast(extractApiErrorMessage(err));
+      showToast(extractPolicyApiError(err));
     }
+  };
+
+  const renderEmptyState = () => {
+    if (allPolicies.length === 0) {
+      return {
+        title: 'No club policies created yet',
+        subtitle:
+          'Publish booking, cancellation, refund, or safety rules so players review and accept them clearly.',
+        actionLabel: 'Add Policy',
+        onAction: openCreatePolicy,
+        primaryAction: true,
+      };
+    }
+
+    if (searchQuery.trim() !== '') {
+      return {
+        title: 'No matching policies',
+        subtitle: `No policies match "${searchQuery.trim()}" with the selected filters. Try another search term or clear your query.`,
+        actionLabel: 'Clear Search',
+        onAction: () => setSearchQuery(''),
+        primaryAction: false,
+      };
+    }
+
+    if (selectedCategory !== 'all') {
+      return {
+        title: 'No policies in this category',
+        subtitle: `There are no ${
+          statusTab !== 'all' ? `${statusTab} ` : ''
+        }policies under ${selectedCategoryLabel}.`,
+        actionLabel: 'Reset Category',
+        onAction: () => setSelectedCategory('all'),
+        primaryAction: false,
+      };
+    }
+
+    if (statusTab === 'published') {
+      return {
+        title: 'No published policies yet',
+        subtitle:
+          counts.draft > 0
+            ? `You have ${counts.draft} saved draft${counts.draft === 1 ? '' : 's'}. Review and publish a draft to make it active for players.`
+            : 'Draft policies stay hidden from players until you publish them.',
+        actionLabel: counts.draft > 0 ? 'View Drafts' : 'Add Policy',
+        onAction: counts.draft > 0 ? () => setStatusTab('draft') : openCreatePolicy,
+        primaryAction: counts.draft === 0,
+      };
+    }
+
+    if (statusTab === 'draft') {
+      return {
+        title: 'No draft policies',
+        subtitle:
+          'Create a new policy draft or edit a published policy to prepare changes safely before publishing.',
+        actionLabel: 'Add Policy',
+        onAction: openCreatePolicy,
+        primaryAction: true,
+      };
+    }
+
+    if (statusTab === 'archived') {
+      return {
+        title: 'No archived policies',
+        subtitle:
+          'Archived policies are stored here when retired from active club flows, with full version and acceptance history preserved.',
+        actionLabel: null,
+        onAction: undefined,
+        primaryAction: false,
+      };
+    }
+
+    return {
+      title: 'No policies found',
+      subtitle: 'Try resetting your filters or creating a new policy.',
+      actionLabel: 'Reset Filters',
+      onAction: () => {
+        setStatusTab('all');
+        setSelectedCategory('all');
+        setSearchQuery('');
+      },
+      primaryAction: false,
+    };
   };
 
   if (!permissions.canManagePolicies) {
@@ -434,6 +461,8 @@ export default function ClubPoliciesScreen() {
       </Screen>
     );
   }
+
+  const emptyCfg = renderEmptyState();
 
   return (
     <Screen safeArea edges={['left', 'right']}>
@@ -456,38 +485,35 @@ export default function ClubPoliciesScreen() {
             tintColor={Colors.brand.primary}
           />
         }
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.innerContainer}>
-          {/* Page Header Banner (Clean & Compact) */}
-          <View style={styles.headerCard}>
-            <TouchableOpacity
-              style={styles.backToSettingsRow}
-              onPress={() => router.push('/club-portal/settings' as any)}
-              activeOpacity={0.7}
-            >
-              <ArrowLeft size={14} color={Colors.brand.primary} strokeWidth={2.2} />
-              <AppText style={styles.backToSettingsText}>Club Settings</AppText>
-            </TouchableOpacity>
-
-            <View style={styles.headerMainRow}>
-              <View style={styles.headerTextCol}>
-                <AppText style={styles.pageTitle}>Club Policies</AppText>
-                <AppText style={styles.pageDescription}>
-                  Manage the rules and policies that apply to players participating in your club.
+          {/* Compact Page Introduction */}
+          <View style={styles.introSection}>
+            <View style={styles.introTextCol}>
+              <AppText style={styles.pageTitle}>Club Policies</AppText>
+              <AppText style={styles.pageDescription}>
+                Manage the rules and policies that apply to players participating in your club.
+              </AppText>
+              {allPolicies.length > 0 ? (
+                <AppText style={styles.summaryMeta}>
+                  {counts.all} total · {counts.published} published · {counts.draft} draft
+                  {counts.draft === 1 ? '' : 's'}
                 </AppText>
-              </View>
-              <TouchableOpacity
-                style={styles.addPolicyBtn}
-                onPress={openCreateModal}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="Add Policy"
-              >
-                <Plus size={16} color="#FFFFFF" strokeWidth={2.4} />
-                <AppText style={styles.addPolicyBtnText}>Add Policy</AppText>
-              </TouchableOpacity>
+              ) : null}
             </View>
+
+            <TouchableOpacity
+              style={styles.addPolicyBtn}
+              onPress={openCreatePolicy}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Add Policy"
+            >
+              <Plus size={16} color="#FFFFFF" strokeWidth={2.4} />
+              <AppText style={styles.addPolicyBtnText}>Add Policy</AppText>
+            </TouchableOpacity>
           </View>
 
           {feedbackMessage ? (
@@ -497,40 +523,46 @@ export default function ClubPoliciesScreen() {
             </View>
           ) : null}
 
-          {/* Filters & Search Toolbar */}
-          <View style={styles.toolbarCard}>
-            <View style={styles.searchBox}>
-              <Search size={16} color="#647570" />
-              <TextInput
-                style={styles.searchInput}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder="Search policies by title or category..."
-                placeholderTextColor="#94A3B8"
-              />
-              {searchQuery ? (
-                <TouchableOpacity onPress={() => setSearchQuery('')}>
-                  <X size={15} color="#647570" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
+          {/* Compact Search & Filters Bar */}
+          <View style={styles.filtersCard}>
+            <SearchInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              onClear={() => setSearchQuery('')}
+              placeholder="Search policies by title or category..."
+              containerStyle={styles.searchContainer}
+              clearAccessibilityLabel="Clear policy search"
+            />
 
-            {/* Status Tabs */}
-            <View style={styles.statusTabsRow}>
+            {/* Status Segmented Tabs with Live Counts */}
+            <View
+              style={[
+                styles.statusTrack,
+                wrapStatusTabs && styles.statusTrackWrap,
+              ]}
+            >
               {STATUS_TABS.map((tab) => {
                 const active = statusTab === tab.key;
                 const count = counts[tab.key];
                 return (
                   <TouchableOpacity
                     key={tab.key}
-                    style={[styles.statusTabBtn, active && styles.statusTabBtnActive]}
+                    style={[
+                      styles.statusTab,
+                      wrapStatusTabs ? styles.statusTabWrap : styles.statusTabFlex,
+                      active && styles.statusTabActive,
+                    ]}
                     onPress={() => setStatusTab(tab.key)}
+                    activeOpacity={0.8}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
                   >
                     <AppText
                       style={[
                         styles.statusTabText,
                         active && styles.statusTabTextActive,
                       ]}
+                      numberOfLines={1}
                     >
                       {tab.label} ({count})
                     </AppText>
@@ -539,48 +571,33 @@ export default function ClubPoliciesScreen() {
               })}
             </View>
 
-            {/* Category Filter Chips */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoryScroll}
-            >
-              <TouchableOpacity
-                style={[
-                  styles.catChip,
-                  selectedCategory === 'all' && styles.catChipActive,
-                ]}
-                onPress={() => setSelectedCategory('all')}
-              >
-                <AppText
-                  style={[
-                    styles.catChipText,
-                    selectedCategory === 'all' && styles.catChipTextActive,
-                  ]}
+            {/* Compact Searchable Category Dropdown + Reset Link */}
+            <View style={styles.categoryRow}>
+              <View style={styles.categoryDropdownWrap}>
+                <SelectPickerInput
+                  value={selectedCategory}
+                  options={categoryFilterOptions}
+                  onChange={setSelectedCategory}
+                  placeholder="All Categories"
+                  modalTitle="Filter by Category"
+                  leadingIcon={<Tag size={15} color={Colors.brand.primary} strokeWidth={2} />}
+                  compact
+                />
+              </View>
+              {selectedCategory !== 'all' ? (
+                <TouchableOpacity
+                  style={styles.resetCatBtn}
+                  onPress={() => setSelectedCategory('all')}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
                 >
-                  All Categories
-                </AppText>
-              </TouchableOpacity>
-              {CLUB_POLICY_CATEGORY_OPTIONS.map((cat) => {
-                const active = selectedCategory === cat.key;
-                return (
-                  <TouchableOpacity
-                    key={cat.key}
-                    style={[styles.catChip, active && styles.catChipActive]}
-                    onPress={() => setSelectedCategory(cat.key)}
-                  >
-                    <AppText
-                      style={[styles.catChipText, active && styles.catChipTextActive]}
-                    >
-                      {cat.label}
-                    </AppText>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                  <AppText style={styles.resetCatText}>Reset</AppText>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
 
-          {/* Policy List */}
+          {/* Policy List / Loading / Contextual Empty States */}
           {isLoading ? (
             <View style={styles.loadingCard}>
               <ActivityIndicator size="small" color={Colors.brand.primary} />
@@ -591,23 +608,28 @@ export default function ClubPoliciesScreen() {
               <View style={styles.emptyIconCircle}>
                 <ScrollText size={22} color={Colors.brand.primary} strokeWidth={1.9} />
               </View>
-              <AppText style={styles.emptyTitle}>
-                {allPolicies.length === 0
-                  ? 'No club policies created yet'
-                  : 'No matching policies found'}
-              </AppText>
-              <AppText style={styles.emptySubtitle}>
-                {allPolicies.length === 0
-                  ? 'Publish booking, cancellation, refund, or safety policies so players review and accept them clearly.'
-                  : 'Adjust your status tab, category filter, or search query.'}
-              </AppText>
-              {allPolicies.length === 0 ? (
+              <AppText style={styles.emptyTitle}>{emptyCfg.title}</AppText>
+              <AppText style={styles.emptySubtitle}>{emptyCfg.subtitle}</AppText>
+              {emptyCfg.actionLabel && emptyCfg.onAction ? (
                 <TouchableOpacity
-                  style={styles.emptyAddBtn}
-                  onPress={openCreateModal}
+                  style={
+                    emptyCfg.primaryAction ? styles.emptyPrimaryBtn : styles.emptySecondaryBtn
+                  }
+                  onPress={emptyCfg.onAction}
+                  activeOpacity={0.85}
                 >
-                  <Plus size={15} color="#FFFFFF" />
-                  <AppText style={styles.emptyAddBtnText}>Create First Policy</AppText>
+                  {emptyCfg.primaryAction ? (
+                    <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
+                  ) : null}
+                  <AppText
+                    style={
+                      emptyCfg.primaryAction
+                        ? styles.emptyPrimaryBtnText
+                        : styles.emptySecondaryBtnText
+                    }
+                  >
+                    {emptyCfg.actionLabel}
+                  </AppText>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -615,212 +637,102 @@ export default function ClubPoliciesScreen() {
             <View style={styles.listStack}>
               {filteredPolicies.map((policy) => {
                 const displayVer =
-                  policy.current_published_version ||
                   policy.latest_draft_version ||
+                  policy.current_published_version ||
                   policy.latest_version;
-                const statusColors =
-                  policy.status === 'published'
-                    ? { bg: '#DCFCE7', text: '#15803D', label: 'Published' }
-                    : policy.status === 'draft'
-                      ? { bg: '#FEF3C7', text: '#B45309', label: 'Draft' }
-                      : { bg: '#F1F5F9', text: '#64748B', label: 'Archived' };
+                const statusMeta = getPolicyStatusMeta(policy.status);
+                const activitiesText = policy.applicable_activities
+                  .map(getActivityShortLabel)
+                  .join(', ');
 
                 return (
-                  <View key={policy.id} style={styles.policyCard}>
-                    {/* Top Row: Badges */}
-                    <View style={styles.cardBadgesRow}>
-                      <View
-                        style={[
-                          styles.statusBadge,
-                          { backgroundColor: statusColors.bg },
-                        ]}
-                      >
-                        <AppText
-                          style={[styles.statusBadgeText, { color: statusColors.text }]}
-                        >
-                          {statusColors.label}
-                        </AppText>
-                      </View>
-
-                      <View style={styles.catBadge}>
-                        <AppText style={styles.catBadgeText}>
-                          {policy.category_label}
-                        </AppText>
-                      </View>
-
-                      {displayVer ? (
-                        <View style={styles.verBadge}>
-                          <AppText style={styles.verBadgeText}>
-                            v{displayVer.version_label}
-                          </AppText>
-                        </View>
-                      ) : null}
-
-                      {policy.has_unpublished_draft &&
-                      policy.status === 'published' ? (
-                        <View style={styles.draftPendingBadge}>
-                          <AppText style={styles.draftPendingText}>
-                            Unpublished Draft v
-                            {policy.latest_draft_version?.version_label || 'New'}
-                          </AppText>
-                        </View>
-                      ) : null}
-
-                      <View
-                        style={[
-                          styles.reqPill,
-                          policy.is_mandatory
-                            ? styles.reqPillMand
-                            : styles.reqPillInfo,
-                        ]}
-                      >
-                        <AppText
+                  <TouchableOpacity
+                    key={policy.id}
+                    style={styles.policyCard}
+                    onPress={() => openPolicyDetails(policy)}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open policy ${policy.title}`}
+                  >
+                    {/* Top Line: Status + Version + Contextual Menu */}
+                    <View style={styles.cardTopRow}>
+                      <View style={styles.cardBadgesLeft}>
+                        <View
                           style={[
-                            styles.reqPillText,
-                            policy.is_mandatory
-                              ? styles.reqPillTextMand
-                              : styles.reqPillTextInfo,
+                            styles.statusBadge,
+                            { backgroundColor: statusMeta.bg },
                           ]}
                         >
-                          {policy.is_mandatory
-                            ? 'Mandatory Acceptance'
-                            : 'Informational'}
-                        </AppText>
-                      </View>
-                    </View>
-
-                    {/* Title & Summary */}
-                    <AppText style={styles.policyTitle}>{policy.title}</AppText>
-                    {policy.short_description ? (
-                      <AppText style={styles.policyDesc}>
-                        {policy.short_description}
-                      </AppText>
-                    ) : null}
-
-                    {/* Applicable Activities */}
-                    <View style={styles.activitiesRow}>
-                      {policy.applicable_activities.map((act) => (
-                        <View key={act} style={styles.actChip}>
-                          <AppText style={styles.actChipText}>
-                            {getActivityShortLabel(act)}
+                          <AppText
+                            style={[styles.statusBadgeText, { color: statusMeta.text }]}
+                          >
+                            {statusMeta.label}
                           </AppText>
                         </View>
-                      ))}
-                      {policy.show_on_club_profile ? (
-                        <View style={styles.profileTag}>
-                          <AppText style={styles.profileTagText}>
-                            Club Profile
-                          </AppText>
-                        </View>
+
+                        {displayVer ? (
+                          <View style={styles.versionTag}>
+                            <AppText style={styles.versionTagText}>
+                              v{displayVer.version_label}
+                            </AppText>
+                          </View>
+                        ) : null}
+
+                        {policy.has_unpublished_draft &&
+                        policy.status === 'published' ? (
+                          <View style={styles.draftPendingTag}>
+                            <AppText style={styles.draftPendingText}>
+                              Draft v{policy.latest_draft_version?.version_label || 'New'}
+                            </AppText>
+                          </View>
+                        ) : null}
+                      </View>
+
+                      <TouchableOpacity
+                        style={styles.moreBtn}
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          setMenuPolicy(policy);
+                        }}
+                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Policy actions for ${policy.title}`}
+                      >
+                        <MoreVertical size={17} color={Colors.text.secondary} />
+                      </TouchableOpacity>
+                    </View>
+
+                    {/* Category & Title */}
+                    <View style={styles.cardMainCol}>
+                      <AppText style={styles.categoryEyebrow}>
+                        {policy.category_label}
+                      </AppText>
+                      <AppText style={styles.policyTitle}>{policy.title}</AppText>
+                      {policy.short_description ? (
+                        <AppText style={styles.policyDesc} numberOfLines={2}>
+                          {policy.short_description}
+                        </AppText>
                       ) : null}
                     </View>
 
-                    {/* Metadata Row */}
-                    <View style={styles.metaFooterRow}>
-                      <View style={styles.metaItem}>
-                        <Clock size={12} color="#647570" />
+                    {/* Clean Footer Metadata */}
+                    <View style={styles.cardFooter}>
+                      <View style={styles.metaDateRow}>
+                        <Clock size={12} color={Colors.text.secondary} />
                         <AppText style={styles.metaText}>
-                          Updated {formatShortDate(policy.updated_at)}
+                          {displayVer?.effective_date
+                            ? `Effective ${formatPolicyShortDate(displayVer.effective_date)} · `
+                            : ''}
+                          Updated {formatPolicyShortDate(policy.updated_at)}
                         </AppText>
                       </View>
-                      {displayVer?.effective_date ? (
-                        <AppText style={styles.metaText}>
-                          • Effective {formatShortDate(displayVer.effective_date)}
-                        </AppText>
-                      ) : null}
-                      <AppText style={styles.metaText}>
-                        • {policy.acceptance_count} acceptance
-                        {policy.acceptance_count === 1 ? '' : 's'}
+
+                      <AppText style={styles.metaSubText} numberOfLines={2}>
+                        {policy.is_mandatory ? 'Mandatory Acceptance' : 'Informational'}
+                        {activitiesText ? ` · Applies to ${activitiesText}` : ''}
                       </AppText>
                     </View>
-
-                    {/* Action Bar */}
-                    <View style={styles.cardActionsRow}>
-                      <TouchableOpacity
-                        style={styles.actionBtn}
-                        onPress={() => handleOpenPreview(policy)}
-                      >
-                        <Eye size={13} color="#1E332C" />
-                        <AppText style={styles.actionBtnText}>Preview</AppText>
-                      </TouchableOpacity>
-
-                      {!policy.is_archived ? (
-                        <TouchableOpacity
-                          style={styles.actionBtn}
-                          onPress={() => openEditModal(policy)}
-                        >
-                          <Edit3 size={13} color="#1E332C" />
-                          <AppText style={styles.actionBtnText}>
-                            {policy.has_unpublished_draft ? 'Edit Draft' : 'Edit'}
-                          </AppText>
-                        </TouchableOpacity>
-                      ) : null}
-
-                      <TouchableOpacity
-                        style={styles.actionBtn}
-                        onPress={() => setHistoryPolicyId(policy.id)}
-                      >
-                        <History size={13} color="#1E332C" />
-                        <AppText style={styles.actionBtnText}>
-                          Versions ({policy.version_count})
-                        </AppText>
-                      </TouchableOpacity>
-
-                      {(policy.status === 'draft' ||
-                        policy.has_unpublished_draft) &&
-                      !policy.is_archived ? (
-                        <TouchableOpacity
-                          style={styles.publishActionBtn}
-                          onPress={() => handleRequestPublishCard(policy)}
-                          disabled={isMutating}
-                        >
-                          <Send size={13} color="#FFFFFF" />
-                          <AppText style={styles.publishActionText}>
-                            {policy.status === 'published'
-                              ? 'Publish Update'
-                              : 'Publish'}
-                          </AppText>
-                        </TouchableOpacity>
-                      ) : null}
-
-                      {policy.has_unpublished_draft &&
-                      policy.status === 'published' &&
-                      !policy.is_archived ? (
-                        <TouchableOpacity
-                          style={styles.discardBtn}
-                          onPress={() => handleDiscardDraft(policy)}
-                          disabled={isMutating}
-                        >
-                          <Trash2 size={13} color="#B91C1C" />
-                          <AppText style={styles.discardBtnText}>
-                            Discard Draft
-                          </AppText>
-                        </TouchableOpacity>
-                      ) : null}
-
-                      {!policy.is_archived ? (
-                        <TouchableOpacity
-                          style={styles.archiveBtn}
-                          onPress={() => handleRequestArchiveCard(policy)}
-                          disabled={isMutating}
-                        >
-                          <Archive size={13} color="#64748B" />
-                          <AppText style={styles.archiveBtnText}>Archive</AppText>
-                        </TouchableOpacity>
-                      ) : (
-                        <TouchableOpacity
-                          style={styles.restoreBtn}
-                          onPress={() => handleRestorePolicy(policy)}
-                          disabled={isMutating}
-                        >
-                          <RotateCcw size={13} color="#18794E" />
-                          <AppText style={styles.restoreBtnText}>
-                            Restore to Draft
-                          </AppText>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
+                  </TouchableOpacity>
                 );
               })}
             </View>
@@ -828,29 +740,42 @@ export default function ClubPoliciesScreen() {
         </View>
       </ScrollView>
 
-      {/* Add / Edit Policy Modal */}
+      {/* Contextual Card Action Sheet */}
+      <PolicyActionMenuSheet
+        visible={Boolean(menuPolicy)}
+        policy={menuPolicy}
+        isBusy={isMutating}
+        onClose={() => setMenuPolicy(null)}
+        onView={openPolicyDetails}
+        onEdit={openEditPolicy}
+        onPublish={(pol) =>
+          setConfirmState({ visible: true, mode: 'publish', policy: pol })
+        }
+        onHistory={(pol) => setHistoryPolicyId(pol.id)}
+        onDiscardDraft={handleDiscardDraft}
+        onArchive={(pol) =>
+          setConfirmState({ visible: true, mode: 'archive', policy: pol })
+        }
+        onRestore={handleRestorePolicy}
+      />
+
+      {/* Desktop Editor Modal */}
       <ClubPolicyEditorModal
         visible={editorVisible}
         editingPolicy={editingPolicy}
         isSubmitting={createMutation.isPending || updateMutation.isPending}
         serverError={editorError}
         onClose={() => setEditorVisible(false)}
-        onSaveDraft={handleSaveDraft}
-        onRequestPublish={handleRequestPublishFromEditor}
-      />
-
-      {/* Preview / Read Modal */}
-      <ClubPolicyReaderModal
-        visible={readerState.visible}
-        title={readerState.title}
-        categoryLabel={readerState.categoryLabel}
-        versionLabel={readerState.versionLabel}
-        effectiveDate={readerState.effectiveDate}
-        publishedAt={readerState.publishedAt}
-        content={readerState.content}
-        applicableActivities={readerState.applicableActivities}
-        isMandatory={readerState.isMandatory}
-        onClose={() => setReaderState((p) => ({ ...p, visible: false }))}
+        onSaveDraft={handleSaveDesktopDraft}
+        onRequestPublish={(values) => {
+          setEditorVisible(false);
+          setConfirmState({
+            visible: true,
+            mode: 'publish',
+            policy: editingPolicy,
+            pendingFormValues: values,
+          });
+        }}
       />
 
       {/* Version History Modal */}
@@ -859,7 +784,24 @@ export default function ClubPoliciesScreen() {
         policyTitle={historyDetail?.title || 'Policy'}
         versions={historyDetail?.versions || []}
         onClose={() => setHistoryPolicyId(null)}
-        onInspectVersion={handleInspectVersion}
+        onInspectVersion={(ver) => {
+          setHistoryPolicyId(null);
+          setHistoryReader(ver);
+        }}
+      />
+
+      {/* Version Reader Modal */}
+      <ClubPolicyReaderModal
+        visible={Boolean(historyReader)}
+        title={historyReader?.title || ''}
+        categoryLabel={historyReader?.category_label}
+        versionLabel={historyReader?.version_label}
+        effectiveDate={historyReader?.effective_date}
+        publishedAt={historyReader?.published_at}
+        content={historyReader?.content || ''}
+        applicableActivities={historyReader?.applicable_activities}
+        isMandatory={historyReader?.is_mandatory}
+        onClose={() => setHistoryReader(null)}
       />
 
       {/* Publish / Archive Confirmation Modal */}
@@ -880,12 +822,7 @@ export default function ClubPoliciesScreen() {
           confirmState.pendingFormValues?.requires_renewed_acceptance ??
           confirmState.policy?.latest_draft_version?.requires_renewed_acceptance
         }
-        isLoading={
-          createMutation.isPending ||
-          updateMutation.isPending ||
-          publishMutation.isPending ||
-          archiveMutation.isPending
-        }
+        isLoading={isMutating}
         onCancel={() =>
           setConfirmState({ visible: false, mode: 'publish', policy: null })
         }
@@ -904,62 +841,50 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 820,
     alignSelf: 'center',
-    gap: 12,
+    gap: 14,
   },
-  headerCard: {
-    backgroundColor: Colors.surface.default,
-    borderRadius: Radius.xl,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    padding: 16,
-    gap: 8,
-    ...Shadows.sm,
-  },
-  backToSettingsRow: {
+  introSection: {
     flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 5,
-  },
-  backToSettingsText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: Colors.brand.primary,
-  },
-  headerMainRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'flex-start',
+    justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 12,
+    paddingHorizontal: 2,
   },
-  headerTextCol: {
+  introTextCol: {
     flex: 1,
-    minWidth: 220,
-    gap: 3,
+    minWidth: 200,
+    gap: 4,
   },
   pageTitle: {
-    fontSize: 20,
+    fontSize: 19.5,
     fontWeight: '700',
-    color: '#0F241E',
+    color: Colors.text.primary,
+    letterSpacing: -0.3,
   },
   pageDescription: {
     fontSize: 13,
-    lineHeight: 19,
-    color: '#5B6D67',
+    lineHeight: 18.5,
+    color: Colors.text.secondary,
+  },
+  summaryMeta: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.brand.primary,
+    marginTop: 1,
   },
   addPolicyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: Colors.brand.primary,
+    height: 40,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: Radius.lg,
+    borderRadius: 10,
   },
   addPolicyBtnText: {
     fontSize: 13.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: '#FFFFFF',
   },
   toastBanner: {
@@ -979,154 +904,182 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#166534',
   },
-  toolbarCard: {
+  filtersCard: {
     backgroundColor: Colors.surface.default,
-    borderRadius: Radius.xl,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.surface.border,
+    borderColor: '#E1ECE6',
     padding: 12,
     gap: 10,
   },
-  searchBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  searchContainer: {
+    height: 42,
+    borderRadius: 10,
     backgroundColor: '#F6FAF8',
     borderWidth: 1,
     borderColor: '#DCE8E2',
-    borderRadius: Radius.lg,
     paddingHorizontal: 12,
-    height: 40,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 13.5,
-    color: '#0F241E',
-  },
-  statusTabsRow: {
+  statusTrack: {
     flexDirection: 'row',
+    backgroundColor: '#EAF2ED',
+    borderRadius: 10,
+    padding: 3,
+    gap: 3,
+  },
+  statusTrackWrap: {
     flexWrap: 'wrap',
-    gap: 6,
   },
-  statusTabBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 8,
-    backgroundColor: '#F3F7F5',
-    borderWidth: 1,
-    borderColor: '#E0EBE5',
+  statusTab: {
+    height: 32,
+    borderRadius: 7.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
   },
-  statusTabBtnActive: {
-    backgroundColor: '#E7F5EE',
-    borderColor: '#18794E',
+  statusTabFlex: {
+    flexGrow: 1,
+    flexShrink: 0,
+    paddingHorizontal: 8,
+  },
+  statusTabWrap: {
+    flexBasis: '48.5%',
+    flexGrow: 1,
+  },
+  statusTabActive: {
+    backgroundColor: '#FFFFFF',
+    ...Shadows.sm,
   },
   statusTabText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#5B6D67',
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.text.secondary,
   },
   statusTabTextActive: {
-    color: '#13603E',
+    color: Colors.brand.primaryDark,
+    fontWeight: '600',
   },
-  categoryScroll: {
-    gap: 6,
-    paddingRight: 8,
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
-  catChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 7,
-    backgroundColor: '#FFFFFF',
+  categoryDropdownWrap: {
+    flex: 1,
+    minWidth: 0,
+  },
+  resetCatBtn: {
+    height: 46,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#DCE8E2',
+    backgroundColor: '#F8FBFA',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  catChipActive: {
-    backgroundColor: '#18794E',
-    borderColor: '#18794E',
-  },
-  catChipText: {
-    fontSize: 11.5,
+  resetCatText: {
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#475953',
-  },
-  catChipTextActive: {
-    color: '#FFFFFF',
+    color: Colors.brand.primary,
   },
   loadingCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.surface.border,
+    borderColor: '#E1ECE6',
     padding: 28,
     alignItems: 'center',
     gap: 8,
   },
   loadingText: {
     fontSize: 13,
-    color: '#5B6D67',
+    color: Colors.text.secondary,
   },
   emptyBox: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.surface.border,
-    padding: 28,
+    borderColor: '#E1ECE6',
+    paddingVertical: 28,
+    paddingHorizontal: 20,
     alignItems: 'center',
     gap: 8,
   },
   emptyIconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     backgroundColor: '#E7F5EE',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+    marginBottom: 2,
   },
   emptyTitle: {
     fontSize: 15.5,
     fontWeight: '700',
-    color: '#0F241E',
+    color: Colors.text.primary,
     textAlign: 'center',
   },
   emptySubtitle: {
     fontSize: 13,
     lineHeight: 19,
-    color: '#5B6D67',
+    color: Colors.text.secondary,
     textAlign: 'center',
-    maxWidth: 420,
+    maxWidth: 400,
   },
-  emptyAddBtn: {
-    marginTop: 8,
+  emptyPrimaryBtn: {
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: Colors.brand.primary,
     paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: Radius.lg,
+    paddingVertical: 10,
+    borderRadius: 10,
   },
-  emptyAddBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
+  emptyPrimaryBtnText: {
+    fontSize: 13.5,
+    fontWeight: '600',
     color: '#FFFFFF',
   },
+  emptySecondaryBtn: {
+    marginTop: 6,
+    paddingHorizontal: 15,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#DCE8E2',
+    backgroundColor: '#F8FBFA',
+  },
+  emptySecondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.brand.primary,
+  },
   listStack: {
-    gap: 10,
+    gap: 12,
   },
   policyCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: Radius.xl,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.surface.border,
+    borderColor: '#E1ECE6',
     padding: 15,
-    gap: 8,
+    gap: 10,
     ...Shadows.sm,
   },
-  cardBadgesRow: {
+  cardTopRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  cardBadgesLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
   },
   statusBadge: {
@@ -1135,204 +1088,76 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   statusBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  catBadge: {
-    backgroundColor: '#F0F7F4',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  catBadgeText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-    color: '#176F5B',
   },
-  verBadge: {
-    backgroundColor: '#F1F5F9',
+  versionTag: {
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 6,
+    backgroundColor: '#F1F5F9',
   },
-  verBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
+  versionTagText: {
+    fontSize: 11.5,
+    fontWeight: '600',
     color: '#334155',
   },
-  draftPendingBadge: {
-    backgroundColor: '#FEF3C7',
+  draftPendingTag: {
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 6,
+    backgroundColor: '#FEF3C7',
   },
   draftPendingText: {
     fontSize: 11,
     fontWeight: '600',
     color: '#B45309',
   },
-  reqPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+  moreBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F6FAF8',
   },
-  reqPillMand: {
-    backgroundColor: '#FFF7ED',
+  cardMainCol: {
+    gap: 3,
   },
-  reqPillInfo: {
-    backgroundColor: '#EFF6FF',
-  },
-  reqPillText: {
-    fontSize: 11,
+  categoryEyebrow: {
+    fontSize: 12,
     fontWeight: '600',
-  },
-  reqPillTextMand: {
-    color: '#C2410C',
-  },
-  reqPillTextInfo: {
-    color: '#1D4ED8',
+    color: Colors.brand.primary,
   },
   policyTitle: {
     fontSize: 15.5,
     fontWeight: '700',
-    color: '#0F241E',
+    color: Colors.text.primary,
+    lineHeight: 21,
   },
   policyDesc: {
     fontSize: 13,
-    lineHeight: 18,
-    color: '#5B6D67',
+    lineHeight: 18.5,
+    color: Colors.text.secondary,
   },
-  activitiesRow: {
+  cardFooter: {
+    borderTopWidth: 1,
+    borderTopColor: '#EEF3F0',
+    paddingTop: 9,
+    gap: 3,
+  },
+  metaDateRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: 5,
-  },
-  actChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 5,
-    backgroundColor: '#F7FAF8',
-    borderWidth: 1,
-    borderColor: '#E1EBE6',
-  },
-  actChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#2F4840',
-  },
-  profileTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 5,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-  },
-  profileTagText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#15803D',
-  },
-  metaFooterRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
   },
   metaText: {
-    fontSize: 11.5,
-    color: '#647570',
-  },
-  cardActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 7,
-    paddingTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#EDF3F0',
-  },
-  actionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 7,
-    backgroundColor: '#F5F9F7',
-    borderWidth: 1,
-    borderColor: '#D7E3DC',
-  },
-  actionBtnText: {
     fontSize: 12,
-    fontWeight: '600',
-    color: '#1E332C',
+    color: Colors.text.secondary,
   },
-  publishActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 7,
-    backgroundColor: '#18794E',
-  },
-  publishActionText: {
+  metaSubText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  discardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 7,
-    backgroundColor: '#FEF2F2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-  },
-  discardBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#B91C1C',
-  },
-  archiveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 7,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  archiveBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  restoreBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 7,
-    backgroundColor: '#ECFDF5',
-    borderWidth: 1,
-    borderColor: '#A7F3D0',
-  },
-  restoreBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#18794E',
+    color: '#475953',
+    lineHeight: 17,
   },
 });

@@ -14,10 +14,10 @@ import { useLocalSearchParams } from 'expo-router';
 
 import { AppHeader } from '@/components/AppHeader';
 import { Screen } from '@/components/Screen';
-import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { Colors, Spacing } from '@/theme';
 import { KnowledgeBaseSection } from './KnowledgeBaseSection';
 import { RequesterSupportSection } from './RequesterSupportSection';
+import { SupportMainTabs, TicketSubTab } from './SupportNavigation';
 
 export interface HelpSupportScreenProps {
   mode: 'club' | 'player';
@@ -46,7 +46,10 @@ export function HelpSupportScreen({
 
   const [activeTab, setActiveTab] = useState<MainTab>(initialMainTab);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [ticketSubTabIntent, setTicketSubTabIntent] = useState<'tickets' | 'submit'>(
+  const [ticketSubTabIntent, setTicketSubTabIntent] = useState<TicketSubTab>(
+    initialTicketSubTab
+  );
+  const [activeTicketSubTab, setActiveTicketSubTab] = useState<TicketSubTab>(
     initialTicketSubTab
   );
   const [submitSignal, setSubmitSignal] = useState(0);
@@ -59,6 +62,7 @@ export function HelpSupportScreen({
     }
     if (params.subtab === 'submit') {
       setTicketSubTabIntent('submit');
+      setActiveTicketSubTab('submit');
       setActiveTab('tickets');
       setSubmitSignal((n) => n + 1);
     }
@@ -67,23 +71,30 @@ export function HelpSupportScreen({
   const handleTabChange = (tab: MainTab) => {
     if (tab === 'tickets') {
       setTicketSubTabIntent('tickets');
+      setActiveTicketSubTab('tickets');
     }
     setActiveTab(tab);
   };
 
   const handleOpenNewTicket = () => {
     setTicketSubTabIntent('submit');
+    setActiveTicketSubTab('submit');
     setActiveTab('tickets');
     setSubmitSignal((n) => n + 1);
   };
 
   const isCategoryDetailOpen = activeTab === 'kb' && selectedCategoryId !== null;
+  const isNewTicketView = activeTab === 'tickets' && activeTicketSubTab === 'submit';
 
   return (
     <Screen safeArea edges={['left', 'right']}>
       <AppHeader
-        title="Help & Support"
-        subtitle="Find answers and get assistance"
+        title={isNewTicketView ? 'New Support Ticket' : 'Help & Support'}
+        subtitle={
+          isNewTicketView
+            ? 'Submit an issue or inquiry to our support team'
+            : 'Find answers and get assistance'
+        }
         showBack={true}
         showMenu={false}
         onBack={
@@ -99,7 +110,7 @@ export function HelpSupportScreen({
       {/* Level-1 Main Segmented Navigation */}
       <View style={styles.navBar}>
         <View style={styles.navInner}>
-          <SegmentedTabs
+          <SupportMainTabs
             tabs={MAIN_TABS}
             activeTab={activeTab}
             onTabChange={handleTabChange}
@@ -124,6 +135,7 @@ export function HelpSupportScreen({
             clubName={mode === 'club' ? clubName : null}
             initialSubTab={ticketSubTabIntent}
             subTabSignal={submitSignal}
+            onSubTabChange={setActiveTicketSubTab}
           />
         )}
       </View>
@@ -136,7 +148,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background.primary,
     paddingHorizontal: Spacing[4],
     paddingTop: Spacing[3],
-    paddingBottom: Spacing[2],
+    paddingBottom: Spacing[2.5],
   },
   navInner: {
     width: '100%',

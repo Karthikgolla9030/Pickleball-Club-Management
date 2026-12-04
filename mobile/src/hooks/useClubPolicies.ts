@@ -16,6 +16,7 @@ import {
   restoreClubPolicy,
   updateClubPolicy,
   type ClubPolicyCreatePayload,
+  type ClubPolicyDetailItem,
   type ClubPolicyPublishPayload,
   type ClubPolicyUpdatePayload,
 } from '@/services/api/clubPolicies';
@@ -59,18 +60,32 @@ export function useMyClubPolicyAcceptances(clubId?: string | null) {
   });
 }
 
-function invalidatePolicyQueries(queryClient: ReturnType<typeof useQueryClient>, clubId: string) {
-  queryClient.invalidateQueries({ queryKey: ['club-policies', clubId] });
-  queryClient.invalidateQueries({ queryKey: ['club-policy-detail', clubId] });
-  queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
-  queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+async function invalidatePolicyQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  clubId: string,
+  detailItem?: ClubPolicyDetailItem | null
+) {
+  await queryClient.cancelQueries({ queryKey: ['club-policy-detail', clubId] });
+  await queryClient.cancelQueries({ queryKey: ['club-policies', clubId] });
+  if (detailItem?.id) {
+    queryClient.setQueryData(
+      ['club-policy-detail', clubId, detailItem.id],
+      detailItem
+    );
+  }
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['club-policies', clubId] }),
+    queryClient.invalidateQueries({ queryKey: ['club-policy-detail', clubId] }),
+    queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] }),
+    queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] }),
+  ]);
 }
 
 export function useCreateClubPolicy(clubId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload: ClubPolicyCreatePayload) => createClubPolicy(clubId, payload),
-    onSuccess: () => invalidatePolicyQueries(queryClient, clubId),
+    onSuccess: (data) => invalidatePolicyQueries(queryClient, clubId, data),
   });
 }
 
@@ -84,7 +99,7 @@ export function useUpdateClubPolicy(clubId: string) {
       policyId: string;
       payload: ClubPolicyUpdatePayload;
     }) => updateClubPolicy(clubId, policyId, payload),
-    onSuccess: () => invalidatePolicyQueries(queryClient, clubId),
+    onSuccess: (data) => invalidatePolicyQueries(queryClient, clubId, data),
   });
 }
 
@@ -98,7 +113,7 @@ export function usePublishClubPolicy(clubId: string) {
       policyId: string;
       payload?: ClubPolicyPublishPayload;
     }) => publishClubPolicy(clubId, policyId, payload),
-    onSuccess: () => invalidatePolicyQueries(queryClient, clubId),
+    onSuccess: (data) => invalidatePolicyQueries(queryClient, clubId, data),
   });
 }
 
@@ -106,7 +121,7 @@ export function useArchiveClubPolicy(clubId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (policyId: string) => archiveClubPolicy(clubId, policyId),
-    onSuccess: () => invalidatePolicyQueries(queryClient, clubId),
+    onSuccess: (data) => invalidatePolicyQueries(queryClient, clubId, data),
   });
 }
 
@@ -114,7 +129,7 @@ export function useRestoreClubPolicy(clubId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (policyId: string) => restoreClubPolicy(clubId, policyId),
-    onSuccess: () => invalidatePolicyQueries(queryClient, clubId),
+    onSuccess: (data) => invalidatePolicyQueries(queryClient, clubId, data),
   });
 }
 

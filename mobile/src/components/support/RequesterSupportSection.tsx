@@ -21,7 +21,6 @@ import {
   ScrollView,
   StyleSheet,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,9 +31,7 @@ import {
   ChevronRight,
   LifeBuoy,
   MessageSquare,
-  Plus,
   RefreshCw,
-  Send,
   Tag,
   X,
 } from 'lucide-react-native';
@@ -42,8 +39,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { Badge } from '@/components/Badge';
 import { Button } from '@/components/Button';
-import { Input } from '@/components/Input';
-import { SelectPickerInput, SelectPickerOption } from '@/components/SelectPickerInput';
+import type { SelectPickerOption } from '@/components/SelectPickerInput';
 import {
   clubsApi,
   PlatformSupportTicketDetailResponse,
@@ -51,6 +47,9 @@ import {
   supportApi,
 } from '@/services/api';
 import { Colors, Radius, Spacing, getBottomNavPadding } from '@/theme';
+import { NewTicketForm } from './NewTicketForm';
+import type { SupportPriorityValue } from './SupportFormControls';
+import { SupportSubNav, TicketSubTab } from './SupportNavigation';
 import {
   getPriorityAccent,
   getTicketStatusBadgeVariant,
@@ -61,8 +60,9 @@ export interface RequesterSupportSectionProps {
   defaultClubId?: string | null;
   clubName?: string | null;
   mode?: 'player' | 'club';
-  initialSubTab?: 'tickets' | 'submit';
+  initialSubTab?: TicketSubTab;
   subTabSignal?: number;
+  onSubTabChange?: (subTab: TicketSubTab) => void;
 }
 
 const CONTENT_MAX_WIDTH = 680;
@@ -91,13 +91,6 @@ const CLUB_CATEGORIES: SelectPickerOption[] = [
   { value: 'general', label: 'General Inquiry', subtitle: 'General platform questions' },
   { value: 'other', label: 'Other' },
 ];
-
-const PRIORITIES = [
-  { key: 'low', label: 'Low' },
-  { key: 'medium', label: 'Medium' },
-  { key: 'high', label: 'High' },
-  { key: 'urgent', label: 'Urgent' },
-] as const;
 
 const STATUS_TABS = [
   { key: 'all', label: 'All' },
@@ -128,13 +121,21 @@ export function RequesterSupportSection({
   mode = 'player',
   initialSubTab = 'tickets',
   subTabSignal = 0,
+  onSubTabChange,
 }: RequesterSupportSectionProps) {
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
-  const isCompactWidth = windowWidth < 360;
+  const formScrollRef = useRef<ScrollView>(null);
   const isClub = mode === 'club';
 
-  const [activeSubTab, setActiveSubTab] = useState<'tickets' | 'submit'>(initialSubTab);
+  const [activeSubTab, setActiveSubTabState] = useState<TicketSubTab>(initialSubTab);
+
+  const setActiveSubTab = useCallback(
+    (nextTab: TicketSubTab) => {
+      setActiveSubTabState(nextTab);
+      onSubTabChange?.(nextTab);
+    },
+    [onSubTabChange]
+  );
 
   // Allow parent (e.g. Knowledge Base "Contact Support" CTA) to switch cleanly to New Ticket
   const lastSignalRef = useRef(0);
@@ -146,7 +147,7 @@ export function RequesterSupportSection({
         setFormError(null);
       }
     }
-  }, [subTabSignal]);
+  }, [subTabSignal, setActiveSubTab]);
 
   // Tickets List State
   const [tickets, setTickets] = useState<PlatformSupportTicketItem[]>([]);
@@ -202,12 +203,14 @@ export function RequesterSupportSection({
     return [
       {
         value: NONE_CLUB_VALUE,
-        label: 'None / General Inquiry',
-        subtitle: 'Not tied to a specific club facility',
+        label: 'General Inquiry',
+        subtitle: 'Not linked to a specific club facility',
+        badge: 'General',
       },
       ...clubsList.map((c) => ({
         value: c.id,
         label: c.name,
+        subtitle: 'Club-specific support context',
       })),
     ];
   }, [clubsList]);
@@ -376,78 +379,31 @@ export function RequesterSupportSection({
   };
 
   const categoryOptions = isClub ? CLUB_CATEGORIES : PLAYER_CATEGORIES;
-  const bottomScrollSpace = getBottomNavPadding(insets.bottom) + 32;
+  const bottomScrollSpace = getBottomNavPadding(insets.bottom) + 28;
+
+  const handleSelectSubTab = (subTab: TicketSubTab) => {
+    if (subTab === 'submit') {
+      setFormError(null);
+    }
+    setActiveSubTab(subTab);
+  };
+
+  const handleDescriptionFocus = () => {
+    if (Platform.OS !== 'web') {
+      setTimeout(() => {
+        formScrollRef.current?.scrollToEnd({ animated: true });
+      }, 140);
+    }
+  };
 
   return (
     <View style={styles.root}>
-      {/* Level-2 Sub-Navigation (Underline tabs — visually distinct from Level-1 SegmentedTabs) */}
-      <View style={styles.subNavWrapper}>
-        <View style={styles.subNavInner}>
-          <TouchableOpacity
-            style={[styles.subNavTab, activeSubTab === 'tickets' && styles.subNavTabActive]}
-            onPress={() => setActiveSubTab('tickets')}
-            activeOpacity={0.75}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeSubTab === 'tickets' }}
-          >
-            <MessageSquare
-              size={15}
-              color={activeSubTab === 'tickets' ? Colors.brand.primary : Colors.text.secondary}
-              strokeWidth={2}
-            />
-            <AppText
-              style={[
-                styles.subNavLabel,
-                activeSubTab === 'tickets' && styles.subNavLabelActive,
-              ]}
-            >
-              My Tickets
-            </AppText>
-            {totalTicketCount > 0 ? (
-              <View
-                style={[
-                  styles.countPill,
-                  activeSubTab === 'tickets' && styles.countPillActive,
-                ]}
-              >
-                <AppText
-                  style={[
-                    styles.countPillText,
-                    activeSubTab === 'tickets' && styles.countPillTextActive,
-                  ]}
-                >
-                  {totalTicketCount}
-                </AppText>
-              </View>
-            ) : null}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.subNavTab, activeSubTab === 'submit' && styles.subNavTabActive]}
-            onPress={() => {
-              setActiveSubTab('submit');
-              setFormError(null);
-            }}
-            activeOpacity={0.75}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: activeSubTab === 'submit' }}
-          >
-            <Plus
-              size={15}
-              color={activeSubTab === 'submit' ? Colors.brand.primary : Colors.text.secondary}
-              strokeWidth={2.2}
-            />
-            <AppText
-              style={[
-                styles.subNavLabel,
-                activeSubTab === 'submit' && styles.subNavLabelActive,
-              ]}
-            >
-              New Ticket
-            </AppText>
-          </TouchableOpacity>
-        </View>
-      </View>
+      {/* Level-2 Ticket Sub-Navigation */}
+      <SupportSubNav
+        activeSubTab={activeSubTab}
+        onSubTabChange={handleSelectSubTab}
+        totalTicketCount={totalTicketCount}
+      />
 
       {/* SUB-VIEW A: MY TICKETS */}
       {activeSubTab === 'tickets' ? (
@@ -697,8 +653,10 @@ export function RequesterSupportSection({
         <KeyboardAvoidingView
           style={styles.keyboardWrap}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 96 : 0}
         >
           <ScrollView
+            ref={formScrollRef}
             style={styles.scroll}
             contentContainerStyle={[
               styles.scrollContent,
@@ -708,162 +666,37 @@ export function RequesterSupportSection({
             showsVerticalScrollIndicator={false}
           >
             <View style={styles.innerContainer}>
-              <View style={styles.formCard}>
-                <View style={styles.formTitleBlock}>
-                  <AppText style={styles.formTitle}>Submit a Support Ticket</AppText>
-                  <AppText style={styles.formSubtitle}>
-                    {isClub
-                      ? 'Send an operational or billing request directly to platform support.'
-                      : 'Provide details below and our support team will follow up in this thread.'}
-                  </AppText>
-                </View>
-
-                {formError ? (
-                  <View style={styles.formErrorBox}>
-                    <AlertCircle size={15} color={Colors.status.error} />
-                    <AppText style={styles.formErrorText}>{formError}</AppText>
-                  </View>
-                ) : null}
-
-                {/* Subject */}
-                <Input
-                  label="Subject *"
-                  placeholder={
-                    isClub
-                      ? 'e.g. Court payout status or staff role issue'
-                      : 'e.g. Refund question for Sunday court booking'
+              <NewTicketForm
+                mode={mode}
+                clubName={clubName}
+                subject={subject}
+                onChangeSubject={(txt) => {
+                  setSubject(txt);
+                  if (subjectError && txt.trim().length >= 3) setSubjectError(null);
+                }}
+                subjectError={subjectError}
+                category={category}
+                categoryOptions={categoryOptions}
+                onChangeCategory={setCategory}
+                priority={priority}
+                onChangePriority={(val: SupportPriorityValue) => setPriority(val)}
+                selectedClubId={selectedClubId}
+                clubOptions={clubPickerOptions}
+                onChangeClubId={setSelectedClubId}
+                isLoadingClubs={isLoadingClubs}
+                description={description}
+                onChangeDescription={(txt) => {
+                  setDescription(txt);
+                  if (descriptionError && txt.trim().length >= 5) {
+                    setDescriptionError(null);
                   }
-                  value={subject}
-                  onChangeText={(txt) => {
-                    setSubject(txt);
-                    if (subjectError && txt.trim().length >= 3) setSubjectError(null);
-                  }}
-                  error={subjectError || undefined}
-                  maxLength={255}
-                  editable={!isSubmitting}
-                  autoCapitalize="sentences"
-                />
-
-                {/* Category */}
-                <SelectPickerInput
-                  label="Category"
-                  value={category}
-                  options={categoryOptions}
-                  onChange={setCategory}
-                  modalTitle="Select Support Category"
-                  leadingIcon={<Tag size={16} color={Colors.text.secondary} />}
-                  disabled={isSubmitting}
-                />
-
-                {/* Priority (4-col on >=360px, clean 2x2 wrap on 320px to prevent truncation) */}
-                <View style={styles.fieldGroup}>
-                  <AppText style={styles.fieldLabel}>Priority</AppText>
-                  <View
-                    style={[
-                      styles.priorityGrid,
-                      isCompactWidth && styles.priorityGridCompact,
-                    ]}
-                  >
-                    {PRIORITIES.map((pri) => {
-                      const isActive = priority === pri.key;
-                      const dotColor = getPriorityAccent(pri.key);
-                      return (
-                        <TouchableOpacity
-                          key={pri.key}
-                          style={[
-                            styles.priorityOption,
-                            isCompactWidth ? styles.priorityOptionCompact : styles.priorityOptionFlex,
-                            isActive && styles.priorityOptionActive,
-                          ]}
-                          onPress={() => setPriority(pri.key)}
-                          disabled={isSubmitting}
-                          activeOpacity={0.75}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: isActive }}
-                        >
-                          <View
-                            style={[styles.priorityDotSmall, { backgroundColor: dotColor }]}
-                          />
-                          <AppText
-                            style={[
-                              styles.priorityOptionText,
-                              isActive && styles.priorityOptionTextActive,
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {pri.label}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                {/* Club / Facility Context */}
-                {isClub ? (
-                  <View style={styles.fieldGroup}>
-                    <AppText style={styles.fieldLabel}>Club Facility</AppText>
-                    <View style={styles.lockedClubBox}>
-                      <Building2 size={16} color={Colors.brand.primary} strokeWidth={2} />
-                      <AppText style={styles.lockedClubText} numberOfLines={1}>
-                        {clubName || 'Active Club Facility'}
-                      </AppText>
-                      <AppText style={styles.lockedClubHint}>Linked</AppText>
-                    </View>
-                  </View>
-                ) : (
-                  <SelectPickerInput
-                    label="Related Club (Optional)"
-                    value={selectedClubId}
-                    options={clubPickerOptions}
-                    onChange={setSelectedClubId}
-                    placeholder="None / General Inquiry"
-                    modalTitle="Select Related Club"
-                    leadingIcon={<Building2 size={16} color={Colors.text.secondary} />}
-                    isLoading={isLoadingClubs}
-                    loadingMessage="Loading clubs..."
-                    disabled={isSubmitting}
-                  />
-                )}
-
-                {/* Description */}
-                <View style={styles.descriptionWrap}>
-                  <Input
-                    label="Description *"
-                    placeholder="Include relevant dates, court names, transaction IDs, or steps to reproduce..."
-                    multiline
-                    numberOfLines={5}
-                    value={description}
-                    onChangeText={(txt) => {
-                      setDescription(txt);
-                      if (descriptionError && txt.trim().length >= 5) {
-                        setDescriptionError(null);
-                      }
-                    }}
-                    error={descriptionError || undefined}
-                    maxLength={5000}
-                    editable={!isSubmitting}
-                    autoCapitalize="sentences"
-                    style={styles.descriptionInput}
-                  />
-                  <AppText style={styles.charCounter}>
-                    {description.length} / 5000
-                  </AppText>
-                </View>
-
-                {/* Accessible Submit Action inside Scrollable Flow */}
-                <View style={styles.submitBtnWrap}>
-                  <Button
-                    label={isSubmitting ? 'Submitting Ticket...' : 'Submit Support Ticket'}
-                    variant="primary"
-                    size="md"
-                    leftIcon={<Send size={15} color={Colors.white} />}
-                    loading={isSubmitting}
-                    disabled={isSubmitting}
-                    onPress={handleSubmitTicket}
-                  />
-                </View>
-              </View>
+                }}
+                descriptionError={descriptionError}
+                formError={formError}
+                isSubmitting={isSubmitting}
+                onSubmit={handleSubmitTicket}
+                onDescriptionFocus={handleDescriptionFocus}
+              />
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -893,63 +726,6 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  subNavWrapper: {
-    backgroundColor: Colors.surface.default,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.surface.border,
-    paddingHorizontal: Spacing[4],
-  },
-  subNavInner: {
-    width: '100%',
-    maxWidth: CONTENT_MAX_WIDTH,
-    alignSelf: 'center',
-    flexDirection: 'row',
-  },
-  subNavTab: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  subNavTabActive: {
-    borderBottomColor: Colors.brand.primary,
-  },
-  subNavLabel: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: Colors.text.secondary,
-  },
-  subNavLabelActive: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
-  },
-  countPill: {
-    minWidth: 20,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 6,
-    backgroundColor: Colors.background.primary,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  countPillActive: {
-    backgroundColor: Colors.brand.primaryLight,
-    borderColor: '#CBE7D5',
-  },
-  countPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: Colors.text.secondary,
-  },
-  countPillTextActive: {
-    color: Colors.brand.primaryDark,
-  },
   keyboardWrap: {
     flex: 1,
   },
@@ -958,7 +734,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Spacing[4],
-    paddingTop: Spacing[3.5],
+    paddingTop: Spacing[4],
   },
   innerContainer: {
     width: '100%',
@@ -1172,11 +948,6 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
   },
-  priorityDotSmall: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
   priorityLabel: {
     fontSize: 11.5,
     fontWeight: '600',
@@ -1253,132 +1024,5 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 11.5,
     color: Colors.text.secondary,
-  },
-  formCard: {
-    backgroundColor: Colors.surface.default,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    borderRadius: Radius.lg,
-    padding: Spacing[4],
-    gap: Spacing[3.5],
-  },
-  formTitleBlock: {
-    gap: 3,
-    paddingBottom: 4,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.surface.borderLight,
-  },
-  formTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: Colors.text.primary,
-  },
-  formSubtitle: {
-    fontSize: 13,
-    color: Colors.text.secondary,
-    lineHeight: 18,
-  },
-  formErrorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.status.errorBg,
-    borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: Radius.md,
-    padding: 10,
-  },
-  formErrorText: {
-    flex: 1,
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: Colors.status.error,
-  },
-  fieldGroup: {
-    gap: Spacing[1.5],
-  },
-  fieldLabel: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: Colors.text.primary,
-  },
-  priorityGrid: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  priorityGridCompact: {
-    flexWrap: 'wrap',
-  },
-  priorityOption: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    backgroundColor: Colors.surface.default,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    borderRadius: Radius.md,
-    paddingHorizontal: 6,
-  },
-  priorityOptionFlex: {
-    flex: 1,
-    minWidth: 0,
-  },
-  priorityOptionCompact: {
-    flexBasis: '47%',
-    flexGrow: 1,
-    flexShrink: 0,
-  },
-  priorityOptionActive: {
-    backgroundColor: Colors.brand.primaryLight,
-    borderColor: Colors.brand.primary,
-    borderWidth: 1.5,
-  },
-  priorityOptionText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.text.secondary,
-  },
-  priorityOptionTextActive: {
-    color: Colors.brand.primaryDark,
-    fontWeight: '700',
-  },
-  lockedClubBox: {
-    height: 46,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    backgroundColor: Colors.background.primary,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    borderRadius: Radius.lg,
-    paddingHorizontal: 12,
-  },
-  lockedClubText: {
-    flex: 1,
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: Colors.text.primary,
-  },
-  lockedClubHint: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: Colors.brand.primary,
-    flexShrink: 0,
-  },
-  descriptionWrap: {
-    gap: 4,
-  },
-  descriptionInput: {
-    minHeight: 118,
-  },
-  charCounter: {
-    alignSelf: 'flex-end',
-    fontSize: 11,
-    color: Colors.text.tertiary,
-  },
-  submitBtnWrap: {
-    paddingTop: 4,
   },
 });

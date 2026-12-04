@@ -91,6 +91,8 @@ export default function ClubLayout() {
         '/club-portal/lesson-details',
         '/club-portal/club-details',
         '/club-portal/club-policies',
+        '/club-portal/club-policy-editor',
+        '/club-portal/club-policy-details',
       ];
       if (tdRestricted.some((r) => pathname.startsWith(r))) {
         router.replace('/club-portal' as any);
@@ -160,7 +162,11 @@ export default function ClubLayout() {
       router.replace(fallbackRoute as any);
       return;
     }
-    if (pathname.startsWith('/club-portal/club-policies') && !permissions.canManagePolicies) {
+    if (
+      (pathname.startsWith('/club-portal/club-policies') ||
+        pathname.startsWith('/club-portal/club-policy-')) &&
+      !permissions.canManagePolicies
+    ) {
       router.replace(fallbackRoute as any);
       return;
     }
@@ -244,12 +250,16 @@ export default function ClubLayout() {
           <Stack.Screen name="personal-info" />
           <Stack.Screen name="club-details" />
           <Stack.Screen name="club-policies" />
+          <Stack.Screen name="club-policy-editor" />
+          <Stack.Screen name="club-policy-details" />
           <Stack.Screen name="help-support" />
         </Stack>
       </View>
 
-      {/* Global Bottom Navigation */}
-      {isAuthorizedClub && <AppBottomNav mode="club" />}
+      {/* Global Bottom Navigation (hidden on dedicated full-screen policy editor) */}
+      {isAuthorizedClub && !pathname.startsWith('/club-portal/club-policy-editor') && (
+        <AppBottomNav mode="club" />
+      )}
 
       {/* Drawer system — renders above the Stack & Bottom Nav */}
       {isAuthorizedClub && <DrawerOverlay />}
