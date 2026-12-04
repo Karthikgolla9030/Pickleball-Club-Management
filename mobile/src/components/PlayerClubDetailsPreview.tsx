@@ -24,6 +24,7 @@ import {
 } from '@/hooks';
 import { QUERY_KEYS } from '@/constants';
 import { clubsApi, courtApi } from '@/services/api';
+import { resolveClubMembershipDisplayState } from '@/utils';
 import type { Club, ClubBranding, MembershipPlan, PlayerCourt } from '@/types';
 
 export interface PlayerClubDetailsPreviewProps {
@@ -101,10 +102,13 @@ export function PlayerClubDetailsPreview({
     () => myClubs.some((c) => c.club_id === effectiveClubId && c.status === 'active'),
     [myClubs, effectiveClubId],
   );
-  const hasActivePaidSubscription = Boolean(
-    isCallerEnrolled &&
-      playerMembership &&
-      (playerMembership.status === 'active' || playerMembership.effective_status === 'active'),
+  const membershipState = useMemo(
+    () =>
+      resolveClubMembershipDisplayState({
+        isEnrolled: isCallerEnrolled,
+        membership: playerMembership,
+      }),
+    [isCallerEnrolled, playerMembership],
   );
 
   // Refresh saved data whenever the parent explicitly triggers a refresh or saved club updates
@@ -163,9 +167,14 @@ export function PlayerClubDetailsPreview({
         upcomingActivities={upcomingActivities}
         isLoadingActivities={isLoadingActivities}
         isEnrolled
-        hasActivePaidSubscription={hasActivePaidSubscription}
-        playerPlanId={playerMembership?.plan_id}
-        playerPlanName={playerMembership?.plan_name}
+        membershipKind={membershipState.kind}
+        hasActivePaidSubscription={membershipState.hasActivePaidSubscription}
+        hasPendingSubscription={membershipState.hasPendingSubscription}
+        isExpiredSubscription={membershipState.isExpiredSubscription}
+        pendingPlanId={membershipState.pendingSubscription?.plan_id}
+        pendingPlanName={membershipState.pendingSubscription?.plan_name}
+        playerPlanId={membershipState.planId}
+        playerPlanName={membershipState.planName}
         isPreview
         refreshSignal={refreshSignal}
       />

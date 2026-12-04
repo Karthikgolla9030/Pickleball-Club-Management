@@ -86,6 +86,10 @@ export function usePublishClubEvent(clubId: string) {
       eventApi.publishClubEvent(clubId, eventId),
     onSuccess: (_, eventId) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_EVENT_DETAIL(clubId, eventId),
       });
@@ -103,6 +107,10 @@ export function useCancelClubEvent(clubId: string) {
       eventApi.cancelClubEvent(clubId, eventId),
     onSuccess: (_, eventId) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_EVENT_DETAIL(clubId, eventId),
       });
@@ -120,6 +128,10 @@ export function useCompleteClubEvent(clubId: string) {
       eventApi.completeClubEvent(clubId, eventId),
     onSuccess: (_, eventId) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_EVENT_DETAIL(clubId, eventId),
       });
@@ -307,6 +319,11 @@ export function useRegisterForEvent(eventId: string, clubId?: string) {
         queryClient.invalidateQueries({
           queryKey: QUERY_KEYS.PLAYER_DISCOVER_EVENTS(clubId),
         });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+        queryClient.invalidateQueries({
+          queryKey: QUERY_KEYS.CLUB_EVENT_DETAIL(clubId, eventId),
+        });
       }
     },
   });
@@ -331,6 +348,11 @@ export function useCancelEventRegistration(eventId: string, clubId?: string) {
       if (clubId) {
         queryClient.invalidateQueries({
           queryKey: QUERY_KEYS.PLAYER_DISCOVER_EVENTS(clubId),
+        });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+        queryClient.invalidateQueries({
+          queryKey: QUERY_KEYS.CLUB_EVENT_DETAIL(clubId, eventId),
         });
       }
     },

@@ -451,6 +451,8 @@ export function usePlayerRegisterLesson(defaultLessonId?: string, defaultClubId?
           queryKey: QUERY_KEYS.PLAYER_DISCOVER_LESSONS(targetClubId),
         });
         queryClient.invalidateQueries({ queryKey: ['clubs', targetClubId, 'lessons'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', targetClubId, 'analytics'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', targetClubId, 'dashboard'] });
         if (targetLessonId) {
           queryClient.invalidateQueries({
             queryKey: QUERY_KEYS.CLUB_LESSON_DETAIL(targetClubId, targetLessonId),
@@ -494,6 +496,8 @@ export function usePlayerCancelLessonRegistration(defaultLessonId?: string, defa
           queryKey: QUERY_KEYS.PLAYER_DISCOVER_LESSONS(defaultClubId),
         });
         queryClient.invalidateQueries({ queryKey: ['clubs', defaultClubId, 'lessons'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', defaultClubId, 'analytics'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', defaultClubId, 'dashboard'] });
         if (targetLessonId) {
           queryClient.invalidateQueries({
             queryKey: QUERY_KEYS.CLUB_LESSON_DETAIL(defaultClubId, targetLessonId),

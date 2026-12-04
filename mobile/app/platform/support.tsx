@@ -14,7 +14,7 @@
  * - Fixed bottom navigation with "More" active and proper clearance
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -28,7 +28,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
@@ -191,9 +191,18 @@ export default function PlatformSupportScreen() {
     [page, pageSize, statusFilter, categoryFilter, priorityFilter, originFilter, debouncedSearch]
   );
 
+  const didMountRef = useRef(false);
   useEffect(() => {
+    didMountRef.current = true;
     fetchTickets(false, 1);
   }, [statusFilter, categoryFilter, priorityFilter, originFilter, debouncedSearch]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!didMountRef.current) return;
+      fetchTickets(true, page);
+    }, [fetchTickets, page])
+  );
 
   const handleOpenTicket = async (ticketId: string) => {
     setIsLoadingDetail(true);

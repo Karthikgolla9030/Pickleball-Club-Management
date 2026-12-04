@@ -50,12 +50,12 @@ import {
   useJoinClub,
   usePlayerMembership,
   usePlayerMembershipRequests,
-  usePlayerSubscribe,
   useUpcomingActivities,
 } from '@/hooks';
+import { useWebSocket } from '@/context/WebSocketContext';
 import { clubsApi, courtApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
-import { formatCurrency, safeGoBack } from '@/utils';
+import { formatCurrency, resolveClubMembershipDisplayState, safeGoBack } from '@/utils';
 import type { Club, MembershipPlan, PlayerCourt, UpcomingActivityItem } from '@/types';
 
 export default function PublicClubDetailScreen() {
@@ -163,17 +163,25 @@ export default function PublicClubDetailScreen() {
     return myClubs.some((c) => c.club_id === clubId && c.status === 'active');
   }, [myClubs, clubId]);
 
-  // Check if caller has an active paid membership subscription at this club
-  const { data: playerMembership, refetch: refetchPlayerMembership } = usePlayerMembership(clubId || '');
-  const hasActivePaidSubscription = Boolean(
-    playerMembership && (playerMembership.status === 'active' || playerMembership.effective_status === 'active')
-  );
+  const { send: sendWs } = useWebSocket();
 
   // 5. Check caller's membership request status for this club
   const {
     request: existingRequest,
     refetch: refetchRequest,
   } = usePlayerClubMembershipRequest(clubId);
+
+  // Check caller's authoritative club membership subscription state
+  const { data: playerMembership, refetch: refetchPlayerMembership } = usePlayerMembership(clubId || '');
+  const membershipState = useMemo(
+    () =>
+      resolveClubMembershipDisplayState({
+        isEnrolled,
+        hasPendingApplication: Boolean(existingRequest && existingRequest.status === 'pending'),
+        membership: playerMembership,
+      }),
+    [isEnrolled, existingRequest, playerMembership],
+  );
 
   const {
     submitRequest,
@@ -183,7 +191,6 @@ export default function PublicClubDetailScreen() {
   } = usePlayerMembershipRequests();
 
   const { mutateAsync: joinClub, isPending: isJoiningClub } = useJoinClub();
-  const { mutateAsync: subscribeToPlan } = usePlayerSubscribe();
 
   // Modals state
   const [modalVisible, setModalVisible] = useState(false);
@@ -232,6 +239,7 @@ export default function PublicClubDetailScreen() {
         clubId,
         acceptedPolicyVersionIds: joinPolicyState.acceptedVersionIds,
       });
+      sendWs('subscribe_club', { club_id: clubId });
       await Promise.all([
         refetchMyClubs(),
         refetchClub(),
@@ -357,6 +365,7 @@ export default function PublicClubDetailScreen() {
               refetchPlans();
               refetchRequest();
               refetchMyClubs();
+              refetchPlayerMembership();
               refetchAds();
               refetchUpcomingActivities();
               if (clubId) {
@@ -377,9 +386,14 @@ export default function PublicClubDetailScreen() {
           upcomingActivities={upcomingActivities}
           isLoadingActivities={isLoadingActivities}
           isEnrolled={isEnrolled}
-          hasActivePaidSubscription={hasActivePaidSubscription}
-          playerPlanId={playerMembership?.plan_id}
-          playerPlanName={playerMembership?.plan_name}
+          membershipKind={membershipState.kind}
+          hasActivePaidSubscription={membershipState.hasActivePaidSubscription}
+          hasPendingSubscription={membershipState.hasPendingSubscription}
+          isExpiredSubscription={membershipState.isExpiredSubscription}
+          pendingPlanId={membershipState.pendingSubscription?.plan_id}
+          pendingPlanName={membershipState.pendingSubscription?.plan_name}
+          playerPlanId={membershipState.planId}
+          playerPlanName={membershipState.planName}
           isPending={isPending}
           isWithdrawing={isWithdrawing}
           isJoiningClub={isJoiningClub}
@@ -482,6 +496,10 @@ export default function PublicClubDetailScreen() {
           activityId={selectedPlanForSubscribe.id}
           activityTitle={selectedPlanForSubscribe.name}
           activitySubtitle={`Membership Plan · ${selectedPlanForSubscribe.duration_label || selectedPlanForSubscribe.duration_unit || 'Standard'}`}
+          metadata={{
+            plan_id: selectedPlanForSubscribe.id,
+            transaction_type: membershipState.hasActivePaidSubscription ? 'upgrade' : 'subscribe',
+          }}
           summaryDetails={[
             {
               key: 'club',
@@ -502,40 +520,14 @@ export default function PublicClubDetailScreen() {
               icon: 'calendar',
             },
           ]}
-          onConfirmSubmit={async ({ isFree, gatewayReady, acceptedPolicyVersionIds }) => {
-            const sub = await subscribeToPlan({
-              clubId,
-              planId: selectedPlanForSubscribe.id,
-              payload: {
-                payment_method: isFree ? 'free' : 'other',
-                ...(acceptedPolicyVersionIds.length > 0
-                  ? { accepted_policy_version_ids: acceptedPolicyVersionIds }
-                  : {}),
-              },
-            });
-            await refetchMyClubs();
-            await refetchPlayerMembership();
-            await refetchClub();
-            return {
-              reference: `SUB-${String(sub?.id || selectedPlanForSubscribe.id).slice(0, 8).toUpperCase()}`,
-              status: sub?.status || (isFree || gatewayReady ? 'active' : 'pending'),
-              paymentStatus: isFree
-                ? 'free'
-                : gatewayReady
-                  ? 'succeeded'
-                  : 'pending',
-              title: isFree ? 'Subscription Activated' : 'Subscription Recorded',
-              subtitle: isFree
-                ? `You are enrolled in ${selectedPlanForSubscribe.name}. Your privileges are now active.`
-                : `Your subscription to ${selectedPlanForSubscribe.name} is saved with a pending payment record.`,
-              noticeText: !isFree && !gatewayReady
-                ? 'Once payment is collected by the club or online gateway, your membership privileges will be activated.'
-                : undefined,
-              rawResult: sub,
-            };
-          }}
           onSuccess={() => {
-            // Shared CheckoutModal renders Confirmation until the user taps Done
+            sendWs('subscribe_club', { club_id: clubId });
+            void Promise.all([
+              refetchMyClubs(),
+              refetchPlayerMembership(),
+              refetchClub(),
+              refetchUpcomingActivities(),
+            ]);
           }}
         />
       )}

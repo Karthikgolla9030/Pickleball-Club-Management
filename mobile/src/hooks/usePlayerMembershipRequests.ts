@@ -33,7 +33,11 @@ export function usePlayerMembershipRequests() {
       queryClient.invalidateQueries({
         queryKey: ['player-club-membership-request', variables.clubId],
       });
-      queryClient.invalidateQueries({ queryKey: ['player-clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', variables.clubId, 'membership-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', variables.clubId, 'dashboard'] });
     },
   });
 
@@ -43,6 +47,10 @@ export function usePlayerMembershipRequests() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
       queryClient.invalidateQueries({ queryKey: ['player-club-membership-request'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs'] });
     },
   });
 

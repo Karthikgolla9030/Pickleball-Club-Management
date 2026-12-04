@@ -445,10 +445,31 @@ class MemberSubscriptionService:
             club_id=club_id,
         )
         if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"You already have an {existing.status.value} subscription in this club.",
+            existing_pmts = list(getattr(existing, "payments", None) or [])
+            has_succeeded_pmt = any(
+                p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+                for p in existing_pmts
             )
+            all_failed_or_cancelled = bool(existing_pmts) and all(
+                p.status in (PaymentStatus.FAILED, PaymentStatus.CANCELLED)
+                for p in existing_pmts
+            )
+            is_free_tier_upgrade = (
+                existing.status == SubscriptionStatus.ACTIVE
+                and existing.plan is not None
+                and Decimal(str(existing.plan.price or "0.00")) <= Decimal("0.00")
+                and not is_free
+                and existing.membership_plan_id != plan.id
+            )
+            if existing.status == SubscriptionStatus.SCHEDULED and not has_succeeded_pmt and all_failed_or_cancelled:
+                await self.sub_repo.update(existing, status=SubscriptionStatus.CANCELLED)
+            elif is_free_tier_upgrade:
+                await self.sub_repo.update(existing, status=SubscriptionStatus.EXPIRED)
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"You already have an {existing.status.value} subscription in this club.",
+                )
 
         # 5. Dates
         end_date = MembershipPlanService.calculate_end_date(

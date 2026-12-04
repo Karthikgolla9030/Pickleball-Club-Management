@@ -17,7 +17,7 @@
  * - Standardized PlatformShell with consistent navigation, zero overlap under bottom navbar
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -32,7 +32,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
@@ -219,9 +219,18 @@ export default function PlatformClubsScreen() {
     }
   }, []);
 
+  const didMountRef = useRef(false);
   useEffect(() => {
+    didMountRef.current = true;
     fetchClubs();
   }, [fetchClubs]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!didMountRef.current) return;
+      fetchClubs(true);
+    }, [fetchClubs])
+  );
 
   const activeCount = clubs.filter((c) => c.is_active).length;
   const inactiveCount = clubs.filter((c) => !c.is_active).length;

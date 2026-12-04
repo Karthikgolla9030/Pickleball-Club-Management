@@ -45,7 +45,13 @@ import {
   useRenewPlayerSubscription,
 } from '@/hooks';
 import { Shadows } from '@/theme';
-import { formatCurrency } from '@/utils';
+import {
+  formatCurrency,
+  isActiveMembershipSubscription as isActiveSubscription,
+  isExpiredMembershipSubscription as isExpiredSubscription,
+  isPendingMembershipSubscription as isPendingSubscription,
+  pickPrimaryMembershipSubscription as pickPrimarySubscription,
+} from '@/utils';
 import type { PlayerClub, PlayerMembershipView } from '@/types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -95,34 +101,6 @@ function formatMembershipDate(dateStr: string | null | undefined): string | null
   } catch {
     return String(dateStr);
   }
-}
-
-function isPendingSubscription(sub: PlayerMembershipView): boolean {
-  const effective = String(sub.effective_status || sub.status || '').toLowerCase();
-  const payment = String(sub.payment_status || '').toLowerCase().trim();
-  if (effective === 'scheduled') return true;
-  return payment === 'pending' || payment === 'processing' || payment === 'not_collected';
-}
-
-function isExpiredSubscription(sub: PlayerMembershipView): boolean {
-  const effective = String(sub.effective_status || sub.status || '').toLowerCase();
-  return effective === 'expired';
-}
-
-function isActiveSubscription(sub: PlayerMembershipView): boolean {
-  const effective = String(sub.effective_status || sub.status || '').toLowerCase();
-  return effective === 'active' && !isPendingSubscription(sub);
-}
-
-function pickPrimarySubscription(subs: PlayerMembershipView[]): PlayerMembershipView | null {
-  if (subs.length === 0) return null;
-  const active = subs.find((s) => isActiveSubscription(s));
-  if (active) return active;
-  const pending = subs.find((s) => isPendingSubscription(s));
-  if (pending) return pending;
-  const expired = subs.find((s) => isExpiredSubscription(s));
-  if (expired) return expired;
-  return null;
 }
 
 const BADGE_PALETTE: Record<ClubMembershipState, { bg: string; text: string; dot: string }> = {
@@ -845,6 +823,11 @@ export default function PlayerMembershipScreen() {
           }
           activityTitle={checkoutMembership.plan_name}
           activitySubtitle={`Membership Renewal · ${checkoutMembership.club_name || fallbackClubName || 'Club'}`}
+          metadata={{
+            plan_id: checkoutMembership.plan_id || undefined,
+            subscription_id: checkoutMembership.subscription_id || checkoutMembership.id,
+            transaction_type: 'renewal',
+          }}
           summaryDetails={[
             {
               key: 'club',
@@ -868,6 +851,8 @@ export default function PlayerMembershipScreen() {
           onSuccess={() => {
             queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
             queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+            queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+            queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
             queryClient.invalidateQueries({ queryKey: ['my-membership'] });
             queryClient.invalidateQueries({ queryKey: ['memberships'] });
             if (checkoutMembership?.club_id) {
@@ -879,6 +864,9 @@ export default function PlayerMembershipScreen() {
               });
               queryClient.invalidateQueries({
                 queryKey: ['clubs', checkoutMembership.club_id, 'members'],
+              });
+              queryClient.invalidateQueries({
+                queryKey: ['clubs', checkoutMembership.club_id, 'dashboard'],
               });
               queryClient.invalidateQueries({
                 queryKey: ['clubs', checkoutMembership.club_id, 'analytics'],

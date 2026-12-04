@@ -100,9 +100,18 @@ export function useSucceedPayment(clubId: string) {
       paymentApi.succeedPayment(clubId, paymentId),
     onSuccess: (_, paymentId) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PAYMENT_SUMMARY(clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_MEMBERS(clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_SUBSCRIPTIONS(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, paymentId),
       });
@@ -120,9 +129,15 @@ export function useFailPayment(clubId: string) {
       paymentApi.failPayment(clubId, paymentId, failureReason),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PAYMENT_SUMMARY(clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_MEMBERS(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, variables.paymentId),
       });
@@ -145,9 +160,16 @@ export function useCancelPayment(clubId: string) {
     }) => paymentApi.cancelPayment(clubId, paymentId, cancellationReason),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PAYMENT_SUMMARY(clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_MEMBERS(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, variables.paymentId),
       });
@@ -177,8 +199,14 @@ export function useRefundPayment(clubId: string) {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_MEMBERS(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.CLUB_PAYMENT_DETAIL(clubId, variables.paymentId),
       });

@@ -46,7 +46,7 @@ import {
   Screen,
 } from '@/components';
 import { usePlayerClubs, usePlayerMembershipRequests, usePlayerMemberships } from '@/hooks';
-import { resolveMediaUrl } from '@/utils';
+import { resolveClubMembershipDisplayState, resolveMediaUrl } from '@/utils';
 import type { PlayerClub } from '@/types';
 
 function formatMemberDate(dateStr?: string | null): string {
@@ -166,9 +166,51 @@ export default function MyClubsScreen() {
     const locationStr = [item.city, item.state].filter(Boolean).join(', ') || 'Location not specified';
     const memberSinceStr = formatMemberDate(item.joined_at);
 
-    const paidSub = playerMemberships.find(
-      (m) => m.club_id === item.club_id && (m.status === 'active' || m.effective_status === 'active')
-    );
+    const clubSubscriptions = playerMemberships.filter((m) => m.club_id === item.club_id);
+    const membershipState = resolveClubMembershipDisplayState({
+      isEnrolled: item.status === 'active',
+      subscriptions: clubSubscriptions,
+    });
+    const isPaidMember = membershipState.hasActivePaidSubscription;
+    const isPendingUpgrade = membershipState.hasPendingSubscription;
+    const isExpired = membershipState.isExpiredSubscription;
+    const isActiveFreePlan = membershipState.kind === 'active_free_plan';
+
+    const badgeStyle = isPaidMember
+      ? styles.paidBadge
+      : isPendingUpgrade
+        ? styles.pendingBadge
+        : isExpired
+          ? styles.expiredBadge
+          : styles.freeBadge;
+    const badgeTextStyle = isPaidMember
+      ? styles.paidBadgeText
+      : isPendingUpgrade
+        ? styles.pendingBadgeText
+        : isExpired
+          ? styles.expiredBadgeText
+          : styles.freeBadgeText;
+    const badgeLabel = isPaidMember
+      ? 'PAID'
+      : isPendingUpgrade
+        ? 'PENDING'
+        : isExpired
+          ? 'EXPIRED'
+          : 'FREE';
+
+    const membershipTypeLabel = isPaidMember
+      ? membershipState.planName || 'Active Paid'
+      : isPendingUpgrade
+        ? membershipState.planName
+          ? `${membershipState.planName} (Payment Pending)`
+          : 'Payment Pending'
+        : isExpired
+          ? membershipState.planName
+            ? `${membershipState.planName} (Expired)`
+            : 'Membership Expired'
+          : isActiveFreePlan
+            ? membershipState.planName || 'Free Plan'
+            : 'Free Member';
 
     return (
       <View style={styles.enrolledClubCard}>
@@ -188,10 +230,8 @@ export default function MyClubsScreen() {
             </View>
           </View>
 
-          <View style={paidSub ? styles.paidBadge : styles.freeBadge}>
-            <AppText style={paidSub ? styles.paidBadgeText : styles.freeBadgeText}>
-              {paidSub ? 'PAID' : 'FREE'}
-            </AppText>
+          <View style={badgeStyle}>
+            <AppText style={badgeTextStyle}>{badgeLabel}</AppText>
           </View>
         </View>
 
@@ -204,9 +244,7 @@ export default function MyClubsScreen() {
 
           <View style={styles.infoCol}>
             <AppText style={styles.infoLabel}>Membership Type</AppText>
-            <AppText style={styles.infoValue}>
-              {paidSub ? (paidSub.plan_name || 'Active Paid') : 'Free Member'}
-            </AppText>
+            <AppText style={styles.infoValue}>{membershipTypeLabel}</AppText>
           </View>
         </View>
 
@@ -223,13 +261,15 @@ export default function MyClubsScreen() {
             <ChevronRight size={14} color="#176B57" strokeWidth={2.2} />
           </TouchableOpacity>
 
-          {!paidSub && (
+          {!isPaidMember && (
             <TouchableOpacity
               activeOpacity={0.82}
               onPress={() => handleOpenClub(item.club_id)}
               style={styles.getMembershipBtn}
             >
-              <AppText style={styles.getMembershipBtnText}>Get Membership</AppText>
+              <AppText style={styles.getMembershipBtnText}>
+                {isPendingUpgrade ? 'View Status' : isExpired ? 'Renew Plan' : 'Get Membership'}
+              </AppText>
             </TouchableOpacity>
           )}
         </View>
@@ -534,6 +574,32 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: '#0369A1',
+    letterSpacing: 0.5,
+  },
+  pendingBadge: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    alignSelf: 'flex-start',
+  },
+  pendingBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B45309',
+    letterSpacing: 0.5,
+  },
+  expiredBadge: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    alignSelf: 'flex-start',
+  },
+  expiredBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B91C1C',
     letterSpacing: 0.5,
   },
   getMembershipBtn: {

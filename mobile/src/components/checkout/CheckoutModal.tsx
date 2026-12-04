@@ -377,6 +377,65 @@ export function CheckoutModal({
     return 'Continue';
   };
 
+  const invalidateAfterCheckout = () => {
+    queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+    queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
+    queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+    queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
+    if (clubId) {
+      queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
+      queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
+    }
+    if (purpose === 'membership') {
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['my-membership'] });
+      queryClient.invalidateQueries({ queryKey: ['memberships'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['public-club', clubId] });
+        queryClient.invalidateQueries({ queryKey: ['public-membership-plans', clubId] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'player-memberships'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'members'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'availability'] });
+      }
+    } else if (purpose === 'court_booking') {
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'availability'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'staff-bookings'] });
+      }
+    } else if (purpose === 'event') {
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
+      }
+    } else if (purpose === 'lesson') {
+      queryClient.invalidateQueries({ queryKey: ['lessons'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'lessons'] });
+      }
+    } else if (purpose === 'league') {
+      queryClient.invalidateQueries({ queryKey: ['leagues'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'leagues'] });
+      }
+    } else if (purpose === 'tournament') {
+      queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'tournaments'] });
+      }
+    }
+  };
+
   const handleConfirm = async () => {
     if (step === 'processing') return;
     if (policyState.isLoading) {
@@ -409,10 +468,7 @@ export function CheckoutModal({
         });
         setConfirmedState(customRes);
         setStep('confirmed');
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
-          queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
-        }
+        invalidateAfterCheckout();
 
         const syntheticVerify: CheckoutVerifyResponse = {
           success: true,
@@ -488,10 +544,7 @@ export function CheckoutModal({
           rawResult: freeVerify.booking_or_registration,
         });
         setStep('confirmed');
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
-          queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
-        }
+        invalidateAfterCheckout();
         onSuccess(freeVerify);
         return;
       }
@@ -510,30 +563,40 @@ export function CheckoutModal({
       });
 
       const isPaid = verifyRes.payment?.status === 'succeeded';
+      const isMembershipPending = purpose === 'membership' && !isPaid;
       setConfirmedState({
         reference: verifyRes.payment?.reference || session.reference,
-        status: verifyRes.booking_or_registration?.status || 'confirmed',
+        status: isMembershipPending
+          ? 'pending'
+          : verifyRes.booking_or_registration?.status || 'confirmed',
         paymentStatus: isPaid ? 'succeeded' : 'pending',
         title: isPaid
           ? purpose === 'court_booking'
             ? 'Booking & Payment Confirmed!'
+            : purpose === 'membership'
+            ? 'Membership Activated!'
             : 'Registration & Payment Confirmed!'
+          : isMembershipPending
+          ? 'Upgrade Pending Payment'
           : purpose === 'court_booking'
           ? 'Booking Confirmed'
           : 'Registration Confirmed',
         subtitle: isPaid
-          ? `Your ${SERVICE_NOUNS[purpose]} at ${resolvedClubName || 'the club'} is confirmed.`
+          ? `Your ${SERVICE_NOUNS[purpose]} at ${resolvedClubName || 'the club'} is active.`
+          : isMembershipPending
+          ? `Your ${activityTitle || 'membership'} upgrade at ${resolvedClubName || 'the club'} was saved with payment pending. It will activate once payment is confirmed.`
           : `Your ${SERVICE_NOUNS[purpose]} has been recorded. Payment is pending collection.`,
         noticeText: isPaid
-          ? '✓ Recorded in My Bookings and My Payments.'
+          ? purpose === 'membership'
+            ? '✓ Active membership and payment recorded across your profile.'
+            : '✓ Recorded in My Bookings and My Payments.'
+          : isMembershipPending
+          ? 'Payment is pending confirmation. Your previous membership access remains unchanged until payment succeeds.'
           : '✓ Recorded in My Bookings and My Payments (Pending).',
         rawResult: verifyRes.booking_or_registration,
       });
       setStep('confirmed');
-      if (clubId) {
-        queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
-        queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
-      }
+      invalidateAfterCheckout();
       onSuccess(verifyRes);
     } catch (err: any) {
       setStep('ready');

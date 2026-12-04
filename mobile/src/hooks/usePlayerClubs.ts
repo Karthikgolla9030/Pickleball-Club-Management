@@ -61,8 +61,11 @@ export function useJoinClub() {
       const clubId = typeof input === 'string' ? input : input.clubId;
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_CLUBS });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_CLUB_DETAIL(clubId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_MEMBERSHIP(clubId) });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_PLAYER_MEMBERS(clubId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_MEMBERS(clubId) });
+      queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
       queryClient.invalidateQueries({ queryKey: ['public-club', clubId] });
       queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });

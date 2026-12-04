@@ -33,8 +33,13 @@ export function useMembershipRequests(clubId: string | null | undefined, statusF
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'membership-requests'] });
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'player-memberships'] });
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'members'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'analytics'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['player-club-membership-request', validClubId] });
     },
   });
 
@@ -43,7 +48,11 @@ export function useMembershipRequests(clubId: string | null | undefined, statusF
       clubsApi.rejectMembershipRequest(validClubId, requestId, reason),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'membership-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['clubs', validClubId, 'analytics'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
+      queryClient.invalidateQueries({ queryKey: ['player-club-membership-request', validClubId] });
     },
   });
 

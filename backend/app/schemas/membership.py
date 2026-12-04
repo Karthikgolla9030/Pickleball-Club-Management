@@ -253,6 +253,7 @@ class PlayerMembershipView(BaseModel):
     """
     subscription_id: UUID
     id: UUID | None = None
+    plan_id: UUID | None = None
     club_id: UUID
     club_name: str | None = None
     plan_name: str
@@ -299,6 +300,7 @@ class PlayerMembershipView(BaseModel):
         return cls(
             subscription_id=sub.id,
             id=sub.id,
+            plan_id=sub.membership_plan_id,
             club_id=sub.club_id,
             club_name=club_name,
             plan_name=plan.name if plan else "Membership Plan",

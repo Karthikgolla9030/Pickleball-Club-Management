@@ -169,6 +169,18 @@ class ClubMembershipRequestService:
                 },
             )
             await self.db.commit()
+            from app.core.events import dispatch_event
+            await dispatch_event(
+                event_type="club.membership_request.created",
+                data={
+                    "club_id": str(club_id),
+                    "user_id": str(user_id),
+                    "request_id": str(req.id),
+                    "status": req.status.value,
+                },
+                club_id=club_id,
+                user_id=user_id,
+            )
         except Exception:
             pass
 
@@ -237,6 +249,22 @@ class ClubMembershipRequestService:
         req.updated_at = datetime.now(timezone.utc)
         await self.db.commit()
         await self.db.refresh(req)
+
+        try:
+            from app.core.events import dispatch_event
+            await dispatch_event(
+                event_type="club.membership_request.updated",
+                data={
+                    "club_id": str(req.club_id),
+                    "user_id": str(req.user_id),
+                    "request_id": str(req.id),
+                    "status": req.status.value,
+                },
+                club_id=req.club_id,
+                user_id=req.user_id,
+            )
+        except Exception:
+            pass
 
         return await self._build_response(req)
 
@@ -363,6 +391,17 @@ class ClubMembershipRequestService:
                 club_id=club_id,
                 user_id=req.user_id,
             )
+            await dispatch_event(
+                event_type="club.membership_request.updated",
+                data={
+                    "club_id": str(club_id),
+                    "user_id": str(req.user_id),
+                    "request_id": str(req.id),
+                    "status": req.status.value,
+                },
+                club_id=club_id,
+                user_id=req.user_id,
+            )
         except Exception:
             pass
 
@@ -427,6 +466,18 @@ class ClubMembershipRequestService:
                 mandatory=True,
             )
             await self.db.commit()
+            from app.core.events import dispatch_event
+            await dispatch_event(
+                event_type="club.membership_request.updated",
+                data={
+                    "club_id": str(club_id),
+                    "user_id": str(req.user_id),
+                    "request_id": str(req.id),
+                    "status": req.status.value,
+                },
+                club_id=club_id,
+                user_id=req.user_id,
+            )
         except Exception:
             pass
 

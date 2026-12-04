@@ -22,7 +22,7 @@
  * - User detail inspection modal preserving all cross-club memberships and player profiles
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -35,7 +35,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
@@ -204,9 +204,18 @@ export default function PlatformUsersScreen() {
     }
   }, []);
 
+  const didMountRef = useRef(false);
   useEffect(() => {
+    didMountRef.current = true;
     fetchUsers();
   }, [fetchUsers]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!didMountRef.current) return;
+      fetchUsers(true);
+    }, [fetchUsers])
+  );
 
   // Client-side filtering matching status tabs, search, and filter options
   const filteredUsers = useMemo(() => {

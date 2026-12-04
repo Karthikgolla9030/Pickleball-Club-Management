@@ -50,7 +50,7 @@ import { Button } from './Button';
 import { Card } from './Card';
 import { PromotionalAdsCarousel } from './PromotionalAdsCarousel';
 import { PlayerClubPoliciesSection } from './club-policies/PlayerClubPoliciesSection';
-import { formatClubOperatingSchedule, formatCurrency, resolveMediaUrl } from '@/utils';
+import { formatClubOperatingSchedule, formatCurrency, resolveMediaUrl, type ClubMembershipDisplayKind } from '@/utils';
 import type {
   Club,
   MembershipPlan,
@@ -163,7 +163,12 @@ export interface PlayerClubProfileViewProps {
   upcomingActivities: UpcomingActivityItem[];
   isLoadingActivities?: boolean;
   isEnrolled: boolean;
+  membershipKind?: ClubMembershipDisplayKind;
   hasActivePaidSubscription: boolean;
+  hasPendingSubscription?: boolean;
+  isExpiredSubscription?: boolean;
+  pendingPlanId?: string | null;
+  pendingPlanName?: string | null;
   playerPlanId?: string | null;
   playerPlanName?: string | null;
   isPending?: boolean;
@@ -189,7 +194,12 @@ export function PlayerClubProfileView({
   upcomingActivities,
   isLoadingActivities = false,
   isEnrolled,
+  membershipKind,
   hasActivePaidSubscription,
+  hasPendingSubscription = false,
+  isExpiredSubscription = false,
+  pendingPlanId,
+  pendingPlanName,
   playerPlanId,
   playerPlanName,
   isPending = false,
@@ -341,30 +351,70 @@ export function PlayerClubProfileView({
               <View style={styles.membershipTextCol}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <AppText style={styles.membershipHeading}>
-                    {isEnrolled
-                      ? hasActivePaidSubscription
-                        ? 'Paid Club Member'
-                        : 'Free Club Member'
-                      : isPending
-                        ? 'Application Pending'
-                        : 'Club Membership'}
+                    {hasActivePaidSubscription
+                      ? 'Paid Club Member'
+                      : hasPendingSubscription
+                        ? 'Upgrade Pending Payment'
+                        : isEnrolled && isExpiredSubscription
+                          ? 'Membership Expired'
+                          : isEnrolled
+                            ? 'Free Club Member'
+                            : isPending
+                              ? 'Application Pending'
+                              : 'Club Membership'}
                   </AppText>
-                  {isEnrolled && (
-                    <View style={hasActivePaidSubscription ? styles.paidBadge : styles.freeBadge}>
-                      <AppText style={hasActivePaidSubscription ? styles.paidBadgeText : styles.freeBadgeText}>
-                        {hasActivePaidSubscription ? (playerPlanName || 'PAID') : 'FREE MEMBER'}
+                  {(isEnrolled || hasActivePaidSubscription || hasPendingSubscription) && (
+                    <View
+                      style={
+                        hasActivePaidSubscription
+                          ? styles.paidBadge
+                          : hasPendingSubscription
+                            ? styles.pendingBadge
+                            : isExpiredSubscription
+                              ? styles.expiredBadge
+                              : styles.freeBadge
+                      }
+                    >
+                      <AppText
+                        style={
+                          hasActivePaidSubscription
+                            ? styles.paidBadgeText
+                            : hasPendingSubscription
+                              ? styles.pendingBadgeText
+                              : isExpiredSubscription
+                                ? styles.expiredBadgeText
+                                : styles.freeBadgeText
+                        }
+                      >
+                        {hasActivePaidSubscription
+                          ? playerPlanName || 'PAID'
+                          : hasPendingSubscription
+                            ? pendingPlanName
+                              ? `${pendingPlanName} · PENDING`
+                              : 'PAYMENT PENDING'
+                            : isExpiredSubscription
+                              ? 'EXPIRED'
+                              : membershipKind === 'active_free_plan'
+                                ? playerPlanName || 'FREE PLAN'
+                                : 'FREE MEMBER'}
                       </AppText>
                     </View>
                   )}
                 </View>
                 <AppText style={styles.membershipSubtext}>
-                  {isEnrolled
-                    ? hasActivePaidSubscription
-                      ? `Enrolled in ${playerPlanName}. Full membership privileges active.`
-                      : 'Joined for free. Eligible for pay-as-you-go court reservations and open club events.'
-                    : isPending
-                      ? 'Your membership request is currently awaiting club review.'
-                      : 'Join for free or choose a membership plan to reserve courts and access events.'}
+                  {hasActivePaidSubscription
+                    ? `Enrolled in ${playerPlanName || 'your membership plan'}. Full membership privileges active.`
+                    : hasPendingSubscription
+                      ? `Your upgrade to ${pendingPlanName || 'the selected plan'} is awaiting payment confirmation. Club access remains active meanwhile.`
+                      : isEnrolled && isExpiredSubscription
+                        ? 'Your previous paid plan has expired. Renew or select a plan below to restore full benefits.'
+                        : isEnrolled && membershipKind === 'active_free_plan'
+                          ? `Enrolled in ${playerPlanName || 'the free plan'}. Eligible for pay-as-you-go court reservations and open club events.`
+                          : isEnrolled
+                            ? 'Joined for free. Eligible for pay-as-you-go court reservations and open club events.'
+                            : isPending
+                              ? 'Your membership request is currently awaiting club review.'
+                              : 'Join for free or choose a membership plan to reserve courts and access events.'}
                 </AppText>
               </View>
             </View>
@@ -735,16 +785,26 @@ export function PlayerClubProfileView({
           ) : (
             <View style={{ gap: 12, marginTop: 12 }}>
               {plans.map((plan) => {
-                const isCurrentPlan = hasActivePaidSubscription && playerPlanId === plan.id;
+                const isCurrentPlan =
+                  (hasActivePaidSubscription || membershipKind === 'active_free_plan') &&
+                  playerPlanId === plan.id;
+                const isPendingThisPlan = Boolean(hasPendingSubscription && pendingPlanId === plan.id);
                 return (
                   <View key={plan.id} style={styles.planCard}>
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                       <View style={{ flex: 1, marginRight: 10 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <AppText style={styles.planTitleText}>{plan.name}</AppText>
                           {isCurrentPlan && (
-                            <View style={styles.paidBadge}>
-                              <AppText style={styles.paidBadgeText}>CURRENT</AppText>
+                            <View style={hasActivePaidSubscription ? styles.paidBadge : styles.freeBadge}>
+                              <AppText style={hasActivePaidSubscription ? styles.paidBadgeText : styles.freeBadgeText}>
+                                CURRENT
+                              </AppText>
+                            </View>
+                          )}
+                          {isPendingThisPlan && (
+                            <View style={styles.pendingBadge}>
+                              <AppText style={styles.pendingBadgeText}>PENDING PAYMENT</AppText>
                             </View>
                           )}
                         </View>
@@ -775,18 +835,33 @@ export function PlayerClubProfileView({
 
                     {!isCurrentPlan && (
                       <TouchableOpacity
-                        style={styles.selectPlanButton}
+                        style={[
+                          styles.selectPlanButton,
+                          isPendingThisPlan && styles.selectPlanButtonPending,
+                        ]}
+                        disabled={isPendingThisPlan}
                         onPress={
-                          onSelectPlan
-                            ? () => onSelectPlan(plan)
-                            : isPreview
-                              ? () => notifyPreviewAction(`Players tap here to subscribe to "${plan.name}".`)
-                              : undefined
+                          isPendingThisPlan
+                            ? undefined
+                            : onSelectPlan
+                              ? () => onSelectPlan(plan)
+                              : isPreview
+                                ? () => notifyPreviewAction(`Players tap here to subscribe to "${plan.name}".`)
+                                : undefined
                         }
-                        activeOpacity={0.88}
+                        activeOpacity={isPendingThisPlan ? 1 : 0.88}
                       >
-                        <AppText style={styles.selectPlanButtonText}>
-                          {isEnrolled ? 'Upgrade to This Plan' : 'Select Plan'}
+                        <AppText
+                          style={[
+                            styles.selectPlanButtonText,
+                            isPendingThisPlan && styles.selectPlanButtonPendingText,
+                          ]}
+                        >
+                          {isPendingThisPlan
+                            ? 'Pending Payment Confirmation'
+                            : isEnrolled
+                              ? 'Upgrade to This Plan'
+                              : 'Select Plan'}
                         </AppText>
                       </TouchableOpacity>
                     )}
@@ -1557,6 +1632,30 @@ const styles = StyleSheet.create({
     color: '#0369A1',
     letterSpacing: 0.4,
   },
+  pendingBadge: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  pendingBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B45309',
+    letterSpacing: 0.4,
+  },
+  expiredBadge: {
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  expiredBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#B91C1C',
+    letterSpacing: 0.4,
+  },
   upgradePlanBtn: {
     backgroundColor: '#E4F4EC',
     borderWidth: 1,
@@ -1627,5 +1726,13 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  selectPlanButtonPending: {
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  selectPlanButtonPendingText: {
+    color: '#B45309',
   },
 });

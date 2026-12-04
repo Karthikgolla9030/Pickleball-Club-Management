@@ -15,6 +15,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants';
 import { membershipApi } from '@/services/api';
+import { pickPrimaryMembershipSubscription } from '@/utils';
 import type {
   CancelSubscriptionPayload,
   CreateMembershipPlanPayload,
@@ -219,13 +220,12 @@ export function usePlayerMembership(clubId: string) {
     queryFn: async () => {
       const allSubs = await membershipApi.listPlayerMemberships();
       const clubSubs = (allSubs || []).filter((s) => s.club_id === clubId);
-      const active = clubSubs.find(
-        (s) => s.status === 'active' || s.effective_status === 'active'
-      );
-      return active ?? clubSubs[0] ?? null;
+      return pickPrimaryMembershipSubscription(clubSubs);
     },
     enabled: !!clubId,
-    staleTime: 2 * 60 * 1000, // 2 min
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -236,7 +236,9 @@ export function usePlayerMemberships(status?: string) {
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_MEMBERSHIPS(status),
     queryFn: () => membershipApi.listPlayerMemberships(status),
-    staleTime: 2 * 60 * 1000,
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -282,6 +284,9 @@ export function useRenewPlayerSubscription() {
       queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+      queryClient.invalidateQueries({ queryKey: ['my-membership'] });
+      queryClient.invalidateQueries({ queryKey: ['memberships'] });
       queryClient.invalidateQueries({ queryKey: ['clubs'] });
     },
   });
