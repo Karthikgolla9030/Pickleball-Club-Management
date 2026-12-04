@@ -11,7 +11,7 @@ Supports:
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 import json
 from typing import Any
@@ -520,6 +520,7 @@ class CheckoutInitiateRequest(BaseModel):
     activity_id: UUID | None = Field(default=None, description="ID of court, tournament, event, lesson, plan, or league")
     start_at: datetime | None = Field(default=None, description="Start time for court booking or lesson")
     end_at: datetime | None = Field(default=None, description="End time for court booking or lesson")
+    start_date: date | None = Field(default=None, description="Optional activation date (YYYY-MM-DD) for membership subscriptions")
     payment_method: PaymentMethod = Field(default=PaymentMethod.ONLINE, description="Requested payment method")
     selected_method: str | None = Field(default=None, description="Requested checkout payment method: upi, card, netbanking")
     provider: str | None = Field(default=None, description="Optional payment provider override (e.g. direct, razorpay, cashfree, stripe)")
@@ -533,6 +534,13 @@ class CheckoutInitiateRequest(BaseModel):
     @classmethod
     def uppercase_currency(cls, v: str) -> str:
         return v.strip().upper()
+
+    @field_validator("start_date")
+    @classmethod
+    def validate_start_date(cls, v: date | None) -> date | None:
+        if v is not None and v < date.today():
+            raise ValueError("start_date cannot be in the past")
+        return v
 
 
 class CheckoutInitiateResponse(BaseModel):

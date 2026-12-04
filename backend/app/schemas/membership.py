@@ -19,6 +19,70 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.models.membership import PlanDurationUnit, PlanStatus, SubscriptionStatus
 
 
+def resolve_subscription_lifecycle(sub) -> tuple[str, str, str | None, bool]:
+    """
+    Authoritative lifecycle classifier combining DB status, payment verification state,
+    and validity dates.
+
+    Returns (lifecycle_state, status_label, latest_payment_status, has_verified_payment):
+      - payment_pending -> "Payment Pending"  (unverified/pending payment, NOT scheduled)
+      - scheduled       -> "Scheduled"        (payment verified AND start_date > today)
+      - active          -> "Active"           (payment verified AND start_date <= today <= end_date)
+      - expired         -> "Expired"          (today > end_date or status == EXPIRED)
+      - payment_failed  -> "Payment Failed"   (payment failed without recovery)
+      - cancelled       -> "Cancelled"        (cancelled by user/staff or payment cancelled)
+    """
+    from app.models.payment import PaymentStatus
+
+    today = date.today()
+    plan = getattr(sub, "plan", None)
+    payments = list(getattr(sub, "payments", None) or [])
+    sorted_p = sorted(payments, key=lambda p: p.created_at, reverse=True) if payments else []
+    latest_payment = sorted_p[0] if sorted_p else None
+    latest_pmt_status = latest_payment.status.value if latest_payment else None
+
+    is_free_plan = bool(plan is not None and Decimal(str(plan.price or "0.00")) <= Decimal("0.00"))
+    has_verified_payment = is_free_plan or any(
+        p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+        for p in payments
+    )
+    if not payments and is_free_plan:
+        latest_pmt_status = "succeeded"
+
+    reason = (getattr(sub, "cancellation_reason", None) or "").lower()
+    if sub.status == SubscriptionStatus.CANCELLED:
+        if not has_verified_payment and (
+            latest_pmt_status == PaymentStatus.FAILED.value or reason.startswith("payment failed")
+        ):
+            return ("payment_failed", "Payment Failed", latest_pmt_status, False)
+        return ("cancelled", "Cancelled", latest_pmt_status, has_verified_payment)
+
+    if sub.status == SubscriptionStatus.EXPIRED or sub.effective_status == SubscriptionStatus.EXPIRED:
+        return ("expired", "Expired", latest_pmt_status, has_verified_payment)
+
+    # Check payment status before treating SCHEDULED as a future scheduled membership
+    if not has_verified_payment:
+        if latest_pmt_status == PaymentStatus.FAILED.value:
+            return ("payment_failed", "Payment Failed", latest_pmt_status, False)
+        if latest_pmt_status == PaymentStatus.CANCELLED.value or latest_pmt_status == PaymentStatus.REFUNDED.value:
+            return ("cancelled", "Cancelled", latest_pmt_status, False)
+        # Note: if there are no payments yet (e.g. admin-created fixture in legacy tests without Payment row),
+        # treat paid plan with pending/missing payment as Payment Pending when payments exist OR status == SCHEDULED with pending payment.
+        if payments or sub.status == SubscriptionStatus.SCHEDULED:
+            if not payments and sub.start_date > today:
+                return ("scheduled", "Scheduled", latest_pmt_status, False)
+            if not payments and sub.status == SubscriptionStatus.ACTIVE:
+                return ("active", "Active", latest_pmt_status, True)
+            return ("payment_pending", "Payment Pending", latest_pmt_status or "pending", False)
+
+    # Payment is verified (or free / legacy active fixture)
+    if sub.end_date and today > sub.end_date:
+        return ("expired", "Expired", latest_pmt_status, True)
+    if sub.start_date and sub.start_date > today:
+        return ("scheduled", "Scheduled", latest_pmt_status, True)
+    return ("active", "Active", latest_pmt_status, True)
+
+
 # ─── Plan Schemas ─────────────────────────────────────────────────────────────
 
 class MembershipPlanCreate(BaseModel):
@@ -159,6 +223,8 @@ class MemberSubscriptionResponse(BaseModel):
     status: SubscriptionStatus
     status_label: str
     effective_status: SubscriptionStatus
+    lifecycle_state: str = "active"
+    activation_date: date | None = None
     start_date: date
     end_date: date
     auto_renew: bool
@@ -213,14 +279,20 @@ class MemberSubscriptionResponse(BaseModel):
         else:
             price = Decimal(str(plan.price)) if plan else None
 
+        lifecycle_state, status_label, resolved_pmt_status, _ = resolve_subscription_lifecycle(sub)
+        if payment_status is None:
+            payment_status = resolved_pmt_status
+
         return cls(
             id=sub.id,
             club_id=sub.club_id,
             player_membership_id=sub.player_membership_id,
             membership_plan_id=sub.membership_plan_id,
             status=sub.status,
-            status_label=sub.status.display_label,
+            status_label=status_label,
             effective_status=sub.effective_status,
+            lifecycle_state=lifecycle_state,
+            activation_date=sub.start_date if lifecycle_state == "scheduled" else None,
             start_date=sub.start_date,
             end_date=sub.end_date,
             auto_renew=sub.auto_renew,
@@ -261,6 +333,8 @@ class PlayerMembershipView(BaseModel):
     status: SubscriptionStatus
     status_label: str
     effective_status: SubscriptionStatus
+    lifecycle_state: str = "active"
+    activation_date: date | None = None
     start_date: date
     end_date: date
     auto_renew: bool
@@ -291,10 +365,14 @@ class PlayerMembershipView(BaseModel):
         else:
             price = Decimal(str(plan.price)) if plan else Decimal("0.00")
 
+        lifecycle_state, status_label, resolved_pmt_status, _ = resolve_subscription_lifecycle(sub)
+        if payment_status is None:
+            payment_status = resolved_pmt_status
+
         renewal_eligible = (
             plan is not None
             and getattr(plan, "status", None) == PlanStatus.ACTIVE
-            and sub.status in (SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRED)
+            and lifecycle_state in ("active", "expired")
         )
 
         return cls(
@@ -306,8 +384,10 @@ class PlayerMembershipView(BaseModel):
             plan_name=plan.name if plan else "Membership Plan",
             plan_description=plan.description if plan else None,
             status=sub.status,
-            status_label=sub.status.display_label,
+            status_label=status_label,
             effective_status=sub.effective_status,
+            lifecycle_state=lifecycle_state,
+            activation_date=sub.start_date if lifecycle_state == "scheduled" else None,
             start_date=sub.start_date,
             end_date=sub.end_date,
             auto_renew=sub.auto_renew,

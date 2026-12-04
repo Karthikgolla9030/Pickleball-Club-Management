@@ -23,7 +23,7 @@ Covers the full authoritative flow from PostgreSQL through API responses:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
 import hmac
@@ -41,9 +41,12 @@ from app.core.security import hash_password
 from app.models.club import Club
 from app.models.club_membership import ClubMembership, ClubRole
 from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
+from app.models.court import Court, CourtEnvironment, CourtStatus
 from app.models.membership import MemberSubscription, SubscriptionStatus
 from app.models.payment import Payment, PaymentStatus
 from app.models.user import User
+from app.services.booking_service import BookingService
+from app.services.member_subscription_service import MemberSubscriptionService
 from tests.conftest import make_auth_header
 
 settings = get_settings()
@@ -386,6 +389,7 @@ async def test_free_plan_upgrade_to_paid_plan_expires_free_tier(
 @pytest.mark.asyncio
 async def test_pending_checkout_stays_pending_until_staff_confirms_payment(
     async_client: AsyncClient,
+    db_session: AsyncSession,
     sync_clubs: dict,
 ):
     club_a: Club = sync_clubs["club_a"]
@@ -432,13 +436,41 @@ async def test_pending_checkout_stays_pending_until_staff_confirms_payment(
     assert ver_pending.json()["payment"]["status"] == "pending"
     assert ver_pending.json()["booking_or_registration"]["status"] == "pending"
 
-    # Both sides must NOT show paid active membership yet
+    # Both sides must show Payment Pending (NEVER Scheduled or Active)
+    player_subs_before = (
+        await async_client.get("/api/v1/player/memberships", headers=player_headers)
+    ).json()
+    assert len(player_subs_before) == 1
+    assert player_subs_before[0]["lifecycle_state"] == "payment_pending"
+    assert player_subs_before[0]["status_label"] == "Payment Pending"
+    assert player_subs_before[0]["activation_date"] is None
+
+    club_subs_before = (
+        await async_client.get(f"/api/v1/clubs/{club_a.id}/subscriptions", headers=owner_headers)
+    ).json()
+    assert len(club_subs_before) == 1
+    assert club_subs_before[0]["lifecycle_state"] == "payment_pending"
+    assert club_subs_before[0]["status_label"] == "Payment Pending"
+
+    # Reconciliation sweep MUST NEVER falsely activate unpaid pending subscriptions
+    sweep = await MemberSubscriptionService(db_session).reconcile_due_and_expired_subscriptions(commit=True)
+    assert sweep["activated"] == 0
+
     club_members_before = await async_client.get(
         f"/api/v1/clubs/{club_a.id}/player-memberships",
         headers=owner_headers,
     )
     row_before = next(r for r in club_members_before.json() if r["user_id"] == str(player.id))
     assert row_before["is_paid_member"] is False
+
+    # Plan subscriber_count excludes unpaid pending checkout
+    plan_detail_before = (
+        await async_client.get(
+            f"/api/v1/clubs/{club_a.id}/membership-plans/{paid_plan['id']}",
+            headers=owner_headers,
+        )
+    ).json()
+    assert plan_detail_before["subscriber_count"] == 0
 
     # Club staff marks the pending payment as succeeded
     succeed_res = await async_client.post(
@@ -448,12 +480,14 @@ async def test_pending_checkout_stays_pending_until_staff_confirms_payment(
     assert succeed_res.status_code == 200, succeed_res.text
     assert succeed_res.json()["status"] == "succeeded"
 
-    # Now both Player Side and Club Side reflect the active paid plan
+    # Now both Player Side and Club Side reflect Active
     player_subs = (
         await async_client.get(f"/api/v1/player/memberships?club_id={club_a.id}", headers=player_headers)
     ).json()
     assert len(player_subs) == 1
     assert player_subs[0]["status"] == "active"
+    assert player_subs[0]["lifecycle_state"] == "active"
+    assert player_subs[0]["status_label"] == "Active"
     assert player_subs[0]["payment_status"] == "succeeded"
     assert player_subs[0]["plan_id"] == paid_plan["id"]
 
@@ -679,3 +713,261 @@ async def test_razorpay_webhook_activates_membership_idempotently(
         await db_session.execute(select(Payment).where(Payment.id == uuid.UUID(init_res["payment_id"])))
     ).scalar_one()
     assert pay.status == PaymentStatus.SUCCEEDED
+
+
+@pytest.mark.asyncio
+async def test_future_scheduled_membership_stays_scheduled_then_auto_activates_on_start_date(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    sync_clubs: dict,
+):
+    """
+    Purchase a paid plan with a future activation date (start_date = today + 5 days):
+      - Payment is SUCCEEDED.
+      - Before start_date: stays SCHEDULED (lifecycle_state='scheduled', status_label='Scheduled',
+        activation_date=start_date), does NOT grant paid booking_limit yet.
+      - When start_date arrives (<= today): automatic reconciliation / BookingService / API reads
+        promote it to ACTIVE, updating both sides and unlocking plan booking_limit!
+    """
+    club_a: Club = sync_clubs["club_a"]
+    owner_a: User = sync_clubs["owner_a"]
+    player: User = sync_clubs["player"]
+
+    owner_headers = make_auth_header(owner_a)
+    player_headers = make_auth_header(player)
+
+    await async_client.post(f"/api/v1/player/clubs/{club_a.id}/join", headers=player_headers, json={})
+    paid_plan = (
+        await async_client.post(
+            f"/api/v1/clubs/{club_a.id}/membership-plans",
+            headers=owner_headers,
+            json={
+                "name": "VIP Annual",
+                "price": 1200.00,
+                "duration_unit": "yearly",
+                "booking_limit": 9,
+                "advance_booking_days": 30,
+            },
+        )
+    ).json()
+
+    future_start = (date.today() + timedelta(days=5)).isoformat()
+    init_res = await async_client.post(
+        "/api/v1/payments/checkout/initiate",
+        headers=player_headers,
+        json={
+            "club_id": str(club_a.id),
+            "purpose": "membership",
+            "activity_id": paid_plan["id"],
+            "provider": "razorpay",
+            "start_date": future_start,
+        },
+    )
+    assert init_res.status_code == 201, init_res.text
+    init_data = init_res.json()
+
+    pay_id = f"pay_fut_{uuid.uuid4().hex[:10]}"
+    ver_res = await async_client.post(
+        "/api/v1/payments/checkout/verify",
+        headers=player_headers,
+        json={
+            "payment_id": init_data["payment_id"],
+            "provider": "razorpay",
+            "provider_payment_id": pay_id,
+            "provider_order_id": init_data["provider_order_id"],
+            "provider_signature": _sign_razorpay(init_data["provider_order_id"], pay_id),
+        },
+    )
+    assert ver_res.status_code == 200, ver_res.text
+    assert ver_res.json()["payment"]["status"] == "succeeded"
+    assert ver_res.json()["booking_or_registration"]["status"] == "scheduled"
+    assert ver_res.json()["booking_or_registration"]["lifecycle_state"] == "scheduled"
+    sub_id = uuid.UUID(ver_res.json()["booking_or_registration"]["subscription_id"])
+
+    # Player & Club sides both show Scheduled with future activation_date
+    p_subs = (await async_client.get("/api/v1/player/memberships", headers=player_headers)).json()
+    assert len(p_subs) == 1
+    assert p_subs[0]["status"] == "scheduled"
+    assert p_subs[0]["lifecycle_state"] == "scheduled"
+    assert p_subs[0]["status_label"] == "Scheduled"
+    assert p_subs[0]["activation_date"] == future_start
+    assert p_subs[0]["payment_status"] == "succeeded"
+
+    c_subs = (await async_client.get(f"/api/v1/clubs/{club_a.id}/subscriptions", headers=owner_headers)).json()
+    assert len(c_subs) == 1
+    assert c_subs[0]["status"] == "scheduled"
+    assert c_subs[0]["lifecycle_state"] == "scheduled"
+    assert c_subs[0]["status_label"] == "Scheduled"
+    assert c_subs[0]["activation_date"] == future_start
+
+    # Sweep before start_date leaves it SCHEDULED
+    pre_sweep = await MemberSubscriptionService(db_session).reconcile_due_and_expired_subscriptions(commit=True)
+    assert pre_sweep["activated"] == 0
+
+    # Paid booking limits MUST NOT be granted before start_date
+    pre_limits = await BookingService(db_session)._get_player_booking_limits(
+        user_id=player.id, club_id=club_a.id
+    )
+    assert pre_limits[0] != 9
+
+    # Advance DB start_date to today (simulating arrival of scheduled activation date)
+    sub_obj = (
+        await db_session.execute(select(MemberSubscription).where(MemberSubscription.id == sub_id))
+    ).scalar_one()
+    sub_obj.start_date = date.today()
+    sub_obj.end_date = date.today() + timedelta(days=364)
+    await db_session.commit()
+
+    # Automatic background/startup reconciliation activates it cleanly!
+    post_sweep = await MemberSubscriptionService(db_session).reconcile_due_and_expired_subscriptions(commit=True)
+    assert post_sweep["activated"] == 1
+
+    # Verify BookingService & both portals immediately see ACTIVE + paid limits
+    post_limits = await BookingService(db_session)._get_player_booking_limits(
+        user_id=player.id, club_id=club_a.id
+    )
+    assert post_limits == (9, 30)
+
+    p_subs_after = (await async_client.get("/api/v1/player/memberships", headers=player_headers)).json()
+    assert p_subs_after[0]["status"] == "active"
+    assert p_subs_after[0]["lifecycle_state"] == "active"
+    assert p_subs_after[0]["status_label"] == "Active"
+    assert p_subs_after[0]["activation_date"] is None
+
+    c_subs_after = (await async_client.get(f"/api/v1/clubs/{club_a.id}/subscriptions", headers=owner_headers)).json()
+    assert c_subs_after[0]["status"] == "active"
+    assert c_subs_after[0]["lifecycle_state"] == "active"
+    assert c_subs_after[0]["status_label"] == "Active"
+
+
+@pytest.mark.asyncio
+async def test_unpaid_player_has_no_discount_or_access_and_expired_revokes_benefits(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    sync_clubs: dict,
+):
+    """
+    Verify:
+      1. Player who has NOT joined club and initiates a paid plan with collect_payment=False
+         is NOT marked active club member and gets ZERO court discount (0.00).
+      2. Once staff marks payment succeeded, ClubPlayerMembership activates, 10% court discount applies,
+         and paid plan booking limits apply.
+      3. When subscription expires (end_date < today), both sides see Expired and paid limits revert.
+    """
+    club_a: Club = sync_clubs["club_a"]
+    owner_a: User = sync_clubs["owner_a"]
+    player: User = sync_clubs["player"]
+
+    owner_headers = make_auth_header(owner_a)
+    player_headers = make_auth_header(player)
+
+    court = Court(
+        club_id=club_a.id,
+        name="Center Court 1",
+        indoor_outdoor=CourtEnvironment.INDOOR,
+        status=CourtStatus.ACTIVE,
+        price_per_hour=Decimal("100.00"),
+        is_active=True,
+    )
+    db_session.add(court)
+    await db_session.commit()
+
+    paid_plan = (
+        await async_client.post(
+            f"/api/v1/clubs/{club_a.id}/membership-plans",
+            headers=owner_headers,
+            json={
+                "name": "Pro Plan",
+                "price": 500.00,
+                "duration_unit": "monthly",
+                "booking_limit": 8,
+                "advance_booking_days": 45,
+            },
+        )
+    ).json()
+
+    # Player initiates checkout without prior free club join & leaves payment pending
+    init_res = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={"club_id": str(club_a.id), "purpose": "membership", "activity_id": paid_plan["id"]},
+        )
+    ).json()
+    await async_client.post(
+        "/api/v1/payments/checkout/verify",
+        headers=player_headers,
+        json={
+            "payment_id": init_res["payment_id"],
+            "provider": "direct",
+            "provider_order_id": init_res["provider_order_id"],
+            "collect_payment": False,
+        },
+    )
+
+    # Preview court booking price while membership payment is PENDING: discount MUST be 0.00
+    slot_start = datetime.now(timezone.utc) + timedelta(days=2, hours=10)
+    slot_end = slot_start + timedelta(hours=1)
+    preview_unpaid = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={
+                "club_id": str(club_a.id),
+                "purpose": "court_booking",
+                "activity_id": str(court.id),
+                "start_at": slot_start.isoformat(),
+                "end_at": slot_end.isoformat(),
+                "preview_only": True,
+            },
+        )
+    ).json()
+    assert Decimal(str(preview_unpaid["breakdown"]["discount_amount"])) == Decimal("0.00")
+
+    # Staff confirms payment -> activates membership -> court discount (10%) & booking limits unlock!
+    succeed_res = await async_client.post(
+        f"/api/v1/clubs/{club_a.id}/payments/{init_res['payment_id']}/succeed",
+        headers=owner_headers,
+    )
+    assert succeed_res.status_code == 200
+
+    preview_paid = (
+        await async_client.post(
+            "/api/v1/payments/checkout/initiate",
+            headers=player_headers,
+            json={
+                "club_id": str(club_a.id),
+                "purpose": "court_booking",
+                "activity_id": str(court.id),
+                "start_at": slot_start.isoformat(),
+                "end_at": slot_end.isoformat(),
+                "preview_only": True,
+            },
+        )
+    ).json()
+    assert Decimal(str(preview_paid["breakdown"]["discount_amount"])) == Decimal("10.00")
+
+    limits_active = await BookingService(db_session)._get_player_booking_limits(
+        user_id=player.id, club_id=club_a.id
+    )
+    assert limits_active == (8, 45)
+
+    # Simulate subscription expiry (end_date in the past) -> reconciliation expires & revokes plan limits
+    sub_row = (
+        await db_session.execute(
+            select(MemberSubscription).where(MemberSubscription.club_id == club_a.id)
+        )
+    ).scalar_one()
+    sub_row.end_date = date.today() - timedelta(days=1)
+    await db_session.commit()
+
+    p_exp = (await async_client.get("/api/v1/player/memberships", headers=player_headers)).json()
+    assert p_exp[0]["status"] == "expired"
+    assert p_exp[0]["lifecycle_state"] == "expired"
+    assert p_exp[0]["status_label"] == "Expired"
+
+    limits_expired = await BookingService(db_session)._get_player_booking_limits(
+        user_id=player.id, club_id=club_a.id
+    )
+    assert limits_expired != (8, 45)
+

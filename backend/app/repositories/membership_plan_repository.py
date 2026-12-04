@@ -52,15 +52,42 @@ class MembershipPlanRepository:
         return list(result.scalars().all())
 
     async def count_active_subscriptions(self, plan_id: UUID) -> int:
-        """Count subscriptions in active or scheduled state for a plan."""
-        stmt = select(func.count()).where(
-            MemberSubscription.membership_plan_id == plan_id,
-            MemberSubscription.status.in_(
-                [SubscriptionStatus.ACTIVE, SubscriptionStatus.SCHEDULED]
-            ),
+        """
+        Count active or verified-scheduled subscriptions for a plan.
+        Excludes unverified/unpaid pending checkout attempts.
+        """
+        from app.models.payment import Payment, PaymentStatus
+
+        stmt = (
+            select(MemberSubscription)
+            .options(
+                selectinload(MemberSubscription.plan),
+                selectinload(MemberSubscription.payments),
+            )
+            .where(
+                MemberSubscription.membership_plan_id == plan_id,
+                MemberSubscription.status.in_(
+                    [SubscriptionStatus.ACTIVE, SubscriptionStatus.SCHEDULED]
+                ),
+            )
         )
         result = await self.db.execute(stmt)
-        return result.scalar_one()
+        subs = list(result.scalars().all())
+        count = 0
+        for s in subs:
+            eff = s.effective_status
+            if eff not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.SCHEDULED):
+                continue
+            pmts = list(getattr(s, "payments", None) or [])
+            if eff == SubscriptionStatus.SCHEDULED and pmts:
+                has_paid = any(
+                    p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+                    for p in pmts
+                )
+                if not has_paid:
+                    continue
+            count += 1
+        return count
 
     async def create(
         self,

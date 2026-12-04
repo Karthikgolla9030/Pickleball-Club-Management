@@ -738,6 +738,12 @@ class PlayerService:
         staff_res = await self.db.execute(staff_stmt)
         staff_user_ids = set(staff_res.scalars().all())
 
+        # Reconcile any due verified scheduled subscriptions & expired ones first
+        from app.services.member_subscription_service import MemberSubscriptionService
+        await MemberSubscriptionService(self.db).reconcile_due_and_expired_subscriptions(
+            club_id=club_id, commit=True
+        )
+
         # Fetch active and scheduled subscriptions for this club to identify subscribers
         sub_stmt = (
             select(MemberSubscription)

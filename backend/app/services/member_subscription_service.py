@@ -30,10 +30,12 @@ import json
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.models.club_player_membership import PlayerMembershipStatus
-from app.models.membership import PlanStatus, SubscriptionStatus
+from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
+from app.models.membership import MemberSubscription, PlanStatus, SubscriptionStatus
 from app.models.payment import Payment, PaymentMethod, PaymentPurpose, PaymentStatus
 from app.repositories.club_membership_repository import ClubMembershipRepository
 from app.repositories.club_player_membership_repository import ClubPlayerMembershipRepository
@@ -61,18 +63,148 @@ class MemberSubscriptionService:
         self.plan_repo = MembershipPlanRepository(db)
         self.player_repo = ClubPlayerMembershipRepository(db)
 
-    # ─── Expiration Sync ──────────────────────────────────────────────────────
+    # ─── Authoritative Lifecycle Sync & Reconciliation ────────────────────────
 
-    async def _sync_expiry(self, sub) -> None:
+    async def _sync_lifecycle(self, sub: MemberSubscription) -> bool:
         """
-        Lazily persist expiration: if the date has passed and status is still ACTIVE,
-        update the DB. No background worker required.
+        Authoritative read/sweep transition helper (zero silent fabrication):
+          1. If ACTIVE and today > end_date -> EXPIRED.
+          2. If SCHEDULED AND payment is verified (SUCCEEDED/PARTIALLY_REFUNDED or $0 free plan):
+               - if start_date <= today <= end_date -> EXPIRE prior active subs & activate -> ACTIVE
+               - if today > end_date -> EXPIRED
+          3. Unpaid SCHEDULED subscriptions are NEVER activated here.
+
+        Returns True if the database status changed.
         """
-        if (
-            sub.status == SubscriptionStatus.ACTIVE
-            and date.today() > sub.end_date
-        ):
+        today = date.today()
+        if sub.status == SubscriptionStatus.ACTIVE and today > sub.end_date:
             await self.sub_repo.update(sub, status=SubscriptionStatus.EXPIRED)
+            return True
+
+        if sub.status == SubscriptionStatus.SCHEDULED:
+            plan = getattr(sub, "plan", None)
+            pmts = list(getattr(sub, "payments", None) or [])
+            is_free = bool(plan is not None and Decimal(str(plan.price or "0.00")) <= Decimal("0.00"))
+            has_verified = is_free or any(
+                p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+                for p in pmts
+            )
+            if not has_verified:
+                return False
+
+            if today > sub.end_date:
+                await self.sub_repo.update(sub, status=SubscriptionStatus.EXPIRED)
+                return True
+
+            if sub.start_date <= today <= sub.end_date:
+                # Expire any prior ACTIVE subscription for the same club membership cleanly
+                other_active_stmt = select(MemberSubscription).where(
+                    MemberSubscription.player_membership_id == sub.player_membership_id,
+                    MemberSubscription.club_id == sub.club_id,
+                    MemberSubscription.status == SubscriptionStatus.ACTIVE,
+                    MemberSubscription.id != sub.id,
+                )
+                other_actives = list((await self.db.execute(other_active_stmt)).scalars().all())
+                for old_sub in other_actives:
+                    old_sub.status = SubscriptionStatus.EXPIRED
+                if other_actives:
+                    await self.db.flush()
+
+                await self.sub_repo.update(sub, status=SubscriptionStatus.ACTIVE)
+                pm = getattr(sub, "player_membership", None) or await self.player_repo.get_by_id(
+                    sub.player_membership_id
+                )
+                if pm and pm.status != PlayerMembershipStatus.ACTIVE:
+                    await self.player_repo.update(
+                        pm,
+                        status=PlayerMembershipStatus.ACTIVE,
+                        joined_at=pm.joined_at or datetime.now(timezone.utc),
+                        clear_expires_at=True,
+                    )
+                return True
+
+        return False
+
+    async def _sync_expiry(self, sub: MemberSubscription) -> bool:
+        """Backward-compatible alias for _sync_lifecycle."""
+        return await self._sync_lifecycle(sub)
+
+    async def reconcile_due_and_expired_subscriptions(
+        self,
+        *,
+        club_id: UUID | None = None,
+        user_id: UUID | None = None,
+        commit: bool = True,
+    ) -> dict[str, int]:
+        """
+        Safely promote verified due SCHEDULED subscriptions (start_date <= today <= end_date)
+        to ACTIVE, and expire overdue subscriptions (today > end_date).
+
+        Strictly preserves:
+          - Unpaid pending subscriptions (Payment.status != SUCCEEDED)
+          - Genuine future-dated subscriptions (start_date > today)
+        """
+        today = date.today()
+        stmt = (
+            select(MemberSubscription)
+            .options(
+                selectinload(MemberSubscription.plan),
+                selectinload(MemberSubscription.payments),
+                selectinload(MemberSubscription.player_membership),
+            )
+            .where(
+                MemberSubscription.status.in_(
+                    [SubscriptionStatus.ACTIVE, SubscriptionStatus.SCHEDULED]
+                ),
+            )
+        )
+        if club_id is not None:
+            stmt = stmt.where(MemberSubscription.club_id == club_id)
+        if user_id is not None:
+            stmt = stmt.join(
+                ClubPlayerMembership,
+                MemberSubscription.player_membership_id == ClubPlayerMembership.id,
+            ).where(ClubPlayerMembership.user_id == user_id)
+
+        candidates = list((await self.db.execute(stmt)).scalars().all())
+        activated = 0
+        expired = 0
+        transitions: list[tuple[UUID, UUID | None, UUID, str, str]] = []
+
+        for s in candidates:
+            was_status = s.status
+            changed = await self._sync_lifecycle(s)
+            if changed:
+                if s.status == SubscriptionStatus.ACTIVE:
+                    activated += 1
+                elif s.status == SubscriptionStatus.EXPIRED:
+                    expired += 1
+                pm = getattr(s, "player_membership", None)
+                uid = pm.user_id if pm else None
+                plan_name = s.plan.name if getattr(s, "plan", None) else "Membership Plan"
+                if s.status != was_status:
+                    transitions.append((s.club_id, uid, s.id, s.status.value, plan_name))
+
+        if (activated > 0 or expired > 0) and commit:
+            await self.db.commit()
+            for cid, uid, sid, new_st, p_name in transitions:
+                try:
+                    await dispatch_event(
+                        event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
+                        data={
+                            "subscription_id": str(sid),
+                            "club_id": str(cid),
+                            "user_id": str(uid) if uid else None,
+                            "status": new_st,
+                            "plan_name": p_name,
+                        },
+                        club_id=cid,
+                        user_id=uid,
+                    )
+                except Exception:
+                    pass
+
+        return {"activated": activated, "expired": expired}
 
     # ─── Create Subscription (Staff Enrollment) ───────────────────────────────
 
@@ -107,7 +239,10 @@ class MemberSubscriptionService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Subscription not found in this club",
             )
-        await self._sync_expiry(sub)
+        changed = await self._sync_lifecycle(sub)
+        if changed:
+            await self.db.commit()
+            sub = await self.sub_repo.get_by_id(subscription_id=subscription_id, club_id=club_id) or sub
         return MemberSubscriptionResponse.from_orm(sub)
 
     async def list_subscriptions(
@@ -122,6 +257,7 @@ class MemberSubscriptionService:
         offset: int = 0,
     ) -> list[MemberSubscriptionResponse]:
         """List subscriptions for a club with optional filters."""
+        await self.reconcile_due_and_expired_subscriptions(club_id=club_id, commit=True)
         subs = await self.sub_repo.list_by_club(
             club_id=club_id,
             player_membership_id=player_membership_id,
@@ -132,9 +268,6 @@ class MemberSubscriptionService:
             limit=limit,
             offset=offset,
         )
-        # Sync expiry for all active subs
-        for sub in subs:
-            await self._sync_expiry(sub)
         return [MemberSubscriptionResponse.from_orm(s) for s in subs]
 
     async def update_subscription(
@@ -189,10 +322,21 @@ class MemberSubscriptionService:
             )
 
         now = datetime.now(timezone.utc)
+        was_scheduled = sub.status == SubscriptionStatus.SCHEDULED
         sub.status = SubscriptionStatus.CANCELLED
         sub.cancelled_at = now
         sub.cancelled_by_user_id = staff_user_id
         sub.cancellation_reason = payload.cancellation_reason
+
+        # If cancelling an unpaid pending-payment subscription, cancel linked pending payments too
+        if was_scheduled and getattr(sub, "payments", None):
+            for pmt in sub.payments:
+                if pmt.status in (PaymentStatus.PENDING, PaymentStatus.PROCESSING):
+                    pmt.status = PaymentStatus.CANCELLED
+                    pmt.cancelled_at = now
+                    pmt.status_changed_by_user_id = staff_user_id
+                    pmt.updated_at = now
+
         await self.db.flush()
         await self.db.commit()
         full_sub = await self.sub_repo.get_by_id(sub.id, club_id=club_id)
@@ -348,11 +492,10 @@ class MemberSubscriptionService:
     ) -> list[PlayerMembershipView]:
         """
         List all subscriptions for the authenticated player across all clubs.
-        Lazily syncs expiry for each active subscription.
+        Reconciles any due verified SCHEDULED subscriptions & expired ACTIVE ones.
         """
+        await self.reconcile_due_and_expired_subscriptions(user_id=user_id, commit=True)
         subs = await self.sub_repo.list_by_user(user_id=user_id, status=status_filter)
-        for s in subs:
-            await self._sync_expiry(s)
         return [PlayerMembershipView.from_subscription(s) for s in subs]
 
     async def player_subscribe(
@@ -804,6 +947,9 @@ class MemberSubscriptionService:
         Player-facing: return the active subscription for a player in a specific club.
         Players can VIEW only — they cannot modify subscriptions.
         """
+        await self.reconcile_due_and_expired_subscriptions(
+            club_id=club_id, user_id=user_id, commit=True
+        )
         sub = await self.sub_repo.get_by_user_and_club(
             user_id=user_id, club_id=club_id
         )
@@ -812,7 +958,6 @@ class MemberSubscriptionService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="No active membership found for this club",
             )
-        await self._sync_expiry(sub)
         return PlayerMembershipView.from_subscription(sub)
 
     # ─── Booking Integration Helper ───────────────────────────────────────────

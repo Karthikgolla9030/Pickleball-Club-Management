@@ -51,6 +51,49 @@ class MemberSubscriptionRepository:
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
+    async def _activate_due_verified_scheduled(
+        self,
+        *,
+        player_membership_id: UUID,
+        club_id: UUID,
+        today: date,
+    ) -> MemberSubscription | None:
+        """
+        If a SCHEDULED subscription for this player & club has reached start_date <= today <= end_date
+        and has verified payment (SUCCEEDED/PARTIALLY_REFUNDED or $0 free plan), activate it.
+        Unpaid SCHEDULED records are strictly ignored.
+        """
+        from app.models.payment import PaymentStatus
+        from decimal import Decimal
+
+        sched_stmt = self._base_query().where(
+            MemberSubscription.player_membership_id == player_membership_id,
+            MemberSubscription.club_id == club_id,
+            MemberSubscription.status == SubscriptionStatus.SCHEDULED,
+            MemberSubscription.start_date <= today,
+            MemberSubscription.end_date >= today,
+        )
+        sched = (await self.db.execute(sched_stmt)).scalar_one_or_none()
+        if not sched:
+            return None
+
+        plan = getattr(sched, "plan", None)
+        pmts = list(getattr(sched, "payments", None) or [])
+        is_free = bool(plan is not None and Decimal(str(plan.price or "0.00")) <= Decimal("0.00"))
+        has_verified = is_free or any(
+            p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+            for p in pmts
+        )
+        if not has_verified:
+            return None
+
+        sched.status = SubscriptionStatus.ACTIVE
+        if getattr(sched, "player_membership", None):
+            from app.models.club_player_membership import PlayerMembershipStatus
+            sched.player_membership.status = PlayerMembershipStatus.ACTIVE
+        await self.db.flush()
+        return sched
+
     async def get_active_for_player_in_club(
         self,
         player_membership_id: UUID,
@@ -58,7 +101,8 @@ class MemberSubscriptionRepository:
     ) -> MemberSubscription | None:
         """
         Return the active (or effectively active) subscription for a player in a club.
-        Checks both status=active AND that today is within the date range.
+        Checks both status=active AND that today is within the date range, and activates
+        any due payment-verified SCHEDULED subscription automatically.
         """
         today = date.today()
         stmt = (
@@ -72,7 +116,14 @@ class MemberSubscriptionRepository:
             )
         )
         result = await self.db.execute(stmt)
-        return result.scalar_one_or_none()
+        active = result.scalar_one_or_none()
+        if active:
+            return active
+        return await self._activate_due_verified_scheduled(
+            player_membership_id=player_membership_id,
+            club_id=club_id,
+            today=today,
+        )
 
     async def get_active_or_scheduled_for_player_in_club(
         self,
@@ -153,7 +204,23 @@ class MemberSubscriptionRepository:
             )
         )
         result = await self.db.execute(stmt)
-        return result.scalar_one_or_none()
+        active = result.scalar_one_or_none()
+        if active:
+            return active
+
+        # Also check for due payment-verified SCHEDULED subscriptions belonging to this user
+        pm_stmt = select(ClubPlayerMembership.id).where(
+            ClubPlayerMembership.user_id == user_id,
+            ClubPlayerMembership.club_id == club_id,
+        )
+        pm_id = (await self.db.execute(pm_stmt)).scalar_one_or_none()
+        if pm_id:
+            return await self._activate_due_verified_scheduled(
+                player_membership_id=pm_id,
+                club_id=club_id,
+                today=today,
+            )
+        return None
 
     async def create(
         self,

@@ -352,51 +352,63 @@ export function PlayerClubProfileView({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <AppText style={styles.membershipHeading}>
                     {hasActivePaidSubscription
-                      ? 'Paid Club Member'
-                      : hasPendingSubscription
-                        ? 'Upgrade Pending Payment'
-                        : isEnrolled && isExpiredSubscription
-                          ? 'Membership Expired'
-                          : isEnrolled
-                            ? 'Free Club Member'
-                            : isPending
-                              ? 'Application Pending'
-                              : 'Club Membership'}
+                      ? 'Active Club Member'
+                      : membershipKind === 'scheduled'
+                        ? 'Membership Scheduled'
+                        : hasPendingSubscription
+                          ? 'Payment Pending'
+                          : isEnrolled && isExpiredSubscription
+                            ? 'Membership Expired'
+                            : membershipKind === 'payment_failed'
+                              ? 'Payment Failed'
+                              : isEnrolled
+                                ? 'Free Club Member'
+                                : isPending
+                                  ? 'Application Pending'
+                                  : 'Club Membership'}
                   </AppText>
                   {(isEnrolled || hasActivePaidSubscription || hasPendingSubscription) && (
                     <View
                       style={
                         hasActivePaidSubscription
                           ? styles.paidBadge
-                          : hasPendingSubscription
-                            ? styles.pendingBadge
-                            : isExpiredSubscription
-                              ? styles.expiredBadge
-                              : styles.freeBadge
+                          : membershipKind === 'scheduled'
+                            ? styles.scheduledBadge
+                            : hasPendingSubscription
+                              ? styles.pendingBadge
+                              : isExpiredSubscription
+                                ? styles.expiredBadge
+                                : styles.freeBadge
                       }
                     >
                       <AppText
                         style={
                           hasActivePaidSubscription
                             ? styles.paidBadgeText
-                            : hasPendingSubscription
-                              ? styles.pendingBadgeText
-                              : isExpiredSubscription
-                                ? styles.expiredBadgeText
-                                : styles.freeBadgeText
+                            : membershipKind === 'scheduled'
+                              ? styles.scheduledBadgeText
+                              : hasPendingSubscription
+                                ? styles.pendingBadgeText
+                                : isExpiredSubscription
+                                  ? styles.expiredBadgeText
+                                  : styles.freeBadgeText
                         }
                       >
                         {hasActivePaidSubscription
-                          ? playerPlanName || 'PAID'
-                          : hasPendingSubscription
+                          ? playerPlanName || 'ACTIVE'
+                          : membershipKind === 'scheduled'
                             ? pendingPlanName
-                              ? `${pendingPlanName} · PENDING`
-                              : 'PAYMENT PENDING'
-                            : isExpiredSubscription
-                              ? 'EXPIRED'
-                              : membershipKind === 'active_free_plan'
-                                ? playerPlanName || 'FREE PLAN'
-                                : 'FREE MEMBER'}
+                              ? `${pendingPlanName} · SCHEDULED`
+                              : 'SCHEDULED'
+                            : hasPendingSubscription
+                              ? pendingPlanName
+                                ? `${pendingPlanName} · PAYMENT PENDING`
+                                : 'PAYMENT PENDING'
+                              : isExpiredSubscription
+                                ? 'EXPIRED'
+                                : membershipKind === 'active_free_plan'
+                                  ? playerPlanName || 'FREE PLAN'
+                                  : 'FREE MEMBER'}
                       </AppText>
                     </View>
                   )}
@@ -404,17 +416,19 @@ export function PlayerClubProfileView({
                 <AppText style={styles.membershipSubtext}>
                   {hasActivePaidSubscription
                     ? `Enrolled in ${playerPlanName || 'your membership plan'}. Full membership privileges active.`
-                    : hasPendingSubscription
-                      ? `Your upgrade to ${pendingPlanName || 'the selected plan'} is awaiting payment confirmation. Club access remains active meanwhile.`
-                      : isEnrolled && isExpiredSubscription
-                        ? 'Your previous paid plan has expired. Renew or select a plan below to restore full benefits.'
-                        : isEnrolled && membershipKind === 'active_free_plan'
-                          ? `Enrolled in ${playerPlanName || 'the free plan'}. Eligible for pay-as-you-go court reservations and open club events.`
-                          : isEnrolled
-                            ? 'Joined for free. Eligible for pay-as-you-go court reservations and open club events.'
-                            : isPending
-                              ? 'Your membership request is currently awaiting club review.'
-                              : 'Join for free or choose a membership plan to reserve courts and access events.'}
+                    : membershipKind === 'scheduled'
+                      ? `Payment verified for ${pendingPlanName || 'your plan'}. Scheduled to activate on your start date.`
+                      : hasPendingSubscription
+                        ? `Payment for ${pendingPlanName || 'the selected plan'} is awaiting confirmation. Paid benefits unlock once payment is verified.`
+                        : isEnrolled && isExpiredSubscription
+                          ? 'Your previous paid plan has expired. Renew or select a plan below to restore full benefits.'
+                          : isEnrolled && membershipKind === 'active_free_plan'
+                            ? `Enrolled in ${playerPlanName || 'the free plan'}. Eligible for pay-as-you-go court reservations and open club events.`
+                            : isEnrolled
+                              ? 'Joined for free. Eligible for pay-as-you-go court reservations and open club events.'
+                              : isPending
+                                ? 'Your membership request is currently awaiting club review.'
+                                : 'Join for free or choose a membership plan to reserve courts and access events.'}
                 </AppText>
               </View>
             </View>
@@ -803,8 +817,10 @@ export function PlayerClubProfileView({
                             </View>
                           )}
                           {isPendingThisPlan && (
-                            <View style={styles.pendingBadge}>
-                              <AppText style={styles.pendingBadgeText}>PENDING PAYMENT</AppText>
+                            <View style={membershipKind === 'scheduled' ? styles.scheduledBadge : styles.pendingBadge}>
+                              <AppText style={membershipKind === 'scheduled' ? styles.scheduledBadgeText : styles.pendingBadgeText}>
+                                {membershipKind === 'scheduled' ? 'SCHEDULED' : 'PAYMENT PENDING'}
+                              </AppText>
                             </View>
                           )}
                         </View>
@@ -858,7 +874,9 @@ export function PlayerClubProfileView({
                           ]}
                         >
                           {isPendingThisPlan
-                            ? 'Pending Payment Confirmation'
+                            ? membershipKind === 'scheduled'
+                              ? 'Scheduled for Activation'
+                              : 'Payment Pending'
                             : isEnrolled
                               ? 'Upgrade to This Plan'
                               : 'Select Plan'}
@@ -1642,6 +1660,18 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: '#B45309',
+    letterSpacing: 0.4,
+  },
+  scheduledBadge: {
+    backgroundColor: '#E7F0FB',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  scheduledBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1E69D2',
     letterSpacing: 0.4,
   },
   expiredBadge: {

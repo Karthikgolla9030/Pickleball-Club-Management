@@ -151,6 +151,38 @@ async def _ensure_platform_banners_exist() -> None:
         logger.warning("Platform banners auto-seeding skipped: %s", exc)
 
 
+async def _reconcile_subscriptions_once() -> None:
+    """Activate due payment-verified subscriptions and expire overdue ones."""
+    try:
+        from app.core.database import AsyncSessionLocal
+        from app.services.member_subscription_service import MemberSubscriptionService
+
+        async with AsyncSessionLocal() as session:
+            result = await MemberSubscriptionService(session).reconcile_due_and_expired_subscriptions(
+                commit=True
+            )
+            if result.get("activated") or result.get("expired"):
+                logger.info(
+                    "Subscription lifecycle sweep: activated=%s expired=%s",
+                    result.get("activated", 0),
+                    result.get("expired", 0),
+                )
+    except Exception as exc:
+        logger.warning("Subscription lifecycle sweep skipped: %s", exc)
+
+
+async def _subscription_lifecycle_loop(interval_seconds: int = 900) -> None:
+    """Periodic background task promoting future scheduled paid memberships at start_date."""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            await _reconcile_subscriptions_once()
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Periodic subscription lifecycle loop error: %s", exc)
+
+
 # ─── Lifespan ────────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -166,13 +198,22 @@ async def lifespan(app: FastAPI):
         settings.APP_VERSION,
         settings.APP_ENV,
     )
+    lifecycle_task = None
     if settings.APP_ENV != "test":
         # Apply database migrations in a worker thread so the async event loop is not blocked
         await asyncio.to_thread(_run_db_migrations)
         await _ensure_platform_admin_exists()
         await _ensure_platform_banners_exist()
+        await _reconcile_subscriptions_once()
+        lifecycle_task = asyncio.create_task(_subscription_lifecycle_loop())
 
     yield
+    if lifecycle_task is not None:
+        lifecycle_task.cancel()
+        try:
+            await lifecycle_task
+        except asyncio.CancelledError:
+            pass
     logger.info("Shutting down %s", settings.APP_NAME)
 
 

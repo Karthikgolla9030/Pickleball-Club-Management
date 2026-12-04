@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -30,7 +30,7 @@ from app.core.payment.gateway import get_payment_gateway
 from app.models.booking import Booking, BookingStatus, BookingType
 from app.models.club_player_membership import PlayerMembershipStatus
 from app.models.court import CourtStatus
-from app.models.membership import PlanStatus, SubscriptionStatus
+from app.models.membership import MemberSubscription, PlanStatus, SubscriptionStatus
 from app.models.payment import (
     Payment,
     PaymentMethod,
@@ -238,23 +238,43 @@ class PaymentService:
                 )
             if is_paid_succeeded:
                 if sub.status == SubscriptionStatus.SCHEDULED and sub.start_date <= today <= sub.end_date:
+                    # Expire any prior ACTIVE subscription before activating this subscription cleanly
+                    other_active_stmt = select(MemberSubscription).where(
+                        MemberSubscription.player_membership_id == sub.player_membership_id,
+                        MemberSubscription.club_id == payment.club_id,
+                        MemberSubscription.status == SubscriptionStatus.ACTIVE,
+                        MemberSubscription.id != sub.id,
+                    )
+                    for old_sub in (await self.db.execute(other_active_stmt)).scalars().all():
+                        old_sub.status = SubscriptionStatus.EXPIRED
+                        old_sub.updated_at = now_dt
+                    await self.db.flush()
+
                     sub.status = SubscriptionStatus.ACTIVE
                     sub.updated_at = now_dt
-                if sub.player_membership_id:
-                    pm = await self.player_membership_repo.get_by_id(sub.player_membership_id)
-                    if pm and pm.status != PlayerMembershipStatus.ACTIVE:
-                        pm.status = PlayerMembershipStatus.ACTIVE
-                        if not pm.joined_at:
-                            pm.joined_at = now_dt
-                        pm.updated_at = now_dt
+                    if sub.player_membership_id:
+                        pm = await self.player_membership_repo.get_by_id(sub.player_membership_id)
+                        if pm and pm.status != PlayerMembershipStatus.ACTIVE:
+                            pm.status = PlayerMembershipStatus.ACTIVE
+                            if not pm.joined_at:
+                                pm.joined_at = now_dt
+                            pm.updated_at = now_dt
                 await self.db.flush()
 
             plan_name = sub.plan.name if sub.plan else "Membership Plan"
+            lifecycle_st = (
+                "active"
+                if (is_paid_succeeded and sub.status == SubscriptionStatus.ACTIVE)
+                else ("scheduled" if (is_paid_succeeded and sub.status == SubscriptionStatus.SCHEDULED) else "payment_pending")
+            )
             return {
                 "subscription_id": str(sub.id),
                 "plan_id": str(sub.membership_plan_id),
                 "plan_name": plan_name,
                 "status": sub.status.value if is_paid_succeeded else "pending",
+                "lifecycle_state": lifecycle_st,
+                "start_date": sub.start_date.isoformat(),
+                "end_date": sub.end_date.isoformat(),
                 "payment_status": payment.status.value,
             }
 
@@ -269,18 +289,27 @@ class PaymentService:
                 detail="Membership plan not found in this club.",
             )
 
+        requested_start: date | None = None
+        if meta.get("start_date"):
+            try:
+                requested_start = date.fromisoformat(str(meta["start_date"])[:10])
+            except ValueError:
+                requested_start = None
+        effective_start = max(requested_start, today) if requested_start else today
+
         pm = await self.player_membership_repo.get_by_user_and_club(
             user_id=payment.player_id,
             club_id=payment.club_id,
         )
+        will_activate_immediately = is_paid_succeeded and effective_start <= today
         if not pm:
             pm = await self.player_membership_repo.create(
                 user_id=payment.player_id,
                 club_id=payment.club_id,
-                status=PlayerMembershipStatus.ACTIVE if is_paid_succeeded else PlayerMembershipStatus.INACTIVE,
+                status=PlayerMembershipStatus.ACTIVE if will_activate_immediately else PlayerMembershipStatus.INACTIVE,
                 joined_at=now_dt,
             )
-        elif is_paid_succeeded and pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED):
+        elif will_activate_immediately and pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED):
             pm = await self.player_membership_repo.update(
                 pm,
                 status=PlayerMembershipStatus.ACTIVE,
@@ -296,8 +325,10 @@ class PaymentService:
 
         if is_paid_succeeded:
             sub = None
-            target_start = today
-            target_status = SubscriptionStatus.ACTIVE
+            target_start = effective_start
+            target_status = (
+                SubscriptionStatus.ACTIVE if target_start <= today else SubscriptionStatus.SCHEDULED
+            )
 
             if existing:
                 existing_pmts = list(getattr(existing, "payments", None) or [])
@@ -310,8 +341,13 @@ class PaymentService:
                     and not existing_has_succeeded
                     and existing.membership_plan_id == plan.id
                 ):
-                    # Activate matching pending scheduled subscription on payment success
-                    existing.status = SubscriptionStatus.ACTIVE
+                    # Activate matching pending scheduled subscription on payment success (or keep SCHEDULED if future start_date)
+                    existing.start_date = target_start
+                    existing.end_date = MembershipPlanService.calculate_end_date(
+                        start=target_start,
+                        unit=plan.duration_unit,
+                    )
+                    existing.status = target_status
                     existing.updated_at = now_dt
                     sub = existing
                 elif existing.status == SubscriptionStatus.SCHEDULED and not existing_has_succeeded:
@@ -322,7 +358,7 @@ class PaymentService:
                     existing.updated_at = now_dt
                     await self.db.flush()
                 elif existing.status == SubscriptionStatus.ACTIVE:
-                    if is_renewal and existing.membership_plan_id == plan.id and existing.end_date >= today:
+                    if is_renewal and existing.membership_plan_id == plan.id and existing.end_date >= today and not requested_start:
                         target_start = max(existing.end_date + timedelta(days=1), today)
                         target_status = (
                             SubscriptionStatus.ACTIVE if target_start <= today else SubscriptionStatus.SCHEDULED
@@ -354,6 +390,9 @@ class PaymentService:
                 "plan_id": str(plan.id),
                 "plan_name": plan.name,
                 "status": sub.status.value,
+                "lifecycle_state": "active" if sub.status == SubscriptionStatus.ACTIVE else "scheduled",
+                "start_date": sub.start_date.isoformat(),
+                "end_date": sub.end_date.isoformat(),
                 "payment_status": payment.status.value,
             }
 
@@ -375,14 +414,14 @@ class PaymentService:
 
         if not existing:
             end_date = MembershipPlanService.calculate_end_date(
-                start=today,
+                start=effective_start,
                 unit=plan.duration_unit,
             )
             sub = await self.subscription_repo.create(
                 club_id=payment.club_id,
                 player_membership_id=pm.id,
                 membership_plan_id=plan.id,
-                start_date=today,
+                start_date=effective_start,
                 end_date=end_date,
                 status=SubscriptionStatus.SCHEDULED,
                 auto_renew=True,
@@ -394,6 +433,9 @@ class PaymentService:
                 "plan_id": str(plan.id),
                 "plan_name": plan.name,
                 "status": "pending",
+                "lifecycle_state": "payment_pending",
+                "start_date": sub.start_date.isoformat(),
+                "end_date": sub.end_date.isoformat(),
                 "payment_status": payment.status.value,
             }
 
@@ -402,6 +444,9 @@ class PaymentService:
             "plan_id": str(plan.id),
             "plan_name": plan.name,
             "status": "pending",
+            "lifecycle_state": "payment_pending",
+            "start_date": existing.start_date.isoformat(),
+            "end_date": existing.end_date.isoformat(),
             "payment_status": payment.status.value,
         }
 
@@ -611,14 +656,26 @@ class PaymentService:
             notif_svc = NotificationService(self.db)
             if payment.subscription_id:
                 plan_name = (membership_info or {}).get("plan_name") or "Membership Plan"
-                await notif_svc.create_notification(
-                    user_id=payment.player_id,
-                    club_id=club_id,
-                    category="membership",
-                    title="Payment Succeeded — Membership Active",
-                    message=f"Payment for '{plan_name}' was received. Your subscription is now active!",
-                    data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
-                )
+                sub_status = (membership_info or {}).get("status", "active")
+                if sub_status == "scheduled":
+                    start_str = (membership_info or {}).get("start_date") or ""
+                    await notif_svc.create_notification(
+                        user_id=payment.player_id,
+                        club_id=club_id,
+                        category="membership",
+                        title="Payment Succeeded — Membership Scheduled",
+                        message=f"Payment for '{plan_name}' was received. Your subscription is scheduled to activate on {start_str}.",
+                        data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
+                    )
+                else:
+                    await notif_svc.create_notification(
+                        user_id=payment.player_id,
+                        club_id=club_id,
+                        category="membership",
+                        title="Payment Succeeded — Membership Active",
+                        message=f"Payment for '{plan_name}' was received. Your subscription is now active!",
+                        data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
+                    )
             else:
                 curr_str = payment.currency.value if hasattr(payment.currency, "value") else str(payment.currency)
                 await notif_svc.create_notification(
@@ -1415,7 +1472,13 @@ class PaymentService:
                 detail="User not found or inactive",
             )
 
-        # 3. Check membership discount eligibility
+        # 3. Check membership discount eligibility (reconcile due/expired subscriptions first)
+        from app.services.member_subscription_service import MemberSubscriptionService
+        await MemberSubscriptionService(self.db).reconcile_due_and_expired_subscriptions(
+            club_id=payload.club_id,
+            user_id=user_id,
+            commit=False,
+        )
         pm = await self.player_membership_repo.get_by_user_and_club(
             user_id=user_id, club_id=payload.club_id
         )
@@ -1696,6 +1759,16 @@ class PaymentService:
             if "source_subscription_id" not in meta_dict and plan.status != PlanStatus.ACTIVE:
                 raise HTTPException(status_code=400, detail="Selected membership plan is no longer active")
 
+            raw_start = payload.start_date or meta_dict.get("start_date")
+            resolved_start: date | None = None
+            if raw_start:
+                try:
+                    resolved_start = raw_start if isinstance(raw_start, date) else date.fromisoformat(str(raw_start)[:10])
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail="Invalid start_date format (expected YYYY-MM-DD)") from exc
+                if resolved_start < date.today():
+                    raise HTTPException(status_code=400, detail="start_date cannot be in the past")
+
             base_amount = Decimal(str(plan.price)).quantize(Decimal("0.01"))
             interval_val = getattr(plan, "duration_unit", None) or getattr(plan, "interval", None) or "yearly"
             interval_str = interval_val.value if hasattr(interval_val, "value") else str(interval_val)
@@ -1704,10 +1777,12 @@ class PaymentService:
                 "activity_name": plan.name,
                 "plan_id": str(plan.id),
                 "interval": interval_str,
+                **({"start_date": resolved_start.isoformat()} if resolved_start else {}),
             })
             meta_dict.update({
                 "plan_id": str(plan.id),
                 "notes": payload.notes,
+                **({"start_date": resolved_start.isoformat()} if resolved_start else {}),
             })
 
         # Calculate member discount (10% off for verified club members on courts & events)
@@ -2088,8 +2163,44 @@ class PaymentService:
                 booking_or_registration=booking_or_reg,
             )
 
+        if payment.provider_order_id and payload.provider_order_id and payment.provider_order_id != payload.provider_order_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Order ID does not match the initiated payment session.",
+            )
+
         gateway = get_payment_gateway(payload.provider)
         provider_name = (payload.provider or "direct").lower()
+
+        async def _mark_verify_failed(reason: str) -> None:
+            fail_now = datetime.now(timezone.utc)
+            payment.status = PaymentStatus.FAILED
+            payment.failed_at = fail_now
+            payment.failure_reason = reason
+            if payment.subscription_id:
+                linked_sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
+                if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
+                    linked_sub.status = SubscriptionStatus.CANCELLED
+                    linked_sub.cancelled_at = fail_now
+                    linked_sub.cancellation_reason = f"Payment failed: {reason}"
+                    linked_sub.updated_at = fail_now
+            await self.db.commit()
+            if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
+                try:
+                    from app.core.events import EventType, dispatch_event
+                    await dispatch_event(
+                        event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
+                        data={
+                            "subscription_id": str(payment.subscription_id) if payment.subscription_id else None,
+                            "club_id": str(payment.club_id),
+                            "user_id": str(payment.player_id),
+                            "status": "payment_failed",
+                        },
+                        club_id=payment.club_id,
+                        user_id=payment.player_id,
+                    )
+                except Exception:
+                    pass
 
         if provider_name in ("stripe", "razorpay"):
             # Cryptographic signature verification for external gateways when enabled
@@ -2099,14 +2210,25 @@ class PaymentService:
                 signature=payload.provider_signature or "",
             )
             if not valid:
-                payment.status = PaymentStatus.FAILED
-                payment.failed_at = datetime.now(timezone.utc)
-                payment.failure_reason = "Cryptographic signature verification failed"
-                await self.db.commit()
+                await _mark_verify_failed("Cryptographic signature verification failed")
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Payment signature verification failed. Transaction was not confirmed.",
                 )
+        elif provider_name == "cashfree":
+            ok, cf_pay_id, cf_err, _ = gateway.verify_order_status(
+                order_id=payload.provider_order_id,
+                expected_amount=payment.amount,
+                expected_currency=payment.currency,
+            )
+            if not ok:
+                await _mark_verify_failed(cf_err or "Cashfree order verification failed")
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=cf_err or "Cashfree payment verification failed.",
+                )
+            if cf_pay_id and not payload.provider_payment_id:
+                payload.provider_payment_id = cf_pay_id
         else:
             # Direct / explicit verified confirmation
             valid = True
@@ -2811,10 +2933,47 @@ class PaymentService:
                             await self.db.commit()
 
                 elif is_failure:
+                    fail_now = datetime.now(timezone.utc)
                     payment.status = PaymentStatus.FAILED
-                    payment.failed_at = datetime.now(timezone.utc)
+                    payment.failed_at = fail_now
                     payment.failure_reason = f"Provider webhook reported {event_type}"
+                    if payment.subscription_id:
+                        linked_sub = await self.subscription_repo.get_by_id(
+                            payment.subscription_id, club_id=payment.club_id
+                        )
+                        if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
+                            linked_sub.status = SubscriptionStatus.CANCELLED
+                            linked_sub.cancelled_at = fail_now
+                            linked_sub.cancellation_reason = f"Payment failed: {event_type}"
+                            linked_sub.updated_at = fail_now
                     await self.db.commit()
+                    try:
+                        from app.core.events import EventType, dispatch_event
+                        if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
+                            await dispatch_event(
+                                event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
+                                data={
+                                    "subscription_id": str(payment.subscription_id) if payment.subscription_id else None,
+                                    "club_id": str(payment.club_id),
+                                    "user_id": str(payment.player_id),
+                                    "status": "payment_failed",
+                                },
+                                club_id=payment.club_id,
+                                user_id=payment.player_id,
+                            )
+                        await dispatch_event(
+                            event_type="payment.failed",
+                            data={
+                                "payment_id": str(payment.id),
+                                "purpose": payment.purpose.value,
+                                "club_id": str(payment.club_id),
+                                "player_id": str(payment.player_id),
+                            },
+                            club_id=payment.club_id,
+                            user_id=payment.player_id,
+                        )
+                    except Exception:
+                        pass
 
         return {"status": "processed", "event": event_type}
 

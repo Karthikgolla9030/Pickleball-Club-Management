@@ -172,45 +172,61 @@ export default function MyClubsScreen() {
       subscriptions: clubSubscriptions,
     });
     const isPaidMember = membershipState.hasActivePaidSubscription;
-    const isPendingUpgrade = membershipState.hasPendingSubscription;
+    const isFutureScheduled = membershipState.hasFutureScheduledSubscription;
+    const isPaymentPending = membershipState.hasPaymentPendingSubscription;
     const isExpired = membershipState.isExpiredSubscription;
+    const isPaymentFailed = membershipState.isFailedPayment && !isPaidMember;
     const isActiveFreePlan = membershipState.kind === 'active_free_plan';
 
     const badgeStyle = isPaidMember
       ? styles.paidBadge
-      : isPendingUpgrade
-        ? styles.pendingBadge
-        : isExpired
-          ? styles.expiredBadge
-          : styles.freeBadge;
+      : isFutureScheduled
+        ? styles.scheduledBadge
+        : isPaymentPending
+          ? styles.pendingBadge
+          : isExpired || isPaymentFailed
+            ? styles.expiredBadge
+            : styles.freeBadge;
     const badgeTextStyle = isPaidMember
       ? styles.paidBadgeText
-      : isPendingUpgrade
-        ? styles.pendingBadgeText
-        : isExpired
-          ? styles.expiredBadgeText
-          : styles.freeBadgeText;
+      : isFutureScheduled
+        ? styles.scheduledBadgeText
+        : isPaymentPending
+          ? styles.pendingBadgeText
+          : isExpired || isPaymentFailed
+            ? styles.expiredBadgeText
+            : styles.freeBadgeText;
     const badgeLabel = isPaidMember
-      ? 'PAID'
-      : isPendingUpgrade
-        ? 'PENDING'
-        : isExpired
-          ? 'EXPIRED'
-          : 'FREE';
+      ? 'ACTIVE'
+      : isFutureScheduled
+        ? 'SCHEDULED'
+        : isPaymentPending
+          ? 'PAYMENT PENDING'
+          : isExpired
+            ? 'EXPIRED'
+            : isPaymentFailed
+              ? 'PAYMENT FAILED'
+              : 'FREE';
 
     const membershipTypeLabel = isPaidMember
       ? membershipState.planName || 'Active Paid'
-      : isPendingUpgrade
-        ? membershipState.planName
-          ? `${membershipState.planName} (Payment Pending)`
-          : 'Payment Pending'
-        : isExpired
+      : isFutureScheduled
+        ? membershipState.activationDate
+          ? `${membershipState.planName || 'Scheduled'} (Activates ${formatMemberDate(membershipState.activationDate)})`
+          : `${membershipState.planName || 'Membership'} (Scheduled)`
+        : isPaymentPending
           ? membershipState.planName
-            ? `${membershipState.planName} (Expired)`
-            : 'Membership Expired'
-          : isActiveFreePlan
-            ? membershipState.planName || 'Free Plan'
-            : 'Free Member';
+            ? `${membershipState.planName} (Payment Pending)`
+            : 'Payment Pending'
+          : isExpired
+            ? membershipState.planName
+              ? `${membershipState.planName} (Expired)`
+              : 'Membership Expired'
+            : isPaymentFailed
+              ? 'Payment Failed'
+              : isActiveFreePlan
+                ? membershipState.planName || 'Free Plan'
+                : 'Free Member';
 
     return (
       <View style={styles.enrolledClubCard}>
@@ -268,7 +284,13 @@ export default function MyClubsScreen() {
               style={styles.getMembershipBtn}
             >
               <AppText style={styles.getMembershipBtnText}>
-                {isPendingUpgrade ? 'View Status' : isExpired ? 'Renew Plan' : 'Get Membership'}
+                {isPaymentPending || isFutureScheduled
+                  ? 'View Status'
+                  : isExpired
+                    ? 'Renew Plan'
+                    : isPaymentFailed
+                      ? 'Retry Payment'
+                      : 'Get Membership'}
               </AppText>
             </TouchableOpacity>
           )}
@@ -587,6 +609,19 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '800',
     color: '#B45309',
+    letterSpacing: 0.5,
+  },
+  scheduledBadge: {
+    backgroundColor: '#E7F0FB',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    alignSelf: 'flex-start',
+  },
+  scheduledBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#1E69D2',
     letterSpacing: 0.5,
   },
   expiredBadge: {

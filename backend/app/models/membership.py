@@ -41,6 +41,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    inspect as sa_inspect,
 )
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -317,14 +318,35 @@ class MemberSubscription(Base):
     @property
     def effective_status(self) -> SubscriptionStatus:
         """
-        Derive the real status from the date.
-        If the DB says 'active' but today > end_date, the subscription has expired.
-        This is the date-authoritative check (no background worker needed).
+        Derive the authoritative lifecycle status from dates & verified payment state.
+        - Active past end_date -> EXPIRED
+        - Scheduled with verified payment (or $0 free plan) whose start_date <= today <= end_date -> ACTIVE
+        - Scheduled with verified payment past end_date -> EXPIRED
         """
+        today = date.today()
         if self.status == SubscriptionStatus.ACTIVE:
-            today = date.today()
             if today > self.end_date:
                 return SubscriptionStatus.EXPIRED
+            return SubscriptionStatus.ACTIVE
+
+        if self.status == SubscriptionStatus.SCHEDULED:
+            insp = sa_inspect(self)
+            is_verified = False
+            if "plan" not in insp.unloaded and self.plan is not None:
+                if float(self.plan.price or 0) <= 0:
+                    is_verified = True
+            if not is_verified and "payments" not in insp.unloaded and self.payments:
+                from app.models.payment import PaymentStatus
+                is_verified = any(
+                    p.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED)
+                    for p in self.payments
+                )
+            if is_verified:
+                if today > self.end_date:
+                    return SubscriptionStatus.EXPIRED
+                if self.start_date <= today <= self.end_date:
+                    return SubscriptionStatus.ACTIVE
+
         return self.status
 
     @property

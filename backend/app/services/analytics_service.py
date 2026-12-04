@@ -338,6 +338,11 @@ class AnalyticsService:
         new_members_in_period = (await self.db.scalar(new_members_stmt)) or 0
 
         # Pending membership requests
+        from app.services.member_subscription_service import MemberSubscriptionService
+        await MemberSubscriptionService(self.db).reconcile_due_and_expired_subscriptions(
+            club_id=club_id, commit=True
+        )
+
         pending_requests_stmt = select(func.count(ClubMembershipRequest.id)).where(
             ClubMembershipRequest.club_id == club_id,
             ClubMembershipRequest.status == MembershipRequestStatus.PENDING,

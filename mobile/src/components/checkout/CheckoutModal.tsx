@@ -563,6 +563,9 @@ export function CheckoutModal({
       });
 
       const isPaid = verifyRes.payment?.status === 'succeeded';
+      const verifiedSubStatus = String(verifyRes.booking_or_registration?.status || '').toLowerCase();
+      const verifiedLifecycle = String(verifyRes.booking_or_registration?.lifecycle_state || '').toLowerCase();
+      const isFutureScheduled = purpose === 'membership' && isPaid && (verifiedLifecycle === 'scheduled' || verifiedSubStatus === 'scheduled');
       const isMembershipPending = purpose === 'membership' && !isPaid;
       setConfirmedState({
         reference: verifyRes.payment?.reference || session.reference,
@@ -573,25 +576,31 @@ export function CheckoutModal({
         title: isPaid
           ? purpose === 'court_booking'
             ? 'Booking & Payment Confirmed!'
+            : isFutureScheduled
+            ? 'Membership Scheduled!'
             : purpose === 'membership'
             ? 'Membership Activated!'
             : 'Registration & Payment Confirmed!'
           : isMembershipPending
-          ? 'Upgrade Pending Payment'
+          ? 'Payment Pending'
           : purpose === 'court_booking'
           ? 'Booking Confirmed'
           : 'Registration Confirmed',
         subtitle: isPaid
-          ? `Your ${SERVICE_NOUNS[purpose]} at ${resolvedClubName || 'the club'} is active.`
+          ? isFutureScheduled
+            ? `Payment verified for ${activityTitle || 'your membership'} at ${resolvedClubName || 'the club'}. Activates on ${verifyRes.booking_or_registration?.start_date || 'your scheduled start date'}.`
+            : `Your ${SERVICE_NOUNS[purpose]} at ${resolvedClubName || 'the club'} is active.`
           : isMembershipPending
-          ? `Your ${activityTitle || 'membership'} upgrade at ${resolvedClubName || 'the club'} was saved with payment pending. It will activate once payment is confirmed.`
+          ? `Your checkout for ${activityTitle || 'membership'} at ${resolvedClubName || 'the club'} is recorded as Payment Pending. Benefits will unlock once payment is confirmed.`
           : `Your ${SERVICE_NOUNS[purpose]} has been recorded. Payment is pending collection.`,
         noticeText: isPaid
-          ? purpose === 'membership'
+          ? isFutureScheduled
+            ? '✓ Verified payment recorded. Activation will occur automatically on the start date.'
+            : purpose === 'membership'
             ? '✓ Active membership and payment recorded across your profile.'
             : '✓ Recorded in My Bookings and My Payments.'
           : isMembershipPending
-          ? 'Payment is pending confirmation. Your previous membership access remains unchanged until payment succeeds.'
+          ? 'Payment Pending: paid membership benefits remain locked until payment is verified.'
           : '✓ Recorded in My Bookings and My Payments (Pending).',
         rawResult: verifyRes.booking_or_registration,
       });

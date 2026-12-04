@@ -2081,6 +2081,14 @@ export interface SubscriptionPlayerInfo {
   profile_image_url?: string | null;
 }
 
+export type MembershipLifecycleState =
+  | 'active'
+  | 'scheduled'
+  | 'payment_pending'
+  | 'expired'
+  | 'payment_failed'
+  | 'cancelled';
+
 export interface MemberSubscription {
   id: string;
   club_id: string;
@@ -2089,6 +2097,8 @@ export interface MemberSubscription {
   status: SubscriptionStatus;
   status_label: string;
   effective_status: SubscriptionStatus;
+  lifecycle_state?: MembershipLifecycleState | string | null;
+  activation_date?: string | null;
   start_date: string;
   end_date: string;
   auto_renew: boolean;
@@ -2151,6 +2161,8 @@ export interface PlayerMembershipView {
   status: SubscriptionStatus;
   status_label: string;
   effective_status: SubscriptionStatus;
+  lifecycle_state?: MembershipLifecycleState | string | null;
+  activation_date?: string | null;
   start_date: string;
   end_date: string;
   auto_renew: boolean;
@@ -2323,6 +2335,7 @@ export interface CheckoutInitiatePayload {
   activity_id?: string | null;
   start_at?: string | null;
   end_at?: string | null;
+  start_date?: string | null;
   payment_method?: PaymentMethod;
   selected_method?: string | null;
   currency?: string;

@@ -47,16 +47,21 @@ import {
 import { Shadows } from '@/theme';
 import {
   formatCurrency,
-  isActiveMembershipSubscription as isActiveSubscription,
-  isExpiredMembershipSubscription as isExpiredSubscription,
-  isPendingMembershipSubscription as isPendingSubscription,
   pickPrimaryMembershipSubscription as pickPrimarySubscription,
+  resolveSubscriptionLifecycle,
 } from '@/utils';
 import type { PlayerClub, PlayerMembershipView } from '@/types';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type ClubMembershipState = 'active_paid' | 'pending' | 'expired' | 'free';
+type ClubMembershipState =
+  | 'active_paid'
+  | 'scheduled'
+  | 'payment_pending'
+  | 'expired'
+  | 'payment_failed'
+  | 'cancelled'
+  | 'free';
 
 interface JoinedClubMembershipItem {
   clubId: string;
@@ -68,7 +73,7 @@ interface JoinedClubMembershipItem {
   planName: string | null;
   priceLabel: string | null;
   memberSince: string | null;
-  expiryLabel: 'Renews' | 'Expires' | 'Expired' | null;
+  expiryLabel: 'Renews' | 'Expires' | 'Expired' | 'Activates' | null;
   expiryDate: string | null;
   benefits: string[];
   subscription: PlayerMembershipView | null;
@@ -105,8 +110,11 @@ function formatMembershipDate(dateStr: string | null | undefined): string | null
 
 const BADGE_PALETTE: Record<ClubMembershipState, { bg: string; text: string; dot: string }> = {
   active_paid: { bg: '#E6F4EC', text: '#146C43', dot: '#16A34A' },
-  pending: { bg: '#FEF3C7', text: '#B45309', dot: '#D97706' },
+  scheduled: { bg: '#E7F0FB', text: '#1E69D2', dot: '#2563EB' },
+  payment_pending: { bg: '#FEF3C7', text: '#B45309', dot: '#D97706' },
   expired: { bg: '#FEE2E2', text: '#B91C1C', dot: '#DC2626' },
+  payment_failed: { bg: '#FEE2E2', text: '#B91C1C', dot: '#DC2626' },
+  cancelled: { bg: '#F1F5F9', text: '#475569', dot: '#64748B' },
   free: { bg: '#EAF2F8', text: '#1D5B79', dot: '#0284C7' },
 };
 
@@ -208,83 +216,128 @@ export default function PlayerMembershipScreen() {
         ? [club.city, club.state].filter(Boolean).join(', ') || null
         : null;
 
-      if (sub && isActiveSubscription(sub)) {
-        const subBenefits = Array.isArray(sub.benefits) ? sub.benefits.filter(Boolean) : [];
-        const benefitsWithLimit =
-          sub.booking_limit != null &&
-            !subBenefits.some((b) => b.toLowerCase().includes('upcoming'))
-            ? [...subBenefits, `${sub.booking_limit} upcoming bookings`]
-            : subBenefits;
+      if (sub) {
+        const lifecycle = resolveSubscriptionLifecycle(sub);
+        const priceStr =
+          Number(sub.price) > 0
+            ? `${formatCurrency(sub.price, sub.currency || 'USD')} / ${(sub.duration_label || 'monthly').toLowerCase()}`
+            : lifecycle.state === 'active'
+              ? 'Complimentary'
+              : null;
 
-        items.push({
-          clubId: cid,
-          clubName: resolvedName,
-          location: resolvedLocation,
-          state: 'active_paid',
-          statusLabel: 'Active Member',
-          statusColors: BADGE_PALETTE.active_paid,
-          planName: sub.plan_name || 'Membership Plan',
-          priceLabel:
-            Number(sub.price) > 0
-              ? `${formatCurrency(sub.price, sub.currency || 'USD')} / ${(sub.duration_label || 'monthly').toLowerCase()}`
-              : 'Complimentary',
-          memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
-          expiryLabel: sub.end_date ? (sub.auto_renew ? 'Renews' : 'Expires') : null,
-          expiryDate: formatMembershipDate(sub.end_date),
-          benefits: benefitsWithLimit,
-          subscription: sub,
-          pendingReason: null,
-        });
-        continue;
-      }
+        if (lifecycle.state === 'active') {
+          const subBenefits = Array.isArray(sub.benefits) ? sub.benefits.filter(Boolean) : [];
+          const benefitsWithLimit =
+            sub.booking_limit != null &&
+              !subBenefits.some((b) => b.toLowerCase().includes('upcoming'))
+              ? [...subBenefits, `${sub.booking_limit} upcoming bookings`]
+              : subBenefits;
 
-      if (sub && isPendingSubscription(sub)) {
-        const isScheduled = String(sub.effective_status || sub.status).toLowerCase() === 'scheduled';
-        items.push({
-          clubId: cid,
-          clubName: resolvedName,
-          location: resolvedLocation,
-          state: 'pending',
-          statusLabel: isScheduled ? 'Scheduled' : 'Pending',
-          statusColors: BADGE_PALETTE.pending,
-          planName: sub.plan_name || null,
-          priceLabel:
-            Number(sub.price) > 0
-              ? `${formatCurrency(sub.price, sub.currency || 'USD')} / ${(sub.duration_label || 'monthly').toLowerCase()}`
-              : null,
-          memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
-          expiryLabel: sub.end_date ? 'Expires' : null,
-          expiryDate: formatMembershipDate(sub.end_date),
-          benefits: Array.isArray(sub.benefits) ? sub.benefits.filter(Boolean) : [],
-          subscription: sub,
-          pendingReason: isScheduled
-            ? 'Membership scheduled to activate'
-            : 'Payment pending confirmation',
-        });
-        continue;
-      }
+          items.push({
+            clubId: cid,
+            clubName: resolvedName,
+            location: resolvedLocation,
+            state: 'active_paid',
+            statusLabel: 'Active',
+            statusColors: BADGE_PALETTE.active_paid,
+            planName: sub.plan_name || 'Membership Plan',
+            priceLabel: priceStr,
+            memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
+            expiryLabel: sub.end_date ? (sub.auto_renew ? 'Renews' : 'Expires') : null,
+            expiryDate: formatMembershipDate(sub.end_date),
+            benefits: benefitsWithLimit,
+            subscription: sub,
+            pendingReason: null,
+          });
+          continue;
+        }
 
-      if (sub && isExpiredSubscription(sub)) {
-        items.push({
-          clubId: cid,
-          clubName: resolvedName,
-          location: resolvedLocation,
-          state: 'expired',
-          statusLabel: 'Expired',
-          statusColors: BADGE_PALETTE.expired,
-          planName: sub.plan_name || null,
-          priceLabel:
-            Number(sub.price) > 0
-              ? `${formatCurrency(sub.price, sub.currency || 'USD')} / ${(sub.duration_label || 'monthly').toLowerCase()}`
-              : null,
-          memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
-          expiryLabel: sub.end_date ? 'Expired' : null,
-          expiryDate: formatMembershipDate(sub.end_date),
-          benefits: [],
-          subscription: sub,
-          pendingReason: null,
-        });
-        continue;
+        if (lifecycle.state === 'scheduled') {
+          const actDateStr = formatMembershipDate(lifecycle.activationDate || sub.start_date);
+          items.push({
+            clubId: cid,
+            clubName: resolvedName,
+            location: resolvedLocation,
+            state: 'scheduled',
+            statusLabel: 'Scheduled',
+            statusColors: BADGE_PALETTE.scheduled,
+            planName: sub.plan_name || null,
+            priceLabel: priceStr,
+            memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
+            expiryLabel: 'Activates',
+            expiryDate: actDateStr,
+            benefits: Array.isArray(sub.benefits) ? sub.benefits.filter(Boolean) : [],
+            subscription: sub,
+            pendingReason: actDateStr
+              ? `Payment verified. Activates on ${actDateStr}.`
+              : 'Payment verified. Scheduled to activate on start date.',
+          });
+          continue;
+        }
+
+        if (lifecycle.state === 'payment_pending') {
+          items.push({
+            clubId: cid,
+            clubName: resolvedName,
+            location: resolvedLocation,
+            state: 'payment_pending',
+            statusLabel: 'Payment Pending',
+            statusColors: BADGE_PALETTE.payment_pending,
+            planName: sub.plan_name || null,
+            priceLabel: priceStr,
+            memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
+            expiryLabel: null,
+            expiryDate: null,
+            benefits: [],
+            subscription: sub,
+            pendingReason: 'Awaiting payment verification before benefits unlock.',
+          });
+          continue;
+        }
+
+        if (lifecycle.state === 'payment_failed') {
+          items.push({
+            clubId: cid,
+            clubName: resolvedName,
+            location: resolvedLocation,
+            state: 'payment_failed',
+            statusLabel: 'Payment Failed',
+            statusColors: BADGE_PALETTE.payment_failed,
+            planName: sub.plan_name || null,
+            priceLabel: priceStr,
+            memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
+            expiryLabel: null,
+            expiryDate: null,
+            benefits: [],
+            subscription: sub,
+            pendingReason: 'Last payment failed — retry payment to activate plan.',
+          });
+          continue;
+        }
+
+        if (lifecycle.state === 'expired') {
+          items.push({
+            clubId: cid,
+            clubName: resolvedName,
+            location: resolvedLocation,
+            state: 'expired',
+            statusLabel: 'Expired',
+            statusColors: BADGE_PALETTE.expired,
+            planName: sub.plan_name || null,
+            priceLabel: priceStr,
+            memberSince: formatMembershipDate(club?.joined_at || sub.start_date),
+            expiryLabel: sub.end_date ? 'Expired' : null,
+            expiryDate: formatMembershipDate(sub.end_date),
+            benefits: [],
+            subscription: sub,
+            pendingReason: null,
+          });
+          continue;
+        }
+
+        if (lifecycle.state === 'cancelled' && club) {
+          // If player still holds free club access after cancelling paid sub, show cancelled or free below
+        }
       }
 
       if (pendingReq && !club) {
@@ -292,9 +345,9 @@ export default function PlayerMembershipScreen() {
           clubId: cid,
           clubName: resolvedName,
           location: resolvedLocation,
-          state: 'pending',
-          statusLabel: 'Pending',
-          statusColors: BADGE_PALETTE.pending,
+          state: 'payment_pending',
+          statusLabel: 'Payment Pending',
+          statusColors: BADGE_PALETTE.payment_pending,
           planName: null,
           priceLabel: null,
           memberSince: formatMembershipDate(pendingReq.created_at),
@@ -302,7 +355,7 @@ export default function PlayerMembershipScreen() {
           expiryDate: null,
           benefits: [],
           subscription: null,
-          pendingReason: 'Awaiting club approval',
+          pendingReason: 'Awaiting club membership approval',
         });
         continue;
       }
@@ -329,9 +382,12 @@ export default function PlayerMembershipScreen() {
 
     const order: Record<ClubMembershipState, number> = {
       active_paid: 0,
-      pending: 1,
-      expired: 2,
-      free: 3,
+      scheduled: 1,
+      payment_pending: 2,
+      payment_failed: 3,
+      expired: 4,
+      cancelled: 5,
+      free: 6,
     };
     return items.sort((a, b) => order[a.state] - order[b.state]);
   }, [enrolledClubs, memberships, membershipRequests, fallbackClubName]);
@@ -350,22 +406,35 @@ export default function PlayerMembershipScreen() {
 
   const overviewStats = useMemo(() => {
     let activePaid = 0;
+    let scheduled = 0;
     let free = 0;
     let expired = 0;
-    let pending = 0;
+    let paymentPending = 0;
+    let paymentFailed = 0;
     for (const item of joinedClubItems) {
       if (item.state === 'active_paid') activePaid += 1;
+      else if (item.state === 'scheduled') scheduled += 1;
       else if (item.state === 'free') free += 1;
       else if (item.state === 'expired') expired += 1;
-      else if (item.state === 'pending') pending += 1;
+      else if (item.state === 'payment_pending') paymentPending += 1;
+      else if (item.state === 'payment_failed') paymentFailed += 1;
     }
     return {
       total: joinedClubItems.length,
       activePaid,
+      scheduled,
       free,
       expired,
-      pending,
-      onlyFree: joinedClubItems.length > 0 && activePaid === 0 && expired === 0 && pending === 0,
+      paymentPending,
+      paymentFailed,
+      pending: paymentPending,
+      onlyFree:
+        joinedClubItems.length > 0 &&
+        activePaid === 0 &&
+        scheduled === 0 &&
+        expired === 0 &&
+        paymentPending === 0 &&
+        paymentFailed === 0,
     };
   }, [joinedClubItems]);
 
@@ -410,9 +479,16 @@ export default function PlayerMembershipScreen() {
     const summaryChips: { label: string; bg: string; text: string }[] = [];
     if (overviewStats.activePaid > 0) {
       summaryChips.push({
-        label: `${overviewStats.activePaid} Active Paid`,
+        label: `${overviewStats.activePaid} Active`,
         bg: '#E6F4EC',
         text: '#146C43',
+      });
+    }
+    if (overviewStats.scheduled > 0) {
+      summaryChips.push({
+        label: `${overviewStats.scheduled} Scheduled`,
+        bg: '#E7F0FB',
+        text: '#1E69D2',
       });
     }
     if (overviewStats.free > 0) {
@@ -422,11 +498,18 @@ export default function PlayerMembershipScreen() {
         text: '#1D5B79',
       });
     }
-    if (overviewStats.pending > 0) {
+    if (overviewStats.paymentPending > 0) {
       summaryChips.push({
-        label: `${overviewStats.pending} Pending`,
+        label: `${overviewStats.paymentPending} Payment Pending`,
         bg: '#FEF3C7',
         text: '#B45309',
+      });
+    }
+    if (overviewStats.paymentFailed > 0) {
+      summaryChips.push({
+        label: `${overviewStats.paymentFailed} Payment Failed`,
+        bg: '#FEE2E2',
+        text: '#B91C1C',
       });
     }
     if (overviewStats.expired > 0) {
@@ -453,7 +536,11 @@ export default function PlayerMembershipScreen() {
               styles.statusPill,
               {
                 backgroundColor:
-                  overviewStats.activePaid > 0 ? BADGE_PALETTE.active_paid.bg : BADGE_PALETTE.pending.bg,
+                  overviewStats.activePaid > 0
+                    ? BADGE_PALETTE.active_paid.bg
+                    : overviewStats.scheduled > 0
+                      ? BADGE_PALETTE.scheduled.bg
+                      : BADGE_PALETTE.payment_pending.bg,
               },
             ]}
           >
@@ -464,7 +551,9 @@ export default function PlayerMembershipScreen() {
                   backgroundColor:
                     overviewStats.activePaid > 0
                       ? BADGE_PALETTE.active_paid.dot
-                      : BADGE_PALETTE.pending.dot,
+                      : overviewStats.scheduled > 0
+                        ? BADGE_PALETTE.scheduled.dot
+                        : BADGE_PALETTE.payment_pending.dot,
                 },
               ]}
             />
@@ -475,11 +564,17 @@ export default function PlayerMembershipScreen() {
                   color:
                     overviewStats.activePaid > 0
                       ? BADGE_PALETTE.active_paid.text
-                      : BADGE_PALETTE.pending.text,
+                      : overviewStats.scheduled > 0
+                        ? BADGE_PALETTE.scheduled.text
+                        : BADGE_PALETTE.payment_pending.text,
                 },
               ]}
             >
-              {overviewStats.activePaid > 0 ? 'Active' : 'Action Needed'}
+              {overviewStats.activePaid > 0
+                ? 'Active'
+                : overviewStats.scheduled > 0
+                  ? 'Scheduled'
+                  : 'Action Needed'}
             </AppText>
           </View>
         </View>
@@ -625,11 +720,32 @@ export default function PlayerMembershipScreen() {
               <AppText style={styles.primaryActionText}>Renew Membership</AppText>
               <ChevronRight size={14} color="#FFFFFF" strokeWidth={2.2} />
             </TouchableOpacity>
+          ) : item.state === 'payment_failed' ? (
+            <TouchableOpacity
+              style={styles.primaryActionBtn}
+              onPress={() =>
+                router.push({
+                  pathname: '/player/club-details',
+                  params: { id: item.clubId },
+                } as any)
+              }
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={`Retry Payment for ${item.clubName}`}
+            >
+              <AppText style={styles.primaryActionText}>Retry Payment</AppText>
+              <ChevronRight size={14} color="#FFFFFF" strokeWidth={2.2} />
+            </TouchableOpacity>
           ) : (
             <View style={styles.pendingFooterNote}>
-              <Clock size={13} color="#B45309" strokeWidth={2} />
-              <AppText style={styles.pendingFooterText}>
-                {item.pendingReason || 'Pending verification'}
+              <Clock size={13} color={item.state === 'scheduled' ? '#1E69D2' : '#B45309'} strokeWidth={2} />
+              <AppText
+                style={[
+                  styles.pendingFooterText,
+                  item.state === 'scheduled' && { color: '#1E69D2' },
+                ]}
+              >
+                {item.pendingReason || 'Payment pending verification'}
               </AppText>
             </View>
           )}

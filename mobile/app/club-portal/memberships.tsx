@@ -64,6 +64,7 @@ import {
   Screen,
   SearchInput,
 } from '@/components';
+import { useQueryClient } from '@tanstack/react-query';
 import { useDrawerStore } from '@/navigation';
 import {
   useActiveClub,
@@ -72,8 +73,9 @@ import {
   useCreateMembershipPlan,
   useMembershipPlans,
   usePermission,
+  useSucceedPayment,
 } from '@/hooks';
-import { formatCurrency, resolveMediaUrl } from '@/utils';
+import { formatCurrency, resolveMediaUrl, resolveSubscriptionLifecycle } from '@/utils';
 import type {
   CreateMembershipPlanPayload,
   MemberSubscription,
@@ -175,12 +177,14 @@ export default function MembershipsScreen() {
   const [editingPlan, setEditingPlan] = useState<MembershipPlan | null>(null);
 
   // Queries
+  const queryClient = useQueryClient();
   const plansQuery = useMembershipPlans(clubId);
   const subsQuery = useClubSubscriptions(clubId);
   const { playerMembers = [] } = useClubPlayerMembers(clubId);
 
   // Mutations
   const createPlanMutation = useCreateMembershipPlan(clubId);
+  const succeedPaymentMutation = useSucceedPayment(clubId);
 
   // Plan Form States
   const [planName, setPlanName] = useState('');
@@ -198,8 +202,9 @@ export default function MembershipsScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
 
-  // Search Filter
+  // Search & Lifecycle Filter
   const [subscriberSearch, setSubscriberSearch] = useState('');
+  const [subscriberFilter, setSubscriberFilter] = useState<'all' | 'active' | 'scheduled' | 'payment_pending' | 'past'>('all');
 
   const plans = useMemo(() => plansQuery.data ?? [], [plansQuery.data]);
   const subscriptions = useMemo(() => subsQuery.data ?? [], [subsQuery.data]);
@@ -216,18 +221,47 @@ export default function MembershipsScreen() {
     return map;
   }, [playerMembers]);
 
-  // Filter subscribers based on search query
+  // Filter subscribers based on status pill + search query
   const filteredSubscriptions = useMemo(() => {
-    if (!subscriberSearch.trim()) return subscriptions;
+    let list = subscriptions;
+    if (subscriberFilter !== 'all') {
+      list = list.filter((s) => {
+        const st = resolveSubscriptionLifecycle(s).state;
+        if (subscriberFilter === 'past') {
+          return st === 'expired' || st === 'payment_failed' || st === 'cancelled';
+        }
+        return st === subscriberFilter;
+      });
+    }
+    if (!subscriberSearch.trim()) return list;
     const q = subscriberSearch.toLowerCase().trim();
-    return subscriptions.filter((s) => {
+    return list.filter((s) => {
       const name = s.player?.user_full_name?.toLowerCase() || '';
       const email = s.player?.user_email?.toLowerCase() || '';
       const plan = s.plan_name?.toLowerCase() || '';
-      const status = s.effective_status?.toLowerCase() || s.status?.toLowerCase() || '';
-      return name.includes(q) || email.includes(q) || plan.includes(q) || status.includes(q);
+      const lifecycle = resolveSubscriptionLifecycle(s);
+      return (
+        name.includes(q) ||
+        email.includes(q) ||
+        plan.includes(q) ||
+        lifecycle.label.toLowerCase().includes(q) ||
+        lifecycle.state.includes(q)
+      );
     });
-  }, [subscriptions, subscriberSearch]);
+  }, [subscriptions, subscriberFilter, subscriberSearch]);
+
+  const invalidateMembershipQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'subscriptions'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'membership-plans'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'player-memberships'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'members'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
+    queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+    queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+    queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+  };
 
   // ─── Plan Handlers ─────────────────────────────────────────────────────────
 
@@ -375,6 +409,7 @@ export default function MembershipsScreen() {
             try {
               const { membershipApi } = await import('@/services/api');
               await membershipApi.cancelSubscription(clubId, sub.id, { cancellation_reason: 'Admin cancelled' });
+              invalidateMembershipQueries();
               subsQuery.refetch();
             } catch (e: any) {
               Alert.alert('Error', e?.message ?? 'Failed to cancel subscription.');
@@ -385,22 +420,58 @@ export default function MembershipsScreen() {
     );
   };
 
+  const handleConfirmSubPayment = (sub: MemberSubscription) => {
+    if (!sub.payment_id) return;
+    const subscriberName = sub.player?.user_full_name ?? sub.player?.user_email ?? 'Subscriber';
+    Alert.alert(
+      'Confirm Payment Received',
+      `Mark the pending payment from ${subscriberName} for "${sub.plan_name || 'Membership'}" as paid? This will immediately activate the membership.`,
+      [
+        { text: 'Back', style: 'cancel' },
+        {
+          text: 'Confirm Paid',
+          onPress: async () => {
+            try {
+              await succeedPaymentMutation.mutateAsync(sub.payment_id!);
+              invalidateMembershipQueries();
+              subsQuery.refetch();
+            } catch (e: any) {
+              Alert.alert('Error', e?.response?.data?.detail ?? e?.message ?? 'Failed to confirm payment.');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleSubMenu = (sub: MemberSubscription) => {
     const name = sub.player?.user_full_name || sub.player?.user_email || 'Subscriber';
-    const status = sub.effective_status || sub.status;
+    const lifecycle = resolveSubscriptionLifecycle(sub);
+    const periodLine = lifecycle.isFutureScheduled
+      ? `Activates: ${formatRenewalDate(lifecycle.activationDate || sub.start_date)}\nExpires: ${formatRenewalDate(sub.end_date)}`
+      : lifecycle.state === 'payment_pending'
+        ? 'Payment Status: Pending confirmation'
+        : `Expires: ${formatRenewalDate(sub.end_date)}`;
     const actions: any[] = [
       {
         text: 'View Details',
         onPress: () => {
           Alert.alert(
             `Subscriber: ${name}`,
-            `Plan: ${sub.plan_name || 'Membership'}\nStatus: ${status.toUpperCase()}\nExpires: ${formatRenewalDate(sub.end_date)}\nAuto Renew: ${sub.auto_renew ? 'Yes' : 'No'}`
+            `Plan: ${sub.plan_name || 'Membership'}\nStatus: ${lifecycle.label}\n${periodLine}\nAuto Renew: ${sub.auto_renew ? 'Yes' : 'No'}`
           );
         },
       },
     ];
 
-    if (status === 'active') {
+    if (lifecycle.state === 'payment_pending' && sub.payment_id) {
+      actions.push({
+        text: 'Confirm Payment Received',
+        onPress: () => handleConfirmSubPayment(sub),
+      });
+    }
+
+    if (lifecycle.state === 'active' || lifecycle.state === 'scheduled' || lifecycle.state === 'payment_pending') {
       actions.push({
         text: 'Cancel Subscription',
         style: 'destructive',
@@ -409,7 +480,7 @@ export default function MembershipsScreen() {
     }
 
     actions.push({ text: 'Close', style: 'cancel' });
-    Alert.alert(name, `Plan: ${sub.plan_name || 'Membership'} (${status.toUpperCase()})`, actions);
+    Alert.alert(name, `Plan: ${sub.plan_name || 'Membership'} (${lifecycle.label})`, actions);
   };
 
 
@@ -519,22 +590,49 @@ export default function MembershipsScreen() {
           </View>
         )
       ) : (
-        <View style={styles.subscriberSearchRow}>
-          <SearchInput
-            containerStyle={styles.searchBox}
-            inputStyle={styles.searchInput}
-            iconSize={18}
-            iconColor="#647570"
-            iconStrokeWidth={2}
-            iconStyle={styles.searchIcon}
-            clearIconSize={16}
-            clearIconColor="#647570"
-            placeholder="Search subscribers by name, email, plan..."
-            placeholderTextColor="#8C9BA5"
-            value={subscriberSearch}
-            onChangeText={setSubscriberSearch}
-            clearAccessibilityLabel="Clear subscriber search"
-          />
+        <View>
+          <View style={styles.filterPillsRow}>
+            {(
+              [
+                { key: 'all', label: 'All' },
+                { key: 'active', label: 'Active' },
+                { key: 'scheduled', label: 'Scheduled' },
+                { key: 'payment_pending', label: 'Payment Pending' },
+                { key: 'past', label: 'Past / Failed' },
+              ] as const
+            ).map((pill) => {
+              const active = subscriberFilter === pill.key;
+              return (
+                <TouchableOpacity
+                  key={pill.key}
+                  style={[styles.filterPill, active && styles.filterPillActive]}
+                  onPress={() => setSubscriberFilter(pill.key)}
+                  activeOpacity={0.85}
+                >
+                  <AppText style={[styles.filterPillText, active && styles.filterPillTextActive]}>
+                    {pill.label}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <View style={styles.subscriberSearchRow}>
+            <SearchInput
+              containerStyle={styles.searchBox}
+              inputStyle={styles.searchInput}
+              iconSize={18}
+              iconColor="#647570"
+              iconStrokeWidth={2}
+              iconStyle={styles.searchIcon}
+              clearIconSize={16}
+              clearIconColor="#647570"
+              placeholder="Search subscribers by name, email, plan..."
+              placeholderTextColor="#8C9BA5"
+              value={subscriberSearch}
+              onChangeText={setSubscriberSearch}
+              clearAccessibilityLabel="Clear subscriber search"
+            />
+          </View>
         </View>
       )}
     </View>
@@ -545,22 +643,34 @@ export default function MembershipsScreen() {
   const renderSubscriberCard = ({ item }: { item: MemberSubscription }) => {
     const playerName = item.player?.user_full_name || item.player?.user_email?.split('@')[0] || 'Subscriber';
     const playerEmail = item.player?.user_email || '—';
-    const status = (item.effective_status || item.status || 'active').toLowerCase();
+    const lifecycle = resolveSubscriptionLifecycle(item);
 
-    // Map status colors
+    // Canonical lifecycle colors & labels (matching Player Side)
     const statusConfig = {
       cancelled: { bg: '#FDECEB', text: '#D32F2F', label: 'CANCELLED' },
+      payment_failed: { bg: '#FEE2E2', text: '#B91C1C', label: 'PAYMENT FAILED' },
       expired: { bg: '#FEF6E6', text: '#B7791F', label: 'EXPIRED' },
       active: { bg: '#E8F5E9', text: '#2E7D32', label: 'ACTIVE' },
       scheduled: { bg: '#E7F0FB', text: '#1E69D2', label: 'SCHEDULED' },
-      pending: { bg: '#FFF8E1', text: '#E65100', label: 'PENDING' },
-    }[status] || { bg: '#EAF0EC', text: '#5A6E67', label: status.toUpperCase() };
+      payment_pending: { bg: '#FEF3C7', text: '#B45309', label: 'PAYMENT PENDING' },
+    }[lifecycle.state] || { bg: '#EAF0EC', text: '#5A6E67', label: lifecycle.label.toUpperCase() };
 
-    const planName = item.plan_name || 'Basic Monthly';
-    const renewalDate = formatRenewalDate(item.end_date);
+    const planName = item.plan_name || 'Membership Plan';
+    const dateText =
+      lifecycle.state === 'scheduled'
+        ? `Activates ${formatRenewalDate(lifecycle.activationDate || item.start_date)}`
+        : lifecycle.state === 'payment_pending'
+          ? 'Awaiting payment confirmation'
+          : lifecycle.state === 'payment_failed'
+            ? 'Payment failed'
+            : lifecycle.state === 'expired'
+              ? `Expired ${formatRenewalDate(item.end_date)}`
+              : lifecycle.state === 'cancelled'
+                ? 'Subscription cancelled'
+                : `${item.auto_renew ? 'Renews' : 'Expires'} ${formatRenewalDate(item.end_date)}`;
     const rawDuration = item.plan_duration || 'monthly';
     const durationLabel = rawDuration.charAt(0).toUpperCase() + rawDuration.slice(1);
-    const formattedPrice = formatCurrency(item.plan_price || '999.00', item.plan_currency || 'USD');
+    const formattedPrice = formatCurrency(item.plan_price || '0.00', item.plan_currency || 'USD');
 
     // Retrieve avatar from subscriber response or player members mapping
     const avatarUrl =
@@ -606,7 +716,7 @@ export default function MembershipsScreen() {
               <View style={styles.subRenewalContainer}>
                 <Calendar size={13} color="#647570" strokeWidth={1.8} />
                 <AppText style={styles.subRenewalText}>
-                  Renews {renewalDate}
+                  {dateText}
                 </AppText>
               </View>
             </View>
@@ -1180,6 +1290,32 @@ const styles = StyleSheet.create({
   },
   searchIcon: {
     marginRight: 8,
+  },
+  filterPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 10,
+  },
+  filterPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE7E1',
+  },
+  filterPillActive: {
+    backgroundColor: '#176B57',
+    borderColor: '#176B57',
+  },
+  filterPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#4B5E58',
+  },
+  filterPillTextActive: {
+    color: '#FFFFFF',
   },
   searchInput: {
     flex: 1,
