@@ -28,6 +28,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   ArrowLeft,
@@ -176,6 +177,7 @@ export function CheckoutModal({
   onSuccess,
   onCancel,
 }: CheckoutModalProps) {
+  const queryClient = useQueryClient();
   const [step, setStep] = useState<CheckoutStep>('loading');
   const [initData, setInitData] = useState<CheckoutInitiateResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -392,6 +394,10 @@ export function CheckoutModal({
         });
         setConfirmedState(customRes);
         setStep('confirmed');
+        if (clubId) {
+          queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
+          queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+        }
 
         const syntheticVerify: CheckoutVerifyResponse = {
           success: true,
@@ -467,6 +473,10 @@ export function CheckoutModal({
           rawResult: freeVerify.booking_or_registration,
         });
         setStep('confirmed');
+        if (clubId) {
+          queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
+          queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+        }
         onSuccess(freeVerify);
         return;
       }
@@ -505,6 +515,10 @@ export function CheckoutModal({
         rawResult: verifyRes.booking_or_registration,
       });
       setStep('confirmed');
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
+        queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+      }
       onSuccess(verifyRes);
     } catch (err: any) {
       setStep('ready');

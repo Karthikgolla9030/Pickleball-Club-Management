@@ -798,7 +798,7 @@ export function PlayerClubProfileView({
         </View>
 
         {/* ─── F.5. Club Policies Section ─────────────────────────────────── */}
-        <PlayerClubPoliciesSection clubId={club.id} />
+        <PlayerClubPoliciesSection clubId={club.id} refreshSignal={refreshSignal} />
 
         {/* ─── G. About This Club ────────────────────────────────────────── */}
         <TouchableOpacity

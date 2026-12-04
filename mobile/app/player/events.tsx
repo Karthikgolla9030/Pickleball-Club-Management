@@ -273,6 +273,10 @@ export default function PlayerEventsScreen() {
                 refetchDiscover();
                 refetchMyEvents();
                 setSelectedDetailEvent(null);
+                if (event.club_id) {
+                  queryClient.invalidateQueries({ queryKey: ['public-club-policies', event.club_id] });
+                  queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', event.club_id] });
+                }
                 Alert.alert('Success', 'You are on the waitlist!');
               } catch (err: unknown) {
                 const msg = err instanceof Error ? err.message : 'Registration failed';

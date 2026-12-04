@@ -49,6 +49,10 @@ export function usePublicClubPolicies(
     queryKey: ['public-club-policies', clubId || null, params || {}],
     queryFn: () => listPublicClubPolicies(clubId!, params),
     enabled: Boolean(clubId && enabled),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
 }
 
@@ -57,6 +61,10 @@ export function useMyClubPolicyAcceptances(clubId?: string | null) {
     queryKey: ['my-club-policy-acceptances', clubId || null],
     queryFn: () => listMyClubPolicyAcceptances(clubId!),
     enabled: Boolean(clubId),
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
   });
 }
 

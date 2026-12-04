@@ -110,11 +110,18 @@ async def dispatch_event(
             # Deliver solely to target user
             await ws_manager.broadcast_to_user(user_id, payload)
         elif club_id:
-            # Broadcast to club members / staff
-            await ws_manager.broadcast_to_club(club_id, payload, exclude_user_id=exclude_user_id)
-            # If target user is also specified and might not be subscribed to club channel, also deliver to user
-            if user_id:
-                await ws_manager.broadcast_to_user(user_id, payload)
+            if event_name in (
+                EventType.CLUB_POLICY_PUBLISHED.value,
+                EventType.CLUB_POLICY_ARCHIVED.value,
+            ):
+                # Public club policy lifecycle changes affect non-member browsing players too
+                await ws_manager.broadcast_all(payload)
+            else:
+                # Broadcast to club members / staff
+                await ws_manager.broadcast_to_club(club_id, payload, exclude_user_id=exclude_user_id)
+                # If target user is also specified and might not be subscribed to club channel, also deliver to user
+                if user_id:
+                    await ws_manager.broadcast_to_user(user_id, payload)
         else:
             # Broadcast to all
             await ws_manager.broadcast_all(payload)

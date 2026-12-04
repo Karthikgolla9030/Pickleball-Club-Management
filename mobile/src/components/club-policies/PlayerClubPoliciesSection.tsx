@@ -4,37 +4,60 @@
  * published policies for the viewed club with a full Markdown reader modal.
  */
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import {
+  AlertCircle,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Info,
+  RotateCw,
   ScrollText,
   ShieldAlert,
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
 import { ClubPolicyReaderModal } from '@/components/club-policies/ClubPolicyReaderAndHistoryModal';
+import { formatPolicyShortDate } from '@/components/club-policies/policyHelpers';
 import { usePublicClubPolicies } from '@/hooks/useClubPolicies';
 import type { PlayerClubPolicyItem } from '@/services/api/clubPolicies';
 
 export interface PlayerClubPoliciesSectionProps {
   clubId: string;
+  refreshSignal?: number;
 }
 
-export function PlayerClubPoliciesSection({ clubId }: PlayerClubPoliciesSectionProps) {
-  const { data, isLoading } = usePublicClubPolicies(
+export function PlayerClubPoliciesSection({
+  clubId,
+  refreshSignal = 0,
+}: PlayerClubPoliciesSectionProps) {
+  const { data, isLoading, isError, refetch } = usePublicClubPolicies(
     clubId,
     { profile_only: true },
     Boolean(clubId)
   );
   const [selectedPolicy, setSelectedPolicy] = useState<PlayerClubPolicyItem | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (clubId) {
+        void refetch();
+      }
+    }, [clubId, refetch])
+  );
+
+  useEffect(() => {
+    if (clubId && refreshSignal > 0) {
+      void refetch();
+    }
+  }, [clubId, refreshSignal, refetch]);
 
   const items = data?.items || [];
 
@@ -58,6 +81,23 @@ export function PlayerClubPoliciesSection({ clubId }: PlayerClubPoliciesSectionP
         <View style={styles.loadingRow}>
           <ActivityIndicator size="small" color="#18794E" />
           <AppText style={styles.loadingText}>Loading club policies...</AppText>
+        </View>
+      ) : isError && items.length === 0 ? (
+        <View style={styles.errorBox}>
+          <AlertCircle size={16} color="#B45309" />
+          <AppText style={styles.errorText}>
+            Unable to load club policies right now.
+          </AppText>
+          <TouchableOpacity
+            style={styles.retryPill}
+            onPress={() => void refetch()}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Retry loading club policies"
+          >
+            <RotateCw size={12} color="#18794E" />
+            <AppText style={styles.retryPillText}>Retry</AppText>
+          </TouchableOpacity>
         </View>
       ) : items.length === 0 ? (
         <View style={styles.emptyBox}>
@@ -107,6 +147,14 @@ export function PlayerClubPoliciesSection({ clubId }: PlayerClubPoliciesSectionP
                   <AppText style={styles.policyDesc} numberOfLines={2}>
                     {pol.short_description}
                   </AppText>
+                ) : null}
+                {pol.effective_date || pol.published_at ? (
+                  <View style={styles.effectiveRow}>
+                    <Clock size={11.5} color="#647570" />
+                    <AppText style={styles.effectiveText}>
+                      Effective {formatPolicyShortDate(pol.effective_date || pol.published_at)}
+                    </AppText>
+                  </View>
                 ) : null}
               </View>
               <ChevronRight size={17} color="#6B7E76" />
@@ -189,6 +237,48 @@ const styles = StyleSheet.create({
     backgroundColor: '#F7FAF8',
     borderRadius: 10,
     padding: 12,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    padding: 12,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: '#92400E',
+    lineHeight: 17,
+  },
+  retryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D5E5DC',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  retryPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#18794E',
+  },
+  effectiveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 2,
+  },
+  effectiveText: {
+    fontSize: 11.5,
+    color: '#647570',
   },
   emptyText: {
     flex: 1,

@@ -29,7 +29,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Check,
@@ -62,6 +62,7 @@ export default function PublicClubDetailScreen() {
   const { id, clubId: paramClubId } = useLocalSearchParams<{ id?: string; clubId?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
 
   const rawId = Array.isArray(id) ? id[0] : id;
   const rawClubId = Array.isArray(paramClubId) ? paramClubId[0] : paramClubId;
@@ -243,6 +244,10 @@ export default function PublicClubDetailScreen() {
       setModalVisible(false);
       setApplicationMessage('');
       await refetchRequest();
+      if (clubId) {
+        queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
+        queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+      }
       Alert.alert(
         'Application Submitted',
         'Your membership request has been sent to the club staff for review.',
@@ -334,6 +339,10 @@ export default function PublicClubDetailScreen() {
               refetchMyClubs();
               refetchAds();
               refetchUpcomingActivities();
+              if (clubId) {
+                queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
+                queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+              }
             }}
             tintColor="#18794E"
           />
@@ -416,7 +425,7 @@ export default function PublicClubDetailScreen() {
                 style={styles.messageInput}
               />
 
-              {clubId ? (
+              {modalVisible && clubId ? (
                 <TransactionPolicyAgreementBlock
                   clubId={clubId}
                   activity="membership"
@@ -567,7 +576,7 @@ export default function PublicClubDetailScreen() {
                         <AppText style={styles.choiceCheckText}>Upgrade to a paid membership at any later time</AppText>
                       </View>
                     </View>
-                    {clubId ? (
+                    {joinChoiceModalVisible && clubId ? (
                       <View style={{ marginBottom: 12 }}>
                         <TransactionPolicyAgreementBlock
                           clubId={clubId}

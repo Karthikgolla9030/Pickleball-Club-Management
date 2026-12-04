@@ -400,6 +400,7 @@ export function ClubPolicyForm({
               }
               trackColor={{ false: '#CBD5E1', true: Colors.brand.primary }}
               thumbColor="#FFFFFF"
+              accessibilityLabel="Show on Club Profile"
             />
           </View>
 
@@ -420,6 +421,7 @@ export function ClubPolicyForm({
               onValueChange={(v) => onChangeForm((p) => ({ ...p, is_mandatory: v }))}
               trackColor={{ false: '#CBD5E1', true: Colors.brand.primary }}
               thumbColor="#FFFFFF"
+              accessibilityLabel="Mandatory Player Acceptance"
             />
           </View>
 
@@ -445,6 +447,7 @@ export function ClubPolicyForm({
                   }
                   trackColor={{ false: '#CBD5E1', true: Colors.brand.primary }}
                   thumbColor="#FFFFFF"
+                  accessibilityLabel="Require Renewed Acceptance on Update"
                 />
               </View>
             </>

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_permission
@@ -52,6 +52,7 @@ router = APIRouter(tags=["Club Policies"])
 )
 async def list_public_club_policies(
     club_id: UUID,
+    response: Response,
     activity: str | None = Query(
         None,
         description="Optional activity filter: court_booking, membership, tournament, league, event, lesson",
@@ -63,6 +64,7 @@ async def list_public_club_policies(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PlayerClubPolicyListResponse:
+    response.headers["Cache-Control"] = "no-store"
     return await ClubPolicyService(db).list_player_club_policies(
         club_id=club_id,
         user_id=current_user.id,
@@ -103,9 +105,11 @@ async def accept_club_policies(
 )
 async def list_my_club_policy_acceptances(
     club_id: UUID,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ClubPolicyAcceptanceResponse]:
+    response.headers["Cache-Control"] = "no-store"
     return await ClubPolicyService(db).list_player_acceptances(
         club_id=club_id,
         user_id=current_user.id,

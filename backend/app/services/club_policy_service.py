@@ -499,6 +499,16 @@ class ClubPolicyService:
                 None,
             )
             if published_existing:
+                if policy.current_published_version_id != published_existing.id:
+                    policy.category = published_existing.category
+                    policy.custom_category_name = published_existing.custom_category_name
+                    policy.title = published_existing.title
+                    policy.short_description = published_existing.short_description
+                    policy.applicable_activities = list(published_existing.applicable_activities or [])
+                    policy.show_on_club_profile = published_existing.show_on_club_profile
+                    policy.is_mandatory = published_existing.is_mandatory
+                    policy.current_published_version_id = published_existing.id
+                    await self.db.commit()
                 return await self.get_club_policy_detail(club_id, policy.id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -687,7 +697,11 @@ class ClubPolicyService:
         normalized_activity = activity.strip().lower() if activity else None
         filtered: list[tuple[ClubPolicy, ClubPolicyVersion]] = []
         for pol, ver in rows:
-            activities = list(ver.applicable_activities or [])
+            activities = [
+                str(a).strip().lower()
+                for a in (ver.applicable_activities or [])
+                if str(a).strip()
+            ]
             if profile_only and not ver.show_on_club_profile:
                 continue
             if normalized_activity and normalized_activity not in activities:
