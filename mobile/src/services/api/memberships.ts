@@ -213,10 +213,17 @@ export const membershipApi = {
   /**
    * Player-facing: renew an existing subscription.
    */
-  renewPlayerSubscription(subscriptionId: string): Promise<MemberSubscription> {
+  renewPlayerSubscription(
+    subscriptionId: string,
+    acceptedPolicyVersionIds?: string[]
+  ): Promise<MemberSubscription> {
+    const body =
+      acceptedPolicyVersionIds && acceptedPolicyVersionIds.length > 0
+        ? { accepted_policy_version_ids: acceptedPolicyVersionIds }
+        : {};
     return apiClient.post<MemberSubscription>(
       API_ENDPOINTS.PLAYER_SUBSCRIPTION_RENEW(subscriptionId),
-      {}
+      body
     );
   },
 };

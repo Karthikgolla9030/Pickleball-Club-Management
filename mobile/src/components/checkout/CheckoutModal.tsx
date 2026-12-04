@@ -186,13 +186,13 @@ export function CheckoutModal({
   const [confirmedState, setConfirmedState] = useState<CheckoutCustomConfirmResult | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
-  const [policyState, setPolicyState] = useState<PolicyAgreementState>({
-    isLoading: false,
-    canProceed: true,
+  const [policyState, setPolicyState] = useState<PolicyAgreementState>(() => ({
+    isLoading: Boolean(clubId),
+    canProceed: !clubId,
     hasPolicies: false,
     mandatoryPendingCount: 0,
     acceptedVersionIds: [],
-  });
+  }));
 
   const buildCheckoutPayload = (previewOnly: boolean) => ({
     club_id: clubId,
@@ -225,8 +225,23 @@ export function CheckoutModal({
       setAgreementError(null);
       setConfirmedState(null);
       setCopiedRef(false);
+      setPolicyState({
+        isLoading: Boolean(clubId),
+        canProceed: !clubId,
+        hasPolicies: false,
+        mandatoryPendingCount: 0,
+        acceptedVersionIds: [],
+      });
       return;
     }
+
+    setPolicyState({
+      isLoading: Boolean(clubId),
+      canProceed: !clubId,
+      hasPolicies: false,
+      mandatoryPendingCount: 0,
+      acceptedVersionIds: [],
+    });
 
     let isMounted = true;
     async function loadPreview() {
@@ -965,11 +980,11 @@ export function CheckoutModal({
               <TouchableOpacity
                 style={[
                   styles.stickyCtaBtn,
-                  (step === 'processing' || !policyState.canProceed) &&
+                  (step === 'processing' || policyState.isLoading || !policyState.canProceed) &&
                     styles.stickyCtaBtnDisabled,
                 ]}
                 onPress={handleConfirm}
-                disabled={step === 'processing' || !policyState.canProceed}
+                disabled={step === 'processing' || policyState.isLoading || !policyState.canProceed}
                 activeOpacity={0.85}
                 accessibilityRole="button"
                 accessibilityLabel={getPrimaryActionLabel()}

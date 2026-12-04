@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import json
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -399,7 +400,7 @@ class MemberSubscriptionService:
             )
 
         from app.services.club_policy_service import ClubPolicyService
-        await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+        verified_policy_items = await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
             club_id=club_id,
             user_id=user_id,
             activity="membership",
@@ -484,6 +485,12 @@ class MemberSubscriptionService:
             except ValueError:
                 p_method = PaymentMethod.CASH
 
+            human_note = payload.notes or f"Enrollment in {plan.name}"
+            payment_notes = self._build_subscription_payment_notes(
+                human_note=human_note,
+                accepted_items=verified_policy_items,
+                transaction_type="membership",
+            )
             payment = Payment(
                 reference=reference,
                 club_id=club_id,
@@ -494,7 +501,7 @@ class MemberSubscriptionService:
                 status=PaymentStatus.PENDING,
                 purpose=PaymentPurpose.MEMBERSHIP,
                 payment_method=p_method,
-                notes=payload.notes or f"Enrollment in {plan.name}",
+                notes=payment_notes,
                 created_by_user_id=user_id,
             )
         else:
@@ -515,7 +522,7 @@ class MemberSubscriptionService:
         await pay_repo.create(payment)
         sub.payments = [payment]
 
-        if payload.accepted_policy_version_ids:
+        if is_free and payload.accepted_policy_version_ids:
             from app.services.club_policy_service import ClubPolicyService
             await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
                 club_id=club_id,
@@ -570,10 +577,31 @@ class MemberSubscriptionService:
 
         return resp
 
+    @staticmethod
+    def _build_subscription_payment_notes(
+        *,
+        human_note: str,
+        accepted_items: list,
+        transaction_type: str,
+    ) -> str:
+        """
+        Embed validated policy version IDs into payment.notes metadata for pending paid
+        subscriptions so acceptance records are created only upon payment completion.
+        """
+        if not accepted_items:
+            return human_note
+        meta = {
+            "notes": human_note,
+            "accepted_policy_version_ids": [str(item.version_id) for item in accepted_items],
+            "policy_transaction_type": transaction_type,
+        }
+        return f"{human_note}\n[META]{json.dumps(meta)}"
+
     async def player_renew_subscription(
         self,
         subscription_id: UUID,
         user_id: UUID,
+        accepted_policy_version_ids: list[UUID] | None = None,
     ) -> MemberSubscriptionResponse:
         """
         Player self-renewal workflow.
@@ -590,12 +618,6 @@ class MemberSubscriptionService:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You can only renew your own subscription",
-            )
-
-        if sub.player_membership.status != PlayerMembershipStatus.ACTIVE:
-            await self.player_repo.update(
-                sub.player_membership,
-                status=PlayerMembershipStatus.ACTIVE,
             )
 
         if sub.status not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRED):
@@ -619,6 +641,20 @@ class MemberSubscriptionService:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Player already has an active or scheduled subscription in this club",
+            )
+
+        from app.services.club_policy_service import ClubPolicyService
+        verified_policy_items = await ClubPolicyService(self.db).verify_mandatory_policies_accepted(
+            club_id=sub.club_id,
+            user_id=user_id,
+            activity="membership",
+            accepted_policy_version_ids=accepted_policy_version_ids,
+        )
+
+        if sub.player_membership.status != PlayerMembershipStatus.ACTIVE:
+            await self.player_repo.update(
+                sub.player_membership,
+                status=PlayerMembershipStatus.ACTIVE,
             )
 
         if sub.status == SubscriptionStatus.ACTIVE:
@@ -653,6 +689,11 @@ class MemberSubscriptionService:
         reference = await pay_repo.generate_reference()
         now_dt = datetime.now(timezone.utc)
         if not is_free:
+            renewal_notes = self._build_subscription_payment_notes(
+                human_note=f"Renewal of {plan.name}",
+                accepted_items=verified_policy_items,
+                transaction_type="membership_renewal",
+            )
             payment = Payment(
                 reference=reference,
                 club_id=sub.club_id,
@@ -663,7 +704,7 @@ class MemberSubscriptionService:
                 status=PaymentStatus.PENDING,
                 purpose=PaymentPurpose.MEMBERSHIP,
                 payment_method=PaymentMethod.CASH,
-                notes=f"Renewal of {plan.name}",
+                notes=renewal_notes,
                 created_by_user_id=user_id,
             )
         else:
@@ -683,6 +724,19 @@ class MemberSubscriptionService:
             )
         await pay_repo.create(payment)
         new_sub.payments = [payment]
+
+        if is_free and accepted_policy_version_ids:
+            from app.services.club_policy_service import ClubPolicyService
+            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
+                club_id=sub.club_id,
+                user_id=user_id,
+                activity="membership",
+                accepted_policy_version_ids=accepted_policy_version_ids,
+                transaction_type="membership_renewal",
+                transaction_id=new_sub.id,
+                transaction_reference=payment.reference,
+                commit=False,
+            )
 
         await self.db.commit()
 

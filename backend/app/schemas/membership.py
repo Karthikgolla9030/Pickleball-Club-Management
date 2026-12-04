@@ -339,6 +339,11 @@ class PlayerSubscribeRequest(BaseModel):
         return self
 
 
+class PlayerRenewSubscriptionRequest(BaseModel):
+    """Payload for player renewing an existing membership subscription."""
+    accepted_policy_version_ids: list[UUID] | None = None
+
+
 # Backward-compatibility aliases
 CreateMembershipPlanRequest = MembershipPlanCreate
 UpdateMembershipPlanRequest = MembershipPlanUpdate

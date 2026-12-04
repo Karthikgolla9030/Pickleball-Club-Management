@@ -16,7 +16,7 @@
  *   - Real backend data integration with separate loading, error, and empty states
  */
 
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -83,13 +83,29 @@ export default function PlayerEventsScreen() {
   const [activeTab, setActiveTab] = useState<MainTab>('discover');
   const [selectedDetailEvent, setSelectedDetailEvent] = useState<ClubEvent | null>(null);
   const [checkoutEvent, setCheckoutEvent] = useState<ClubEvent | null>(null);
-  const [waitlistPolicyState, setWaitlistPolicyState] = useState<PolicyAgreementState>({
-    isLoading: false,
-    canProceed: true,
+  const [waitlistPolicyState, setWaitlistPolicyState] = useState<PolicyAgreementState>(() => ({
+    isLoading: Boolean(effectiveClubId),
+    canProceed: !effectiveClubId,
     hasPolicies: false,
     mandatoryPendingCount: 0,
     acceptedVersionIds: [],
-  });
+  }));
+
+  useEffect(() => {
+    const targetClubId = selectedDetailEvent?.club_id;
+    const needsWaitlistPolicy =
+      Boolean(targetClubId) &&
+      selectedDetailEvent?.capacity !== null &&
+      selectedDetailEvent !== null &&
+      selectedDetailEvent.registered_count >= selectedDetailEvent.capacity;
+    setWaitlistPolicyState({
+      isLoading: needsWaitlistPolicy,
+      canProceed: !needsWaitlistPolicy,
+      hasPolicies: false,
+      mandatoryPendingCount: 0,
+      acceptedVersionIds: [],
+    });
+  }, [selectedDetailEvent?.id, selectedDetailEvent?.club_id]);
 
   const eventBannerSlides: BannerSlide[] = useMemo(
     () => [
@@ -822,7 +838,7 @@ export default function PlayerEventsScreen() {
                     selectedDetailEvent.capacity !== null &&
                     selectedDetailEvent.registered_count >=
                       selectedDetailEvent.capacity &&
-                    !waitlistPolicyState.canProceed,
+                    (waitlistPolicyState.isLoading || !waitlistPolicyState.canProceed),
                   onPress: () => handleRegister(selectedDetailEvent),
                 },
             ]

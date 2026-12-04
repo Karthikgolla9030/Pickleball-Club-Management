@@ -16,7 +16,7 @@
  *   - Preserves player bottom navigation with generous safe area scroll padding
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -190,20 +190,40 @@ export default function PublicClubDetailScreen() {
   const [joinChoiceModalVisible, setJoinChoiceModalVisible] = useState(false);
   const [applicationMessage, setApplicationMessage] = useState('');
   const [selectedPlanForSubscribe, setSelectedPlanForSubscribe] = useState<MembershipPlan | null>(null);
-  const [joinPolicyState, setJoinPolicyState] = useState<PolicyAgreementState>({
-    isLoading: false,
-    canProceed: true,
+  const [joinPolicyState, setJoinPolicyState] = useState<PolicyAgreementState>(() => ({
+    isLoading: Boolean(clubId),
+    canProceed: !clubId,
     hasPolicies: false,
     mandatoryPendingCount: 0,
     acceptedVersionIds: [],
-  });
-  const [reqPolicyState, setReqPolicyState] = useState<PolicyAgreementState>({
-    isLoading: false,
-    canProceed: true,
+  }));
+  const [reqPolicyState, setReqPolicyState] = useState<PolicyAgreementState>(() => ({
+    isLoading: Boolean(clubId),
+    canProceed: !clubId,
     hasPolicies: false,
     mandatoryPendingCount: 0,
     acceptedVersionIds: [],
-  });
+  }));
+
+  useEffect(() => {
+    setJoinPolicyState({
+      isLoading: Boolean(clubId),
+      canProceed: !clubId,
+      hasPolicies: false,
+      mandatoryPendingCount: 0,
+      acceptedVersionIds: [],
+    });
+  }, [joinChoiceModalVisible, clubId]);
+
+  useEffect(() => {
+    setReqPolicyState({
+      isLoading: Boolean(clubId),
+      canProceed: !clubId,
+      hasPolicies: false,
+      mandatoryPendingCount: 0,
+      acceptedVersionIds: [],
+    });
+  }, [modalVisible, clubId]);
 
   const handleJoinClub = async () => {
     if (!clubId || isJoiningClub || !joinPolicyState.canProceed) return;
@@ -438,7 +458,7 @@ export default function PublicClubDetailScreen() {
               <Button
                 label={isSubmitting ? 'Submitting...' : 'Submit Application'}
                 onPress={handleSubmitApplication}
-                disabled={isSubmitting || !reqPolicyState.canProceed}
+                disabled={isSubmitting || reqPolicyState.isLoading || !reqPolicyState.canProceed}
                 style={{ width: '100%' }}
               />
             </View>
@@ -588,10 +608,10 @@ export default function PublicClubDetailScreen() {
                     <TouchableOpacity
                       style={[
                         styles.joinFreeBtn,
-                        (isJoiningClub || !joinPolicyState.canProceed) && { opacity: 0.55 },
+                        (isJoiningClub || joinPolicyState.isLoading || !joinPolicyState.canProceed) && { opacity: 0.55 },
                       ]}
                       onPress={handleJoinClub}
-                      disabled={isJoiningClub || !joinPolicyState.canProceed}
+                      disabled={isJoiningClub || joinPolicyState.isLoading || !joinPolicyState.canProceed}
                       activeOpacity={0.88}
                       accessibilityRole="button"
                       accessibilityLabel="Join Club for Free"

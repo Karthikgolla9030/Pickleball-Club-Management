@@ -898,6 +898,52 @@ class ClubPolicyService:
             UUID(str(v)) for v in (accepted_policy_version_ids or []) if v is not None
         }
 
+        valid_by_version_id = {item.version_id: item for item in policies_resp.items}
+        extra_ids = provided_ids - set(valid_by_version_id.keys())
+        if extra_ids:
+            extra_res = await self.db.execute(
+                select(ClubPolicyVersion, ClubPolicy)
+                .join(ClubPolicy, ClubPolicyVersion.policy_id == ClubPolicy.id)
+                .where(
+                    ClubPolicyVersion.id.in_(list(extra_ids)),
+                    ClubPolicyVersion.club_id == club_id,
+                    ClubPolicy.club_id == club_id,
+                )
+            )
+            found_rows = {ver.id: (ver, pol) for ver, pol in extra_res.all()}
+            normalized_activity = activity.strip().lower()
+            for eid in extra_ids:
+                pair = found_rows.get(eid)
+                if not pair:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Club policy version {eid} was not found for this club",
+                    )
+                ver, pol = pair
+                activities = [str(a).strip().lower() for a in (ver.applicable_activities or []) if str(a).strip()]
+                if normalized_activity not in activities:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Policy '{ver.title}' does not apply to '{normalized_activity}'",
+                    )
+                # Superseded version of a currently published policy (e.g. player checked out
+                # right before a newer version published): let re-acceptance check (422) below handle it.
+                is_superseded_of_live_policy = (
+                    not pol.is_archived
+                    and pol.current_published_version_id is not None
+                    and pol.current_published_version_id != ver.id
+                    and ver.status == ClubPolicyVersionStatus.ARCHIVED.value
+                )
+                if not is_superseded_of_live_policy and (
+                    pol.is_archived
+                    or ver.status != ClubPolicyVersionStatus.PUBLISHED.value
+                    or pol.current_published_version_id != ver.id
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Policy '{ver.title}' version {ver.version_label} is not currently published",
+                    )
+
         missing_titles: list[str] = []
         to_record: list[PlayerClubPolicyItem] = []
 

@@ -61,7 +61,7 @@ export function TransactionPolicyAgreementBlock({
   activity,
   onStateChange,
 }: TransactionPolicyAgreementBlockProps) {
-  const { data, isLoading } = usePublicClubPolicies(
+  const { data, isLoading, isError, refetch } = usePublicClubPolicies(
     clubId,
     { activity },
     Boolean(clubId)
@@ -79,6 +79,13 @@ export function TransactionPolicyAgreementBlock({
   }, [clubId, activity]);
 
   const { canProceed, mandatoryPendingCount, acceptedVersionIds } = useMemo(() => {
+    if (!clubId) {
+      return {
+        canProceed: true,
+        mandatoryPendingCount: 0,
+        acceptedVersionIds: [],
+      };
+    }
     let pending = 0;
     const accepted: string[] = [];
     for (const pol of items) {
@@ -94,11 +101,11 @@ export function TransactionPolicyAgreementBlock({
       }
     }
     return {
-      canProceed: !isLoading && pending === 0,
+      canProceed: !isLoading && !isError && pending === 0,
       mandatoryPendingCount: pending,
       acceptedVersionIds: accepted,
     };
-  }, [items, checkedVersionIds, isLoading]);
+  }, [clubId, items, checkedVersionIds, isLoading, isError]);
 
   useEffect(() => {
     onStateChangeRef.current({
@@ -122,6 +129,26 @@ export function TransactionPolicyAgreementBlock({
       <View style={styles.loadingCard}>
         <ActivityIndicator size="small" color="#18794E" />
         <AppText style={styles.loadingText}>Checking applicable club policies...</AppText>
+      </View>
+    );
+  }
+  if (isError) {
+    return (
+      <View style={styles.errorCard}>
+        <ShieldAlert size={16} color="#B91C1C" />
+        <View style={{ flex: 1, gap: 2 }}>
+          <AppText style={styles.errorTitle}>Unable to load club policies</AppText>
+          <AppText style={styles.errorSubtitle}>
+            Policy verification is required before continuing.
+          </AppText>
+        </View>
+        <TouchableOpacity
+          style={styles.retryBtn}
+          onPress={() => refetch()}
+          activeOpacity={0.78}
+        >
+          <AppText style={styles.retryBtnText}>Retry</AppText>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -304,6 +331,38 @@ const styles = StyleSheet.create({
   loadingText: {
     fontSize: 12.5,
     color: '#5B6D67',
+  },
+  errorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    padding: 12,
+  },
+  errorTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#991B1B',
+  },
+  errorSubtitle: {
+    fontSize: 11.5,
+    color: '#B91C1C',
+  },
+  retryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+  },
+  retryBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#B91C1C',
   },
   container: {
     backgroundColor: '#F8FBF9',

@@ -35,6 +35,7 @@ from app.schemas.club_player_membership import (
 from app.schemas.membership import (
     MemberSubscriptionResponse,
     PlayerMembershipView,
+    PlayerRenewSubscriptionRequest,
     PlayerSubscribeRequest,
 )
 from app.schemas.payment import PlayerPaymentResponse
@@ -470,6 +471,7 @@ async def player_subscribe(
 )
 async def player_renew_subscription(
     subscription_id: UUID,
+    payload: PlayerRenewSubscriptionRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> MemberSubscriptionResponse:
@@ -477,6 +479,7 @@ async def player_renew_subscription(
     return await MemberSubscriptionService(db).player_renew_subscription(
         subscription_id=subscription_id,
         user_id=current_user.id,
+        accepted_policy_version_ids=payload.accepted_policy_version_ids if payload else None,
     )
 
 

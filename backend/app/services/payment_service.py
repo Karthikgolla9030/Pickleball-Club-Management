@@ -135,6 +135,82 @@ class PaymentService:
         self.league_repo = LeagueRepository(db)
         self.plan_repo = MembershipPlanRepository(db)
 
+    @staticmethod
+    def _parse_payment_meta(payment: Payment) -> dict[str, Any]:
+        """Extract structured metadata JSON from payment.notes `[META]{...}` payloads."""
+        if not payment.notes or "[META]" not in payment.notes:
+            return {}
+        try:
+            return json.loads(payment.notes.split("[META]", 1)[1])
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _upsert_payment_meta(payment: Payment, meta: dict[str, Any]) -> None:
+        """Preserve any human-readable prefix before `[META]` while updating metadata JSON."""
+        human_prefix = ""
+        if payment.notes:
+            human_prefix = payment.notes.split("[META]", 1)[0].strip() if "[META]" in payment.notes else payment.notes.strip()
+        meta_json = f"[META]{json.dumps(meta)}"
+        payment.notes = f"{human_prefix}\n{meta_json}" if human_prefix else meta_json
+
+    async def _record_policy_acceptances_for_payment(
+        self,
+        *,
+        payment: Payment,
+        meta: dict[str, Any],
+        user_id: UUID,
+        fallback_transaction_id: UUID | None = None,
+        transaction_type: str | None = None,
+    ) -> None:
+        """
+        Verify mandatory policies and persist ClubPolicyAcceptance rows atomically.
+
+        For pending paid membership subscriptions/renewals, validates mandatory policies
+        upfront and keeps accepted version IDs inside payment metadata without creating
+        ClubPolicyAcceptance rows until the payment transitions to SUCCEEDED.
+        """
+        from app.services.club_policy_service import ClubPolicyService
+
+        raw_ids = meta.get("accepted_policy_version_ids") or []
+        accepted_ids: list[UUID] = []
+        for vid in raw_ids:
+            if not vid:
+                continue
+            try:
+                accepted_ids.append(UUID(str(vid)))
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid club policy version ID: {vid}",
+                ) from exc
+
+        policy_svc = ClubPolicyService(self.db)
+        if payment.purpose == PaymentPurpose.MEMBERSHIP and payment.status != PaymentStatus.SUCCEEDED:
+            verified = await policy_svc.verify_mandatory_policies_accepted(
+                club_id=payment.club_id,
+                user_id=user_id,
+                activity=payment.purpose.value,
+                accepted_policy_version_ids=accepted_ids,
+            )
+            if verified or accepted_ids:
+                meta["accepted_policy_version_ids"] = [str(v) for v in accepted_ids]
+                self._upsert_payment_meta(payment, meta)
+            return
+
+        tx_id = fallback_transaction_id or payment.subscription_id or payment.booking_id or payment.id
+        tx_type = transaction_type or meta.get("policy_transaction_type") or payment.purpose.value
+        await policy_svc.enforce_and_record_transaction_acceptances(
+            club_id=payment.club_id,
+            user_id=user_id,
+            activity=payment.purpose.value,
+            accepted_policy_version_ids=accepted_ids,
+            transaction_type=tx_type,
+            transaction_id=tx_id,
+            transaction_reference=payment.reference,
+            commit=False,
+        )
+
     def validate_status_transition(
         self,
         current_status: PaymentStatus,
@@ -332,6 +408,20 @@ class PaymentService:
                             pm.joined_at = now
                         pm.updated_at = now
                 await self.db.flush()
+
+            meta = self._parse_payment_meta(payment)
+            if meta.get("accepted_policy_version_ids") or (
+                payment.subscription_id and payment.created_by_user_id == payment.player_id
+            ):
+                await self._record_policy_acceptances_for_payment(
+                    payment=payment,
+                    meta=meta,
+                    user_id=payment.player_id,
+                    fallback_transaction_id=payment.subscription_id or payment.id,
+                    transaction_type=meta.get("policy_transaction_type") or payment.purpose.value,
+                )
+
+            if sub:
                 try:
                     from app.core.events import EventType, dispatch_event
                     from app.services.notification_service import NotificationService
@@ -360,6 +450,15 @@ class PaymentService:
                 except Exception:
                     pass
         else:
+            meta = self._parse_payment_meta(payment)
+            if meta.get("accepted_policy_version_ids"):
+                await self._record_policy_acceptances_for_payment(
+                    payment=payment,
+                    meta=meta,
+                    user_id=payment.player_id,
+                    fallback_transaction_id=payment.booking_id or payment.id,
+                    transaction_type=meta.get("policy_transaction_type") or payment.purpose.value,
+                )
             try:
                 from app.services.notification_service import NotificationService
                 notif_svc = NotificationService(self.db)
@@ -1420,12 +1519,23 @@ class PaymentService:
             created_pay = await self.payment_repo.create(payment)
             await self.db.flush()
 
-            # Fulfill the activity and broadcast real-time events immediately
-            booking_or_reg = await self._fulfill_activity_and_notify(
-                payment=created_pay,
-                meta=meta_dict,
-                user_id=user_id,
-            )
+            # Fulfill the activity and record policy acceptances atomically
+            try:
+                booking_or_reg = await self._fulfill_activity_and_notify(
+                    payment=created_pay,
+                    meta=meta_dict,
+                    user_id=user_id,
+                )
+            except HTTPException:
+                await self.db.rollback()
+                raise
+            except Exception as exc:
+                await self.db.rollback()
+                logger.exception(f"Unexpected error during complimentary checkout fulfillment: {exc}")
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Unable to complete registration. Please try again.",
+                ) from exc
 
             return CheckoutInitiateResponse(
                 payment_id=created_pay.id,
@@ -1656,14 +1766,7 @@ class PaymentService:
             )
 
         now = datetime.now(timezone.utc)
-        # Parse metadata
-        meta: dict[str, Any] = {}
-        if payment.notes and "[META]" in payment.notes:
-            try:
-                meta_str = payment.notes.split("[META]", 1)[1]
-                meta = json.loads(meta_str)
-            except Exception:
-                meta = {}
+        meta = self._parse_payment_meta(payment)
 
         if not payload.collect_payment:
             # No active payment gateway connected: preserve PENDING status without faking payment completion
@@ -1676,11 +1779,23 @@ class PaymentService:
             payment.provider_payment_id = None
             payment.payment_method = PaymentMethod.OTHER
             payment.updated_at = now
-            booking_or_reg = await self._fulfill_activity_and_notify(
-                payment=payment,
-                meta=meta,
-                user_id=user_id,
-            )
+            try:
+                booking_or_reg = await self._fulfill_activity_and_notify(
+                    payment=payment,
+                    meta=meta,
+                    user_id=user_id,
+                )
+            except HTTPException:
+                await self.db.rollback()
+                raise
+            except Exception as exc:
+                await self.db.rollback()
+                logger.exception(f"Unexpected error during pending-collection fulfillment: {exc}")
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Unable to complete reservation right now. Please try again.",
+                ) from exc
+
             full = await self.payment_repo.get_by_id(payment.id)
             return CheckoutVerifyResponse(
                 success=True,
@@ -1724,11 +1839,50 @@ class PaymentService:
         payment.provider_payment_id = payload.provider_payment_id
         payment.updated_at = now
 
-        booking_or_reg = await self._fulfill_activity_and_notify(
-            payment=payment,
-            meta=meta,
-            user_id=user_id,
-        )
+        try:
+            booking_or_reg = await self._fulfill_activity_and_notify(
+                payment=payment,
+                meta=meta,
+                user_id=user_id,
+            )
+        except HTTPException as exc:
+            await self.db.rollback()
+            fresh_payment = await self.payment_repo.get_by_id(payload.payment_id)
+            if (
+                fresh_payment
+                and fresh_payment.amount > Decimal("0.00")
+                and fresh_payment.status != PaymentStatus.REFUNDED
+            ):
+                fresh_payment.status = PaymentStatus.REFUNDED
+                fresh_payment.refund_reason = (
+                    f"Fulfillment could not complete after payment verification ({exc.detail}). "
+                    "Automatic refund initiated."
+                )
+                fresh_payment.refunded_at = datetime.now(timezone.utc)
+                fresh_payment.refunded_amount = fresh_payment.amount
+                await self.db.commit()
+            raise
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(f"Unexpected error during paid checkout fulfillment: {exc}")
+            fresh_payment = await self.payment_repo.get_by_id(payload.payment_id)
+            if (
+                fresh_payment
+                and fresh_payment.amount > Decimal("0.00")
+                and fresh_payment.status != PaymentStatus.REFUNDED
+            ):
+                fresh_payment.status = PaymentStatus.REFUNDED
+                fresh_payment.refund_reason = (
+                    "Unexpected fulfillment failure after payment verification. "
+                    "Automatic refund initiated."
+                )
+                fresh_payment.refunded_at = datetime.now(timezone.utc)
+                fresh_payment.refunded_amount = fresh_payment.amount
+                await self.db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Unable to fulfill transaction after payment verification. A full refund has been initiated.",
+            ) from exc
 
         full = await self.payment_repo.get_by_id(payment.id)
         return CheckoutVerifyResponse(
@@ -1760,6 +1914,12 @@ class PaymentService:
             court_id = UUID(meta["court_id"]) if "court_id" in meta else None
             start_dt = datetime.fromisoformat(meta["start_at"]) if "start_at" in meta else None
             end_dt = datetime.fromisoformat(meta["end_at"]) if "end_at" in meta else None
+
+            if not (court_id and start_dt and end_dt):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Incomplete court booking checkout metadata.",
+                )
 
             if court_id and start_dt and end_dt:
                 conflicts = await self.booking_repo.find_conflicts(
@@ -1830,93 +1990,112 @@ class PaymentService:
 
         elif payment.purpose == PaymentPurpose.TOURNAMENT:
             tournament_id = payment.tournament_id or (UUID(meta["tournament_id"]) if "tournament_id" in meta else None)
-            if tournament_id:
-                try:
-                    from app.services.tournament_service import TournamentService
-                    from app.schemas.tournament_registration import PlayerSelfRegistrationRequest
+            if not tournament_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Tournament identifier is missing from checkout metadata.",
+                )
+            from app.repositories.tournament_registration_repository import TournamentRegistrationRepository
+            from app.repositories.club_player_membership_repository import ClubPlayerMembershipRepository
+            from app.models.tournament_registration import RegistrationStatus
+            from app.services.tournament_service import TournamentService
+            from app.schemas.tournament_registration import PlayerSelfRegistrationRequest
 
-                    partner_mem_id = None
-                    if meta.get("partner_membership_id"):
-                        try:
-                            partner_mem_id = UUID(str(meta["partner_membership_id"]))
-                        except (ValueError, TypeError):
-                            partner_mem_id = None
-
-                    age_val = None
-                    if meta.get("age"):
-                        try:
-                            age_val = int(meta["age"])
-                        except (ValueError, TypeError):
-                            age_val = None
-
-                    t_payload = PlayerSelfRegistrationRequest(
-                        partner_name=meta.get("partner_name"),
-                        partner_email=meta.get("partner_email"),
-                        partner_membership_id=partner_mem_id,
-                        partner_gender=meta.get("partner_gender"),
-                        team_name=meta.get("team_name"),
-                        skill_level=meta.get("skill_level"),
-                        partner_skill_level=meta.get("partner_skill_level"),
-                        gender=meta.get("gender"),
-                        age=age_val,
-                        phone=meta.get("phone"),
-                        phone_country_code=meta.get("phone_country_code"),
-                        notes=meta.get("notes"),
-                        payment_method="online",
+            existing_reg = None
+            t_obj = await self.tournament_repo.get_by_id(tournament_id)
+            if t_obj:
+                cpm = await ClubPlayerMembershipRepository(self.db).get_by_user_and_club(
+                    payment.player_id, t_obj.club_id
+                )
+                if cpm:
+                    candidate_reg = await TournamentRegistrationRepository(self.db).get_by_tournament_and_player(
+                        tournament_id, cpm.id
                     )
-                    t_res = await TournamentService(self.db).register_player(
-                        tournament_id=tournament_id,
-                        user_id=payment.player_id,
-                        payload=t_payload,
-                        skip_payment_creation=True,
-                    )
-                    booking_or_reg.update({
-                        "id": str(t_res.id),
-                        "tournament_id": str(tournament_id),
-                        "reference_number": t_res.reference_number,
-                        "status": t_res.status.value,
-                        "team_name": t_res.team_name,
-                    })
-                except Exception as e:
-                    logger.warning(f"Tournament auto-registration fulfillment: {e}")
+                    if candidate_reg and candidate_reg.status != RegistrationStatus.CANCELLED:
+                        existing_reg = candidate_reg
+
+            if existing_reg:
+                reg_ref = getattr(existing_reg, "reference_number", None) or f"REG-{now.year}-{existing_reg.id.hex[:6].upper()}"
+                booking_or_reg.update({
+                    "id": str(existing_reg.id),
+                    "tournament_id": str(tournament_id),
+                    "reference_number": reg_ref,
+                    "status": existing_reg.status.value,
+                    "team_name": getattr(existing_reg, "team_name", None),
+                })
+            else:
+                partner_mem_id = None
+                if meta.get("partner_membership_id"):
                     try:
-                        from app.repositories.tournament_registration_repository import TournamentRegistrationRepository
-                        from app.repositories.club_player_membership_repository import ClubPlayerMembershipRepository
-                        t_obj = await self.tournament_repo.get_by_id(tournament_id)
-                        if t_obj:
-                            cpm = await ClubPlayerMembershipRepository(self.db).get_by_user_and_club(payment.player_id, t_obj.club_id)
-                            if cpm:
-                                reg = await TournamentRegistrationRepository(self.db).get_by_membership_and_tournament(cpm.id, tournament_id)
-                                if reg:
-                                    booking_or_reg.update({
-                                        "id": str(reg.id),
-                                        "tournament_id": str(tournament_id),
-                                        "reference_number": reg.reference_number,
-                                        "status": reg.status.value,
-                                    })
-                    except Exception:
-                        pass
-                    booking_or_reg["tournament_id"] = str(tournament_id)
+                        partner_mem_id = UUID(str(meta["partner_membership_id"]))
+                    except (ValueError, TypeError):
+                        partner_mem_id = None
+
+                age_val = None
+                if meta.get("age"):
+                    try:
+                        age_val = int(meta["age"])
+                    except (ValueError, TypeError):
+                        age_val = None
+
+                t_payload = PlayerSelfRegistrationRequest(
+                    partner_name=meta.get("partner_name"),
+                    partner_email=meta.get("partner_email"),
+                    partner_membership_id=partner_mem_id,
+                    partner_gender=meta.get("partner_gender"),
+                    team_name=meta.get("team_name"),
+                    skill_level=meta.get("skill_level"),
+                    partner_skill_level=meta.get("partner_skill_level"),
+                    gender=meta.get("gender"),
+                    age=age_val,
+                    phone=meta.get("phone"),
+                    phone_country_code=meta.get("phone_country_code"),
+                    notes=meta.get("notes"),
+                    payment_method="online",
+                )
+                t_res = await TournamentService(self.db).register_player(
+                    tournament_id=tournament_id,
+                    user_id=payment.player_id,
+                    payload=t_payload,
+                    skip_payment_creation=True,
+                )
+                booking_or_reg.update({
+                    "id": str(t_res.id),
+                    "tournament_id": str(tournament_id),
+                    "reference_number": t_res.reference_number,
+                    "status": t_res.status.value,
+                    "team_name": t_res.team_name,
+                })
 
         elif payment.purpose == PaymentPurpose.EVENT:
             event_id = payment.event_id or (UUID(meta["event_id"]) if "event_id" in meta else None)
-            if event_id:
-                try:
-                    from app.services.event_service import EventService
-                    e_res = await EventService(self.db).register_player(
-                        event_id=event_id,
-                        user_id=payment.player_id,
-                        notes=meta.get("notes"),
-                        skip_payment_creation=True,
-                    )
-                    booking_or_reg.update({
-                        "event_id": str(event_id),
-                        "registration_id": str(e_res.id),
-                        "status": e_res.status.value,
-                    })
-                except Exception as e:
-                    logger.warning(f"Event auto-registration fulfillment: {e}")
-                    booking_or_reg["event_id"] = str(event_id)
+            if not event_id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Event identifier is missing from checkout metadata.",
+                )
+            existing_reg = await self.event_repo.get_active_registration_for_user(
+                event_id, payment.player_id
+            )
+            if existing_reg:
+                booking_or_reg.update({
+                    "event_id": str(event_id),
+                    "registration_id": str(existing_reg.id),
+                    "status": existing_reg.status.value,
+                })
+            else:
+                from app.services.event_service import EventService
+                e_res = await EventService(self.db).register_player(
+                    event_id=event_id,
+                    user_id=payment.player_id,
+                    notes=meta.get("notes"),
+                    skip_payment_creation=True,
+                )
+                booking_or_reg.update({
+                    "event_id": str(event_id),
+                    "registration_id": str(e_res.id),
+                    "status": e_res.status.value,
+                })
 
         elif payment.purpose == PaymentPurpose.LESSON:
             lesson_id = payment.lesson_id or (UUID(meta["lesson_id"]) if "lesson_id" in meta else None)
@@ -2039,79 +2218,104 @@ class PaymentService:
         elif payment.purpose == PaymentPurpose.MEMBERSHIP:
             if payment.subscription_id:
                 sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
-                if sub:
-                    today = date.today()
-                    now_dt = datetime.now(timezone.utc)
-                    if payment.status == PaymentStatus.SUCCEEDED:
-                        if sub.status == SubscriptionStatus.SCHEDULED and sub.start_date <= today <= sub.end_date:
-                            sub.status = SubscriptionStatus.ACTIVE
-                            sub.updated_at = now_dt
-                        if sub.player_membership_id:
-                            pm = await self.player_membership_repo.get_by_id(sub.player_membership_id)
-                            if pm and pm.status != PlayerMembershipStatus.ACTIVE:
-                                pm.status = PlayerMembershipStatus.ACTIVE
-                                if not pm.joined_at:
-                                    pm.joined_at = now_dt
-                                pm.updated_at = now_dt
-                    plan_name = sub.plan.name if sub.plan else "Membership Plan"
-                    booking_or_reg.update({
-                        "subscription_id": str(sub.id),
-                        "plan_name": plan_name,
-                        "status": sub.status.value,
-                    })
+                if not sub:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Referenced membership subscription was not found.",
+                    )
+                today = date.today()
+                now_dt = datetime.now(timezone.utc)
+                if payment.status == PaymentStatus.SUCCEEDED:
+                    if sub.status == SubscriptionStatus.SCHEDULED and sub.start_date <= today <= sub.end_date:
+                        sub.status = SubscriptionStatus.ACTIVE
+                        sub.updated_at = now_dt
+                    if sub.player_membership_id:
+                        pm = await self.player_membership_repo.get_by_id(sub.player_membership_id)
+                        if pm and pm.status != PlayerMembershipStatus.ACTIVE:
+                            pm.status = PlayerMembershipStatus.ACTIVE
+                            if not pm.joined_at:
+                                pm.joined_at = now_dt
+                            pm.updated_at = now_dt
+                plan_name = sub.plan.name if sub.plan else "Membership Plan"
+                booking_or_reg.update({
+                    "subscription_id": str(sub.id),
+                    "plan_name": plan_name,
+                    "status": sub.status.value if payment.status == PaymentStatus.SUCCEEDED else "pending",
+                })
             elif "plan_id" in meta and payment.status == PaymentStatus.SUCCEEDED:
-                try:
-                    from app.repositories.membership_plan_repository import MembershipPlanRepository
-                    from app.services.membership_plan_service import MembershipPlanService
-                    plan_id = UUID(meta["plan_id"])
-                    plan = await MembershipPlanRepository(self.db).get_by_id(plan_id, club_id=payment.club_id)
-                    if plan:
-                        now_dt = datetime.now(timezone.utc)
-                        today = date.today()
-                        pm = await self.player_membership_repo.get_by_user_and_club(
-                            user_id=payment.player_id,
-                            club_id=payment.club_id,
-                        )
-                        if not pm:
-                            pm = await self.player_membership_repo.create(
-                                user_id=payment.player_id,
-                                club_id=payment.club_id,
-                                status=PlayerMembershipStatus.ACTIVE,
-                                joined_at=now_dt,
-                            )
-                        elif pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED):
-                            pm = await self.player_membership_repo.update(
-                                pm,
-                                status=PlayerMembershipStatus.ACTIVE,
-                                joined_at=pm.joined_at or now_dt,
-                                clear_expires_at=True,
-                            )
-                        sub = await self.subscription_repo.get_active_or_scheduled_for_player_in_club(
-                            player_membership_id=pm.id,
-                            club_id=payment.club_id,
-                        )
-                        if not sub:
-                            end_date = MembershipPlanService.calculate_end_date(
-                                start=today,
-                                unit=plan.duration_unit,
-                            )
-                            sub = await self.subscription_repo.create(
-                                club_id=payment.club_id,
-                                player_membership_id=pm.id,
-                                membership_plan_id=plan.id,
-                                start_date=today,
-                                end_date=end_date,
-                                status=SubscriptionStatus.ACTIVE,
-                                auto_renew=True,
-                            )
-                        payment.subscription_id = sub.id
-                        booking_or_reg.update({
-                            "subscription_id": str(sub.id),
-                            "plan_name": plan.name,
-                            "status": sub.status.value,
-                        })
-                except Exception as e:
-                    logger.warning(f"Subscription fulfillment: {e}")
+                from app.repositories.membership_plan_repository import MembershipPlanRepository
+                from app.services.membership_plan_service import MembershipPlanService
+                plan_id = UUID(meta["plan_id"])
+                plan = await MembershipPlanRepository(self.db).get_by_id(plan_id, club_id=payment.club_id)
+                if not plan:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Membership plan not found in this club.",
+                    )
+                now_dt = datetime.now(timezone.utc)
+                today = date.today()
+                pm = await self.player_membership_repo.get_by_user_and_club(
+                    user_id=payment.player_id,
+                    club_id=payment.club_id,
+                )
+                if not pm:
+                    pm = await self.player_membership_repo.create(
+                        user_id=payment.player_id,
+                        club_id=payment.club_id,
+                        status=PlayerMembershipStatus.ACTIVE,
+                        joined_at=now_dt,
+                    )
+                elif pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED):
+                    pm = await self.player_membership_repo.update(
+                        pm,
+                        status=PlayerMembershipStatus.ACTIVE,
+                        joined_at=pm.joined_at or now_dt,
+                        clear_expires_at=True,
+                    )
+                sub = await self.subscription_repo.get_active_or_scheduled_for_player_in_club(
+                    player_membership_id=pm.id,
+                    club_id=payment.club_id,
+                )
+                if not sub:
+                    end_date = MembershipPlanService.calculate_end_date(
+                        start=today,
+                        unit=plan.duration_unit,
+                    )
+                    sub = await self.subscription_repo.create(
+                        club_id=payment.club_id,
+                        player_membership_id=pm.id,
+                        membership_plan_id=plan.id,
+                        start_date=today,
+                        end_date=end_date,
+                        status=SubscriptionStatus.ACTIVE,
+                        auto_renew=True,
+                    )
+                payment.subscription_id = sub.id
+                booking_or_reg.update({
+                    "subscription_id": str(sub.id),
+                    "plan_name": plan.name,
+                    "status": sub.status.value,
+                })
+            elif "plan_id" in meta:
+                booking_or_reg["status"] = "pending"
+
+        # Record auditable club policy acceptances atomically BEFORE committing or notifying
+        raw_tx_id = (
+            booking_or_reg.get("booking_id")
+            or booking_or_reg.get("registration_id")
+            or booking_or_reg.get("subscription_id")
+            or booking_or_reg.get("team_id")
+            or booking_or_reg.get("id")
+            or payment.id
+        )
+        tx_id = UUID(str(raw_tx_id)) if raw_tx_id else payment.id
+        await self._record_policy_acceptances_for_payment(
+            payment=payment,
+            meta=meta,
+            user_id=user_id,
+            fallback_transaction_id=tx_id,
+            transaction_type=meta.get("policy_transaction_type") or payment.purpose.value,
+        )
 
         # Send in-app notification
         try:
@@ -2142,38 +2346,6 @@ class PaymentService:
             )
         except Exception:
             pass
-
-        # Record auditable club policy acceptances linked to this fulfilled transaction
-        try:
-            from app.services.club_policy_service import ClubPolicyService
-            accepted_ids = [
-                UUID(str(vid))
-                for vid in (meta.get("accepted_policy_version_ids") or [])
-                if vid
-            ]
-            raw_tx_id = (
-                booking_or_reg.get("booking_id")
-                or booking_or_reg.get("registration_id")
-                or booking_or_reg.get("subscription_id")
-                or booking_or_reg.get("team_id")
-                or booking_or_reg.get("id")
-                or payment.id
-            )
-            tx_id = UUID(str(raw_tx_id)) if raw_tx_id else payment.id
-            await ClubPolicyService(self.db).enforce_and_record_transaction_acceptances(
-                club_id=payment.club_id,
-                user_id=user_id,
-                activity=payment.purpose.value,
-                accepted_policy_version_ids=accepted_ids,
-                transaction_type=payment.purpose.value,
-                transaction_id=tx_id,
-                transaction_reference=payment.reference,
-                commit=False,
-            )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.warning(f"Policy acceptance recording error during payment fulfillment: {e}")
 
         await self.db.commit()
 
@@ -2384,74 +2556,33 @@ class PaymentService:
                     if provider_payment_id:
                         payment.provider_payment_id = provider_payment_id
 
-                    # Parse metadata to fulfill booking if user disconnected before verification
-                    meta: dict[str, Any] = {}
-                    if payment.notes and "[META]" in payment.notes:
-                        try:
-                            meta = json.loads(payment.notes.split("[META]", 1)[1])
-                        except Exception:
-                            meta = {}
-                    reg_dict: dict[str, Any] = {}
-                    if payment.purpose == PaymentPurpose.COURT_BOOKING and not payment.booking_id:
-                        court_id = UUID(meta["court_id"]) if "court_id" in meta else None
-                        start_dt = datetime.fromisoformat(meta["start_at"]) if "start_at" in meta else None
-                        end_dt = datetime.fromisoformat(meta["end_at"]) if "end_at" in meta else None
-                        if court_id and start_dt and end_dt:
-                            conflicts = await self.booking_repo.find_conflicts(court_id=court_id, start_at=start_dt, end_at=end_dt)
-                            if not conflicts:
-                                is_staff_booking = bool(meta.get("staff_booking", False))
-                                target_player_id = None
-                                if meta.get("player_id"):
-                                    try:
-                                        target_player_id = UUID(str(meta["player_id"]))
-                                    except Exception:
-                                        target_player_id = None
-                                elif not is_staff_booking:
-                                    target_player_id = payment.player_id
-
-                                booking_type = BookingType.STAFF if is_staff_booking else BookingType.PLAYER
-                                booking_notes = meta.get("notes")
-                                if is_staff_booking and meta.get("guest_name"):
-                                    prefix = f"Walk-in Guest: {meta['guest_name']}"
-                                    booking_notes = f"{prefix}\n{booking_notes}" if booking_notes else prefix
-
-                                raw_player_count = meta.get("player_count")
-                                parsed_player_count = int(raw_player_count) if raw_player_count is not None and str(raw_player_count).isdigit() else None
-
-                                booking = await self.booking_repo.create(
-                                    club_id=payment.club_id,
-                                    court_id=court_id,
-                                    player_id=target_player_id,
-                                    created_by_user_id=payment.player_id,
-                                    booking_type=booking_type,
-                                    start_at=start_dt,
-                                    end_at=end_dt,
-                                    status=BookingStatus.CONFIRMED,
-                                    notes=booking_notes,
-                                    price_per_hour=Decimal(str(meta.get("hourly_rate", "40.00"))),
-                                    total_price=payment.amount,
-                                    currency=payment.currency,
-                                    player_count=parsed_player_count,
-                                )
-                                payment.booking_id = booking.id
-
-                    elif payment.purpose == PaymentPurpose.LESSON and payment.lesson_id:
-                        existing_reg = await self.lesson_reg_repo.get_active_registration_for_user(
-                            payment.lesson_id, payment.player_id
+                    # Fulfill activity and record policy acceptances atomically when payment succeeds via webhook
+                    webhook_payment_id = payment.id
+                    webhook_player_id = payment.player_id
+                    meta = self._parse_payment_meta(payment)
+                    try:
+                        await self._fulfill_activity_and_notify(
+                            payment=payment,
+                            meta=meta,
+                            user_id=webhook_player_id,
                         )
-                        if not existing_reg:
-                            try:
-                                from app.services.lesson_service import LessonService
-                                await LessonService(self.db).register_player(
-                                    lesson_id=payment.lesson_id,
-                                    user_id=payment.player_id,
-                                    notes=meta.get("notes"),
-                                    skip_payment_creation=True,
-                                )
-                            except Exception as e:
-                                logger.error(f"Webhook lesson auto-registration failed: {e}")
-
-                    await self.db.commit()
+                    except Exception as fulfill_err:
+                        logger.error(f"Webhook fulfillment failed for payment {webhook_payment_id}: {fulfill_err}")
+                        await self.db.rollback()
+                        fresh_pay = await self.payment_repo.get_by_id(webhook_payment_id)
+                        if (
+                            fresh_pay
+                            and fresh_pay.amount > Decimal("0.00")
+                            and fresh_pay.status != PaymentStatus.REFUNDED
+                        ):
+                            fresh_pay.status = PaymentStatus.REFUNDED
+                            fresh_pay.refund_reason = (
+                                f"Webhook fulfillment failed after capture ({fulfill_err}). "
+                                "Automatic refund initiated."
+                            )
+                            fresh_pay.refunded_at = datetime.now(timezone.utc)
+                            fresh_pay.refunded_amount = fresh_pay.amount
+                            await self.db.commit()
 
                 elif is_failure:
                     payment.status = PaymentStatus.FAILED

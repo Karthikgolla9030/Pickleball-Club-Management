@@ -2621,7 +2621,7 @@ class TournamentService:
                 accepted_policy_version_ids=payload.accepted_policy_version_ids,
                 transaction_type="tournament",
                 transaction_id=reg.id,
-                transaction_reference=reg.reference_number,
+                transaction_reference=ref_no,
                 commit=False,
             )
 
