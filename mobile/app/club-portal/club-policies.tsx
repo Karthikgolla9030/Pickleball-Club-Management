@@ -364,12 +364,11 @@ export default function ClubPoliciesScreen() {
   const renderEmptyState = () => {
     if (allPolicies.length === 0) {
       return {
-        title: 'No club policies created yet',
+        title: 'No policies yet',
         subtitle:
-          'Publish booking, cancellation, refund, or safety rules so players review and accept them clearly.',
-        actionLabel: 'Add Policy',
-        onAction: openCreatePolicy,
-        primaryAction: true,
+          'Create and publish club policies to communicate your rules and requirements to players.',
+        actionLabel: null as string | null,
+        onAction: undefined as (() => void) | undefined,
       };
     }
 
@@ -379,7 +378,6 @@ export default function ClubPoliciesScreen() {
         subtitle: `No policies match "${searchQuery.trim()}" with the selected filters. Try another search term or clear your query.`,
         actionLabel: 'Clear Search',
         onAction: () => setSearchQuery(''),
-        primaryAction: false,
       };
     }
 
@@ -391,7 +389,6 @@ export default function ClubPoliciesScreen() {
         }policies under ${selectedCategoryLabel}.`,
         actionLabel: 'Reset Category',
         onAction: () => setSelectedCategory('all'),
-        primaryAction: false,
       };
     }
 
@@ -402,9 +399,8 @@ export default function ClubPoliciesScreen() {
           counts.draft > 0
             ? `You have ${counts.draft} saved draft${counts.draft === 1 ? '' : 's'}. Review and publish a draft to make it active for players.`
             : 'Draft policies stay hidden from players until you publish them.',
-        actionLabel: counts.draft > 0 ? 'View Drafts' : 'Add Policy',
-        onAction: counts.draft > 0 ? () => setStatusTab('draft') : openCreatePolicy,
-        primaryAction: counts.draft === 0,
+        actionLabel: counts.draft > 0 ? 'View Drafts' : 'View All',
+        onAction: () => setStatusTab(counts.draft > 0 ? 'draft' : 'all'),
       };
     }
 
@@ -412,10 +408,9 @@ export default function ClubPoliciesScreen() {
       return {
         title: 'No draft policies',
         subtitle:
-          'Create a new policy draft or edit a published policy to prepare changes safely before publishing.',
-        actionLabel: 'Add Policy',
-        onAction: openCreatePolicy,
-        primaryAction: true,
+          'New drafts or edits to published policies appear here before you publish them.',
+        actionLabel: 'View All',
+        onAction: () => setStatusTab('all'),
       };
     }
 
@@ -426,20 +421,18 @@ export default function ClubPoliciesScreen() {
           'Archived policies are stored here when retired from active club flows, with full version and acceptance history preserved.',
         actionLabel: null,
         onAction: undefined,
-        primaryAction: false,
       };
     }
 
     return {
       title: 'No policies found',
-      subtitle: 'Try resetting your filters or creating a new policy.',
+      subtitle: 'Try resetting your filters to view existing club policies.',
       actionLabel: 'Reset Filters',
       onAction: () => {
         setStatusTab('all');
         setSelectedCategory('all');
         setSearchQuery('');
       },
-      primaryAction: false,
     };
   };
 
@@ -489,21 +482,8 @@ export default function ClubPoliciesScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.innerContainer}>
-          {/* Compact Page Introduction */}
-          <View style={styles.introSection}>
-            <View style={styles.introTextCol}>
-              <AppText style={styles.pageTitle}>Club Policies</AppText>
-              <AppText style={styles.pageDescription}>
-                Manage the rules and policies that apply to players participating in your club.
-              </AppText>
-              {allPolicies.length > 0 ? (
-                <AppText style={styles.summaryMeta}>
-                  {counts.all} total · {counts.published} published · {counts.draft} draft
-                  {counts.draft === 1 ? '' : 's'}
-                </AppText>
-              ) : null}
-            </View>
-
+          {/* Single Primary Action aligned neatly right below header */}
+          <View style={styles.topActionRow}>
             <TouchableOpacity
               style={styles.addPolicyBtn}
               onPress={openCreatePolicy}
@@ -511,7 +491,7 @@ export default function ClubPoliciesScreen() {
               accessibilityRole="button"
               accessibilityLabel="Add Policy"
             >
-              <Plus size={16} color="#FFFFFF" strokeWidth={2.4} />
+              <Plus size={15} color="#FFFFFF" strokeWidth={2.4} />
               <AppText style={styles.addPolicyBtnText}>Add Policy</AppText>
             </TouchableOpacity>
           </View>
@@ -606,28 +586,18 @@ export default function ClubPoliciesScreen() {
           ) : filteredPolicies.length === 0 ? (
             <View style={styles.emptyBox}>
               <View style={styles.emptyIconCircle}>
-                <ScrollText size={22} color={Colors.brand.primary} strokeWidth={1.9} />
+                <ScrollText size={21} color={Colors.brand.primary} strokeWidth={1.85} />
               </View>
               <AppText style={styles.emptyTitle}>{emptyCfg.title}</AppText>
               <AppText style={styles.emptySubtitle}>{emptyCfg.subtitle}</AppText>
               {emptyCfg.actionLabel && emptyCfg.onAction ? (
                 <TouchableOpacity
-                  style={
-                    emptyCfg.primaryAction ? styles.emptyPrimaryBtn : styles.emptySecondaryBtn
-                  }
+                  style={styles.emptySecondaryBtn}
                   onPress={emptyCfg.onAction}
                   activeOpacity={0.85}
+                  accessibilityRole="button"
                 >
-                  {emptyCfg.primaryAction ? (
-                    <Plus size={15} color="#FFFFFF" strokeWidth={2.2} />
-                  ) : null}
-                  <AppText
-                    style={
-                      emptyCfg.primaryAction
-                        ? styles.emptyPrimaryBtnText
-                        : styles.emptySecondaryBtnText
-                    }
-                  >
+                  <AppText style={styles.emptySecondaryBtnText}>
                     {emptyCfg.actionLabel}
                   </AppText>
                 </TouchableOpacity>
@@ -835,50 +805,25 @@ export default function ClubPoliciesScreen() {
 const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: Spacing[4],
-    paddingTop: Spacing[4],
+    paddingTop: 12,
   },
   innerContainer: {
     width: '100%',
     maxWidth: 820,
     alignSelf: 'center',
-    gap: 14,
-  },
-  introSection: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
     gap: 12,
-    paddingHorizontal: 2,
   },
-  introTextCol: {
-    flex: 1,
-    minWidth: 200,
-    gap: 4,
-  },
-  pageTitle: {
-    fontSize: 19.5,
-    fontWeight: '700',
-    color: Colors.text.primary,
-    letterSpacing: -0.3,
-  },
-  pageDescription: {
-    fontSize: 13,
-    lineHeight: 18.5,
-    color: Colors.text.secondary,
-  },
-  summaryMeta: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: Colors.brand.primary,
-    marginTop: 1,
+  topActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
   },
   addPolicyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: Colors.brand.primary,
-    height: 40,
+    height: 38,
     paddingHorizontal: 14,
     borderRadius: 10,
   },
@@ -998,18 +943,18 @@ const styles = StyleSheet.create({
   },
   emptyBox: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: '#E1ECE6',
-    paddingVertical: 28,
+    paddingVertical: 26,
     paddingHorizontal: 20,
     alignItems: 'center',
     gap: 8,
   },
   emptyIconCircle: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: '#E7F5EE',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1026,22 +971,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     color: Colors.text.secondary,
     textAlign: 'center',
-    maxWidth: 400,
-  },
-  emptyPrimaryBtn: {
-    marginTop: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.brand.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
-  },
-  emptyPrimaryBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: '#FFFFFF',
+    maxWidth: 380,
   },
   emptySecondaryBtn: {
     marginTop: 6,
