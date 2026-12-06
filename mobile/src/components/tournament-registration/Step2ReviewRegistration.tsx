@@ -329,8 +329,10 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 12,
     paddingBottom: 8,
     borderBottomWidth: 1,
@@ -355,17 +357,23 @@ const styles = StyleSheet.create({
   },
   infoRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
+    gap: 12,
   },
   infoLabel: {
     fontSize: 12.5,
     color: '#64748B',
+    flexShrink: 0,
   },
   infoValue: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '600',
     color: '#0F2E28',
+    textAlign: 'right',
   },
   playerReviewItem: {
     flexDirection: 'row',
@@ -388,10 +396,13 @@ const styles = StyleSheet.create({
   },
   playerDetailsBlock: {
     flex: 1,
+    minWidth: 0,
   },
   playerNameRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    gap: 4,
     marginBottom: 6,
   },
   playerNameText: {

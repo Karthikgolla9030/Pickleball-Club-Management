@@ -1256,6 +1256,7 @@ const styles = StyleSheet.create({
   },
   tabBtnWide: {
     flex: 1,
+    minWidth: 0,
   },
   tabBtnCompact: {
     width: '49%',

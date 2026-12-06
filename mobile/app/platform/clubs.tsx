@@ -1452,6 +1452,7 @@ const styles = StyleSheet.create({
   },
   modalHeaderTitleGroup: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
     marginRight: 10,
   },
@@ -1511,10 +1512,12 @@ const styles = StyleSheet.create({
   },
   modalStatGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
   modalStatTile: {
     flex: 1,
+    minWidth: 90,
     backgroundColor: '#F8FAF9',
     borderRadius: Radius.md,
     borderWidth: 1,
@@ -1548,10 +1551,12 @@ const styles = StyleSheet.create({
   },
   infoTextCol: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   modalActionsSection: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingTop: Spacing.sm,

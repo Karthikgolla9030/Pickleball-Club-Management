@@ -781,6 +781,7 @@ const styles = StyleSheet.create({
   // Badges Row
   badgesRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
     marginTop: 2,
     marginBottom: 4,

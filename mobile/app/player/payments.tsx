@@ -1276,14 +1276,15 @@ const styles = StyleSheet.create({
   cardRow1: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 8,
   },
   serviceLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     flex: 1,
-    marginRight: 8,
+    minWidth: 0,
   },
   serviceIconBox: {
     width: 36,
@@ -1291,9 +1292,11 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   serviceTextCol: {
     flex: 1,
+    minWidth: 0,
   },
   serviceTitle: {
     fontSize: 15,
@@ -1309,6 +1312,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 6,
+    flexShrink: 0,
   },
   statusBadgeText: {
     fontSize: 12,

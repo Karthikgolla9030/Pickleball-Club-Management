@@ -3,7 +3,7 @@
  */
 
 import React from 'react';
-import { Text as RNText, TextProps as RNTextProps } from 'react-native';
+import { Platform, Text as RNText, TextProps as RNTextProps } from 'react-native';
 import { Colors, Typography } from '@/theme';
 
 type TextVariant =
@@ -65,6 +65,12 @@ export function AppText({
       style={[
         variantStyles[variant],
         { color: colorMap[color] },
+        Platform.OS === 'web' &&
+          ({
+            maxWidth: '100%',
+            overflowWrap: 'anywhere',
+            wordBreak: 'normal',
+          } as any),
         bold && { fontWeight: Typography.weight.bold },
         center && { textAlign: 'center' },
         uppercase && { textTransform: 'uppercase' },

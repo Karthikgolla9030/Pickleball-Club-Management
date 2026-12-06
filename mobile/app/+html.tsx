@@ -48,6 +48,9 @@ export default function Root({ children }: PropsWithChildren) {
         <style
           dangerouslySetInnerHTML={{
             __html: `
+              *, *::before, *::after {
+                box-sizing: border-box;
+              }
               html, body {
                 width: 100%;
                 height: 100%;
@@ -59,7 +62,11 @@ export default function Root({ children }: PropsWithChildren) {
                 display: flex;
                 min-height: 100%;
                 width: 100%;
+                min-width: 0;
                 overflow-x: hidden;
+              }
+              img, video, svg {
+                max-width: 100%;
               }
             `,
           }}

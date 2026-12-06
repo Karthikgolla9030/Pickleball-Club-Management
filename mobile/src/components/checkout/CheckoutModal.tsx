@@ -1396,6 +1396,7 @@ const styles = StyleSheet.create({
   },
   badgeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
     marginBottom: 3,
@@ -1572,13 +1573,14 @@ const styles = StyleSheet.create({
   },
   infoRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 8,
   },
   infoIcon: {
     width: 16,
     alignItems: 'center',
     flexShrink: 0,
+    marginTop: 2,
   },
   infoLabel: {
     fontSize: 12.5,
@@ -1586,6 +1588,7 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     fontWeight: '500',
     minWidth: 68,
+    flexShrink: 0,
   },
   infoValue: {
     fontSize: 13,
@@ -1593,6 +1596,8 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
     fontWeight: '600',
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     textAlign: 'right',
   },
   sectionTitle: {

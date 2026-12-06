@@ -473,16 +473,19 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#0F172A',
+    flexShrink: 1,
   },
   itemSub: {
     fontSize: 12,
     color: '#64748B',
     marginTop: 2,
+    flexShrink: 1,
   },
   statusBadge: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
+    flexShrink: 0,
   },
   statusText: {
     fontSize: 11,
@@ -490,8 +493,10 @@ const styles = StyleSheet.create({
   },
   cardMid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
   },
   amount: {
     fontSize: 17,

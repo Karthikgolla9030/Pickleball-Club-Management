@@ -272,12 +272,7 @@ export default function PlatformApplicationsScreen() {
               </View>
 
               {/* 2. Status Filter Chips (Horizontally Scrollable) */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.tabsScroll}
-                contentContainerStyle={styles.tabsContainer}
-              >
+              <View style={styles.tabsContainer}>
                 {(['pending', 'approved', 'rejected', 'all'] as FilterTab[]).map((tab) => {
                   const isActive = filter === tab;
                   const count = tabCounts[tab];
@@ -314,7 +309,7 @@ export default function PlatformApplicationsScreen() {
                     </TouchableOpacity>
                   );
                 })}
-              </ScrollView>
+              </View>
 
               {/* 3. Search and Filter Row */}
               <View style={styles.searchRow}>
@@ -375,7 +370,7 @@ export default function PlatformApplicationsScreen() {
                 <View style={styles.clubTitleGroup}>
                   <View style={styles.clubTitleRow}>
                     <Building2 size={18} color="#18794E" style={styles.cardClubIcon} />
-                    <AppText variant="title" color="primary" numberOfLines={1} style={styles.clubNameText}>
+                    <AppText variant="title" color="primary" style={styles.clubNameText}>
                       {item.club_name}
                     </AppText>
                   </View>
@@ -399,14 +394,14 @@ export default function PlatformApplicationsScreen() {
               <View style={styles.detailsRow}>
                 <View style={styles.infoCol}>
                   <View style={styles.inlineItem}>
-                    <User size={13} color="#667776" />
-                    <AppText variant="caption" color="secondary" numberOfLines={1}>
+                    <User size={13} color="#667776" style={styles.inlineIcon} />
+                    <AppText variant="caption" color="secondary" style={styles.inlineText}>
                       {item.applicant_name}
                     </AppText>
                   </View>
                   <View style={styles.inlineItem}>
-                    <Mail size={13} color="#667776" />
-                    <AppText variant="caption" color="secondary" numberOfLines={1}>
+                    <Mail size={13} color="#667776" style={styles.inlineIcon} />
+                    <AppText variant="caption" color="secondary" style={styles.inlineText}>
                       {item.applicant_email}
                     </AppText>
                   </View>
@@ -415,15 +410,15 @@ export default function PlatformApplicationsScreen() {
                 <View style={styles.infoCol}>
                   {item.city && (
                     <View style={styles.inlineItem}>
-                      <MapPin size={13} color="#667776" />
-                      <AppText variant="caption" color="secondary" numberOfLines={1}>
+                      <MapPin size={13} color="#667776" style={styles.inlineIcon} />
+                      <AppText variant="caption" color="secondary" style={styles.inlineText}>
                         {item.city}, {item.state || item.country}
                       </AppText>
                     </View>
                   )}
                   <View style={styles.inlineItem}>
-                    <Calendar size={13} color="#667776" />
-                    <AppText variant="caption" color="secondary">
+                    <Calendar size={13} color="#667776" style={styles.inlineIcon} />
+                    <AppText variant="caption" color="secondary" style={styles.inlineText}>
                       Submitted {new Date(item.created_at).toLocaleDateString()}
                     </AppText>
                   </View>
@@ -775,15 +770,14 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  // ─── Filter Tabs (Scrollable row) ──────────────────────────────────────────
-  tabsScroll: {
-    marginBottom: 12,
-    width: '100%',
-  },
+  // ─── Filter Tabs (Wrapping row) ───────────────────────────────────────────
   tabsContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 7,
+    marginBottom: 12,
+    width: '100%',
   },
   filterTab: {
     flexDirection: 'row',
@@ -944,19 +938,26 @@ const styles = StyleSheet.create({
   },
   clubTitleGroup: {
     flex: 1,
+    minWidth: 0,
     marginRight: 10,
   },
   clubTitleRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 6,
+    minWidth: 0,
   },
   cardClubIcon: {
     marginRight: 2,
+    marginTop: 2,
+    flexShrink: 0,
   },
   clubNameText: {
     fontSize: 16,
     fontWeight: '700',
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   refCode: {
     marginTop: 2,
@@ -971,23 +972,37 @@ const styles = StyleSheet.create({
   },
   detailsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     paddingTop: 10,
     borderTopWidth: 1,
     borderColor: '#F0F5F2',
-    gap: 12,
+    gap: 10,
   },
   infoCol: {
     flex: 1,
+    minWidth: 120,
+    maxWidth: '100%',
     gap: 6,
   },
   inlineItem: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 6,
+    minWidth: 0,
+  },
+  inlineIcon: {
+    flexShrink: 0,
+    marginTop: 2,
+  },
+  inlineText: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   actionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 12,
@@ -1001,6 +1016,7 @@ const styles = StyleSheet.create({
   },
   pendingActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },

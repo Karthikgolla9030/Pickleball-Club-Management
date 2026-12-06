@@ -1160,14 +1160,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minWidth: 0,
   },
   metaText: {
     fontSize: 12.5,
     color: '#556965',
     flex: 1,
+    minWidth: 0,
   },
   bookingBadgeRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginTop: 4,

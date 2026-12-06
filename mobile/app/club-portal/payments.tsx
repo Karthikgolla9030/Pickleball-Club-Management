@@ -1414,12 +1414,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
     flex: 1,
+    minWidth: 0,
   },
   statusBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: Radius.sm,
     borderWidth: 1,
+    flexShrink: 0,
   },
   statusBadgeSucceeded: {
     backgroundColor: '#ECFDF5',

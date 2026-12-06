@@ -559,6 +559,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 4,
     gap: 4,
+    minWidth: 0,
   },
   metaIcon: {
     flexShrink: 0,
@@ -567,13 +568,16 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: '#667776',
     fontWeight: '500',
+    flex: 1,
+    minWidth: 0,
     flexShrink: 1,
   },
   statsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     marginTop: 8,
-    gap: 14,
+    gap: 10,
   },
   statItem: {
     flexDirection: 'row',

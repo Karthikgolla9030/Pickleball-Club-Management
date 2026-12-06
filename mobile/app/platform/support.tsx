@@ -523,11 +523,7 @@ export default function PlatformSupportScreen() {
 
             {/* 3. Ticket Status Tabs (All Tickets | Open | In Progress | Resolved) */}
             <View style={styles.tabsContainer}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filterPillsRow}
-              >
+              <View style={styles.filterPillsRow}>
                 {statusTabItems.map((tab) => {
                   const isActive = statusFilter === tab.key;
                   return (
@@ -561,7 +557,7 @@ export default function PlatformSupportScreen() {
                     </TouchableOpacity>
                   );
                 })}
-              </ScrollView>
+              </View>
             </View>
 
             {/* 4. Full-width Rounded Search Bar */}
@@ -1198,9 +1194,11 @@ const styles = StyleSheet.create({
   // ─── Origin Filter Tabs ───────────────────────────────────────────────────
   originTabsContainer: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginBottom: 10,
+    width: '100%',
   },
   originTab: {
     flexDirection: 'row',
@@ -1230,9 +1228,11 @@ const styles = StyleSheet.create({
   // ─── Ticket Status Tabs ───────────────────────────────────────────────────
   tabsContainer: {
     marginBottom: 12,
+    width: '100%',
   },
   filterPillsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 7,
   },
@@ -1548,24 +1548,33 @@ const styles = StyleSheet.create({
   },
   ticketCardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   ticketMetaGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     flex: 1,
+    minWidth: 0,
     marginRight: 8,
   },
   metaItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minWidth: 0,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   metaText: {
     fontSize: 12,
     color: '#64748B',
+    minWidth: 0,
+    flexShrink: 1,
   },
 
   // ─── Modal Styles ──────────────────────────────────────────────────────────
@@ -1600,6 +1609,7 @@ const styles = StyleSheet.create({
   },
   modalHeaderInfo: {
     flex: 1,
+    minWidth: 0,
     marginRight: 12,
   },
   modalRefRow: {

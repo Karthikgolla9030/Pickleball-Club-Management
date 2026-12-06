@@ -1379,7 +1379,8 @@ const styles = StyleSheet.create({
   modalInfoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
     paddingVertical: 7,
     borderBottomWidth: 1,
     borderBottomColor: '#F0F4F2',
@@ -1387,11 +1388,16 @@ const styles = StyleSheet.create({
   modalInfoLabel: {
     fontSize: 13.5,
     color: '#64748B',
+    flexShrink: 0,
   },
   modalInfoValue: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 13.5,
     fontWeight: '600',
     color: '#102B2A',
+    textAlign: 'right',
   },
   modalNoticeBox: {
     flexDirection: 'row',

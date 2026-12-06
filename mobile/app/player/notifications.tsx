@@ -349,10 +349,10 @@ export default function PlayerNotificationsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAF9' },
-  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingBottom: 10, backgroundColor: '#F8FAF9',
+  headerRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
+    gap: 8, paddingHorizontal: 16, paddingBottom: 10, backgroundColor: '#F8FAF9',
     borderBottomWidth: 1, borderBottomColor: '#E2ECE7' },
-  headerLeft: { flexDirection: 'row', alignItems: 'center' },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 },
   backButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFFFFF',
     borderWidth: 1, borderColor: '#E2ECE7', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
   headerTitle: { fontSize: 22, fontWeight: '700', color: '#102B2A', letterSpacing: -0.3 },
@@ -377,7 +377,7 @@ const styles = StyleSheet.create({
   cardUnread: { borderColor: '#C6F6D5', backgroundColor: '#FAFCFB' },
   cardIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center',
     justifyContent: 'center', marginRight: 12, flexShrink: 0 },
-  cardCenter: { flex: 1, marginRight: 8 },
+  cardCenter: { flex: 1, minWidth: 0, marginRight: 8 },
   cardTitle: { fontSize: 14.5, fontWeight: '600', color: '#0F2922', marginBottom: 3 },
   cardTitleUnread: { fontWeight: '700' },
   cardMessage: { fontSize: 12.5, color: '#647570', lineHeight: 17, marginBottom: 6 },

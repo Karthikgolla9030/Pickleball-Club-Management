@@ -207,7 +207,6 @@ export default function ClubHomeScreen() {
       title: raw.title,
       status: raw.status_label || (raw.status === 'published' ? 'Happening Now' : 'Upcoming'),
       time: timeStr,
-      courts: raw.location || 'Club Courts',
       imageUrl: ((raw as any)?.cover_image_url || (raw as any)?.image_url || null) as string | null,
       capacity: raw.capacity
         ? `${raw.registered_count ?? 0} / ${raw.capacity}`
@@ -467,7 +466,7 @@ export default function ClubHomeScreen() {
                 <View style={styles.emptyScheduleIconBox}>
                   <Trophy size={18} color="#667773" />
                 </View>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <AppText style={styles.emptyScheduleTitle}>No upcoming tournaments yet</AppText>
                   <AppText style={styles.emptyScheduleSubtitle}>
                     Launch a Round Robin, Bracket, Pool Play, or Scramble event
@@ -714,11 +713,6 @@ export default function ClubHomeScreen() {
                 </View>
 
                 <View style={styles.scheduleMetaItem}>
-                  <MapPin size={11} color="#667773" />
-                  <AppText style={styles.scheduleMetaText}>{todayItem.courts}</AppText>
-                </View>
-
-                <View style={styles.scheduleMetaItem}>
                   <Users size={11} color="#667773" />
                   <AppText style={styles.scheduleMetaText}>{todayItem.capacity}</AppText>
                 </View>
@@ -733,7 +727,7 @@ export default function ClubHomeScreen() {
             <View style={styles.emptyScheduleIconBox}>
               <Calendar size={18} color="#667773" />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <AppText style={styles.emptyScheduleTitle}>No events scheduled today</AppText>
               <AppText style={styles.emptyScheduleSubtitle}>Plan a clinic, tournament, or open play</AppText>
             </View>
@@ -941,7 +935,7 @@ const styles = StyleSheet.create({
   },
   welcomeTextCol: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 0,
     gap: 2,
   },
   welcomeSub: {
@@ -967,11 +961,14 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    flexShrink: 0,
+    flexShrink: 1,
+    maxWidth: '100%',
     alignSelf: 'flex-start',
   },
   locationTextStack: {
     gap: 0.5,
+    minWidth: 0,
+    flexShrink: 1,
   },
   locationTitle: {
     fontSize: 10.5,
@@ -1079,6 +1076,8 @@ const styles = StyleSheet.create({
   },
   scheduleContent: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     paddingHorizontal: 10,
     gap: 4,
   },
@@ -1086,6 +1085,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#102F2B',
+    flexShrink: 1,
   },
   scheduleBadgePill: {
     flexDirection: 'row',
@@ -1110,19 +1110,26 @@ const styles = StyleSheet.create({
   },
   scheduleMetaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 9,
+    columnGap: 9,
+    rowGap: 4,
+    minWidth: 0,
     marginTop: 1,
   },
   scheduleMetaItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3.5,
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   scheduleMetaText: {
     fontSize: 11,
     color: '#667773',
     fontWeight: '500',
+    flexShrink: 1,
   },
 
   // 6. Club Overview
@@ -1150,7 +1157,8 @@ const styles = StyleSheet.create({
   statCard: {
     flexBasis: '47%',
     flexGrow: 1,
-    minWidth: 140,
+    minWidth: 120,
+    maxWidth: '100%',
     backgroundColor: '#FFFFFF',
     borderColor: '#E5EFE9',
     borderWidth: 1,

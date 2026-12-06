@@ -27,7 +27,6 @@ import {
   ScrollView,
   StyleSheet,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -70,8 +69,6 @@ type MainTab = 'discover' | 'my_registrations';
 
 export default function PlayerEventsScreen() {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const isNarrowModal = width < 420;
   const router = useRouter();
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
@@ -867,21 +864,6 @@ export default function PlayerEventsScreen() {
                 </AppText>
               </View>
 
-              {selectedDetailEvent.location ? (
-                <View style={isNarrowModal ? styles.modalInfoRowStacked : styles.modalInfoRow}>
-                  <AppText style={styles.modalLabel}>Location:</AppText>
-                  <AppText
-                    style={
-                      isNarrowModal
-                        ? [styles.modalValue, styles.modalValueStacked]
-                        : styles.modalValue
-                    }
-                  >
-                    {selectedDetailEvent.location}
-                  </AppText>
-                </View>
-              ) : null}
-
               <View style={styles.modalInfoRow}>
                 <AppText style={styles.modalLabel}>Capacity:</AppText>
                 <AppText style={styles.modalValue}>
@@ -1355,11 +1337,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 12,
   },
-  modalInfoRowStacked: {
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    gap: 4,
-  },
   modalLabel: {
     fontSize: 13,
     color: '#718096',
@@ -1381,13 +1358,6 @@ const styles = StyleSheet.create({
           whiteSpace: 'normal',
         } as any)
       : {}),
-  },
-  modalValueStacked: {
-    flexGrow: 0,
-    flexShrink: 1,
-    flexBasis: 'auto',
-    width: '100%',
-    textAlign: 'left',
   },
   modalFeeValue: {
     flex: 1,

@@ -960,6 +960,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flex: 1,
+    minWidth: 0,
   },
   iconWrap: {
     width: 26,
@@ -990,7 +991,8 @@ const styles = StyleSheet.create({
   infoRowTablet: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
     paddingVertical: 12,
   },
   infoRowLast: {

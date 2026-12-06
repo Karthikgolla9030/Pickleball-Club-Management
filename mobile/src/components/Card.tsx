@@ -62,6 +62,8 @@ export function Card({
 const styles = StyleSheet.create({
   base: {
     borderRadius: Radius.lg, // 12px rounded rect
+    minWidth: 0,
+    maxWidth: '100%',
   },
   default: {
     backgroundColor: Colors.surface.default, // #FFFFFF

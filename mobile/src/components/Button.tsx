@@ -137,6 +137,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg, // 12px rounded rect
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
     flexShrink: 1,
   },
   fullWidth: { width: '100%' },
@@ -147,6 +149,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    minWidth: 0,
+    maxWidth: '100%',
   },
   iconLeft: {
     marginRight: Spacing[1.5],
@@ -221,7 +225,7 @@ const styles = StyleSheet.create({
   size_lg: { height: Dimensions.buttonHeight.lg, paddingHorizontal: Spacing[5], borderRadius: 14 },
 
   // ─── Label Colors ─────────────────────────────────────────────────────────
-  label: { fontWeight: Typography.weight.semibold },
+  label: { fontWeight: Typography.weight.semibold, minWidth: 0, flexShrink: 1 },
   label_primary: { color: Colors.text.inverse },
   label_platformPrimary: { color: Colors.platform.text },
   label_secondary: { color: Colors.text.primary },

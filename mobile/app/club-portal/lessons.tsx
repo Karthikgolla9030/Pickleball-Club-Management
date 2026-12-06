@@ -2107,6 +2107,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
+    gap: 8,
     marginBottom: 8,
   },
   coachAvatarCircle: {
@@ -2147,20 +2148,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   detailValue: {
     color: '#102B2A',
     fontWeight: '600',
     fontSize: 12,
+    flexShrink: 1,
   },
   actionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: 8,
     alignItems: 'center',
   },
   cardTitleCol: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   typePriceBadge: {

@@ -9,7 +9,7 @@
  */
 
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Colors, Radius, Typography } from '@/theme';
 import { AppText } from './AppText';
 import type { ClubRole } from '@/types';
@@ -119,7 +119,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    minWidth: 0,
     maxWidth: '100%',
+    flexShrink: 1,
   },
   label: {
     fontSize: 11,
@@ -127,7 +129,11 @@ const styles = StyleSheet.create({
     letterSpacing: 0.3,
     lineHeight: 15,
     textTransform: 'uppercase',
+    minWidth: 0,
     flexShrink: 1,
+    ...(Platform.OS === 'web'
+      ? ({ overflowWrap: 'anywhere', wordBreak: 'normal' } as any)
+      : {}),
   },
   labelSm: {
     fontSize: 10,

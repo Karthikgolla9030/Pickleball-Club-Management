@@ -279,13 +279,18 @@ const styles = StyleSheet.create({
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
   },
   rowLabel: {
     color: '#64748B',
     fontSize: 12.5,
+    flexShrink: 0,
   },
   rowValue: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     color: '#0F172A',
     fontSize: 12.5,
     textAlign: 'right',

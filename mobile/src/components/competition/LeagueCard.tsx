@@ -505,11 +505,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 3,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   clubNameText: {
     fontSize: 12,
     color: '#065F46',
     fontWeight: '600',
+    flexShrink: 1,
   },
   subtitleText: {
     fontSize: 12.5,
@@ -523,8 +526,10 @@ const styles = StyleSheet.create({
   },
   progressLabelRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
     marginBottom: 4,
   },
   progressWeekText: {
@@ -562,8 +567,10 @@ const styles = StyleSheet.create({
   },
   actionRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'flex-start',
+    gap: 8,
     marginTop: 4,
   },
   registerButton: {

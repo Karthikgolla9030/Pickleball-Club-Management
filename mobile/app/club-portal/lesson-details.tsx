@@ -1007,6 +1007,7 @@ const styles = StyleSheet.create({
   },
   infoContentCol: {
     flex: 1,
+    minWidth: 0,
   },
   infoLabel: {
     fontSize: 11,

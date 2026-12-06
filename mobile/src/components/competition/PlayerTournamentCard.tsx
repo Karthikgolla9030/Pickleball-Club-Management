@@ -715,11 +715,15 @@ const styles = StyleSheet.create({
   metaRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    gap: 6,
     width: '100%',
+    minWidth: 0,
     marginTop: 4,
   },
   metaText: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 13,
     lineHeight: 18,
     fontWeight: '500',
