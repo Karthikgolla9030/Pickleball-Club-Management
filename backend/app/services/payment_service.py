@@ -1760,6 +1760,7 @@ class PaymentService:
                 "partner_date_of_birth": l_meta.get("partner_date_of_birth"),
                 "partner_age": l_meta.get("partner_age"),
                 "partner_skill_rating": l_meta.get("partner_skill_rating"),
+                "partner_rating_source": l_meta.get("partner_rating_source"),
                 "skill_rating": l_meta.get("skill_rating"),
                 "phone_country_code": l_meta.get("phone_country_code"),
                 "phone": l_meta.get("phone"),

@@ -364,6 +364,36 @@ async def test_04_to_07_individual_skill_validation_range_and_5_0_cap(
     )
     headers = make_auth_header(captain)
 
+    low_cap_user, _, _ = await _create_club_player(
+        db_session,
+        club,
+        full_name="Low Captain",
+        email_prefix="lowcap",
+        skill_rating=Decimal("3.00"),
+    )
+    high_partner_user, high_partner_pm, _ = await _create_club_player(
+        db_session,
+        club,
+        full_name="High Partner",
+        email_prefix="highpart",
+        skill_rating=Decimal("4.80"),
+    )
+    valid_bound_cap, _, _ = await _create_club_player(
+        db_session,
+        club,
+        full_name="Bound Captain",
+        email_prefix="boundcap",
+        skill_rating=Decimal("4.50"),
+    )
+    _, bound_partner_pm, _ = await _create_club_player(
+        db_session,
+        club,
+        full_name="Bound Partner",
+        email_prefix="boundpart",
+        skill_rating=Decimal("3.50"),
+    )
+    await db_session.commit()
+
     # Scenario 7: > 5.0 rating rejected at schema boundary (422)
     over_max = await async_client.post(
         f"/api/v1/payments/checkout/initiate",
@@ -384,7 +414,7 @@ async def test_04_to_07_individual_skill_validation_range_and_5_0_cap(
     )
     assert over_max.status_code in (400, 422)
 
-    # Scenario 4: Captain below min (3.0 < 3.5) rejected even if partner is 4.5
+    # Scenario 4: Captain below min (3.0 < 3.5) rejected even if partner is 4.5 and payload tries to spoof 4.0
     low_cap = await async_client.post(
         "/api/v1/payments/checkout/initiate",
         json={
@@ -394,26 +424,26 @@ async def test_04_to_07_individual_skill_validation_range_and_5_0_cap(
             "preview_only": True,
             "metadata": {
                 "team_name": "Low Captain",
-                "skill_rating": 3.0,
+                "skill_rating": 4.0,
                 "partner_type": "club_member",
                 "partner_membership_id": str(partner_pm.id),
                 "partner_skill_rating": 4.5,
             },
         },
-        headers=headers,
+        headers=make_auth_header(low_cap_user),
     )
     assert low_cap.status_code == 400
     assert "rating" in low_cap.json()["detail"].lower()
 
-    # Scenario 5: Partner outside range (4.8 > 4.5) rejected for Member AND Guest
+    # Scenario 5: Partner outside range (4.8 > 4.5) rejected for Member AND Guest (cannot spoof verified 4.8 to 4.0)
     bad_member = await async_client.post(
         f"/api/v1/leagues/{restricted.id}/register",
         json={
             "team_name": "High Member",
             "skill_rating": 4.0,
             "partner_type": "club_member",
-            "partner_membership_id": str(partner_pm.id),
-            "partner_skill_rating": 4.8,
+            "partner_membership_id": str(high_partner_pm.id),
+            "partner_skill_rating": 4.0,
         },
         headers=headers,
     )
@@ -435,6 +465,14 @@ async def test_04_to_07_individual_skill_validation_range_and_5_0_cap(
     assert "jordan guest" in bad_guest.json()["detail"].lower()
 
     # Scenario 6 (CRITICAL): Captain 5.0 + Partner 3.0 has avg 4.0 (inside 3.5–4.5), MUST BE REJECTED!
+    five_oh_cap, _, _ = await _create_club_player(
+        db_session,
+        club,
+        full_name="Five Oh",
+        email_prefix="fiveoh",
+        skill_rating=Decimal("5.00"),
+    )
+    await db_session.commit()
     avg_trick = await async_client.post(
         f"/api/v1/leagues/{restricted.id}/register",
         json={
@@ -444,7 +482,7 @@ async def test_04_to_07_individual_skill_validation_range_and_5_0_cap(
             "partner_name": "Three Oh",
             "partner_skill_rating": 3.0,
         },
-        headers=headers,
+        headers=make_auth_header(five_oh_cap),
     )
     assert avg_trick.status_code == 400
 
@@ -460,11 +498,11 @@ async def test_04_to_07_individual_skill_validation_range_and_5_0_cap(
                 "team_name": "Fair Boundaries",
                 "skill_rating": 4.5,
                 "partner_type": "club_member",
-                "partner_membership_id": str(partner_pm.id),
+                "partner_membership_id": str(bound_partner_pm.id),
                 "partner_skill_rating": 3.5,
             },
         },
-        headers=headers,
+        headers=make_auth_header(valid_bound_cap),
     )
     assert valid_pair.status_code == 201, valid_pair.text
     assert valid_pair.json()["reference"] == "PREVIEW"
@@ -834,3 +872,120 @@ async def test_12_and_13_duplicate_prevention_profile_sync_and_portal_views(
     standings_res = await async_client.get(f"/api/v1/clubs/{club.id}/leagues/{league.id}/standings", headers=staff_headers)
     assert standings_res.status_code == 200
     assert any(s["team_name"] == "Synced Spartans" for s in standings_res.json()["standings"])
+
+
+@pytest.mark.asyncio
+async def test_14_single_collection_non_overwrite_boundaries_and_singles(
+    async_client: AsyncClient, db_session: AsyncSession, e2e_world: dict
+):
+    """
+    Covers required league registration rating scenarios:
+    - Verified registered partner rating is authoritative & never overwritten by manual value
+    - Different captain (2.0 min) and partner (5.0 max) individual boundaries
+    - Unrated partner & guest partner preserve entered_during_registration source
+    - Missing partner rating rejected cleanly when league restricts range
+    - Singles league registration without partner fields
+    """
+    club = e2e_world["club"]
+    full_range_league = await _create_league(
+        db_session,
+        club,
+        name="Full Scale 2.0-5.0 League",
+        team_size=2,
+        fee=Decimal("0.00"),
+        skill_mode="range",
+        min_skill=2.0,
+        max_skill=5.0,
+    )
+    singles_league = await _create_league(
+        db_session,
+        club,
+        name="Singles 3.0-4.5 League",
+        team_size=1,
+        fee=Decimal("0.00"),
+        skill_mode="range",
+        min_skill=3.0,
+        max_skill=4.5,
+    )
+
+    cap_min, _, _ = await _create_club_player(
+        db_session, club, full_name="Min Cap", email_prefix="mincap", skill_rating=Decimal("2.00")
+    )
+    _, partner_max_pm, partner_max_prof = await _create_club_player(
+        db_session, club, full_name="Max Verified", email_prefix="maxver", skill_rating=Decimal("5.00")
+    )
+    cap_guest, _, _ = await _create_club_player(
+        db_session, club, full_name="Guest Cap", email_prefix="gcap", skill_rating=Decimal("3.50")
+    )
+    _, unrated_pm, unrated_prof = await _create_club_player(
+        db_session, club, full_name="Unrated Partner", email_prefix="unratedp", skill_rating=None
+    )
+    singles_player, _, _ = await _create_club_player(
+        db_session, club, full_name="Singles Ace", email_prefix="sace", skill_rating=Decimal("4.00")
+    )
+    await db_session.commit()
+
+    # 1. Verified partner at 5.0 max + captain at 2.0 min; attempt to overwrite partner with 3.5 is ignored
+    res_verified = await async_client.post(
+        f"/api/v1/leagues/{full_range_league.id}/register",
+        json={
+            "team_name": "Boundaries Pair",
+            "skill_rating": 2.0,
+            "partner_membership_id": str(partner_max_pm.id),
+            "partner_skill_rating": 3.5,
+        },
+        headers=make_auth_header(cap_min),
+    )
+    assert res_verified.status_code == 201, res_verified.text
+    members = res_verified.json()["members"]
+    partner_m = next(m for m in members if m["player_membership_id"] == str(partner_max_pm.id))
+    assert partner_m["skill_rating"] == 5.0
+    assert partner_m["skill_rating_source"] == "verified_profile"
+    await db_session.refresh(partner_max_prof)
+    assert float(partner_max_prof.skill_rating) == 5.0
+
+    # 2. Missing partner rating for unrated member or guest rejected cleanly (400)
+    res_missing_guest = await async_client.post(
+        f"/api/v1/leagues/{full_range_league.id}/register",
+        json={
+            "team_name": "Missing Guest Rating",
+            "skill_rating": 3.5,
+            "partner_first_name": "Pat",
+            "partner_last_name": "Guest",
+            "partner_name": "Pat Guest",
+            "partner_email": "pat.guest.missing@example.com",
+            "partner_phone": "+14155558811",
+            "partner_gender": "Male",
+        },
+        headers=make_auth_header(cap_guest),
+    )
+    assert res_missing_guest.status_code == 400
+
+    # 3. Unrated registered partner with entered rating preserves entered_during_registration source
+    res_unrated = await async_client.post(
+        f"/api/v1/leagues/{full_range_league.id}/register",
+        json={
+            "team_name": "Entered Member Rating",
+            "skill_rating": 3.5,
+            "partner_membership_id": str(unrated_pm.id),
+            "partner_skill_rating": 4.0,
+            "partner_rating_source": "entered_during_registration",
+        },
+        headers=make_auth_header(cap_guest),
+    )
+    assert res_unrated.status_code == 201, res_unrated.text
+    unrated_m = next(m for m in res_unrated.json()["members"] if m["player_membership_id"] == str(unrated_pm.id))
+    assert unrated_m["skill_rating"] == 4.0
+    assert unrated_m["skill_rating_source"] == "entered_during_registration"
+    await db_session.refresh(unrated_prof)
+    assert unrated_prof.skill_rating is None
+
+    # 4. Singles league succeeds cleanly with zero partner fields
+    res_singles = await async_client.post(
+        f"/api/v1/leagues/{singles_league.id}/register",
+        json={"skill_rating": 4.0},
+        headers=make_auth_header(singles_player),
+    )
+    assert res_singles.status_code == 201, res_singles.text
+    assert len(res_singles.json()["members"]) == 1
+    assert res_singles.json()["members"][0]["skill_rating"] == 4.0

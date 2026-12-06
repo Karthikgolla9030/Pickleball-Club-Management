@@ -48,10 +48,14 @@ import { LeagueRegistrationHeader } from './LeagueRegistrationHeader';
 import { Step1LeagueRoster } from './Step1LeagueRoster';
 import { Step2LeagueRatings } from './Step2LeagueRatings';
 import {
+  clearLeagueRegistrationDraft,
+  loadLeagueRegistrationDraft,
   parseLeagueConfig,
+  saveLeagueRegistrationDraft,
   type CaptainCompletionState,
   type GuestPartnerState,
   type LeagueRosterErrors,
+  type SkillRatingSource,
 } from './types';
 
 export interface LeagueRegistrationModalProps {
@@ -100,6 +104,7 @@ export function LeagueRegistrationModal({
 
   const [step, setStep] = useState<1 | 2>(1);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [isProcessingNext, setIsProcessingNext] = useState(false);
   const [completedReg, setCompletedReg] = useState<any>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [errors, setErrors] = useState<LeagueRosterErrors>({});
@@ -145,28 +150,80 @@ export function LeagueRegistrationModal({
     }
   }, [visible, leagueId, refetchProfile, refetchRegStatus]);
 
-  // Reset modal wizard only when modal opens or switches to another league
+  // Hydrate or reset modal wizard when opening or switching leagues
   useEffect(() => {
     if (visible && activeLeague?.id) {
       if (initializedLeagueRef.current !== activeLeague.id) {
         initializedLeagueRef.current = activeLeague.id;
-        setStep(1);
         setIsCheckoutOpen(false);
+        setIsProcessingNext(false);
         setCompletedReg(null);
         setFormError(null);
         setErrors({});
-        setTeamName('');
-        setPartnerType('club_member');
         setMemberSearch('');
         setDebouncedSearch('');
-        setSelectedPartner(null);
-        setSelectedPartnerRatingOverride('');
-        setGuestPartner(INITIAL_GUEST);
+
+        const savedDraft = loadLeagueRegistrationDraft(user?.id, activeLeague.id);
+        if (savedDraft) {
+          setStep(savedDraft.step === 2 ? 2 : 1);
+          setTeamName(savedDraft.teamName || '');
+          setPartnerType(savedDraft.partnerType === 'guest' ? 'guest' : 'club_member');
+          setSelectedPartner(savedDraft.selectedPartner || null);
+          setSelectedPartnerRatingOverride(savedDraft.selectedPartnerRatingOverride || '');
+          setGuestPartner({ ...INITIAL_GUEST, ...(savedDraft.guestPartner || {}) });
+        } else {
+          setStep(1);
+          setTeamName('');
+          setPartnerType('club_member');
+          setSelectedPartner(null);
+          setSelectedPartnerRatingOverride('');
+          setGuestPartner(INITIAL_GUEST);
+        }
       }
     } else if (!visible) {
       initializedLeagueRef.current = null;
     }
-  }, [visible, activeLeague?.id]);
+  }, [visible, activeLeague?.id, user?.id]);
+
+  // Persist in-progress registration state so refresh/reopen preserves Step 1 & Step 2 data
+  useEffect(() => {
+    if (!visible || !activeLeague?.id || !user?.id || completedReg) return;
+    if (activeLeague.is_registered || regStatus?.is_registered) return;
+    saveLeagueRegistrationDraft(user.id, activeLeague.id, {
+      step,
+      teamName,
+      partnerType,
+      selectedPartner,
+      selectedPartnerRatingOverride,
+      guestPartner,
+      updatedAt: Date.now(),
+    });
+  }, [
+    visible,
+    activeLeague?.id,
+    activeLeague?.is_registered,
+    regStatus?.is_registered,
+    user?.id,
+    completedReg,
+    step,
+    teamName,
+    partnerType,
+    selectedPartner,
+    selectedPartnerRatingOverride,
+    guestPartner,
+  ]);
+
+  // Keep selected club partner's verified profile rating synced with fresh backend data
+  useEffect(() => {
+    if (!visible || !selectedPartner?.membership_id || !eligiblePartners?.length) return;
+    const fresh = eligiblePartners.find((p) => p.membership_id === selectedPartner.membership_id);
+    if (fresh && fresh.skill_rating !== selectedPartner.skill_rating) {
+      setSelectedPartner(fresh);
+      if (fresh.skill_rating != null) {
+        setSelectedPartnerRatingOverride('');
+      }
+    }
+  }, [visible, eligiblePartners, selectedPartner?.membership_id, selectedPartner?.skill_rating]);
 
   // Hydrate captain draft dynamically from latest saved profile
   useEffect(() => {
@@ -233,20 +290,38 @@ export function LeagueRegistrationModal({
 
   const isCaptainRatingLocked = Boolean(formatSkillRatingValue(profile?.skill_rating));
 
+  const captainRatingSource: SkillRatingSource = isCaptainRatingLocked
+    ? 'saved_profile'
+    : formatSkillRatingValue(captainDraft.skillRating)
+      ? 'entered_during_registration'
+      : 'missing';
+
   const resolvedPartnerName =
     partnerType === 'club_member'
       ? selectedPartner?.full_name || ''
       : guestPartner.fullName.trim() ||
         composeFullName(guestPartner.firstName, guestPartner.lastName);
 
-  const isPartnerRatingLocked =
-    partnerType === 'club_member' &&
-    Boolean(formatSkillRatingValue(selectedPartner?.skill_rating));
+  const verifiedMemberRating =
+    partnerType === 'club_member'
+      ? formatSkillRatingValue(selectedPartner?.skill_rating)
+      : '';
 
   const resolvedPartnerRating =
     partnerType === 'club_member'
-      ? formatSkillRatingValue(selectedPartner?.skill_rating) || selectedPartnerRatingOverride
-      : guestPartner.skillRating;
+      ? verifiedMemberRating || formatSkillRatingValue(selectedPartnerRatingOverride)
+      : formatSkillRatingValue(guestPartner.skillRating);
+
+  const partnerRatingSource: SkillRatingSource =
+    partnerType === 'club_member'
+      ? verifiedMemberRating
+        ? 'verified_profile'
+        : formatSkillRatingValue(selectedPartnerRatingOverride)
+          ? 'entered_during_registration'
+          : 'missing'
+      : formatSkillRatingValue(guestPartner.skillRating)
+        ? 'entered_during_registration'
+        : 'missing';
 
   const validateAndPersistCaptainMissing = useCallback(async (): Promise<boolean> => {
     const nextErrs: LeagueRosterErrors = {};
@@ -291,9 +366,12 @@ export function LeagueRegistrationModal({
         patch.date_of_birth = dob;
       }
     }
-    if (captainMissing.skillRating && captainDraft.skillRating) {
-      const num = Number(captainDraft.skillRating);
-      if (Number.isFinite(num) && num >= 2.0 && num <= 5.0) {
+    if (captainMissing.skillRating) {
+      const capSkillFmt = formatSkillRatingValue(captainDraft.skillRating);
+      const num = Number(capSkillFmt);
+      if (!capSkillFmt || !Number.isFinite(num) || num < 2.0 || num > 5.0) {
+        nextErrs.captainSkillRating = 'Please select your skill rating (2.0–5.0).';
+      } else {
         patch.skill_rating = num;
       }
     }
@@ -356,6 +434,15 @@ export function LeagueRegistrationModal({
             nextErrs.partnerSelection = `Maximum age for partner is ${skillConfig.maxAge}.`;
           }
         }
+        if (selectedPartner && selectedPartner.user_id !== user?.id) {
+          const memberRatingFmt =
+            formatSkillRatingValue(selectedPartner.skill_rating) ||
+            formatSkillRatingValue(selectedPartnerRatingOverride);
+          const memberRatingNum = Number(memberRatingFmt);
+          if (!memberRatingFmt || !Number.isFinite(memberRatingNum) || memberRatingNum < 2.0 || memberRatingNum > 5.0) {
+            nextErrs.partnerSkillRating = `Please select the skill rating for ${selectedPartner.full_name} (2.0–5.0).`;
+          }
+        }
       } else {
         const first = guestPartner.firstName.trim();
         const last = guestPartner.lastName.trim();
@@ -403,7 +490,9 @@ export function LeagueRegistrationModal({
           nextErrs.guestDateOfBirth = `Maximum age for partner is ${skillConfig.maxAge}.`;
         }
 
-        if (!formatSkillRatingValue(guestPartner.skillRating)) {
+        const guestSkillFmt = formatSkillRatingValue(guestPartner.skillRating);
+        const guestSkillNum = Number(guestSkillFmt);
+        if (!guestSkillFmt || !Number.isFinite(guestSkillNum) || guestSkillNum < 2.0 || guestSkillNum > 5.0) {
           nextErrs.guestSkillRating = 'Please select your partner’s individual skill rating (2.0–5.0).';
         }
       }
@@ -518,25 +607,31 @@ export function LeagueRegistrationModal({
   const isFull = currentTeams >= maxTeams;
 
   const handleNext = async () => {
-    if (step === 1) {
-      const ok = await validateStep1();
-      if (ok) setStep(2);
-    } else if (step === 2) {
-      const ok = await validateStep2();
-      if (!ok) return;
-      if (activeLeague.status !== 'registration_open' && activeLeague.registration_status !== 'open') {
-        setFormError('Registration has closed for this league.');
-        return;
+    if (isProcessingNext) return;
+    setIsProcessingNext(true);
+    try {
+      if (step === 1) {
+        const ok = await validateStep1();
+        if (ok) setStep(2);
+      } else if (step === 2) {
+        const ok = await validateStep2();
+        if (!ok) return;
+        if (activeLeague.status !== 'registration_open' && activeLeague.registration_status !== 'open') {
+          setFormError('Registration has closed for this league.');
+          return;
+        }
+        if (isFull) {
+          setFormError(
+            isSingles
+              ? 'This league has reached maximum player capacity.'
+              : 'This league has reached maximum team capacity.',
+          );
+          return;
+        }
+        setIsCheckoutOpen(true);
       }
-      if (isFull) {
-        setFormError(
-          isSingles
-            ? 'This league has reached maximum player capacity.'
-            : 'This league has reached maximum team capacity.',
-        );
-        return;
-      }
-      setIsCheckoutOpen(true);
+    } finally {
+      setIsProcessingNext(false);
     }
   };
 
@@ -595,6 +690,11 @@ export function LeagueRegistrationModal({
       !isSingles && partnerType === 'club_member'
         ? selectedPartner?.membership_id ?? null
         : null,
+    partner_user_id:
+      !isSingles && partnerType === 'club_member'
+        ? selectedPartner?.user_id ?? null
+        : null,
+    partner_rating_source: !isSingles ? partnerRatingSource : null,
     partner_name:
       !isSingles && partnerType === 'guest'
         ? resolvedPartnerName || null
@@ -703,6 +803,12 @@ export function LeagueRegistrationModal({
                   onChangePartnerType={(t) => {
                     setPartnerType(t);
                     setFormError(null);
+                    setErrors((prev) => ({
+                      ...prev,
+                      partnerSelection: undefined,
+                      partnerSkillRating: undefined,
+                      guestSkillRating: undefined,
+                    }));
                   }}
                   memberSearch={memberSearch}
                   onChangeMemberSearch={setMemberSearch}
@@ -711,16 +817,27 @@ export function LeagueRegistrationModal({
                   selectedPartner={selectedPartner}
                   onSelectPartner={(p) => {
                     setSelectedPartner(p);
-                    setSelectedPartnerRatingOverride(
-                      p?.skill_rating != null ? formatSkillRatingValue(p.skill_rating) : '',
-                    );
+                    setSelectedPartnerRatingOverride('');
                     setFormError(null);
-                    setErrors((prev) => ({ ...prev, partnerSelection: undefined }));
+                    setErrors((prev) => ({
+                      ...prev,
+                      partnerSelection: undefined,
+                      partnerSkillRating: undefined,
+                    }));
+                  }}
+                  selectedPartnerRatingOverride={selectedPartnerRatingOverride}
+                  onChangeSelectedPartnerRating={(val) => {
+                    setSelectedPartnerRatingOverride(val);
+                    setFormError(null);
+                    setErrors((prev) => ({ ...prev, partnerSkillRating: undefined }));
                   }}
                   guestPartner={guestPartner}
                   onChangeGuestPartner={(patch) => {
                     setGuestPartner((prev) => ({ ...prev, ...patch }));
                     setFormError(null);
+                    if (patch.skillRating !== undefined) {
+                      setErrors((prev) => ({ ...prev, guestSkillRating: undefined }));
+                    }
                   }}
                   errors={errors}
                 />
@@ -730,29 +847,12 @@ export function LeagueRegistrationModal({
                   skillConfig={skillConfig}
                   captainName={resolvedCaptainName}
                   captainRating={resolvedCaptainRating}
-                  isCaptainRatingLockedFromProfile={isCaptainRatingLocked}
-                  onChangeCaptainRating={(val) => {
-                    setCaptainDraft((prev) => ({ ...prev, skillRating: val }));
-                    setFormError(null);
-                    setErrors((prev) => ({ ...prev, captainSkillRating: undefined }));
-                  }}
+                  captainRatingSource={captainRatingSource}
                   partnerName={resolvedPartnerName}
                   partnerKindLabel={partnerType === 'club_member' ? 'Club Member' : 'Guest'}
                   partnerRating={resolvedPartnerRating}
-                  isPartnerRatingLockedFromProfile={isPartnerRatingLocked}
-                  onChangePartnerRating={(val) => {
-                    if (partnerType === 'club_member') {
-                      setSelectedPartnerRatingOverride(val);
-                    } else {
-                      setGuestPartner((prev) => ({ ...prev, skillRating: val }));
-                    }
-                    setFormError(null);
-                    setErrors((prev) => ({
-                      ...prev,
-                      partnerSkillRating: undefined,
-                      guestSkillRating: undefined,
-                    }));
-                  }}
+                  partnerRatingSource={partnerRatingSource}
+                  onBackToRoster={handleBack}
                   errors={errors}
                 />
               )}
@@ -773,8 +873,9 @@ export function LeagueRegistrationModal({
               ) : null}
 
               <TouchableOpacity
-                style={styles.primaryBtn}
+                style={[styles.primaryBtn, isProcessingNext && { opacity: 0.65 }]}
                 onPress={() => void handleNext()}
+                disabled={isProcessingNext}
                 activeOpacity={0.85}
               >
                 <AppText style={styles.primaryBtnText}>
@@ -810,6 +911,7 @@ export function LeagueRegistrationModal({
             requiresAgreement
             agreementLabel="I confirm that all roster details and individual skill ratings are accurate, and I agree to participate according to league rules."
             onSuccess={(verifyRes) => {
+              clearLeagueRegistrationDraft(user?.id, activeLeague.id);
               const fulfillment = verifyRes.booking_or_registration || {};
               setCompletedReg({
                 id: fulfillment.team_id || fulfillment.id || '',

@@ -70,6 +70,8 @@ interface Step1LeagueRosterProps {
   isLoadingPartners: boolean;
   selectedPartner: LeagueEligiblePartner | null;
   onSelectPartner: (p: LeagueEligiblePartner | null) => void;
+  selectedPartnerRatingOverride: string;
+  onChangeSelectedPartnerRating: (val: string) => void;
   guestPartner: GuestPartnerState;
   onChangeGuestPartner: (patch: Partial<GuestPartnerState>) => void;
   errors: LeagueRosterErrors;
@@ -97,6 +99,8 @@ export function Step1LeagueRoster({
   isLoadingPartners,
   selectedPartner,
   onSelectPartner,
+  selectedPartnerRatingOverride,
+  onChangeSelectedPartnerRating,
   guestPartner,
   onChangeGuestPartner,
   errors,
@@ -481,10 +485,48 @@ export function Step1LeagueRoster({
                     />
                     <ProfileInfoCell
                       label="Skill Rating"
-                      value={formatSkillRatingValue(selectedPartner.skill_rating) || 'Not set'}
-                      missing={selectedPartner.skill_rating == null}
+                      value={
+                        formatSkillRatingValue(selectedPartner.skill_rating)
+                          ? `${formatSkillRatingValue(selectedPartner.skill_rating)} (Verified)`
+                          : formatSkillRatingValue(selectedPartnerRatingOverride) || 'Not set'
+                      }
+                      missing={
+                        selectedPartner.skill_rating == null &&
+                        !formatSkillRatingValue(selectedPartnerRatingOverride)
+                      }
                     />
                   </View>
+
+                  {selectedPartner.skill_rating == null ? (
+                    <View style={styles.missingProfileBox}>
+                      <AppText style={styles.fieldLabel}>
+                        Partner Skill Rating (2.0 – 5.0) <AppText style={styles.requiredMark}>*</AppText>
+                      </AppText>
+                      <AppText style={styles.guestNotice}>
+                        No verified profile rating is on file for this member. Enter their individual skill rating once here.
+                      </AppText>
+                      <View style={styles.chipsRow}>
+                        {PLAYER_SKILL_RATING_OPTIONS.map((r) => {
+                          const active = selectedPartnerRatingOverride === r;
+                          return (
+                            <TouchableOpacity
+                              key={r}
+                              style={[styles.ratingChip, active && styles.choiceChipActive]}
+                              onPress={() => onChangeSelectedPartnerRating(r)}
+                              activeOpacity={0.8}
+                            >
+                              <AppText style={[styles.choiceChipText, active && styles.choiceChipTextActive]}>
+                                {r}
+                              </AppText>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                      {errors.partnerSkillRating ? (
+                        <AppText style={styles.errorText}>{errors.partnerSkillRating}</AppText>
+                      ) : null}
+                    </View>
+                  ) : null}
                 </View>
               ) : (
                 <View>

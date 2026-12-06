@@ -225,6 +225,7 @@ def build_league_register_payload_from_meta(meta: dict[str, Any] | None) -> Play
             partner_date_of_birth=_opt_date(m.get("partner_date_of_birth")),
             partner_age=_opt_int(m.get("partner_age")),
             partner_skill_rating=_opt_float(m.get("partner_skill_rating")),
+            partner_rating_source=m.get("partner_rating_source"),
             skill_rating=_opt_float(m.get("skill_rating")),
             phone_country_code=m.get("phone_country_code"),
             phone=m.get("phone"),
@@ -1210,6 +1211,10 @@ class LeagueService:
             if rating is None and prof and prof.skill_rating is not None:
                 rating = float(prof.skill_rating)
 
+            skill_rating_source = snap.get("skill_rating_source")
+            if not skill_rating_source and rating is not None:
+                skill_rating_source = "entered_during_registration" if is_guest else "verified_profile"
+
             if rating is not None:
                 skill_ratings.append(rating)
 
@@ -1229,6 +1234,7 @@ class LeagueService:
                     date_of_birth=dob_val,
                     is_guest=is_guest,
                     skill_rating=round(rating, 1) if rating is not None else None,
+                    skill_rating_source=skill_rating_source,
                 )
             )
 
@@ -2213,15 +2219,16 @@ class LeagueService:
                     self.db.add(caller_profile)
                     await self.db.flush()
 
-        # Resolve effective caller rating: explicit submission on this registration overrides fallback profile rating
+        # Resolve effective caller rating: verified saved profile rating takes precedence over manual payload
+        caller_profile_skill = (
+            round(float(caller_profile.skill_rating), 2)
+            if caller_profile and caller_profile.skill_rating is not None
+            else None
+        )
         caller_rating: float | None = (
-            caller_payload_skill
-            if caller_payload_skill is not None
-            else (
-                float(caller_profile.skill_rating)
-                if caller_profile and caller_profile.skill_rating is not None
-                else None
-            )
+            caller_profile_skill
+            if caller_profile_skill is not None
+            else caller_payload_skill
         )
         if caller_rating is not None and (caller_rating < 1.0 or caller_rating > 5.0):
             raise HTTPException(
@@ -2349,14 +2356,21 @@ class LeagueService:
                     if payload.partner_skill_rating is not None
                     else None
                 )
+                partner_profile_skill = (
+                    round(float(partner_profile.skill_rating), 2)
+                    if partner_profile and partner_profile.skill_rating is not None
+                    else None
+                )
+                # Verified registered player profile rating is authoritative (never overwritten by manual payload)
                 partner_rating: float | None = (
-                    partner_payload_skill
-                    if partner_payload_skill is not None
-                    else (
-                        float(partner_profile.skill_rating)
-                        if partner_profile and partner_profile.skill_rating is not None
-                        else None
-                    )
+                    partner_profile_skill
+                    if partner_profile_skill is not None
+                    else partner_payload_skill
+                )
+                partner_rating_source = (
+                    "verified_profile"
+                    if partner_profile_skill is not None
+                    else ("entered_during_registration" if partner_rating is not None else None)
                 )
                 if partner_rating is not None and (partner_rating < 1.0 or partner_rating > 5.0):
                     raise HTTPException(
@@ -2402,6 +2416,8 @@ class LeagueService:
                     skill_rating=partner_rating,
                 )
                 partner_snapshot["is_guest"] = False
+                if partner_rating_source:
+                    partner_snapshot["skill_rating_source"] = partner_rating_source
                 partner_member_data = {
                     "player_membership_id": partner_pm.id,
                     "user_id": partner_pm.user_id,
@@ -2471,14 +2487,20 @@ class LeagueService:
                         if payload.partner_skill_rating is not None
                         else None
                     )
+                    partner_profile_skill = (
+                        round(float(partner_profile.skill_rating), 2)
+                        if partner_profile and partner_profile.skill_rating is not None
+                        else None
+                    )
                     partner_rating = (
-                        partner_payload_skill
-                        if partner_payload_skill is not None
-                        else (
-                            float(partner_profile.skill_rating)
-                            if partner_profile and partner_profile.skill_rating is not None
-                            else None
-                        )
+                        partner_profile_skill
+                        if partner_profile_skill is not None
+                        else partner_payload_skill
+                    )
+                    partner_rating_source = (
+                        "verified_profile"
+                        if partner_profile_skill is not None
+                        else ("entered_during_registration" if partner_rating is not None else None)
                     )
                     if partner_rating is not None and (partner_rating < 1.0 or partner_rating > 5.0):
                         raise HTTPException(
@@ -2527,6 +2549,8 @@ class LeagueService:
                         skill_rating=partner_rating,
                     )
                     partner_snapshot["is_guest"] = False
+                    if partner_rating_source:
+                        partner_snapshot["skill_rating_source"] = partner_rating_source
                     partner_member_data = {
                         "player_membership_id": partner_pm.id,
                         "user_id": partner_pm.user_id,
@@ -2645,6 +2669,7 @@ class LeagueService:
                             "age": guest_age,
                             "gender": norm_partner_gender,
                             "skill_rating": guest_rating,
+                            "skill_rating_source": "entered_during_registration" if guest_rating is not None else None,
                             "is_guest": True,
                             **({"linked_user_id": str(linked_guest_user.id)} if linked_guest_user else {}),
                         },

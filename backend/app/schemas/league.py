@@ -119,6 +119,7 @@ class PlayerLeagueRegisterRequest(BaseModel):
     partner_date_of_birth: date | None = None
     partner_age: int | None = Field(None, ge=1, le=120)
     partner_skill_rating: float | None = Field(None, ge=1.0, le=5.0, description="Partner individual skill rating (max 5.0)")
+    partner_rating_source: str | None = Field(None, max_length=64, description="Source of partner rating (verified_profile | entered_during_registration)")
     skill_rating: float | None = Field(None, ge=1.0, le=5.0, description="Submitted or confirmed individual skill rating (max 5.0)")
     phone_country_code: str | None = Field(None, max_length=16)
     phone: str | None = Field(None, max_length=32)
@@ -171,6 +172,7 @@ class LeagueTeamMemberResponse(BaseModel):
     date_of_birth: str | None = None
     is_guest: bool = False
     skill_rating: float | None = None
+    skill_rating_source: str | None = None
 
 
 class LeagueTeamResponse(BaseModel):

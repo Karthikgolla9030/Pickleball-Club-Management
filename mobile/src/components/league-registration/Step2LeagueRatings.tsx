@@ -1,33 +1,38 @@
 /**
- * Step 2 — Individual Skill Ratings:
- * Collects, prefills, and validates Captain and (for Doubles) Partner ratings independently
- * against the league's configured skill range (max 5.0). Never uses team average for eligibility.
+ * Step 2 — Individual Skill Rating Verification:
+ * Pure verification step reading Captain and (for Doubles) Partner ratings from the user's
+ * saved profile and Step 1 roster state. Never renders a duplicate partner rating selector.
+ * If a rating is missing or outside the league's allowed range, provides a clear prompt and
+ * button to return to Step 1 to update it.
  */
 import React from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
-import { AlertCircle, CheckCircle2, ShieldCheck } from 'lucide-react-native';
+import { AlertCircle, ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
 import { Colors, Shadows } from '@/theme';
 import {
-  PLAYER_SKILL_RATING_OPTIONS,
   evaluateIndividualSkillEligibility,
   formatSkillRatingValue,
 } from '@/utils/playerProfile';
-import type { LeagueRosterErrors, ParsedLeagueSkillConfig } from './types';
+import {
+  formatRatingSourceLabel,
+  type LeagueRosterErrors,
+  type ParsedLeagueSkillConfig,
+  type SkillRatingSource,
+} from './types';
 
 interface Step2LeagueRatingsProps {
   isSingles: boolean;
   skillConfig: ParsedLeagueSkillConfig;
   captainName: string;
   captainRating: string;
-  isCaptainRatingLockedFromProfile: boolean;
-  onChangeCaptainRating: (val: string) => void;
+  captainRatingSource: SkillRatingSource;
   partnerName: string;
   partnerKindLabel: 'Club Member' | 'Guest';
   partnerRating: string;
-  isPartnerRatingLockedFromProfile: boolean;
-  onChangePartnerRating: (val: string) => void;
+  partnerRatingSource: SkillRatingSource;
+  onBackToRoster: () => void;
   errors: LeagueRosterErrors;
 }
 
@@ -36,13 +41,12 @@ export function Step2LeagueRatings({
   skillConfig,
   captainName,
   captainRating,
-  isCaptainRatingLockedFromProfile,
-  onChangeCaptainRating,
+  captainRatingSource,
   partnerName,
   partnerKindLabel,
   partnerRating,
-  isPartnerRatingLockedFromProfile,
-  onChangePartnerRating,
+  partnerRatingSource,
+  onBackToRoster,
   errors,
 }: Step2LeagueRatingsProps) {
   const captainFormatted = formatSkillRatingValue(captainRating);
@@ -59,7 +63,7 @@ export function Step2LeagueRatings({
 
   return (
     <View style={styles.container}>
-      {/* Eligibility Banner */}
+      {/* Eligibility Verification Banner */}
       <View style={styles.ruleCard}>
         <View style={styles.ruleIconWrap}>
           <ShieldCheck size={16} color={Colors.brand.primary} />
@@ -69,65 +73,80 @@ export function Step2LeagueRatings({
           <AppText style={styles.ruleSubtitle}>
             Allowed Level: {skillConfig.skillLevelDisplay}.{' '}
             {isSingles
-              ? 'Your individual rating must satisfy this league.'
-              : 'Both players must individually meet the configured rating (2.0 – 5.0 max).'}
+              ? 'Verifying your profile rating against this league’s eligibility rules.'
+              : 'Verifying the individual ratings provided in your profile and Step 1 roster. Both players must individually meet the configured range.'}
           </AppText>
         </View>
       </View>
 
-      {/* Captain / Player Rating Card */}
-      <IndividualRatingCard
+      {/* Captain / Player Verification Card */}
+      <VerificationRatingCard
         playerLabel={captainName || (isSingles ? 'Player' : 'Captain')}
         roleLabel={isSingles ? 'Player' : 'Captain'}
-        sourceLabel={isCaptainRatingLockedFromProfile ? 'Saved in Profile' : undefined}
-        selectedRating={captainFormatted}
-        locked={isCaptainRatingLockedFromProfile}
+        sourceLabel={formatRatingSourceLabel(captainRatingSource)}
+        ratingValue={captainFormatted}
         eligibility={captainEval}
         errorMessage={errors.captainSkillRating}
-        onSelectRating={onChangeCaptainRating}
+        editActionLabel="Edit in Step 1"
+        onEditInStep1={onBackToRoster}
       />
 
-      {/* Doubles Partner Rating Card */}
+      {/* Doubles Partner Verification Card (Read-only — collected once in Step 1) */}
       {!isSingles ? (
-        <IndividualRatingCard
+        <VerificationRatingCard
           playerLabel={partnerName || 'Partner'}
           roleLabel={partnerKindLabel}
-          sourceLabel={isPartnerRatingLockedFromProfile ? 'Club Profile' : undefined}
-          selectedRating={partnerFormatted}
-          locked={isPartnerRatingLockedFromProfile}
+          sourceLabel={formatRatingSourceLabel(partnerRatingSource)}
+          ratingValue={partnerFormatted}
           eligibility={partnerEval}
           errorMessage={errors.partnerSkillRating || errors.guestSkillRating}
-          onSelectRating={onChangePartnerRating}
+          editActionLabel={
+            partnerRatingSource === 'verified_profile'
+              ? 'Change Partner in Step 1'
+              : 'Edit Rating in Step 1'
+          }
+          onEditInStep1={onBackToRoster}
         />
       ) : null}
     </View>
   );
 }
 
-function IndividualRatingCard({
+function VerificationRatingCard({
   playerLabel,
   roleLabel,
   sourceLabel,
-  selectedRating,
-  locked,
+  ratingValue,
   eligibility,
   errorMessage,
-  onSelectRating,
+  editActionLabel,
+  onEditInStep1,
 }: {
   playerLabel: string;
   roleLabel: string;
-  sourceLabel?: string;
-  selectedRating: string;
-  locked: boolean;
+  sourceLabel: string;
+  ratingValue: string;
   eligibility: { valid: boolean; missing?: boolean; reason?: string };
   errorMessage?: string;
-  onSelectRating: (rating: string) => void;
+  editActionLabel: string;
+  onEditInStep1: () => void;
 }) {
-  const hasValue = Boolean(selectedRating);
-  const isInvalid = Boolean(errorMessage) || (hasValue && !eligibility.valid);
+  const numericRating = Number(ratingValue);
+  const hasValue = Boolean(ratingValue) && Number.isFinite(numericRating);
+  const outOfPlatformScale = hasValue && (numericRating < 2.0 || numericRating > 5.0);
+  const effectiveValid = hasValue && !outOfPlatformScale && eligibility.valid && !errorMessage;
+  const failureMessage =
+    errorMessage ||
+    (!hasValue
+      ? `Skill rating is missing for ${playerLabel}. Return to Step 1 to enter it.`
+      : outOfPlatformScale
+        ? `${playerLabel}'s rating (${ratingValue}) must be between 2.0 and 5.0.`
+        : !eligibility.valid
+          ? eligibility.reason
+          : undefined);
 
   return (
-    <View style={[styles.card, isInvalid && styles.cardError]}>
+    <View style={[styles.card, !effectiveValid && styles.cardError]}>
       <View style={styles.cardTopRow}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <AppText style={styles.playerName} numberOfLines={1}>
@@ -137,65 +156,47 @@ function IndividualRatingCard({
             <View style={styles.rolePill}>
               <AppText style={styles.rolePillText}>{roleLabel}</AppText>
             </View>
-            {sourceLabel ? (
-              <View style={styles.sourcePill}>
-                <AppText style={styles.sourcePillText}>{sourceLabel}</AppText>
-              </View>
-            ) : null}
+            <View style={styles.sourcePill}>
+              <AppText style={styles.sourcePillText}>{sourceLabel}</AppText>
+            </View>
           </View>
         </View>
 
         {/* Numeric Rating Badge */}
-        <View style={[styles.ratingValueBox, isInvalid && styles.ratingValueBoxError]}>
-          <AppText style={[styles.ratingValueText, isInvalid && styles.ratingValueTextError]}>
-            {selectedRating || '—'}
+        <View style={[styles.ratingValueBox, !effectiveValid && styles.ratingValueBoxError]}>
+          <AppText style={[styles.ratingValueText, !effectiveValid && styles.ratingValueTextError]}>
+            {ratingValue || '—'}
           </AppText>
           <AppText style={styles.ratingCaption}>Skill Rating</AppText>
         </View>
       </View>
 
-      {/* Rating Picker (shown when not locked to a saved profile value) */}
-      {!locked ? (
-        <View style={styles.pickerSection}>
-          <AppText style={styles.pickerLabel}>
-            Select Skill Rating (2.0 – 5.0) <AppText style={styles.requiredMark}>*</AppText>
-          </AppText>
-          <View style={styles.chipsRow}>
-            {PLAYER_SKILL_RATING_OPTIONS.map((lvl) => {
-              const active = selectedRating === lvl;
-              return (
-                <TouchableOpacity
-                  key={lvl}
-                  style={[styles.ratingChip, active && styles.ratingChipActive]}
-                  onPress={() => onSelectRating(lvl)}
-                  activeOpacity={0.8}
-                >
-                  <AppText style={[styles.ratingChipText, active && styles.ratingChipTextActive]}>
-                    {lvl}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      ) : null}
-
       {/* Individual Eligibility Feedback */}
-      {hasValue && eligibility.valid && !errorMessage ? (
+      {effectiveValid ? (
         <View style={styles.statusRowValid}>
           <CheckCircle2 size={14} color="#059669" />
           <AppText style={styles.statusTextValid}>
-            Eligible individual rating ({selectedRating})
+            Eligible individual rating ({ratingValue})
           </AppText>
         </View>
-      ) : errorMessage || (!eligibility.valid && eligibility.reason) ? (
-        <View style={styles.statusRowInvalid}>
-          <AlertCircle size={14} color="#DC2626" />
-          <AppText style={styles.statusTextInvalid}>
-            {errorMessage || eligibility.reason}
-          </AppText>
+      ) : (
+        <View style={styles.invalidWrap}>
+          <View style={styles.statusRowInvalid}>
+            <AlertCircle size={14} color="#DC2626" />
+            <AppText style={styles.statusTextInvalid}>
+              {failureMessage || 'Rating requires correction before checkout.'}
+            </AppText>
+          </View>
+          <TouchableOpacity
+            style={styles.backToStep1Btn}
+            onPress={onEditInStep1}
+            activeOpacity={0.8}
+          >
+            <ArrowLeft size={13} color={Colors.brand.primary} />
+            <AppText style={styles.backToStep1Text}>{editActionLabel}</AppText>
+          </TouchableOpacity>
         </View>
-      ) : null}
+      )}
     </View>
   );
 }
@@ -386,5 +387,25 @@ const styles = StyleSheet.create({
     color: '#B91C1C',
     flex: 1,
     lineHeight: 16,
+  },
+  invalidWrap: {
+    gap: 8,
+  },
+  backToStep1Btn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  backToStep1Text: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.brand.primary,
   },
 });

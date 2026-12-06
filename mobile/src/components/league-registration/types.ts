@@ -6,6 +6,117 @@ import { formatSkillRatingValue, type PlayerGenderOption } from '@/utils/playerP
 
 export type LeagueRegistrationStep = 1 | 2 | 3;
 
+export type SkillRatingSource =
+  | 'saved_profile'
+  | 'verified_profile'
+  | 'entered_during_registration'
+  | 'missing';
+
+export function formatRatingSourceLabel(source: SkillRatingSource): string {
+  switch (source) {
+    case 'saved_profile':
+      return 'Saved in Profile';
+    case 'verified_profile':
+      return 'Verified Profile';
+    case 'entered_during_registration':
+      return 'Entered During Registration';
+    default:
+      return 'Not Provided';
+  }
+}
+
+export interface LeagueRegistrationDraft {
+  step: 1 | 2;
+  teamName: string;
+  partnerType: 'club_member' | 'guest';
+  selectedPartner: LeagueEligiblePartner | null;
+  selectedPartnerRatingOverride: string;
+  guestPartner: GuestPartnerState;
+  updatedAt: number;
+}
+
+const memoryDraftStore: Record<string, LeagueRegistrationDraft> = {};
+
+function getDraftStorageKey(
+  userId: string | null | undefined,
+  leagueId: string | null | undefined,
+): string | null {
+  if (!userId || !leagueId) return null;
+  return `aught2_league_reg_draft:${userId}:${leagueId}`;
+}
+
+function getWebDraftStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) return window.sessionStorage;
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) return window.localStorage;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function loadLeagueRegistrationDraft(
+  userId: string | null | undefined,
+  leagueId: string | null | undefined,
+): LeagueRegistrationDraft | null {
+  const key = getDraftStorageKey(userId, leagueId);
+  if (!key) return null;
+  const webStorage = getWebDraftStorage();
+  if (webStorage) {
+    try {
+      const raw = webStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as LeagueRegistrationDraft;
+        if (parsed && (parsed.step === 1 || parsed.step === 2)) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore corrupt draft
+    }
+  }
+  return memoryDraftStore[key] ?? null;
+}
+
+export function saveLeagueRegistrationDraft(
+  userId: string | null | undefined,
+  leagueId: string | null | undefined,
+  draft: LeagueRegistrationDraft,
+): void {
+  const key = getDraftStorageKey(userId, leagueId);
+  if (!key) return;
+  memoryDraftStore[key] = draft;
+  const webStorage = getWebDraftStorage();
+  if (webStorage) {
+    try {
+      webStorage.setItem(key, JSON.stringify(draft));
+    } catch {
+      // ignore quota errors
+    }
+  }
+}
+
+export function clearLeagueRegistrationDraft(
+  userId: string | null | undefined,
+  leagueId: string | null | undefined,
+): void {
+  const key = getDraftStorageKey(userId, leagueId);
+  if (!key) return;
+  delete memoryDraftStore[key];
+  const webStorage = getWebDraftStorage();
+  if (webStorage) {
+    try {
+      webStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export interface ParsedLeagueSkillConfig {
   hasSkillRequirement: boolean;
   skillLevelMode?: 'single' | 'range';
