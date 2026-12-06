@@ -577,12 +577,18 @@ const styles = StyleSheet.create({
     borderTopColor: '#E2E8F0',
     paddingHorizontal: 16,
     paddingTop: 12,
+    alignItems: 'center',
     zIndex: 20,
     elevation: 5,
   },
   registerBtn: {
+    alignSelf: 'center',
+    minWidth: 200,
+    maxWidth: '100%',
+    minHeight: 42,
     backgroundColor: '#064E3B',
-    paddingVertical: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -594,7 +600,7 @@ const styles = StyleSheet.create({
   },
   registerBtnText: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '700',
   },
 });

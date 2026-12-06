@@ -1098,9 +1098,10 @@ export default function PlayerPaymentsScreen() {
                       <Button
                         label={reconcileMutation.isPending ? 'Checking Gateway...' : 'Refresh Payment Status'}
                         variant="secondary"
+                        size="md"
                         onPress={() => handleRefreshPaymentStatus(selectedPayment)}
                         disabled={reconcileMutation.isPending}
-                        style={{ marginTop: 8 }}
+                        style={{ marginTop: 8, alignSelf: 'flex-start' }}
                       />
                     </View>
                   )}
@@ -1116,9 +1117,10 @@ export default function PlayerPaymentsScreen() {
                       <Button
                         label={retryWorking ? 'Processing Retry...' : 'Retry Payment'}
                         variant="primary"
+                        size="md"
                         onPress={() => handleRetryFailedPayment(selectedPayment)}
                         disabled={retryWorking}
-                        style={{ marginTop: 8 }}
+                        style={{ marginTop: 8, alignSelf: 'flex-start' }}
                       />
                     </View>
                   )}
@@ -1129,6 +1131,7 @@ export default function PlayerPaymentsScreen() {
             <Button
               label="Close"
               variant="secondary"
+              size="md"
               onPress={() => setSelectedPayment(null)}
               style={styles.closeBtn}
             />
@@ -1636,6 +1639,8 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     marginTop: Spacing[2],
+    alignSelf: 'flex-end',
+    minWidth: 112,
   },
   actionBanner: {
     flexDirection: 'row',

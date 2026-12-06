@@ -1084,13 +1084,14 @@ export default function ClubPaymentsScreen() {
                         />
                       </View>
                     ) : (
-                      <PlatformButton
-                        size="md"
-                        variant="outline"
-                        label="Close"
-                        onPress={() => setSelectedPayment(null)}
-                        fullWidth
-                      />
+                      <View style={styles.modalPendingActions}>
+                        <PlatformButton
+                          size="md"
+                          variant="outline"
+                          label="Close"
+                          onPress={() => setSelectedPayment(null)}
+                        />
+                      </View>
                     )}
                   </View>
                 </>
@@ -1720,11 +1721,14 @@ const styles = StyleSheet.create({
   },
   modalPendingActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: 10,
   },
   modalCancelPaymentBtn: {
-    flex: 1,
     height: 40,
+    paddingHorizontal: 16,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: '#FECACA',
@@ -1740,8 +1744,8 @@ const styles = StyleSheet.create({
     color: '#DC2626',
   },
   modalConfirmPaidBtn: {
-    flex: 1,
     height: 40,
+    paddingHorizontal: 16,
     borderRadius: Radius.md,
     backgroundColor: '#059669',
     alignItems: 'center',

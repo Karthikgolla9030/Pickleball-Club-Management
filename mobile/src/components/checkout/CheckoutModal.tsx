@@ -1008,7 +1008,7 @@ export function CheckoutModal({
                     <AppText style={styles.activityTitle}>{activityTitle}</AppText>
                     {activitySubtitle ? (
                       <View style={styles.subtitlePill}>
-                        <AppText style={styles.subtitlePillText} numberOfLines={1}>
+                        <AppText style={styles.subtitlePillText}>
                           {activitySubtitle}
                         </AppText>
                       </View>
@@ -1303,7 +1303,7 @@ export function CheckoutModal({
                 <Button
                   label="Done"
                   variant="primary"
-                  size="lg"
+                  size="md"
                   onPress={onClose}
                   style={styles.doneBtn}
                 />
@@ -1342,12 +1342,12 @@ export function CheckoutModal({
                 {step === 'processing' ? (
                   <View style={styles.stickyCtaLoadingRow}>
                     <ActivityIndicator size="small" color={Colors.text.inverse} />
-                    <AppText style={styles.stickyCtaText} numberOfLines={1}>
+                    <AppText style={styles.stickyCtaText} numberOfLines={2}>
                       {getPrimaryActionLabel()}
                     </AppText>
                   </View>
                 ) : (
-                  <AppText style={styles.stickyCtaText} numberOfLines={1}>
+                  <AppText style={styles.stickyCtaText} numberOfLines={2}>
                     {getPrimaryActionLabel()}
                   </AppText>
                 )}
@@ -1501,11 +1501,17 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   retryBtn: {
-    width: '100%',
+    alignSelf: 'center',
+    minWidth: 160,
+    maxWidth: '100%',
+    paddingHorizontal: 24,
     marginBottom: 10,
   },
   secondaryBtn: {
-    width: '100%',
+    alignSelf: 'center',
+    minWidth: 160,
+    maxWidth: '100%',
+    paddingHorizontal: 24,
   },
   bodyContainer: {
     gap: 12,
@@ -1541,6 +1547,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
+    minWidth: 0,
   },
   activityTitle: {
     fontSize: 15.5,
@@ -1548,6 +1555,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.text.primary,
     flexShrink: 1,
+    minWidth: 0,
   },
   subtitlePill: {
     backgroundColor: Colors.background.primary,
@@ -1556,12 +1564,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: Radius.sm,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   subtitlePillText: {
     fontSize: 11,
-    lineHeight: 14,
+    lineHeight: 15,
     fontWeight: '600',
     color: Colors.text.secondary,
+    flexShrink: 1,
   },
   cardDivider: {
     height: 1,
@@ -1682,25 +1693,28 @@ const styles = StyleSheet.create({
   },
   methodChipsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     marginBottom: 10,
   },
   methodChip: {
     flex: 1,
+    minWidth: 84,
     paddingVertical: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: Colors.surface.border,
     backgroundColor: Colors.background.primary,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   methodChipActive: {
     backgroundColor: Colors.brand.primaryLight,
     borderColor: Colors.brand.primary,
   },
   methodChipText: {
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '600',
     color: Colors.text.secondary,
   },
@@ -1817,13 +1831,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 12,
     width: '100%',
     maxWidth: 648,
     alignSelf: 'center',
   },
   stickyTotalCol: {
     flexShrink: 0,
+    minWidth: 0,
+    justifyContent: 'center',
   },
   stickyTotalLabel: {
     fontSize: 11,
@@ -1832,20 +1848,22 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
   },
   stickyTotalValue: {
-    fontSize: 16,
-    lineHeight: 21,
+    fontSize: 17,
+    lineHeight: 22,
     fontWeight: '800',
     color: Colors.text.primary,
   },
   stickyCtaBtn: {
-    flex: 1,
-    minWidth: 0,
-    height: 44,
-    borderRadius: Radius.full,
+    flexGrow: 0,
+    flexShrink: 1,
+    minHeight: 42,
+    maxWidth: '68%',
+    borderRadius: Radius.lg,
     backgroundColor: Colors.brand.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 18,
     ...Shadows.brand,
   },
   stickyCtaBtnDisabled: {
@@ -1858,7 +1876,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   stickyCtaText: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 18,
     fontWeight: '700',
     color: Colors.text.inverse,
@@ -1996,6 +2014,9 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   doneBtn: {
-    width: '100%',
+    alignSelf: 'center',
+    minWidth: 160,
+    maxWidth: '100%',
+    paddingHorizontal: 28,
   },
 });

@@ -172,7 +172,7 @@ export function ModalSheet({
                       <TouchableOpacity
                         key={index}
                         style={[
-                          styles.footerButton,
+                          actions.length === 1 ? styles.footerButtonSingle : styles.footerButton,
                           { backgroundColor: bgColor, borderColor },
                           (action.disabled || action.loading) && styles.buttonDisabled,
                         ]}
@@ -301,6 +301,8 @@ const styles = StyleSheet.create({
   },
   footer: {
     flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
     paddingHorizontal: Spacing[4],
     paddingTop: Spacing[3],
     gap: Spacing[3],
@@ -309,9 +311,9 @@ const styles = StyleSheet.create({
   },
   footerButton: {
     flex: 1,
-    height: 48,
-    minHeight: 48,
-    flexShrink: 0,
+    height: 44,
+    minHeight: 44,
+    flexShrink: 1,
     borderRadius: Radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -319,8 +321,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing[4],
     ...Shadows.sm,
   },
+  footerButtonSingle: {
+    flexGrow: 0,
+    flexShrink: 1,
+    minWidth: 140,
+    maxWidth: '100%',
+    height: 44,
+    minHeight: 44,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    paddingHorizontal: Spacing[5],
+    ...Shadows.sm,
+  },
   footerButtonLabel: {
-    fontSize: Typography.size.base,
+    fontSize: Typography.size.sm + 1,
     fontWeight: Typography.weight.semibold,
   },
   buttonDisabled: {

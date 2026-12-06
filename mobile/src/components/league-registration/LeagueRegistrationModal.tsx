@@ -861,7 +861,7 @@ export function LeagueRegistrationModal({
 
           {/* Sticky Bottom Footer (never overlaps ScrollView form fields) */}
           <View style={styles.footerBar}>
-            <View style={styles.footerInner}>
+            <View style={[styles.footerInner, step === 1 && styles.footerInnerSingle]}>
               {step === 2 ? (
                 <TouchableOpacity
                   style={styles.backBtn}
@@ -988,10 +988,14 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
   },
+  footerInnerSingle: {
+    justifyContent: 'flex-end',
+  },
   backBtn: {
-    height: 46,
+    height: 42,
     paddingHorizontal: 18,
     borderRadius: 12,
     backgroundColor: '#F1F5F9',
@@ -1006,8 +1010,11 @@ const styles = StyleSheet.create({
     color: '#334155',
   },
   primaryBtn: {
-    flex: 1,
-    height: 46,
+    flexGrow: 0,
+    flexShrink: 1,
+    maxWidth: '100%',
+    height: 42,
+    paddingHorizontal: 20,
     borderRadius: 12,
     backgroundColor: Colors.brand.primary,
     flexDirection: 'row',
@@ -1016,7 +1023,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   primaryBtnText: {
-    fontSize: 14.5,
+    fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
   },

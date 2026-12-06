@@ -550,9 +550,14 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   submitBtn: {
+    alignSelf: 'center',
+    minWidth: 200,
+    maxWidth: '100%',
+    minHeight: 44,
     backgroundColor: '#064E3B',
     borderRadius: 12,
-    paddingVertical: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
@@ -570,10 +575,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   submitBtnText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
-    letterSpacing: 0.3,
+    letterSpacing: 0.2,
   },
   lockRow: {
     flexDirection: 'row',

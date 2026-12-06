@@ -700,8 +700,8 @@ export function BookingFlowModal({
   const renderFooter = () => {
     if (stage === 4) {
       return (
-        <View style={styles.footerContainer}>
-          <Button label="Close" variant="primary" onPress={handleClose} fullWidth />
+        <View style={[styles.footerContainer, styles.footerContainerEnd]}>
+          <Button label="Close" variant="primary" size="md" onPress={handleClose} style={styles.footerActionSingle} />
         </View>
       );
     }
@@ -713,10 +713,11 @@ export function BookingFlowModal({
             key={act.label} 
             label={act.label} 
             variant={act.variant} 
+            size="md"
             onPress={act.onPress} 
             loading={'loading' in act ? act.loading : undefined}
             disabled={'disabled' in act ? act.disabled : undefined}
-            style={{ flex: 1 }}
+            style={styles.footerActionBtn}
           />
         ))}
       </View>
@@ -997,11 +998,25 @@ const styles = StyleSheet.create({
 
   footerContainer: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     padding: Spacing[4],
     gap: Spacing[3],
     borderTopWidth: 1,
     borderTopColor: Colors.surface.border,
     backgroundColor: Colors.background.primary,
+  },
+  footerContainerEnd: {
+    justifyContent: 'flex-end',
+  },
+  footerActionBtn: {
+    flexGrow: 0,
+    flexShrink: 1,
+    minWidth: 100,
+    maxWidth: '65%',
+  },
+  footerActionSingle: {
+    minWidth: 140,
   },
 
   progressRow: {
