@@ -252,6 +252,7 @@ const styles = StyleSheet.create({
   },
   headerText: {
     flex: 1,
+    minWidth: 0,
     gap: Spacing[1],
   },
   title: {
@@ -259,6 +260,14 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     marginTop: 2,
+    flexShrink: 1,
+    ...(Platform.OS === 'web'
+      ? ({
+          overflowWrap: 'anywhere',
+          wordBreak: 'normal',
+          whiteSpace: 'normal',
+        } as any)
+      : {}),
   },
   closeButton: {
     width: 32,

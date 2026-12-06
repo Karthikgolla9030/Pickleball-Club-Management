@@ -21,11 +21,13 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -68,6 +70,8 @@ type MainTab = 'discover' | 'my_registrations';
 
 export default function PlayerEventsScreen() {
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isNarrowModal = width < 420;
   const router = useRouter();
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
@@ -864,9 +868,15 @@ export default function PlayerEventsScreen() {
               </View>
 
               {selectedDetailEvent.location ? (
-                <View style={styles.modalInfoRow}>
+                <View style={isNarrowModal ? styles.modalInfoRowStacked : styles.modalInfoRow}>
                   <AppText style={styles.modalLabel}>Location:</AppText>
-                  <AppText style={styles.modalValue}>
+                  <AppText
+                    style={
+                      isNarrowModal
+                        ? [styles.modalValue, styles.modalValueStacked]
+                        : styles.modalValue
+                    }
+                  >
                     {selectedDetailEvent.location}
                   </AppText>
                 </View>
@@ -1342,20 +1352,57 @@ const styles = StyleSheet.create({
   modalInfoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  modalInfoRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 4,
   },
   modalLabel: {
     fontSize: 13,
     color: '#718096',
+    flexShrink: 0,
   },
   modalValue: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '600',
     color: '#0F2922',
+    textAlign: 'right',
+    lineHeight: 19,
+    ...(Platform.OS === 'web'
+      ? ({
+          overflowWrap: 'anywhere',
+          wordBreak: 'normal',
+          whiteSpace: 'normal',
+        } as any)
+      : {}),
+  },
+  modalValueStacked: {
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    width: '100%',
+    textAlign: 'left',
   },
   modalFeeValue: {
+    flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     fontSize: 13.5,
     fontWeight: '700',
     color: '#135C48',
+    textAlign: 'right',
+    ...(Platform.OS === 'web'
+      ? ({
+          overflowWrap: 'anywhere',
+          wordBreak: 'normal',
+          whiteSpace: 'normal',
+        } as any)
+      : {}),
   },
 });
