@@ -159,10 +159,15 @@ export const API_ENDPOINTS = {
   CLUB_PAYMENT_REFUND: (clubId: string, paymentId: string) => `${API_BASE}/api/v1/clubs/${clubId}/payments/${paymentId}/refund`,
   PLAYER_PAYMENTS: `${API_BASE}/api/v1/payments`,
   PLAYER_PAYMENT: (paymentId: string) => `${API_BASE}/api/v1/payments/${paymentId}`,
+  PLAYER_PAYMENT_RECONCILE: (paymentId: string) => `${API_BASE}/api/v1/payments/${paymentId}/reconcile`,
+  PLAYER_PAYMENT_RETRY: (paymentId: string) => `${API_BASE}/api/v1/payments/${paymentId}/retry`,
+  PLAYER_PAYMENT_AUDIT_LOGS: (paymentId: string) => `${API_BASE}/api/v1/payments/${paymentId}/audit-logs`,
   CHECKOUT_INITIATE: `${API_BASE}/api/v1/payments/checkout/initiate`,
   CHECKOUT_AUTHORIZE: `${API_BASE}/api/v1/payments/checkout/authorize`,
   CHECKOUT_VERIFY: `${API_BASE}/api/v1/payments/checkout/verify`,
   CHECKOUT_STATUS: (paymentId: string) => `${API_BASE}/api/v1/payments/checkout/${paymentId}/status`,
+  CHECKOUT_STATUS_BY_ORDER: (orderId: string) => `${API_BASE}/api/v1/payments/checkout/by-order/${encodeURIComponent(orderId)}/status`,
+  CHECKOUT_CANCEL: (paymentId: string) => `${API_BASE}/api/v1/payments/checkout/${paymentId}/cancel`,
 
   // Events (Phase 14)
   CLUB_EVENTS: (clubId: string) => `${API_BASE}/api/v1/clubs/${clubId}/events`,
@@ -262,7 +267,12 @@ export const API_ENDPOINTS = {
   NOTIFICATION_MARK_READ: (notificationId: string) => `${API_BASE}/api/v1/notifications/${notificationId}/read`,
   NOTIFICATIONS_MARK_ALL_READ: `${API_BASE}/api/v1/notifications/read-all`,
 
-  // Platform Banners & Universal Ads
+  // Platform Banners & Universal Ads + Platform Payments
+  PLATFORM_PAYMENTS: `${API_BASE}/api/v1/platform/payments`,
+  PLATFORM_PAYMENTS_SUMMARY: `${API_BASE}/api/v1/platform/payments/summary`,
+  PLATFORM_PAYMENT_RECONCILE: (paymentId: string) => `${API_BASE}/api/v1/platform/payments/${paymentId}/reconcile`,
+  PLATFORM_PAYMENTS_RECONCILE_PENDING: `${API_BASE}/api/v1/platform/payments/reconcile-pending`,
+  PLATFORM_PAYMENT_AUDIT_LOGS: (paymentId: string) => `${API_BASE}/api/v1/platform/payments/${paymentId}/audit-logs`,
   PLATFORM_BANNERS: `${API_BASE}/api/v1/platform/banners`,
   PLATFORM_BANNER_DETAIL: (bannerType: string) => `${API_BASE}/api/v1/platform/banners/${bannerType}`,
   PLATFORM_BANNER_UPLOAD: (bannerType: string) => `${API_BASE}/api/v1/platform/banners/${bannerType}/upload`,
@@ -493,7 +503,9 @@ export const QUERY_KEYS = {
   CLUB_ANALYTICS_PAYMENTS: (clubId: string, filters?: string) =>
     ['clubs', clubId, 'analytics', 'payments', filters ?? 'all'] as const,
 
-  // Platform Banners & Universal Ads
+  // Platform Banners & Universal Ads + Payments
+  PLATFORM_PAYMENTS: (filters?: string) => ['platform', 'payments', filters ?? 'all'] as const,
+  PLATFORM_PAYMENTS_SUMMARY: ['platform', 'payments', 'summary'] as const,
   PLATFORM_BANNERS: ['platform', 'banners'] as const,
   PLATFORM_BANNER: (bannerType: string) => ['platform', 'banners', bannerType] as const,
   UNIVERSAL_PROMOTIONAL_ADS: ['promotional-ads', 'universal'] as const,

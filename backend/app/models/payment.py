@@ -27,9 +27,11 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     Text,
@@ -72,19 +74,19 @@ class PaymentStatus(str, enum.Enum):
     Controlled payment lifecycle status.
 
     Lifecycle transitions:
-        pending → processing, succeeded, failed, cancelled
-        processing → succeeded, failed, cancelled
-        succeeded → (terminal in Phase 13)
-        failed → (terminal in Phase 13)
-        cancelled → (terminal in Phase 13)
-
-    refunded & partially_refunded are future-compatible states (no false generation in Phase 13).
+        initiated → pending, processing, succeeded, failed, cancelled, expired
+        pending → processing, succeeded, failed, cancelled, expired
+        processing → succeeded, failed, cancelled, expired
+        failed / cancelled / expired → succeeded (only on late verified gateway confirmation)
+        succeeded / TEST_SUCCESS → refunded, partially_refunded
     """
+    INITIATED = "initiated"
     PENDING = "pending"
     PROCESSING = "processing"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    EXPIRED = "expired"
     REFUNDED = "refunded"
     PARTIALLY_REFUNDED = "partially_refunded"
     TEST_SUCCESS = "TEST_SUCCESS"
@@ -92,16 +94,38 @@ class PaymentStatus(str, enum.Enum):
     @property
     def display_label(self) -> str:
         return {
+            "initiated": "Initiated",
             "pending": "Pending",
             "processing": "Processing",
-            "succeeded": "Succeeded",
+            "succeeded": "Successful",
             "failed": "Failed",
             "cancelled": "Cancelled",
+            "expired": "Expired",
             "refunded": "Refunded",
             "partially_refunded": "Partially Refunded",
             "TEST_SUCCESS": "Test Success",
             "test_success": "Test Success",
         }.get(self.value, self.value.replace("_", " ").title())
+
+    @property
+    def is_terminal(self) -> bool:
+        return self in {
+            PaymentStatus.SUCCEEDED,
+            PaymentStatus.FAILED,
+            PaymentStatus.CANCELLED,
+            PaymentStatus.EXPIRED,
+            PaymentStatus.REFUNDED,
+            PaymentStatus.PARTIALLY_REFUNDED,
+            PaymentStatus.TEST_SUCCESS,
+        }
+
+    @property
+    def is_unresolved(self) -> bool:
+        return self in {
+            PaymentStatus.INITIATED,
+            PaymentStatus.PENDING,
+            PaymentStatus.PROCESSING,
+        }
 
 
 class PaymentMethod(str, enum.Enum):
@@ -291,6 +315,48 @@ class Payment(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    initiated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    expired_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reconciled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reconciliation_attempts: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False
+    )
+    next_reconciliation_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    last_reconciliation_error: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    idempotency_key: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, unique=True, index=True
+    )
+    provider_event_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
+    refunded_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(10, 2), nullable=True
+    )
+    refunded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    fulfillment_status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False
+    )
+    fulfillment_error: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    fulfilled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # ─── Relationships ────────────────────────────────────────────
     club: Mapped["Club"] = relationship(  # noqa: F821
@@ -342,3 +408,83 @@ class Payment(Base):
             f"player={self.player_id} amount={self.amount} {self.currency} "
             f"status={self.status}>"
         )
+
+
+class PaymentAuditLog(Base):
+    """Immutable audit log of every payment status transition, verification, reconciliation, or refund."""
+
+    __tablename__ = "payment_audit_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("payments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    from_status: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(40), nullable=False)
+    trigger_source: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="system"
+    )
+    provider_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    provider_event_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        index=True,
+    )
+
+
+class PaymentWebhookEvent(Base):
+    """Deduplication and processing record for incoming payment gateway webhook deliveries."""
+
+    __tablename__ = "payment_webhook_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    event_id: Mapped[str] = mapped_column(
+        String(160), nullable=False, unique=True, index=True
+    )
+    event_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    provider_order_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
+    provider_payment_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True, index=True
+    )
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("payments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    signature_verified: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    processing_status: Mapped[str] = mapped_column(
+        String(32), default="received", nullable=False
+    )
+    payload_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+        index=True,
+    )
+    processed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

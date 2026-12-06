@@ -5,6 +5,12 @@
  */
 
 import { apiClient } from './client';
+import type {
+  PlatformPaymentItem,
+  PlatformPaymentsListResponse,
+  PlatformPaymentsSummary,
+  PlatformReconcileResponse,
+} from '@/types';
 
 export interface SubmitClubApplicationPayload {
   applicant_name: string;
@@ -538,6 +544,46 @@ export const platformApplicationsApi = {
     return apiClient.patch<PlatformSettingsResponse>(
       '/api/v1/platform/settings',
       payload
+    );
+  },
+};
+
+export const platformPaymentsApi = {
+  /** List cross-club payments & aggregate summary for platform administration */
+  listPayments: (params?: {
+    clubId?: string;
+    status?: string;
+    purpose?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<PlatformPaymentsListResponse> => {
+    const query = new URLSearchParams();
+    if (params?.clubId) query.append('club_id', params.clubId);
+    if (params?.status && params.status !== 'all') query.append('status', params.status);
+    if (params?.purpose && params.purpose !== 'all') query.append('purpose', params.purpose);
+    if (params?.search) query.append('search', params.search);
+    query.append('page', String(params?.page ?? 1));
+    query.append('page_size', String(params?.pageSize ?? 30));
+    return apiClient.get<PlatformPaymentsListResponse>(`/api/v1/platform/payments?${query.toString()}`);
+  },
+
+  /** Retrieve platform-wide payment metrics */
+  getSummary: (clubId?: string): Promise<PlatformPaymentsSummary> => {
+    const qs = clubId ? `?club_id=${encodeURIComponent(clubId)}` : '';
+    return apiClient.get<PlatformPaymentsSummary>(`/api/v1/platform/payments/summary${qs}`);
+  },
+
+  /** Reconcile a single transaction with gateway status */
+  reconcilePayment: (paymentId: string): Promise<PlatformPaymentItem> => {
+    return apiClient.post<PlatformPaymentItem>(`/api/v1/platform/payments/${paymentId}/reconcile`, {});
+  },
+
+  /** Reconcile all unresolved pending/initiated checkout sessions across platform */
+  reconcilePending: (limit: number = 100): Promise<PlatformReconcileResponse> => {
+    return apiClient.post<PlatformReconcileResponse>(
+      `/api/v1/platform/payments/reconcile-pending?limit=${limit}`,
+      {}
     );
   },
 };

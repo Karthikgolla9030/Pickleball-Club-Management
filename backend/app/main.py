@@ -185,6 +185,43 @@ async def _subscription_lifecycle_loop(interval_seconds: int = 900) -> None:
             logger.warning("Periodic subscription lifecycle loop error: %s", exc)
 
 
+async def _reconcile_payments_once() -> None:
+    """Reconcile unresolved online payment sessions against gateways and expire abandoned checkouts."""
+    try:
+        from app.core.database import AsyncSessionLocal
+        from app.services.payment_reconciliation import PaymentReconciliationService
+
+        async with AsyncSessionLocal() as session:
+            stats = await PaymentReconciliationService(session).reconcile_unresolved_batch(
+                limit=50,
+                trigger_source="background_scheduler",
+            )
+            if stats.get("checked"):
+                logger.info(
+                    "Payment reconciliation sweep: checked=%s succeeded=%s failed=%s cancelled=%s expired=%s errors=%s",
+                    stats.get("checked", 0),
+                    stats.get("succeeded", 0),
+                    stats.get("failed", 0),
+                    stats.get("cancelled", 0),
+                    stats.get("expired", 0),
+                    stats.get("errors", 0),
+                )
+    except Exception as exc:
+        logger.warning("Payment reconciliation sweep skipped: %s", exc)
+
+
+async def _payment_reconciliation_loop(interval_seconds: int = 60) -> None:
+    """Periodic background task reconciling unresolved checkout transactions with backoff."""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            await _reconcile_payments_once()
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Periodic payment reconciliation loop error: %s", exc)
+
+
 # ─── Lifespan ────────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -201,21 +238,26 @@ async def lifespan(app: FastAPI):
         settings.APP_ENV,
     )
     lifecycle_task = None
+    reconcile_task = None
     if settings.APP_ENV != "test":
         # Apply database migrations in a worker thread so the async event loop is not blocked
         await asyncio.to_thread(_run_db_migrations)
         await _ensure_platform_admin_exists()
         await _ensure_platform_banners_exist()
         await _reconcile_subscriptions_once()
+        await _reconcile_payments_once()
         lifecycle_task = asyncio.create_task(_subscription_lifecycle_loop())
+        reconcile_interval = max(15, int(getattr(settings, "PAYMENT_RECONCILIATION_INTERVAL_SECONDS", 60) or 60))
+        reconcile_task = asyncio.create_task(_payment_reconciliation_loop(reconcile_interval))
 
     yield
-    if lifecycle_task is not None:
-        lifecycle_task.cancel()
-        try:
-            await lifecycle_task
-        except asyncio.CancelledError:
-            pass
+    for task in (lifecycle_task, reconcile_task):
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
     logger.info("Shutting down %s", settings.APP_NAME)
 
 

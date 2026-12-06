@@ -416,14 +416,20 @@ class AnalyticsService:
         succeeded_count = counts_map.get(PaymentStatus.SUCCEEDED, 0)
         succeeded_amount = amounts_map.get(PaymentStatus.SUCCEEDED, Decimal("0.00"))
 
-        pending_count = counts_map.get(PaymentStatus.PENDING, 0)
-        pending_amount = amounts_map.get(PaymentStatus.PENDING, Decimal("0.00"))
+        pending_count = counts_map.get(PaymentStatus.PENDING, 0) + counts_map.get(PaymentStatus.PROCESSING, 0)
+        pending_amount = (
+            amounts_map.get(PaymentStatus.PENDING, Decimal("0.00"))
+            + amounts_map.get(PaymentStatus.PROCESSING, Decimal("0.00"))
+        )
 
         failed_count = counts_map.get(PaymentStatus.FAILED, 0)
         failed_amount = amounts_map.get(PaymentStatus.FAILED, Decimal("0.00"))
 
-        cancelled_count = counts_map.get(PaymentStatus.CANCELLED, 0)
-        cancelled_amount = amounts_map.get(PaymentStatus.CANCELLED, Decimal("0.00"))
+        cancelled_count = counts_map.get(PaymentStatus.CANCELLED, 0) + counts_map.get(PaymentStatus.EXPIRED, 0)
+        cancelled_amount = (
+            amounts_map.get(PaymentStatus.CANCELLED, Decimal("0.00"))
+            + amounts_map.get(PaymentStatus.EXPIRED, Decimal("0.00"))
+        )
 
         # Breakdown by payment method for succeeded payments
         method_stmt = (

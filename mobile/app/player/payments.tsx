@@ -16,10 +16,12 @@
  *   - Fixed bottom navigation preserved with proper scroll clearance
  */
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -28,7 +30,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   Calendar,
   CheckCircle2,
@@ -55,7 +58,12 @@ import {
   PortalSectionHeader,
   Screen,
 } from '@/components';
-import { usePlayerPayments } from '@/hooks';
+import {
+  usePlayerPayments,
+  useReconcilePlayerPayment,
+  useRetryPlayerPayment,
+} from '@/hooks';
+import { paymentApi } from '@/services/api/payments';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import { formatCurrency } from '@/utils';
 import { formatPaymentFailureReason } from '@/utils/paymentFormatters';
@@ -63,7 +71,15 @@ import type { PaymentPurpose, PaymentStatus, PlayerPayment } from '@/types';
 
 // ─── Filter Types & Constants ────────────────────────────────────────────────
 
-type StatusFilterTab = 'all' | 'succeeded' | 'free' | 'pending' | 'failed' | 'refunded';
+type StatusFilterTab =
+  | 'all'
+  | 'succeeded'
+  | 'free'
+  | 'pending'
+  | 'failed'
+  | 'cancelled'
+  | 'expired'
+  | 'refunded';
 
 const STATUS_OPTIONS: { key: StatusFilterTab; label: string }[] = [
   { key: 'all', label: 'All Status' },
@@ -71,6 +87,8 @@ const STATUS_OPTIONS: { key: StatusFilterTab; label: string }[] = [
   { key: 'free', label: 'Free' },
   { key: 'pending', label: 'Pending' },
   { key: 'failed', label: 'Failed' },
+  { key: 'cancelled', label: 'Cancelled' },
+  { key: 'expired', label: 'Expired' },
   { key: 'refunded', label: 'Refunded' },
 ];
 
@@ -136,6 +154,8 @@ function getStatusBadgeConfig(
   switch (status) {
     case 'succeeded':
       return { label: 'Successful', color: '#15803D', bg: '#DCFCE7' };
+    case 'initiated':
+      return { label: 'Initiated', color: '#0369A1', bg: '#E0F2FE' };
     case 'pending':
     case 'processing':
       return { label: 'Pending', color: '#B45309', bg: '#FEF3C7' };
@@ -144,6 +164,8 @@ function getStatusBadgeConfig(
       return { label: 'Refunded', color: '#6D28D9', bg: '#EDE9FE' };
     case 'failed':
       return { label: 'Failed', color: '#B91C1C', bg: '#FEE2E2' };
+    case 'expired':
+      return { label: 'Expired', color: '#9A3412', bg: '#FFEDD5' };
     case 'cancelled':
     default:
       return { label: 'Cancelled', color: '#64748B', bg: '#F1F5F9' };
@@ -307,6 +329,9 @@ function PlayerPaymentCard({
 
 export default function PlayerPaymentsScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const params = useLocalSearchParams<{ order_id?: string; payment_id?: string }>();
 
   // Default to All Services + All Status so paid, free, and pending transactions appear immediately
   const [statusFilter, setStatusFilter] = useState<StatusFilterTab>('all');
@@ -318,16 +343,91 @@ export default function PlayerPaymentsScreen() {
   const [draftCategory, setDraftCategory] = useState<CategoryFilterTab>('all');
   const [draftStatus, setDraftStatus] = useState<StatusFilterTab>('all');
 
-  // Selected payment for read-only receipt view
+  // Selected payment for read-only receipt view & gateway return banner
   const [selectedPayment, setSelectedPayment] = useState<PlayerPayment | null>(null);
+  const [actionBanner, setActionBanner] = useState<{ text: string; tone: 'success' | 'info' | 'error' } | null>(null);
+  const [retryWorking, setRetryWorking] = useState(false);
+  const handledReturnRef = useRef<string | null>(null);
 
-  // Fetch caller's real payment history across all clubs
+  const reconcileMutation = useReconcilePlayerPayment();
+  const retryMutation = useRetryPlayerPayment();
+
+  // Fetch caller's real payment history across all clubs (poll every 8s while unresolved online sessions exist)
   const {
     data: allPayments = [],
     isLoading,
     isRefetching,
     refetch,
-  } = usePlayerPayments();
+  } = usePlayerPayments(undefined, {
+    refetchInterval: (query: any) => {
+      const rows = (query?.state?.data || []) as PlayerPayment[];
+      const hasUnresolvedOnline = rows.some(
+        (p) =>
+          (p.status === 'initiated' || p.status === 'pending' || p.status === 'processing') &&
+          p.payment_method === 'online'
+      );
+      return hasUnresolvedOnline ? 8000 : false;
+    },
+  });
+
+  // Handle gateway return redirects (/player/payments?order_id=... or ?payment_id=...)
+  useEffect(() => {
+    const orderId = typeof params.order_id === 'string' ? params.order_id.trim() : '';
+    const paymentId = typeof params.payment_id === 'string' ? params.payment_id.trim() : '';
+    const returnKey = orderId || paymentId;
+    if (!returnKey || handledReturnRef.current === returnKey) return;
+    handledReturnRef.current = returnKey;
+
+    (async () => {
+      try {
+        const res = orderId
+          ? await paymentApi.getCheckoutStatusByOrder(orderId)
+          : await paymentApi.getCheckoutStatus(paymentId);
+        const st = res.payment?.status;
+        if (st === 'succeeded') {
+          setActionBanner({
+            text: `Payment ${res.payment.reference} confirmed!`,
+            tone: 'success',
+          });
+        } else if (st === 'pending' || st === 'processing' || st === 'initiated') {
+          setActionBanner({
+            text: `Payment ${res.payment.reference} is awaiting gateway confirmation.`,
+            tone: 'info',
+          });
+        } else if (st === 'cancelled' || st === 'expired' || st === 'failed') {
+          setActionBanner({
+            text: res.failure_reason || `Payment ${res.payment.reference} was ${st}. You can safely retry from its receipt.`,
+            tone: 'error',
+          });
+        }
+        queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+        queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+        queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+        queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+        queryClient.invalidateQueries({ queryKey: ['bookings'] });
+        await refetch();
+      } catch {
+        // Ignore transient errors on URL return check
+      } finally {
+        if (Platform.OS === 'web') {
+          try {
+            router.replace('/player/payments' as any);
+          } catch {
+            // Ignore navigation replace errors
+          }
+        }
+      }
+    })();
+  }, [params.order_id, params.payment_id, queryClient, refetch, router]);
+
+  // Keep selectedPayment synchronized when list updates
+  useEffect(() => {
+    if (!selectedPayment) return;
+    const updated = allPayments.find((p) => p.id === selectedPayment.id);
+    if (updated && updated !== selectedPayment) {
+      setSelectedPayment(updated);
+    }
+  }, [allPayments, selectedPayment]);
 
   // Re-fetch payments whenever player navigates back to this screen
   useFocusEffect(
@@ -341,13 +441,17 @@ export default function PlayerPaymentsScreen() {
     return allPayments.filter((p) => {
       // 1. Status Filter
       if (statusFilter === 'pending') {
-        if (p.status !== 'pending' && p.status !== 'processing') return false;
+        if (p.status !== 'initiated' && p.status !== 'pending' && p.status !== 'processing') return false;
       } else if (statusFilter === 'free') {
         if (!isFreePayment(p)) return false;
       } else if (statusFilter === 'succeeded') {
         if (p.status !== 'succeeded' || isFreePayment(p)) return false;
       } else if (statusFilter === 'failed') {
-        if (p.status !== 'failed' && p.status !== 'cancelled') return false;
+        if (p.status !== 'failed') return false;
+      } else if (statusFilter === 'cancelled') {
+        if (p.status !== 'cancelled') return false;
+      } else if (statusFilter === 'expired') {
+        if (p.status !== 'expired') return false;
       } else if (statusFilter === 'refunded') {
         if (p.status !== 'refunded' && p.status !== 'partially_refunded') return false;
       }
@@ -370,7 +474,7 @@ export default function PlayerPaymentsScreen() {
     for (const p of allPayments) {
       if (p.status === 'succeeded') {
         successful += 1;
-      } else if (p.status === 'pending' || p.status === 'processing') {
+      } else if (p.status === 'initiated' || p.status === 'pending' || p.status === 'processing') {
         pending += 1;
       }
     }
@@ -428,9 +532,103 @@ export default function PlayerPaymentsScreen() {
     }
   };
 
+  const handleRefreshPaymentStatus = async (payment: PlayerPayment) => {
+    try {
+      const res = await reconcileMutation.mutateAsync(payment.id);
+      if (res?.payment) {
+        setSelectedPayment(res.payment);
+        setActionBanner({
+          text:
+            res.payment.status === 'succeeded'
+              ? `Payment ${res.payment.reference} confirmed!`
+              : `Status updated: ${getStatusBadgeConfig(res.payment.status, res.payment.amount, res.payment.status_label).label}`,
+          tone: res.payment.status === 'succeeded' ? 'success' : 'info',
+        });
+      }
+      await refetch();
+    } catch (err: any) {
+      setActionBanner({
+        text: err?.response?.data?.detail || err?.message || 'Unable to refresh payment status right now.',
+        tone: 'error',
+      });
+    }
+  };
+
+  const handleRetryFailedPayment = async (payment: PlayerPayment) => {
+    if (retryWorking) return;
+    setRetryWorking(true);
+    try {
+      const session = await retryMutation.mutateAsync({ paymentId: payment.id });
+      const prov = (session.provider || 'direct').toLowerCase();
+      if (prov === 'direct' && (session.instant_checkout_available || session.checkout_flow_mode === 'sandbox_gateway')) {
+        const authRes = await paymentApi.authorizeSandboxCheckout({
+          payment_id: session.payment_id,
+          provider_order_id: session.provider_order_id || '',
+          selected_method: session.selected_method || 'upi',
+          outcome: 'succeeded',
+        });
+        await paymentApi.verifyCheckout({
+          payment_id: session.payment_id,
+          provider: 'direct',
+          provider_order_id: authRes.provider_order_id,
+          provider_payment_id: authRes.provider_payment_id || undefined,
+          provider_signature: authRes.provider_signature || undefined,
+          collect_payment: true,
+        });
+      } else if (prov === 'cashfree' && session.payment_session_id && Platform.OS === 'web' && typeof window !== 'undefined') {
+        const CashfreeCtor = (window as any)?.Cashfree;
+        if (CashfreeCtor) {
+          const cf = CashfreeCtor({ mode: String(session.payment_session_id).includes('prod') ? 'production' : 'sandbox' });
+          const cfRes = await cf.checkout({ paymentSessionId: session.payment_session_id, redirectTarget: '_modal' });
+          if (cfRes?.error) {
+            await paymentApi.cancelCheckout(session.payment_id, { outcome: 'cancelled', reason: cfRes.error.message });
+          } else {
+            await paymentApi.verifyCheckout({
+              payment_id: session.payment_id,
+              provider: 'cashfree',
+              provider_order_id: session.provider_order_id || '',
+              collect_payment: true,
+            });
+          }
+        }
+      }
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      setSelectedPayment(null);
+      await refetch();
+      setActionBanner({ text: 'Retry checkout processed cleanly.', tone: 'info' });
+    } catch (err: any) {
+      setActionBanner({
+        text: err?.response?.data?.detail || err?.message || 'Unable to retry payment right now.',
+        tone: 'error',
+      });
+    } finally {
+      setRetryWorking(false);
+    }
+  };
+
   // Header Component for FlatList
   const renderListHeader = () => (
     <View style={styles.listHeader}>
+      {actionBanner && (
+        <View
+          style={[
+            styles.actionBanner,
+            actionBanner.tone === 'success'
+              ? styles.actionBannerSuccess
+              : actionBanner.tone === 'error'
+              ? styles.actionBannerError
+              : styles.actionBannerInfo,
+          ]}
+        >
+          <AppText style={styles.actionBannerText}>{actionBanner.text}</AppText>
+          <TouchableOpacity onPress={() => setActionBanner(null)}>
+            <X size={14} color="#475569" />
+          </TouchableOpacity>
+        </View>
+      )}
       {/* Filters Row */}
       <View style={styles.filtersContainer}>
         <View style={styles.filtersTopRow}>
@@ -784,17 +982,17 @@ export default function PlayerPaymentsScreen() {
                     })()}
                   </View>
 
-                  {/* Service Name */}
-                  {selectedPayment.service_name &&
-                    !selectedPayment.service_name.includes('[META]') &&
-                    !selectedPayment.service_name.startsWith('{') && (
+                  {/* Service Name / Plan Title */}
+                  {(() => {
+                    const resolvedTitle = getServiceTitle(selectedPayment);
+                    if (!resolvedTitle) return null;
+                    return (
                       <View style={styles.receiptRow}>
                         <AppText style={styles.receiptLabel}>Service / Item</AppText>
-                        <AppText style={styles.receiptValue}>
-                          {selectedPayment.service_name}
-                        </AppText>
+                        <AppText style={styles.receiptValue}>{resolvedTitle}</AppText>
                       </View>
-                    )}
+                    );
+                  })()}
 
                   {/* Payment Method */}
                   <View style={styles.receiptRow}>
@@ -886,6 +1084,42 @@ export default function PlayerPaymentsScreen() {
                       <AppText style={[styles.receiptValue, { color: '#B91C1C' }]}>
                         {formatPaymentFailureReason(selectedPayment.failure_reason)}
                       </AppText>
+                    </View>
+                  )}
+
+                  {/* Reconcile / Refresh Status Action for Unresolved Online Sessions */}
+                  {(selectedPayment.status === 'initiated' ||
+                    selectedPayment.status === 'pending' ||
+                    selectedPayment.status === 'processing') && (
+                    <View style={styles.receiptActionBox}>
+                      <AppText style={styles.receiptActionHint}>
+                        This payment is awaiting confirmation. Do not pay twice while status is unresolved.
+                      </AppText>
+                      <Button
+                        label={reconcileMutation.isPending ? 'Checking Gateway...' : 'Refresh Payment Status'}
+                        variant="secondary"
+                        onPress={() => handleRefreshPaymentStatus(selectedPayment)}
+                        disabled={reconcileMutation.isPending}
+                        style={{ marginTop: 8 }}
+                      />
+                    </View>
+                  )}
+
+                  {/* Safe Retry Action ONLY for Conclusively Failed / Cancelled / Expired Transactions */}
+                  {(selectedPayment.status === 'failed' ||
+                    selectedPayment.status === 'cancelled' ||
+                    selectedPayment.status === 'expired') && (
+                    <View style={styles.receiptActionBox}>
+                      <AppText style={styles.receiptActionHint}>
+                        No successful charge was completed for this attempt. You can safely start a new payment attempt.
+                      </AppText>
+                      <Button
+                        label={retryWorking ? 'Processing Retry...' : 'Retry Payment'}
+                        variant="primary"
+                        onPress={() => handleRetryFailedPayment(selectedPayment)}
+                        disabled={retryWorking}
+                        style={{ marginTop: 8 }}
+                      />
                     </View>
                   )}
                 </View>
@@ -1398,5 +1632,47 @@ const styles = StyleSheet.create({
   },
   closeBtn: {
     marginTop: Spacing[2],
+  },
+  actionBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    marginBottom: 10,
+  },
+  actionBannerSuccess: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+  },
+  actionBannerInfo: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  actionBannerError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  actionBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  receiptActionBox: {
+    marginTop: Spacing[2],
+    padding: Spacing[3],
+    borderRadius: Radius.md,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  receiptActionHint: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#475569',
   },
 });

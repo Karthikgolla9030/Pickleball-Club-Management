@@ -13,6 +13,7 @@ Enforces:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -55,6 +56,7 @@ from app.services.lesson_service import _ensure_utc
 from app.schemas.payment import (
     CheckoutAuthorizeRequest,
     CheckoutAuthorizeResponse,
+    CheckoutCancelRequest,
     CheckoutInitiateRequest,
     CheckoutInitiateResponse,
     CheckoutPriceBreakdown,
@@ -62,6 +64,7 @@ from app.schemas.payment import (
     CheckoutVerifyRequest,
     CheckoutVerifyResponse,
     CreatePaymentRequest,
+    PaymentAuditLogResponse,
     PaymentResponse,
     PaymentSummaryResponse,
     PlayerPaymentResponse,
@@ -97,25 +100,38 @@ def _is_gateway_configured(settings: Any) -> bool:
 class PaymentService:
     """Service handling payment creation, status transitions, and queries."""
 
-    # Valid lifecycle transitions for Phase 13
+    # Authoritative lifecycle transitions
     ALLOWED_TRANSITIONS: dict[PaymentStatus, set[PaymentStatus]] = {
+        PaymentStatus.INITIATED: {
+            PaymentStatus.PENDING,
+            PaymentStatus.PROCESSING,
+            PaymentStatus.SUCCEEDED,
+            PaymentStatus.FAILED,
+            PaymentStatus.CANCELLED,
+            PaymentStatus.EXPIRED,
+        },
         PaymentStatus.PENDING: {
             PaymentStatus.PROCESSING,
             PaymentStatus.SUCCEEDED,
             PaymentStatus.FAILED,
             PaymentStatus.CANCELLED,
+            PaymentStatus.EXPIRED,
         },
         PaymentStatus.PROCESSING: {
             PaymentStatus.SUCCEEDED,
             PaymentStatus.FAILED,
             PaymentStatus.CANCELLED,
+            PaymentStatus.EXPIRED,
         },
         PaymentStatus.SUCCEEDED: {
             PaymentStatus.REFUNDED,
             PaymentStatus.PARTIALLY_REFUNDED,
         },
-        PaymentStatus.FAILED: set(),      # Terminal
-        PaymentStatus.CANCELLED: set(),   # Terminal
+        # Manual staff overrides cannot transition terminal failure/cancelled/expired states;
+        # only server-verified gateway reconciliation / signed webhooks can recover late captures.
+        PaymentStatus.FAILED: set(),
+        PaymentStatus.CANCELLED: set(),
+        PaymentStatus.EXPIRED: set(),
         PaymentStatus.REFUNDED: set(),    # Terminal
         PaymentStatus.PARTIALLY_REFUNDED: {
             PaymentStatus.REFUNDED,
@@ -955,13 +971,45 @@ class PaymentService:
             else PaymentStatus.PARTIALLY_REFUNDED
         )
 
+        prev_status_val = payment.status.value
+        prov_lower = (payment.provider or "").strip().lower()
+        provider_refund_id: str | None = None
+        if prov_lower in ("cashfree", "razorpay", "stripe") and (
+            payment.provider_payment_id or payment.provider_order_id
+        ):
+            gateway = get_payment_gateway(prov_lower)
+            ref_ok, prov_ref_id, ref_err, _ = gateway.issue_refund(
+                payment_id=payment.provider_payment_id or "",
+                order_id=payment.provider_order_id,
+                amount=refund_amt,
+                currency=payment.currency,
+                refund_id=f"ref_{payment.reference}_{uuid.uuid4().hex[:6]}",
+                reason=refund_reason,
+            )
+            if not ref_ok:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=ref_err or "Gateway refund request failed",
+                )
+            provider_refund_id = prov_ref_id
+
         now = datetime.now(timezone.utc)
         payment.status = target_status
         payment.refunded_amount = new_total_refunded
         payment.refund_reason = refund_reason
         payment.refunded_at = now
+        payment.reconciled_at = now
         payment.status_changed_by_user_id = actor_id
         payment.updated_at = now
+        await self.payment_repo.add_audit_log(
+            payment_id=payment.id,
+            from_status=prev_status_val,
+            to_status=target_status.value,
+            trigger_source="staff_refund",
+            provider_event_id=provider_refund_id,
+            actor_user_id=actor_id,
+            message=f"Refunded {payment.currency} {refund_amt}: {refund_reason}",
+        )
         await self.db.flush()
 
         try:
@@ -1785,6 +1833,9 @@ class PaymentService:
             })
             meta_dict.update({
                 "plan_id": str(plan.id),
+                "plan_name": plan.name,
+                "activity_name": plan.name,
+                "interval": interval_str,
                 "notes": payload.notes,
                 **({"start_date": resolved_start.isoformat()} if resolved_start else {}),
             })
@@ -1860,6 +1911,7 @@ class PaymentService:
         )
 
         # Handle zero-dollar or free activity
+        now_utc = datetime.now(timezone.utc)
         if is_free:
             payment = Payment(
                 reference=reference,
@@ -1870,7 +1922,10 @@ class PaymentService:
                 status=PaymentStatus.SUCCEEDED,
                 purpose=payload.purpose,
                 payment_method=PaymentMethod.OTHER,
-                paid_at=datetime.now(timezone.utc),
+                initiated_at=now_utc,
+                paid_at=now_utc,
+                fulfilled_at=now_utc,
+                fulfillment_status="fulfilled",
                 notes=f"[META]{json.dumps(meta_dict)}",
                 created_by_user_id=user_id,
             )
@@ -1966,17 +2021,98 @@ class PaymentService:
 
         meta_dict["selected_method"] = selected_method
 
+        # Reconcile or safely supersede any prior unresolved online checkout sessions for this same item
+        # so re-trying checkout never creates duplicate stuck Pending rows or double-charges.
+        from app.services.payment_reconciliation import PaymentReconciliationService
+
+        superseded_ids: list[UUID] = []
+        prior_unresolved = await self.payment_repo.list_unresolved_for_player(
+            player_id=user_id,
+            club_id=payload.club_id,
+            purpose=payload.purpose,
+        )
+        rec_svc = PaymentReconciliationService(self.db)
+        target_activity_str = str(payload.activity_id) if payload.activity_id else None
+        for prev in prior_unresolved:
+            if prev.payment_method != PaymentMethod.ONLINE and (prev.provider or "direct") == "direct":
+                continue
+            prev_meta = self._parse_payment_meta(prev)
+            same_target = False
+            if payload.purpose == PaymentPurpose.MEMBERSHIP:
+                same_target = (
+                    (target_activity_str and str(prev_meta.get("plan_id") or "") == target_activity_str)
+                    or (target_activity_str and str(prev_meta.get("source_subscription_id") or "") == target_activity_str)
+                    or bool(meta_dict.get("plan_id") and str(prev_meta.get("plan_id") or "") == str(meta_dict.get("plan_id")))
+                )
+            elif payload.purpose == PaymentPurpose.COURT_BOOKING:
+                same_target = (
+                    str(prev_meta.get("court_id") or "") == str(meta_dict.get("court_id") or "")
+                    and str(prev_meta.get("start_at") or "") == str(meta_dict.get("start_at") or "")
+                )
+            elif payload.purpose == PaymentPurpose.TOURNAMENT:
+                same_target = str(prev.tournament_id or prev_meta.get("tournament_id") or "") == (target_activity_str or "")
+            elif payload.purpose == PaymentPurpose.EVENT:
+                same_target = str(prev.event_id or prev_meta.get("event_id") or "") == (target_activity_str or "")
+            elif payload.purpose == PaymentPurpose.LESSON:
+                same_target = str(prev.lesson_id or prev_meta.get("lesson_id") or "") == (target_activity_str or "")
+            elif payload.purpose == PaymentPurpose.LEAGUE:
+                same_target = str(prev.league_id or prev_meta.get("league_id") or "") == (target_activity_str or "")
+
+            if not same_target:
+                continue
+
+            await rec_svc.reconcile_payment(prev, trigger_source="initiate_checkout_check")
+            if prev.status == PaymentStatus.SUCCEEDED:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Your previous payment for this selection succeeded at the gateway. Your purchase is confirmed.",
+                )
+            if prev.status.is_unresolved:
+                prev_st_val = prev.status.value
+                prev.status = PaymentStatus.CANCELLED
+                prev.cancelled_at = now_utc
+                prev.reconciled_at = now_utc
+                prev.next_reconciliation_at = None
+                prev.fulfillment_status = "not_required"
+                prev.failure_reason = "Superseded by a newer checkout attempt"
+                prev.updated_at = now_utc
+                await rec_svc._cancel_unpaid_subscription_if_needed(
+                    prev, reason="Superseded by newer checkout attempt", now=now_utc
+                )
+                await self.payment_repo.add_audit_log(
+                    payment_id=prev.id,
+                    from_status=prev_st_val,
+                    to_status=PaymentStatus.CANCELLED.value,
+                    trigger_source="superseded_by_new_checkout",
+                    actor_user_id=user_id,
+                    message=f"Superseded by new checkout {reference}.",
+                )
+                superseded_ids.append(prev.id)
+
+        expiry_minutes = max(1, int(getattr(settings, "PAYMENT_CHECKOUT_EXPIRY_MINUTES", 30) or 30))
+        initial_status = (
+            PaymentStatus.INITIATED
+            if checkout_flow_mode in ("external_gateway", "sandbox_gateway")
+            else PaymentStatus.PENDING
+        )
+        expires_at = now_utc + timedelta(minutes=expiry_minutes)
+        next_recon_at = now_utc + timedelta(seconds=60)
+
         payment = Payment(
             reference=reference,
             club_id=payload.club_id,
             player_id=user_id,
             amount=final_amount,
             currency=order_res.currency or target_currency,
-            status=PaymentStatus.PENDING,
+            status=initial_status,
             purpose=payload.purpose,
             payment_method=payload.payment_method,
             provider=order_res.provider,
             provider_order_id=order_res.order_id,
+            initiated_at=now_utc,
+            expires_at=expires_at,
+            next_reconciliation_at=next_recon_at,
+            fulfillment_status="pending",
             notes=f"[META]{json.dumps(meta_dict)}",
             created_by_user_id=user_id,
         )
@@ -1993,14 +2129,41 @@ class PaymentService:
             payment.subscription_id = UUID(meta_dict["subscription_id"])
 
         created_pay = await self.payment_repo.create(payment)
+        await self.payment_repo.add_audit_log(
+            payment_id=created_pay.id,
+            from_status=None,
+            to_status=initial_status.value,
+            trigger_source="checkout_initiate",
+            actor_user_id=user_id,
+            message=f"Checkout session created via provider '{order_res.provider}' (expires {expires_at.isoformat()}).",
+        )
         await self.db.commit()
+
+        if superseded_ids:
+            try:
+                from app.core.events import dispatch_event
+                for sup_id in superseded_ids:
+                    await dispatch_event(
+                        event_type="payment.cancelled",
+                        data={
+                            "payment_id": str(sup_id),
+                            "purpose": payload.purpose.value,
+                            "club_id": str(payload.club_id),
+                            "player_id": str(user_id),
+                            "superseded_by": str(created_pay.id),
+                        },
+                        club_id=payload.club_id,
+                        user_id=user_id,
+                    )
+            except Exception:
+                pass
 
         cf_methods = (order_res.notes or {}).get("payment_methods", "upi,cc,dc,nb")
 
         return CheckoutInitiateResponse(
             payment_id=created_pay.id,
             reference=created_pay.reference,
-            status=PaymentStatus.PENDING,
+            status=initial_status,
             breakdown=breakdown,
             provider=order_res.provider,
             provider_order_id=order_res.order_id,
@@ -2014,6 +2177,8 @@ class PaymentService:
             gateway_ready=is_gateway_ready,
             instant_checkout_available=is_instant_available,
             checkout_flow_mode=checkout_flow_mode,
+            expires_at=expires_at,
+            superseded_payment_ids=superseded_ids,
         )
 
     async def authorize_sandbox_checkout(
@@ -2072,7 +2237,7 @@ class PaymentService:
                 gateway_status="PAID",
             )
 
-        if payment.status in (PaymentStatus.CANCELLED, PaymentStatus.REFUNDED):
+        if payment.status in (PaymentStatus.CANCELLED, PaymentStatus.REFUNDED, PaymentStatus.EXPIRED):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot authorize a payment in '{payment.status.value}' status.",
@@ -2154,6 +2319,16 @@ class PaymentService:
         selected_method = (payload.selected_method or meta.get("selected_method") or "upi").strip().lower()
         meta["selected_method"] = selected_method
         payment.payment_method = PaymentMethod.ONLINE
+        if payment.status == PaymentStatus.INITIATED:
+            payment.status = PaymentStatus.PENDING
+            await self.payment_repo.add_audit_log(
+                payment_id=payment.id,
+                from_status=PaymentStatus.INITIATED.value,
+                to_status=PaymentStatus.PENDING.value,
+                trigger_source="sandbox_authorize",
+                actor_user_id=user_id,
+                message="Sandbox gateway authorization started.",
+            )
         payment.notes = f"[META]{json.dumps(meta)}"
         payment.updated_at = now
 
@@ -2183,8 +2358,8 @@ class PaymentService:
         payment_id: UUID,
     ) -> CheckoutStatusResponse:
         """
-        Reconcile checkout status directly with payment gateway and membership lifecycle.
-        Handles delayed confirmations or abandoned return redirects cleanly.
+        Reconcile checkout status directly with payment gateway, expiry rules,
+        and membership lifecycle. Supports delayed confirmations and late gateway recovery.
         """
         payment = await self.payment_repo.get_by_id(payment_id)
         if not payment:
@@ -2192,45 +2367,15 @@ class PaymentService:
         if payment.player_id != user_id:
             raise HTTPException(status_code=403, detail="Unauthorized: Payment belongs to another player")
 
-        reconciled = False
-        prov_lower = (payment.provider or "direct").strip().lower()
-        if (
-            payment.status == PaymentStatus.PENDING
-            and payment.provider_order_id
-            and prov_lower in ("cashfree", "razorpay", "stripe")
-        ):
-            gateway = get_payment_gateway(prov_lower)
-            ok, gw_pay_id, gw_err, gw_status = gateway.verify_order_status(
-                order_id=payment.provider_order_id,
-                expected_amount=payment.amount,
-                expected_currency=payment.currency,
-            )
-            now = datetime.now(timezone.utc)
-            if ok:
-                payment.status = PaymentStatus.SUCCEEDED
-                payment.paid_at = now
-                if gw_pay_id:
-                    payment.provider_payment_id = gw_pay_id
-                payment.updated_at = now
-                meta = self._parse_payment_meta(payment)
-                await self._fulfill_activity_and_notify(
-                    payment=payment,
-                    meta=meta,
-                    user_id=payment.player_id,
-                )
-                reconciled = True
-            elif gw_status in ("FAILED", "CANCELLED", "USER_DROPPED", "TERMINATED", "AMOUNT_MISMATCH"):
-                payment.status = PaymentStatus.FAILED
-                payment.failed_at = now
-                payment.failure_reason = gw_err or f"Gateway reported {gw_status}"
-                if payment.subscription_id:
-                    linked_sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
-                    if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
-                        linked_sub.status = SubscriptionStatus.CANCELLED
-                        linked_sub.cancelled_at = now
-                        linked_sub.cancellation_reason = f"Payment failed: {gw_status}"
-                        linked_sub.updated_at = now
-                await self.db.commit()
+        from app.services.payment_reconciliation import PaymentReconciliationService
+
+        rec_svc = PaymentReconciliationService(self.db)
+        reconciled, action_taken = await rec_svc.reconcile_payment(
+            payment,
+            trigger_source="player_status_check",
+            actor_user_id=user_id,
+            allow_late_recovery=True,
+        )
 
         membership_status: str | None = None
         if payment.subscription_id:
@@ -2244,12 +2389,244 @@ class PaymentService:
                 membership_status = sub.status.value
 
         full = await self.payment_repo.get_by_id(payment.id)
+        player_dto = PlayerPaymentResponse.from_orm_model(full)
         return CheckoutStatusResponse(
-            payment=PlayerPaymentResponse.from_orm_model(full),
+            payment=player_dto,
             reconciled=reconciled,
+            action_taken=action_taken,
             membership_status=membership_status,
             subscription_id=payment.subscription_id,
+            failure_reason=player_dto.failure_reason,
+            can_retry=player_dto.can_retry,
         )
+
+    async def reconcile_checkout_by_order(
+        self,
+        user_id: UUID,
+        provider_order_id: str,
+    ) -> CheckoutStatusResponse:
+        """Look up a payment by provider_order_id for this user and reconcile it with the gateway."""
+        payment = await self.payment_repo.get_by_provider_order_id(provider_order_id)
+        if not payment:
+            raise HTTPException(status_code=404, detail="Order payment record not found")
+        if payment.player_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized: Payment belongs to another player")
+        return await self.reconcile_checkout_status(user_id=user_id, payment_id=payment.id)
+
+    async def cancel_checkout(
+        self,
+        user_id: UUID,
+        payment_id: UUID,
+        payload: CheckoutCancelRequest,
+    ) -> CheckoutStatusResponse:
+        """
+        Handle player cancelling, dismissing, or exiting checkout before completion.
+        Always queries external gateways first so a completed or processing payment
+        is never falsely marked cancelled or dropped.
+        """
+        payment = await self.payment_repo.get_by_id(payment_id)
+        if not payment:
+            raise HTTPException(status_code=404, detail="Payment record not found")
+        if payment.player_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized: Payment belongs to another player")
+
+        if payment.status == PaymentStatus.SUCCEEDED:
+            return await self.reconcile_checkout_status(user_id=user_id, payment_id=payment.id)
+
+        from app.services.payment_reconciliation import PaymentReconciliationService
+
+        rec_svc = PaymentReconciliationService(self.db)
+        prov_lower = (payment.provider or "direct").strip().lower()
+
+        # Check external gateway first: never assume returning/closing means unpaid if gateway already captured!
+        if (
+            payment.status.is_unresolved
+            and payment.provider_order_id
+            and prov_lower in ("cashfree", "razorpay", "stripe")
+        ):
+            changed, action = await rec_svc.reconcile_payment(
+                payment,
+                trigger_source="checkout_exit_check",
+                actor_user_id=user_id,
+                allow_late_recovery=True,
+            )
+            if payment.status in (PaymentStatus.SUCCEEDED, PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.EXPIRED):
+                return await self.reconcile_checkout_status(user_id=user_id, payment_id=payment.id)
+
+        now = datetime.now(timezone.utc)
+        action_taken = "unchanged"
+        reconciled = False
+        if payment.status.is_unresolved:
+            prev_val = payment.status.value
+            target_status = (
+                PaymentStatus.FAILED
+                if payload.outcome == "failed"
+                else PaymentStatus.CANCELLED
+            )
+            payment.status = target_status
+            if target_status == PaymentStatus.FAILED:
+                payment.failed_at = now
+                payment.failure_reason = payload.reason or "Payment declined or failed during checkout"
+                action_taken = "marked_failed_on_exit"
+            else:
+                payment.cancelled_at = now
+                payment.failure_reason = payload.reason or (
+                    "Checkout was closed before payment completion"
+                    if payload.outcome == "abandoned"
+                    else "Payment was cancelled by the player"
+                )
+                action_taken = "marked_cancelled_on_exit"
+            payment.reconciled_at = now
+            payment.next_reconciliation_at = None
+            payment.fulfillment_status = "not_required"
+            payment.updated_at = now
+
+            await rec_svc._cancel_unpaid_subscription_if_needed(
+                payment, reason=payment.failure_reason, now=now
+            )
+            await self.payment_repo.add_audit_log(
+                payment_id=payment.id,
+                from_status=prev_val,
+                to_status=target_status.value,
+                trigger_source="player_checkout_exit",
+                actor_user_id=user_id,
+                message=payment.failure_reason,
+            )
+            await self.db.commit()
+            reconciled = True
+            await rec_svc._dispatch_status_events(
+                payment,
+                "payment.failed" if target_status == PaymentStatus.FAILED else "payment.cancelled",
+            )
+
+        full = await self.payment_repo.get_by_id(payment.id)
+        player_dto = PlayerPaymentResponse.from_orm_model(full)
+        return CheckoutStatusResponse(
+            payment=player_dto,
+            reconciled=reconciled,
+            action_taken=action_taken,
+            subscription_id=payment.subscription_id,
+            failure_reason=player_dto.failure_reason,
+            can_retry=player_dto.can_retry,
+        )
+
+    async def retry_payment(
+        self,
+        user_id: UUID,
+        payment_id: UUID,
+        selected_method: str | None = None,
+    ) -> CheckoutInitiateResponse:
+        """
+        Safely initiate a retry checkout for a conclusively FAILED, CANCELLED, or EXPIRED payment.
+        Checks gateway reconciliation first and refuses duplicate charge attempts if already paid
+        or still genuinely pending confirmation.
+        """
+        payment = await self.payment_repo.get_by_id(payment_id)
+        if not payment:
+            raise HTTPException(status_code=404, detail="Payment record not found")
+        if payment.player_id != user_id:
+            raise HTTPException(status_code=403, detail="Unauthorized: Payment belongs to another player")
+
+        # Always reconcile first so a late gateway capture cannot be double-charged!
+        from app.services.payment_reconciliation import PaymentReconciliationService
+
+        rec_svc = PaymentReconciliationService(self.db)
+        await rec_svc.reconcile_payment(
+            payment,
+            trigger_source="retry_precheck",
+            actor_user_id=user_id,
+            allow_late_recovery=True,
+        )
+
+        if payment.status == PaymentStatus.SUCCEEDED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This payment has already succeeded and cannot be retried.",
+            )
+        if payment.status in (PaymentStatus.PENDING, PaymentStatus.PROCESSING):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This payment is still awaiting gateway confirmation. Refresh status instead of retrying to avoid duplicate charges.",
+            )
+        if payment.status in (PaymentStatus.REFUNDED, PaymentStatus.PARTIALLY_REFUNDED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Refunded transactions cannot be retried directly.",
+            )
+
+        meta = self._parse_payment_meta(payment)
+        activity_id: UUID | None = None
+        start_at_dt: datetime | None = None
+        end_at_dt: datetime | None = None
+        start_date_val: date | None = None
+
+        if payment.purpose == PaymentPurpose.MEMBERSHIP:
+            if meta.get("plan_id"):
+                activity_id = UUID(str(meta["plan_id"]))
+            elif payment.subscription and payment.subscription.membership_plan_id:
+                activity_id = payment.subscription.membership_plan_id
+            elif meta.get("source_subscription_id"):
+                activity_id = UUID(str(meta["source_subscription_id"]))
+            if meta.get("start_date"):
+                try:
+                    start_date_val = date.fromisoformat(str(meta["start_date"])[:10])
+                except ValueError:
+                    start_date_val = None
+        elif payment.purpose == PaymentPurpose.COURT_BOOKING:
+            if meta.get("court_id"):
+                activity_id = UUID(str(meta["court_id"]))
+            if meta.get("start_at"):
+                start_at_dt = datetime.fromisoformat(str(meta["start_at"]))
+            if meta.get("end_at"):
+                end_at_dt = datetime.fromisoformat(str(meta["end_at"]))
+        elif payment.purpose == PaymentPurpose.TOURNAMENT:
+            activity_id = payment.tournament_id or (UUID(str(meta["tournament_id"])) if meta.get("tournament_id") else None)
+        elif payment.purpose == PaymentPurpose.EVENT:
+            activity_id = payment.event_id or (UUID(str(meta["event_id"])) if meta.get("event_id") else None)
+        elif payment.purpose == PaymentPurpose.LESSON:
+            activity_id = payment.lesson_id or (UUID(str(meta["lesson_id"])) if meta.get("lesson_id") else None)
+        elif payment.purpose == PaymentPurpose.LEAGUE:
+            activity_id = payment.league_id or (UUID(str(meta["league_id"])) if meta.get("league_id") else None)
+
+        clean_meta: dict[str, str | int | float | bool | None] = {}
+        for k, v in meta.items():
+            if k in ("selected_method", "notes"):
+                continue
+            if isinstance(v, (str, int, float, bool)) or v is None:
+                clean_meta[k] = v
+            elif isinstance(v, list) and k == "accepted_policy_version_ids":
+                pass
+
+        accepted_policies: list[UUID] | None = None
+        if isinstance(meta.get("accepted_policy_version_ids"), list):
+            try:
+                accepted_policies = [UUID(str(x)) for x in meta["accepted_policy_version_ids"]]
+            except Exception:
+                accepted_policies = None
+
+        req = CheckoutInitiateRequest(
+            club_id=payment.club_id,
+            purpose=payment.purpose,
+            activity_id=activity_id,
+            start_at=start_at_dt,
+            end_at=end_at_dt,
+            start_date=start_date_val,
+            payment_method=PaymentMethod.ONLINE,
+            selected_method=selected_method or meta.get("selected_method") or "upi",
+            provider=payment.provider,
+            currency=payment.currency or "USD",
+            notes=meta.get("notes") if isinstance(meta.get("notes"), str) else None,
+            accepted_policy_version_ids=accepted_policies,
+            metadata=clean_meta,
+        )
+        return await self.initiate_checkout(user_id=user_id, payload=req)
+
+    async def get_payment_audit_logs(
+        self,
+        payment_id: UUID,
+    ) -> list[PaymentAuditLogResponse]:
+        logs = await self.payment_repo.list_audit_logs(payment_id)
+        return [PaymentAuditLogResponse.model_validate(entry) for entry in logs]
 
     async def verify_checkout(
         self,
@@ -2389,11 +2766,21 @@ class PaymentService:
                 meta["accepted_policy_version_ids"] = [
                     str(vid) for vid in payload.accepted_policy_version_ids
                 ]
+            prev_st = payment.status.value
             payment.status = PaymentStatus.PENDING
             payment.paid_at = None
             payment.provider_payment_id = None
             payment.payment_method = PaymentMethod.OTHER
+            payment.fulfillment_status = "pending"
             payment.updated_at = now
+            await self.payment_repo.add_audit_log(
+                payment_id=payment.id,
+                from_status=prev_st,
+                to_status=PaymentStatus.PENDING.value,
+                trigger_source="pending_collection_confirm",
+                actor_user_id=user_id,
+                message="Booking/registration recorded as pending collection.",
+            )
             try:
                 booking_or_reg = await self._fulfill_activity_and_notify(
                     payment=payment,
@@ -2428,37 +2815,77 @@ class PaymentService:
         gateway = get_payment_gateway(payload.provider)
         provider_name = (payload.provider or "direct").lower()
 
-        async def _mark_verify_failed(reason: str) -> None:
+        async def _mark_verify_failed(reason: str, target_st: PaymentStatus = PaymentStatus.FAILED) -> None:
             fail_now = datetime.now(timezone.utc)
-            payment.status = PaymentStatus.FAILED
-            payment.failed_at = fail_now
+            prev_st_val = payment.status.value
+            payment.status = target_st
+            if target_st == PaymentStatus.CANCELLED:
+                payment.cancelled_at = fail_now
+            elif target_st == PaymentStatus.EXPIRED:
+                payment.expired_at = fail_now
+            else:
+                payment.failed_at = fail_now
+            payment.reconciled_at = fail_now
+            payment.next_reconciliation_at = None
+            payment.fulfillment_status = "not_required"
             payment.failure_reason = reason
             if payment.subscription_id:
                 linked_sub = await self.subscription_repo.get_by_id(payment.subscription_id, club_id=payment.club_id)
-                if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
+                if linked_sub and linked_sub.status in (SubscriptionStatus.SCHEDULED, SubscriptionStatus.PENDING):
                     linked_sub.status = SubscriptionStatus.CANCELLED
                     linked_sub.cancelled_at = fail_now
-                    linked_sub.cancellation_reason = f"Payment failed: {reason}"
+                    linked_sub.cancellation_reason = f"Payment {target_st.value}: {reason}"
                     linked_sub.updated_at = fail_now
+            await self.payment_repo.add_audit_log(
+                payment_id=payment.id,
+                from_status=prev_st_val,
+                to_status=target_st.value,
+                trigger_source="verify_checkout",
+                actor_user_id=user_id,
+                message=reason,
+            )
             await self.db.commit()
-            if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
-                try:
-                    from app.core.events import EventType, dispatch_event
+            try:
+                from app.core.events import EventType, dispatch_event
+                if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
                     await dispatch_event(
                         event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
                         data={
                             "subscription_id": str(payment.subscription_id) if payment.subscription_id else None,
                             "club_id": str(payment.club_id),
                             "user_id": str(payment.player_id),
-                            "status": "payment_failed",
+                            "status": "cancelled" if target_st == PaymentStatus.CANCELLED else "payment_failed",
+                            "payment_status": target_st.value,
                         },
                         club_id=payment.club_id,
                         user_id=payment.player_id,
                     )
-                except Exception:
-                    pass
+                ev_name = (
+                    "payment.cancelled"
+                    if target_st == PaymentStatus.CANCELLED
+                    else ("payment.expired" if target_st == PaymentStatus.EXPIRED else "payment.failed")
+                )
+                await dispatch_event(
+                    event_type=ev_name,
+                    data={
+                        "payment_id": str(payment.id),
+                        "reference": payment.reference,
+                        "purpose": payment.purpose.value,
+                        "club_id": str(payment.club_id),
+                        "player_id": str(payment.player_id),
+                    },
+                    club_id=payment.club_id,
+                    user_id=payment.player_id,
+                )
+            except Exception:
+                pass
 
-        if payment.status in (PaymentStatus.CANCELLED, PaymentStatus.REFUNDED):
+        if payment.status == PaymentStatus.REFUNDED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Payment in '{payment.status.value}' state cannot be confirmed.",
+            )
+        if payment.status in (PaymentStatus.CANCELLED, PaymentStatus.EXPIRED) and provider_name not in ("cashfree", "razorpay", "stripe"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Payment in '{payment.status.value}' state cannot be confirmed.",
@@ -2498,13 +2925,49 @@ class PaymentService:
                     detail="Payment signature verification failed. Transaction was not confirmed.",
                 )
         elif provider_name == "cashfree":
-            ok, cf_pay_id, cf_err, _ = gateway.verify_order_status(
+            ok, cf_pay_id, cf_err, cf_status = gateway.verify_order_status(
                 order_id=payload.provider_order_id,
                 expected_amount=payment.amount,
                 expected_currency=payment.currency,
             )
+            cf_st_upper = (cf_status or "").upper()
             if not ok:
-                await _mark_verify_failed(cf_err or "Cashfree order verification failed")
+                # Uncertain / delayed / temporary API issue: keep payment PENDING for reconciliation instead of failing it!
+                if cf_st_upper in ("ACTIVE", "PENDING", "TIMEOUT", "NETWORK_ERROR", "API_ERROR", "ERROR"):
+                    prev_st_val = payment.status.value
+                    payment.status = PaymentStatus.PENDING
+                    payment.reconciled_at = now
+                    payment.next_reconciliation_at = now + timedelta(seconds=30)
+                    payment.last_reconciliation_error = cf_err
+                    payment.updated_at = now
+                    if prev_st_val != PaymentStatus.PENDING.value:
+                        await self.payment_repo.add_audit_log(
+                            payment_id=payment.id,
+                            from_status=prev_st_val,
+                            to_status=PaymentStatus.PENDING.value,
+                            trigger_source="verify_checkout_pending",
+                            provider_status=cf_st_upper,
+                            actor_user_id=user_id,
+                            message=cf_err or "Awaiting gateway payment confirmation.",
+                        )
+                    await self.db.commit()
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=cf_err or "Payment is still pending confirmation at Cashfree.",
+                    )
+                if cf_st_upper in ("USER_DROPPED", "CANCELLED"):
+                    await _mark_verify_failed(cf_err or "Payment was cancelled before completion", PaymentStatus.CANCELLED)
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=cf_err or "Payment was cancelled before completion.",
+                    )
+                if cf_st_upper == "EXPIRED":
+                    await _mark_verify_failed(cf_err or "Payment session expired", PaymentStatus.EXPIRED)
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=cf_err or "Payment session expired.",
+                    )
+                await _mark_verify_failed(cf_err or "Cashfree order verification failed", PaymentStatus.FAILED)
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=cf_err or "Cashfree payment verification failed.",
@@ -2542,10 +3005,26 @@ class PaymentService:
                 str(vid) for vid in payload.accepted_policy_version_ids
             ]
 
+        prev_pre_success_status = payment.status.value
         payment.status = PaymentStatus.SUCCEEDED
         payment.paid_at = now
+        payment.reconciled_at = now
+        payment.next_reconciliation_at = None
+        payment.failure_reason = None
+        payment.fulfillment_status = "fulfilled"
+        payment.fulfilled_at = now
         payment.provider_payment_id = payload.provider_payment_id
         payment.updated_at = now
+        await self.payment_repo.add_audit_log(
+            payment_id=payment.id,
+            from_status=prev_pre_success_status,
+            to_status=PaymentStatus.SUCCEEDED.value,
+            trigger_source="verify_checkout",
+            provider_status="PAID",
+            actor_user_id=user_id,
+            message=f"Verified payment via '{provider_name}'.",
+            details={"provider_payment_id": payload.provider_payment_id},
+        )
 
         try:
             booking_or_reg = await self._fulfill_activity_and_notify(
@@ -3148,7 +3627,9 @@ class PaymentService:
         timestamp_header: Optional[str] = None,
     ) -> dict[str, Any]:
         """
-        Process incoming payment webhooks from Cashfree, Razorpay, or Stripe idempotently.
+        Process incoming payment webhooks from Cashfree, Razorpay, Stripe, or Direct idempotently.
+        Deduplicates repeat deliveries, validates amount & signatures, handles late captures
+        even after local expiry/cancellation/failure, handles refunds, and emits WebSocket events.
         """
         gateway = get_payment_gateway(provider)
         if not gateway.verify_webhook_signature(payload_bytes, signature_header, timestamp_header=timestamp_header):
@@ -3159,21 +3640,41 @@ class PaymentService:
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid JSON payload")
 
-        event_type = data.get("event") or data.get("type")
+        prov_lower = provider.lower()
+        event_type = str(data.get("event") or data.get("type") or "")
+        payload_hash = hashlib.sha256(payload_bytes).hexdigest()
+
+        raw_event_id = (
+            data.get("event_id")
+            or data.get("id")
+            or data.get("data", {}).get("event_id")
+        )
+
         provider_order_id = None
         provider_payment_id = None
         webhook_amount_display: Decimal | None = None
+        refund_amount_display: Decimal | None = None
+        refund_reason_text: str | None = None
         is_success = False
+        is_cancelled = False
+        is_expired = False
         is_failure = False
+        is_refund = False
 
-        prov_lower = provider.lower()
         if prov_lower == "cashfree":
             cf_data = data.get("data", {})
             cf_order = cf_data.get("order", {})
             cf_payment = cf_data.get("payment", {})
-            provider_order_id = cf_order.get("order_id") or data.get("order_id")
-            provider_payment_id = str(cf_payment.get("cf_payment_id") or cf_payment.get("payment_id") or "")
-            cf_status = (cf_payment.get("payment_status") or "").upper()
+            cf_refund = cf_data.get("refund", {})
+            provider_order_id = cf_order.get("order_id") or cf_refund.get("order_id") or data.get("order_id")
+            provider_payment_id = str(
+                cf_payment.get("cf_payment_id")
+                or cf_payment.get("payment_id")
+                or cf_refund.get("cf_payment_id")
+                or ""
+            ) or None
+            cf_status = str(cf_payment.get("payment_status") or cf_order.get("order_status") or "").upper()
+            cf_refund_status = str(cf_refund.get("refund_status") or "").upper()
             raw_amt = cf_payment.get("payment_amount") if cf_payment.get("payment_amount") is not None else cf_order.get("order_amount")
             if raw_amt is not None:
                 try:
@@ -3181,16 +3682,29 @@ class PaymentService:
                 except Exception:
                     webhook_amount_display = None
 
-            if event_type in ("PAYMENT_SUCCESS_WEBHOOK", "ORDER_PAID") or cf_status == "SUCCESS":
+            if event_type in ("REFUND_STATUS_WEBHOOK",) or cf_refund_status == "SUCCESS":
+                is_refund = True
+                if cf_refund.get("refund_amount") is not None:
+                    try:
+                        refund_amount_display = Decimal(str(cf_refund["refund_amount"])).quantize(Decimal("0.01"))
+                    except Exception:
+                        refund_amount_display = None
+                refund_reason_text = cf_refund.get("refund_note") or "Provider webhook confirmed refund"
+            elif event_type in ("PAYMENT_SUCCESS_WEBHOOK", "ORDER_PAID") or cf_status in ("SUCCESS", "PAID"):
                 is_success = True
-            elif event_type in ("PAYMENT_FAILED_WEBHOOK", "PAYMENT_USER_DROPPED_WEBHOOK") or cf_status in ("FAILED", "CANCELLED", "USER_DROPPED"):
+            elif event_type in ("PAYMENT_EXPIRED_WEBHOOK", "ORDER_EXPIRED") or cf_status == "EXPIRED":
+                is_expired = True
+            elif event_type in ("PAYMENT_USER_DROPPED_WEBHOOK",) or cf_status in ("USER_DROPPED", "CANCELLED"):
+                is_cancelled = True
+            elif event_type in ("PAYMENT_FAILED_WEBHOOK",) or cf_status == "FAILED":
                 is_failure = True
 
         elif prov_lower == "razorpay":
             payload_data = data.get("payload", {})
             payment_entity = payload_data.get("payment", {}).get("entity", {})
-            provider_payment_id = payment_entity.get("id")
-            provider_order_id = payment_entity.get("order_id")
+            refund_entity = payload_data.get("refund", {}).get("entity", {})
+            provider_payment_id = payment_entity.get("id") or refund_entity.get("payment_id")
+            provider_order_id = payment_entity.get("order_id") or data.get("order_id")
             if payment_entity.get("amount") is not None:
                 try:
                     webhook_amount_display = (Decimal(str(payment_entity["amount"])) / Decimal("100")).quantize(Decimal("0.01"))
@@ -3198,13 +3712,23 @@ class PaymentService:
                     webhook_amount_display = None
             if event_type in ("payment.captured", "order.paid"):
                 is_success = True
+            elif event_type in ("refund.processed", "payment.refunded"):
+                is_refund = True
+                if refund_entity.get("amount") is not None:
+                    try:
+                        refund_amount_display = (Decimal(str(refund_entity["amount"])) / Decimal("100")).quantize(Decimal("0.01"))
+                    except Exception:
+                        refund_amount_display = None
+                refund_reason_text = "Razorpay webhook confirmed refund"
+            elif event_type == "order.expired":
+                is_expired = True
             elif event_type == "payment.failed":
                 is_failure = True
 
         elif prov_lower == "stripe":
             obj = data.get("data", {}).get("object", {})
-            provider_order_id = obj.get("id")
-            provider_payment_id = obj.get("latest_charge")
+            provider_order_id = obj.get("payment_intent") or obj.get("id")
+            provider_payment_id = obj.get("latest_charge") or obj.get("id")
             raw_stripe_amt = obj.get("amount_received") if obj.get("amount_received") is not None else obj.get("amount")
             if raw_stripe_amt is not None:
                 try:
@@ -3213,6 +3737,17 @@ class PaymentService:
                     webhook_amount_display = None
             if event_type in ("payment_intent.succeeded",):
                 is_success = True
+            elif event_type in ("charge.refunded", "refund.updated"):
+                is_refund = True
+                if obj.get("amount_refunded") is not None:
+                    try:
+                        refund_amount_display = (Decimal(str(obj["amount_refunded"])) / Decimal("100")).quantize(Decimal("0.01"))
+                    except Exception:
+                        refund_amount_display = None
+                refund_reason_text = "Stripe webhook confirmed refund"
+            elif event_type in ("payment_intent.canceled", "checkout.session.expired"):
+                is_expired = "expired" in event_type
+                is_cancelled = not is_expired
             elif event_type in ("payment_intent.payment_failed",):
                 is_failure = True
 
@@ -3226,112 +3761,278 @@ class PaymentService:
                     webhook_amount_display = None
             if event_type in ("payment.succeeded", "PAYMENT_SUCCESS"):
                 is_success = True
+            elif event_type in ("payment.expired", "PAYMENT_EXPIRED"):
+                is_expired = True
+            elif event_type in ("payment.cancelled", "PAYMENT_CANCELLED", "PAYMENT_USER_DROPPED"):
+                is_cancelled = True
+            elif event_type in ("payment.refunded", "PAYMENT_REFUNDED"):
+                is_refund = True
+                refund_reason_text = data.get("reason") or "Webhook confirmed refund"
             elif event_type in ("payment.failed", "PAYMENT_FAILED"):
                 is_failure = True
 
+        event_key = (
+            f"{prov_lower}:{raw_event_id}"
+            if raw_event_id
+            else f"{prov_lower}:{event_type or 'evt'}:{provider_order_id or 'none'}:{payload_hash[:24]}"
+        )[:160]
+
+        existing_evt = await self.payment_repo.get_webhook_event(event_key)
+        if existing_evt and existing_evt.processing_status == "processed":
+            return {"status": "processed", "duplicate": True, "event": event_type, "event_id": event_key}
+
+        payment: Payment | None = None
         if provider_order_id:
             payment = await self.payment_repo.get_by_provider_order_id(provider_order_id)
-            if payment and payment.status != PaymentStatus.SUCCEEDED:
-                if is_success:
-                    expected_amt = Decimal(str(payment.amount)).quantize(Decimal("0.01"))
-                    if webhook_amount_display is not None and abs(webhook_amount_display - expected_amt) > Decimal("0.01"):
-                        fail_now = datetime.now(timezone.utc)
-                        payment.status = PaymentStatus.FAILED
-                        payment.failed_at = fail_now
-                        payment.failure_reason = (
-                            f"Webhook amount mismatch: expected {expected_amt}, received {webhook_amount_display}"
-                        )
-                        if payment.subscription_id:
-                            linked_sub = await self.subscription_repo.get_by_id(
-                                payment.subscription_id, club_id=payment.club_id
-                            )
-                            if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
-                                linked_sub.status = SubscriptionStatus.CANCELLED
-                                linked_sub.cancelled_at = fail_now
-                                linked_sub.cancellation_reason = "Webhook amount mismatch"
-                                linked_sub.updated_at = fail_now
-                        await self.db.commit()
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Webhook payment amount mismatch: expected {expected_amt}, got {webhook_amount_display}",
-                        )
-                    now = datetime.now(timezone.utc)
-                    payment.status = PaymentStatus.SUCCEEDED
-                    payment.paid_at = now
-                    if provider_payment_id:
-                        payment.provider_payment_id = provider_payment_id
 
-                    # Fulfill activity and record policy acceptances atomically when payment succeeds via webhook
-                    webhook_payment_id = payment.id
-                    webhook_player_id = payment.player_id
-                    meta = self._parse_payment_meta(payment)
-                    try:
-                        await self._fulfill_activity_and_notify(
-                            payment=payment,
-                            meta=meta,
-                            user_id=webhook_player_id,
-                        )
-                    except Exception as fulfill_err:
-                        logger.error(f"Webhook fulfillment failed for payment {webhook_payment_id}: {fulfill_err}")
-                        await self.db.rollback()
-                        fresh_pay = await self.payment_repo.get_by_id(webhook_payment_id)
-                        if (
-                            fresh_pay
-                            and fresh_pay.amount > Decimal("0.00")
-                            and fresh_pay.status != PaymentStatus.REFUNDED
-                        ):
-                            fresh_pay.status = PaymentStatus.REFUNDED
-                            fresh_pay.refund_reason = (
-                                f"Webhook fulfillment failed after capture ({fulfill_err}). "
-                                "Automatic refund initiated."
-                            )
-                            fresh_pay.refunded_at = datetime.now(timezone.utc)
-                            fresh_pay.refunded_amount = fresh_pay.amount
-                            await self.db.commit()
+        if not existing_evt:
+            existing_evt = await self.payment_repo.record_webhook_event(
+                provider=prov_lower,
+                event_id=event_key,
+                event_type=event_type or None,
+                provider_order_id=provider_order_id,
+                provider_payment_id=provider_payment_id,
+                payment_id=payment.id if payment else None,
+                signature_verified=True,
+                processing_status="processing",
+                payload_hash=payload_hash,
+            )
 
-                elif is_failure:
-                    fail_now = datetime.now(timezone.utc)
+        from app.services.payment_reconciliation import PaymentReconciliationService
+        rec_svc = PaymentReconciliationService(self.db)
+        now = datetime.now(timezone.utc)
+
+        if payment:
+            if is_success:
+                expected_amt = Decimal(str(payment.amount)).quantize(Decimal("0.01"))
+                if webhook_amount_display is not None and abs(webhook_amount_display - expected_amt) > Decimal("0.01"):
+                    prev_st = payment.status.value
                     payment.status = PaymentStatus.FAILED
-                    payment.failed_at = fail_now
-                    payment.failure_reason = f"Provider webhook reported {event_type}"
-                    if payment.subscription_id:
-                        linked_sub = await self.subscription_repo.get_by_id(
-                            payment.subscription_id, club_id=payment.club_id
-                        )
-                        if linked_sub and linked_sub.status == SubscriptionStatus.SCHEDULED:
-                            linked_sub.status = SubscriptionStatus.CANCELLED
-                            linked_sub.cancelled_at = fail_now
-                            linked_sub.cancellation_reason = f"Payment failed: {event_type}"
-                            linked_sub.updated_at = fail_now
+                    payment.failed_at = now
+                    payment.reconciled_at = now
+                    payment.next_reconciliation_at = None
+                    payment.fulfillment_status = "not_required"
+                    payment.failure_reason = (
+                        f"Webhook amount mismatch: expected {expected_amt}, received {webhook_amount_display}"
+                    )
+                    await rec_svc._cancel_unpaid_subscription_if_needed(
+                        payment, reason="Webhook amount mismatch", now=now
+                    )
+                    await self.payment_repo.add_audit_log(
+                        payment_id=payment.id,
+                        from_status=prev_st,
+                        to_status=PaymentStatus.FAILED.value,
+                        trigger_source="webhook_amount_mismatch",
+                        provider_status=event_type,
+                        provider_event_id=event_key,
+                        message=payment.failure_reason,
+                    )
+                    existing_evt.processing_status = "rejected_amount_mismatch"
+                    existing_evt.error_message = payment.failure_reason
+                    existing_evt.processed_at = now
                     await self.db.commit()
-                    try:
-                        from app.core.events import EventType, dispatch_event
-                        if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
-                            await dispatch_event(
-                                event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
-                                data={
-                                    "subscription_id": str(payment.subscription_id) if payment.subscription_id else None,
-                                    "club_id": str(payment.club_id),
-                                    "user_id": str(payment.player_id),
-                                    "status": "payment_failed",
-                                },
-                                club_id=payment.club_id,
-                                user_id=payment.player_id,
-                            )
-                        await dispatch_event(
-                            event_type="payment.failed",
-                            data={
-                                "payment_id": str(payment.id),
-                                "purpose": payment.purpose.value,
-                                "club_id": str(payment.club_id),
-                                "player_id": str(payment.player_id),
-                            },
-                            club_id=payment.club_id,
-                            user_id=payment.player_id,
-                        )
-                    except Exception:
-                        pass
+                    await rec_svc._dispatch_status_events(payment, "payment.failed")
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Webhook payment amount mismatch: expected {expected_amt}, got {webhook_amount_display}",
+                    )
 
-        return {"status": "processed", "event": event_type}
+                if payment.status == PaymentStatus.SUCCEEDED:
+                    existing_evt.processing_status = "processed"
+                    existing_evt.processed_at = now
+                    await self.db.commit()
+                    return {"status": "already_succeeded", "event": event_type, "event_id": event_key}
+
+                # Handles BOTH normal unresolved -> SUCCEEDED and late recovery from FAILED/CANCELLED/EXPIRED
+                prev_st = payment.status.value
+                payment.status = PaymentStatus.SUCCEEDED
+                payment.paid_at = payment.paid_at or now
+                payment.reconciled_at = now
+                payment.next_reconciliation_at = None
+                payment.failure_reason = None
+                payment.fulfillment_status = "fulfilled"
+                payment.fulfilled_at = now
+                payment.provider_event_id = event_key
+                if provider_payment_id:
+                    payment.provider_payment_id = provider_payment_id
+
+                await self.payment_repo.add_audit_log(
+                    payment_id=payment.id,
+                    from_status=prev_st,
+                    to_status=PaymentStatus.SUCCEEDED.value,
+                    trigger_source="webhook_late_recovery" if prev_st in ("failed", "cancelled", "expired") else "webhook_confirmed",
+                    provider_status=event_type,
+                    provider_event_id=event_key,
+                    message="Gateway webhook verified payment completion.",
+                    details={"provider_payment_id": provider_payment_id},
+                )
+
+                webhook_payment_id = payment.id
+                webhook_player_id = payment.player_id
+                meta = self._parse_payment_meta(payment)
+                try:
+                    await self._fulfill_activity_and_notify(
+                        payment=payment,
+                        meta=meta,
+                        user_id=webhook_player_id,
+                    )
+                    existing_evt.processing_status = "processed"
+                    existing_evt.processed_at = datetime.now(timezone.utc)
+                    await self.db.commit()
+                except Exception as fulfill_err:
+                    logger.error(f"Webhook fulfillment failed for payment {webhook_payment_id}: {fulfill_err}")
+                    await self.db.rollback()
+                    fresh_pay = await self.payment_repo.get_by_id(webhook_payment_id)
+                    if (
+                        fresh_pay
+                        and fresh_pay.amount > Decimal("0.00")
+                        and fresh_pay.status != PaymentStatus.REFUNDED
+                    ):
+                        fresh_pay.status = PaymentStatus.REFUNDED
+                        fresh_pay.fulfillment_status = "failed"
+                        fresh_pay.fulfillment_error = str(fulfill_err)
+                        fresh_pay.refund_reason = (
+                            f"Webhook fulfillment failed after capture ({fulfill_err}). "
+                            "Automatic refund initiated."
+                        )
+                        fresh_pay.refunded_at = datetime.now(timezone.utc)
+                        fresh_pay.refunded_amount = fresh_pay.amount
+                        fresh_pay.reconciled_at = datetime.now(timezone.utc)
+                        await self.payment_repo.add_audit_log(
+                            payment_id=fresh_pay.id,
+                            from_status=PaymentStatus.SUCCEEDED.value,
+                            to_status=PaymentStatus.REFUNDED.value,
+                            trigger_source="webhook_fulfillment_conflict",
+                            provider_event_id=event_key,
+                            message=fresh_pay.refund_reason,
+                        )
+                        await self.db.commit()
+                        await rec_svc._dispatch_status_events(fresh_pay, "payment.refunded")
+
+            elif is_refund and payment.status in (PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED):
+                prev_st = payment.status.value
+                ref_amt = refund_amount_display if refund_amount_display is not None else payment.amount
+                existing_ref = payment.refunded_amount or Decimal("0.00")
+                new_total_ref = min(payment.amount, existing_ref + ref_amt if existing_ref > 0 else ref_amt)
+                target_ref_st = (
+                    PaymentStatus.REFUNDED
+                    if new_total_ref >= payment.amount
+                    else PaymentStatus.PARTIALLY_REFUNDED
+                )
+                payment.status = target_ref_st
+                payment.refunded_amount = new_total_ref
+                payment.refund_reason = refund_reason_text or "Provider refund webhook"
+                payment.refunded_at = now
+                payment.reconciled_at = now
+                payment.provider_event_id = event_key
+                payment.updated_at = now
+                await self.payment_repo.add_audit_log(
+                    payment_id=payment.id,
+                    from_status=prev_st,
+                    to_status=target_ref_st.value,
+                    trigger_source="webhook_refund",
+                    provider_status=event_type,
+                    provider_event_id=event_key,
+                    message=payment.refund_reason,
+                )
+                existing_evt.processing_status = "processed"
+                existing_evt.processed_at = now
+                await self.db.commit()
+                await rec_svc._dispatch_status_events(
+                    payment,
+                    "payment.refunded",
+                    extra_data={"refund_amount": float(new_total_ref)},
+                )
+
+            elif is_expired and payment.status.is_unresolved:
+                prev_st = payment.status.value
+                payment.status = PaymentStatus.EXPIRED
+                payment.expired_at = now
+                payment.reconciled_at = now
+                payment.next_reconciliation_at = None
+                payment.fulfillment_status = "not_required"
+                payment.provider_event_id = event_key
+                payment.failure_reason = f"Payment session expired ({event_type})"
+                payment.updated_at = now
+                await rec_svc._cancel_unpaid_subscription_if_needed(
+                    payment, reason=payment.failure_reason, now=now
+                )
+                await self.payment_repo.add_audit_log(
+                    payment_id=payment.id,
+                    from_status=prev_st,
+                    to_status=PaymentStatus.EXPIRED.value,
+                    trigger_source="webhook_expired",
+                    provider_status=event_type,
+                    provider_event_id=event_key,
+                    message=payment.failure_reason,
+                )
+                existing_evt.processing_status = "processed"
+                existing_evt.processed_at = now
+                await self.db.commit()
+                await rec_svc._dispatch_status_events(payment, "payment.expired")
+
+            elif is_cancelled and payment.status.is_unresolved:
+                prev_st = payment.status.value
+                payment.status = PaymentStatus.CANCELLED
+                payment.cancelled_at = now
+                payment.reconciled_at = now
+                payment.next_reconciliation_at = None
+                payment.fulfillment_status = "not_required"
+                payment.provider_event_id = event_key
+                payment.failure_reason = f"Payment cancelled at gateway ({event_type})"
+                payment.updated_at = now
+                await rec_svc._cancel_unpaid_subscription_if_needed(
+                    payment, reason=payment.failure_reason, now=now
+                )
+                await self.payment_repo.add_audit_log(
+                    payment_id=payment.id,
+                    from_status=prev_st,
+                    to_status=PaymentStatus.CANCELLED.value,
+                    trigger_source="webhook_cancelled",
+                    provider_status=event_type,
+                    provider_event_id=event_key,
+                    message=payment.failure_reason,
+                )
+                existing_evt.processing_status = "processed"
+                existing_evt.processed_at = now
+                await self.db.commit()
+                await rec_svc._dispatch_status_events(payment, "payment.cancelled")
+
+            elif is_failure and payment.status.is_unresolved:
+                prev_st = payment.status.value
+                payment.status = PaymentStatus.FAILED
+                payment.failed_at = now
+                payment.reconciled_at = now
+                payment.next_reconciliation_at = None
+                payment.fulfillment_status = "not_required"
+                payment.provider_event_id = event_key
+                payment.failure_reason = f"Provider webhook reported {event_type}"
+                payment.updated_at = now
+                await rec_svc._cancel_unpaid_subscription_if_needed(
+                    payment, reason=f"Payment failed: {event_type}", now=now
+                )
+                await self.payment_repo.add_audit_log(
+                    payment_id=payment.id,
+                    from_status=prev_st,
+                    to_status=PaymentStatus.FAILED.value,
+                    trigger_source="webhook_failed",
+                    provider_status=event_type,
+                    provider_event_id=event_key,
+                    message=payment.failure_reason,
+                )
+                existing_evt.processing_status = "processed"
+                existing_evt.processed_at = now
+                await self.db.commit()
+                await rec_svc._dispatch_status_events(payment, "payment.failed")
+            else:
+                existing_evt.processing_status = "processed"
+                existing_evt.processed_at = now
+                await self.db.commit()
+        else:
+            existing_evt.processing_status = "ignored_unknown_order"
+            existing_evt.processed_at = now
+            await self.db.commit()
+
+        return {"status": "processed", "event": event_type, "event_id": event_key}
 
 

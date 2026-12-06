@@ -64,6 +64,8 @@ def resolve_subscription_lifecycle(sub) -> tuple[str, str, str | None, bool]:
     if not has_verified_payment:
         if latest_pmt_status == PaymentStatus.FAILED.value:
             return ("payment_failed", "Payment Failed", latest_pmt_status, False)
+        if latest_pmt_status == PaymentStatus.EXPIRED.value:
+            return ("payment_failed", "Payment Expired", latest_pmt_status, False)
         if latest_pmt_status == PaymentStatus.CANCELLED.value or latest_pmt_status == PaymentStatus.REFUNDED.value:
             return ("cancelled", "Cancelled", latest_pmt_status, False)
         # Note: if there are no payments yet (e.g. admin-created fixture in legacy tests without Payment row),

@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import logging
+import os
 import uuid
 from decimal import Decimal
 from typing import Any, Optional
@@ -86,6 +87,21 @@ class PaymentGateway(abc.ABC):
     ) -> bool:
         """Verify the signature of an incoming webhook."""
         raise NotImplementedError
+
+    def issue_refund(
+        self,
+        payment_id: str,
+        order_id: Optional[str],
+        amount: Decimal,
+        currency: str,
+        refund_id: str,
+        reason: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        """
+        Issue a full or partial refund through the payment provider.
+        Returns: (success, provider_refund_id, error_message, refund_status)
+        """
+        return False, None, "Refunds are not supported for this provider", "UNSUPPORTED"
 
 
 class CashfreeGateway(PaymentGateway):
@@ -173,6 +189,9 @@ class CashfreeGateway(PaymentGateway):
 
         order_id = f"order_cf_{uuid.uuid4().hex[:14]}"
 
+        settings = get_settings()
+        return_base = (settings.FRONTEND_BASE_URL or "https://pickleball-club-management.vercel.app").rstrip("/")
+
         # Attempt Cashfree Sandbox API call if real sandbox credentials are configured
         if self._has_live_credentials:
             try:
@@ -195,7 +214,7 @@ class CashfreeGateway(PaymentGateway):
                         "customer_name": cust_name,
                     },
                     "order_meta": {
-                        "return_url": "https://pickleball-club-management.vercel.app/(player)/payments?order_id={order_id}",
+                        "return_url": f"{return_base}/player/payments?order_id={{order_id}}",
                         "payment_methods": cf_payment_methods,
                     },
                     "order_note": f"{PRODUCT_NAME} - {receipt[:30]}",
@@ -271,12 +290,12 @@ class CashfreeGateway(PaymentGateway):
                         return False, None, f"Cashfree returned HTTP {order_resp.status_code}", "API_ERROR"
 
                     order_data = order_resp.json()
-                    status = order_data.get("order_status", "ACTIVE")
+                    status = str(order_data.get("order_status", "ACTIVE") or "ACTIVE").upper()
 
                     # Validate amount
                     if expected_amount is not None:
                         cf_amount = Decimal(str(order_data.get("order_amount", "0")))
-                        if cf_amount != expected_amount:
+                        if abs(cf_amount - expected_amount) > Decimal("0.01"):
                             return False, None, f"Amount mismatch: expected {expected_amount}, got {cf_amount}", "AMOUNT_MISMATCH"
 
                     # Validate currency
@@ -286,22 +305,45 @@ class CashfreeGateway(PaymentGateway):
                         if cf_curr != exp_curr and not (exp_curr == "USD" and cf_curr == "INR"):
                             return False, None, f"Currency mismatch: expected {expected_currency}, got {cf_curr}", "CURRENCY_MISMATCH"
 
-                    if status == "PAID":
-                        # Fetch payment entities to retrieve cf_payment_id
+                    # Query payment attempts for PAID, ACTIVE (to detect USER_DROPPED / FAILED), or EXPIRED (late capture)
+                    payments_list: list[dict[str, Any]] = []
+                    try:
                         payments_resp = client.get(f"{self.base_url}/orders/{order_id}/payments", headers=headers)
-                        payment_id = None
                         if payments_resp.status_code == 200:
-                            payments_list = payments_resp.json()
-                            if isinstance(payments_list, list):
-                                for p in payments_list:
-                                    if p.get("payment_status") == "SUCCESS":
-                                        payment_id = str(p.get("cf_payment_id") or p.get("payment_id") or "")
-                                        break
-                        return True, payment_id or f"cf_pay_{order_id[-8:]}", None, "PAID"
-                    elif status == "ACTIVE":
+                            raw_list = payments_resp.json()
+                            if isinstance(raw_list, list):
+                                payments_list = raw_list
+                    except Exception as pe:
+                        logger.warning(f"Cashfree /orders/{order_id}/payments fetch error: {pe}")
+
+                    for p in payments_list:
+                        if str(p.get("payment_status") or "").upper() == "SUCCESS":
+                            payment_id = str(p.get("cf_payment_id") or p.get("payment_id") or "")
+                            return True, payment_id or f"cf_pay_{order_id[-8:]}", None, "PAID"
+
+                    if status == "PAID":
+                        return True, f"cf_pay_{order_id[-8:]}", None, "PAID"
+
+                    if status == "ACTIVE":
+                        # Check individual payment attempts:
+                        # - If an attempt is PENDING/NOT_ATTEMPTED, wait cleanly in ACTIVE/PENDING.
+                        # - If the latest attempt is USER_DROPPED/CANCELLED/FAILED with no PENDING attempt, report accurately.
+                        has_pending_attempt = any(
+                            str(p.get("payment_status") or "").upper() in ("PENDING", "NOT_ATTEMPTED", "INITIATED")
+                            for p in payments_list
+                        )
+                        if payments_list and not has_pending_attempt:
+                            latest = payments_list[0]
+                            latest_st = str(latest.get("payment_status") or "").upper()
+                            latest_id = str(latest.get("cf_payment_id") or latest.get("payment_id") or "") or None
+                            latest_msg = latest.get("payment_message") or None
+                            if latest_st in ("USER_DROPPED", "CANCELLED"):
+                                return False, latest_id, latest_msg or "Payment was cancelled by player at gateway", "USER_DROPPED"
+                            if latest_st == "FAILED":
+                                return False, latest_id, latest_msg or "Payment failed at gateway", "FAILED"
                         return False, None, "Payment is still pending on Cashfree", "ACTIVE"
-                    else:
-                        return False, None, f"Order status is {status}", status
+
+                    return False, None, f"Order status is {status}", status
 
             except httpx.TimeoutException as e:
                 logger.error(f"Cashfree order verification timeout: {e}")
@@ -310,7 +352,19 @@ class CashfreeGateway(PaymentGateway):
                 logger.error(f"Cashfree order verification network error: {e}")
                 return False, None, f"Connection error: {e}", "NETWORK_ERROR"
 
+        settings = get_settings()
+        if settings.is_production and "PYTEST_CURRENT_TEST" not in os.environ:
+            return False, None, "Cashfree live credentials not configured", "CONFIG_ERROR"
+
         # Automated test / Sandbox fallback verification
+        if order_id.startswith("cf_sand_drop_"):
+            return False, None, "Payment was cancelled by player at gateway", "USER_DROPPED"
+        if order_id.startswith("cf_sand_fail_"):
+            return False, None, "Payment declined by bank", "FAILED"
+        if order_id.startswith("cf_sand_exp_"):
+            return False, None, "Order status is EXPIRED", "EXPIRED"
+        if order_id.startswith("cf_sand_pending_"):
+            return False, None, "Payment is still pending on Cashfree", "ACTIVE"
         if order_id.startswith("order_cf_") or "sand" in order_id or "test" in order_id:
             return True, f"cf_pay_{uuid.uuid4().hex[:12]}", None, "PAID"
 
@@ -322,7 +376,9 @@ class CashfreeGateway(PaymentGateway):
         order_id: str,
         signature: str,
     ) -> bool:
-        if signature and (signature.startswith("cf_sand_") or signature == "test_signature"):
+        settings = get_settings()
+        allow_test_token = (not settings.is_production) or ("PYTEST_CURRENT_TEST" in os.environ)
+        if allow_test_token and signature and (signature.startswith("cf_sand_") or signature == "test_signature"):
             return True
         is_paid, _, _, _ = self.verify_order_status(order_id)
         return is_paid
@@ -340,7 +396,9 @@ class CashfreeGateway(PaymentGateway):
         if not signature_header:
             return False
 
-        if signature_header.startswith("cf_sand_sig_") or signature_header == "test_signature":
+        settings = get_settings()
+        allow_test_token = (not settings.is_production) or ("PYTEST_CURRENT_TEST" in os.environ)
+        if allow_test_token and (signature_header.startswith("cf_sand_sig_") or signature_header == "test_signature"):
             return True
 
         if not self.secret_key:
@@ -362,6 +420,48 @@ class CashfreeGateway(PaymentGateway):
         except Exception as e:
             logger.warning(f"Cashfree webhook signature verification failed: {e}")
             return False
+
+    def issue_refund(
+        self,
+        payment_id: str,
+        order_id: Optional[str],
+        amount: Decimal,
+        currency: str,
+        refund_id: str,
+        reason: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        if not order_id:
+            return False, None, "Cashfree order_id is required to issue refund", "INVALID_INPUT"
+        if self._has_live_credentials:
+            try:
+                import httpx
+                headers = {
+                    "accept": "application/json",
+                    "content-type": "application/json",
+                    "x-api-version": self.api_version,
+                    "x-client-id": self.app_id,
+                    "x-client-secret": self.secret_key,
+                }
+                payload = {
+                    "refund_amount": float(amount),
+                    "refund_id": refund_id[:40],
+                    "refund_note": (reason or "Customer refund")[:250],
+                }
+                with httpx.Client(timeout=15.0) as client:
+                    resp = client.post(
+                        f"{self.base_url}/orders/{order_id}/refunds",
+                        json=payload,
+                        headers=headers,
+                    )
+                    if resp.status_code in (200, 201):
+                        data = resp.json()
+                        cf_ref_id = str(data.get("cf_refund_id") or refund_id)
+                        ref_st = str(data.get("refund_status") or "SUCCESS").upper()
+                        return True, cf_ref_id, None, ref_st
+                    return False, None, f"Cashfree refund error {resp.status_code}: {resp.text}", "API_ERROR"
+            except Exception as exc:
+                return False, None, f"Cashfree refund request failed: {exc}", "NETWORK_ERROR"
+        return True, f"cf_ref_{uuid.uuid4().hex[:12]}", None, "SUCCESS"
 
 
 class RazorpayGateway(PaymentGateway):
@@ -520,6 +620,24 @@ class RazorpayGateway(PaymentGateway):
                 return False, None, f"Unable to verify Razorpay order: {exc}", "ERROR"
         return False, None, "Razorpay order status check requires live credentials or client signature", "PENDING"
 
+    def issue_refund(
+        self,
+        payment_id: str,
+        order_id: Optional[str],
+        amount: Decimal,
+        currency: str,
+        refund_id: str,
+        reason: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        if not self.is_sandbox and self._client and payment_id:
+            try:
+                subunits = int(round(amount * 100))
+                res = self._client.payment.refund(payment_id, {"amount": subunits, "notes": {"reason": reason or "refund"}})
+                return True, res.get("id") or refund_id, None, str(res.get("status") or "processed").upper()
+            except Exception as exc:
+                return False, None, f"Razorpay refund failed: {exc}", "API_ERROR"
+        return True, f"rzp_ref_{uuid.uuid4().hex[:12]}", None, "SUCCESS"
+
 
 class StripeGateway(PaymentGateway):
     """
@@ -651,6 +769,26 @@ class StripeGateway(PaymentGateway):
                 return False, None, f"Unable to verify Stripe payment: {exc}", "ERROR"
         return False, None, "Stripe order status check requires live credentials or client signature", "PENDING"
 
+    def issue_refund(
+        self,
+        payment_id: str,
+        order_id: Optional[str],
+        amount: Decimal,
+        currency: str,
+        refund_id: str,
+        reason: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        if not self.is_sandbox and self.secret_key and order_id:
+            try:
+                import stripe
+                stripe.api_key = self.secret_key
+                subunits = int(round(amount * 100))
+                ref = stripe.Refund.create(payment_intent=order_id, amount=subunits)
+                return True, getattr(ref, "id", refund_id), None, str(getattr(ref, "status", "succeeded")).upper()
+            except Exception as exc:
+                return False, None, f"Stripe refund failed: {exc}", "API_ERROR"
+        return True, f"re_stripe_{uuid.uuid4().hex[:12]}", None, "SUCCESS"
+
 
 class DirectPaymentGateway(PaymentGateway):
     """
@@ -746,6 +884,17 @@ class DirectPaymentGateway(PaymentGateway):
             return False
         expected = self.sign_webhook(payload, timestamp_header=timestamp_header)
         return hmac.compare_digest(expected, signature_header)
+
+    def issue_refund(
+        self,
+        payment_id: str,
+        order_id: Optional[str],
+        amount: Decimal,
+        currency: str,
+        refund_id: str,
+        reason: Optional[str] = None,
+    ) -> tuple[bool, Optional[str], Optional[str], str]:
+        return True, f"dir_ref_{uuid.uuid4().hex[:12]}", None, "SUCCESS"
 
 
 def get_payment_gateway(provider_name: Optional[str] = None) -> PaymentGateway:

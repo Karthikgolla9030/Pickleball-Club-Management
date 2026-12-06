@@ -212,7 +212,7 @@ export function parsePaymentDetails(item: Payment): ParsedPaymentDetails {
   ) {
     const raw = item.service_name.trim();
     // E.g. "Court: court 2" -> activityTitle = "court 2"
-    for (const prefix of ['Court: ', 'Tournament: ', 'Event: ', 'Lesson: ', 'League: ']) {
+    for (const prefix of ['Court: ', 'Tournament: ', 'Event: ', 'Lesson: ', 'League: ', 'Plan: ', 'Membership: ']) {
       if (raw.startsWith(prefix)) {
         activityTitle = raw.slice(prefix.length).trim();
         break;
@@ -220,6 +220,12 @@ export function parsePaymentDetails(item: Payment): ParsedPaymentDetails {
     }
     if (!activityTitle && raw.toLowerCase() !== serviceType.toLowerCase()) {
       activityTitle = raw;
+    }
+  }
+  if (!activityTitle && cleanUserNote(item.notes, meta)) {
+    const firstLine = (cleanUserNote(item.notes, meta) || '').split('\n')[0]?.trim() || '';
+    if (firstLine.toLowerCase().startsWith('plan:')) {
+      activityTitle = firstLine.slice(5).trim();
     }
   }
 

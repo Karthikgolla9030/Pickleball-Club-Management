@@ -2767,7 +2767,7 @@ class LeagueService:
                 now_dt = datetime.now(timezone.utc)
                 fee_amount = Decimal(str(league.registration_fee or "0.00"))
                 is_free_entry = fee_amount <= Decimal("0.00")
-                is_collected = True if is_free_entry else (payload.payment_collected is not False)
+                is_collected = is_free_entry
                 created_payment = Payment(
                     reference=reference,
                     club_id=league.club_id,
@@ -2777,9 +2777,11 @@ class LeagueService:
                     currency="USD",
                     status=PaymentStatus.SUCCEEDED if is_collected else PaymentStatus.PENDING,
                     purpose=PaymentPurpose.LEAGUE,
-                    payment_method=PaymentMethod.OTHER if (is_free_entry or not is_collected) else PaymentMethod.ONLINE,
+                    payment_method=PaymentMethod.OTHER,
                     paid_at=now_dt if is_collected else None,
-                    notes=f"{'Free league registration' if is_free_entry else 'League registration'}: {league.name} (Team: {clean_name})",
+                    fulfilled_at=now_dt if is_collected else None,
+                    fulfillment_status="fulfilled" if is_collected else "pending",
+                    notes=f"{'Free league registration' if is_free_entry else 'League registration (pending collection)'}: {league.name} (Team: {clean_name})",
                     created_by_user_id=user.id,
                 )
                 await pay_repo.create(created_payment)

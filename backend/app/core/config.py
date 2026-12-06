@@ -114,6 +114,12 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: str | None = None
     STRIPE_WEBHOOK_SECRET: str | None = None
 
+    # ─── Payment Lifecycle & Reconciliation ─────────────────────
+    FRONTEND_BASE_URL: str = "https://pickleball-club-management.vercel.app"
+    PAYMENT_CHECKOUT_EXPIRY_MINUTES: int = 30
+    PAYMENT_RECONCILIATION_INTERVAL_SECONDS: int = 60
+    PAYMENT_RECONCILIATION_MAX_ATTEMPTS: int = 12
+
     # ─── Platform Owners (distinct from club staff roles) ─────────
     PLATFORM_OWNER_EMAILS: Union[list[str], str] = [
         "admin@pickleball.com",

@@ -958,7 +958,7 @@ class ClubService:
                     await self.db.scalar(
                         select(func.count(Payment.id)).where(
                             Payment.club_id == club_id,
-                            Payment.status == PaymentStatus.PENDING,
+                            Payment.status.in_([PaymentStatus.PENDING, PaymentStatus.PROCESSING]),
                         )
                     )
                 ) or 0
@@ -966,7 +966,7 @@ class ClubService:
                     await self.db.scalar(
                         select(func.coalesce(func.sum(Payment.amount), 0)).where(
                             Payment.club_id == club_id,
-                            Payment.status == PaymentStatus.PENDING,
+                            Payment.status.in_([PaymentStatus.PENDING, PaymentStatus.PROCESSING]),
                         )
                     )
                 ) or Decimal("0.00")

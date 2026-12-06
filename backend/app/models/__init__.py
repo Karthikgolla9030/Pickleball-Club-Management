@@ -51,9 +51,11 @@ from app.models.booking import Booking, BookingStatus, BookingType
 from app.models.player_profile import PlayerProfile
 from app.models.payment import (
     Payment,
+    PaymentAuditLog,
     PaymentMethod,
     PaymentPurpose,
     PaymentStatus,
+    PaymentWebhookEvent,
 )
 from app.models.event import (
     Event,
@@ -175,9 +177,11 @@ __all__ = [
     "Notification",
     "NotificationPreference",
     "Payment",
+    "PaymentAuditLog",
     "PaymentMethod",
     "PaymentPurpose",
     "PaymentStatus",
+    "PaymentWebhookEvent",
     "PlanDurationUnit",
     "PlanStatus",
     "PlayerMembershipStatus",

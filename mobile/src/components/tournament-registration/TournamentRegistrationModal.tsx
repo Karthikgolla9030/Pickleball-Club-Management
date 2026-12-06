@@ -641,7 +641,7 @@ export function TournamentRegistrationModal({
         phone: formState.phone?.trim() || null,
         phone_country_code: extractCallingCode(formState.phone, profile?.phone_country_code),
         payment_method: isFree ? 'free' : 'other',
-        payment_collected: isFree || gatewayReady,
+        payment_collected: isFree,
         notes: [formState.notes.trim(), partnerNotes].filter(Boolean).join(' | ') || null,
         ...(acceptedPolicyVersionIds && acceptedPolicyVersionIds.length > 0
           ? { accepted_policy_version_ids: acceptedPolicyVersionIds }
@@ -890,9 +890,42 @@ export function TournamentRegistrationModal({
                 icon: 'users',
               },
             ] as CheckoutSummaryDetail[]}
-            onConfirmSubmit={handleCheckoutConfirm}
-            onSuccess={() => {
-              // CheckoutModal stays open to display the confirmed screen; user taps Done to close
+            metadata={{
+              team_name: isDoubles
+                ? formState.teamName.trim() || `${formState.fullName} & ${formState.partnerFullName || formState.selectedPartner?.full_name || 'Partner'}`
+                : null,
+              partner_membership_id: isDoubles ? formState.selectedPartner?.membership_id : null,
+              partner_email: isDoubles ? (formState.selectedPartner?.email || formState.partnerEmail.trim() || null) : null,
+              partner_name: isDoubles ? (formState.selectedPartner?.full_name || formState.partnerFullName.trim() || null) : null,
+              partner_gender: isDoubles ? (formState.selectedPartner?.gender || formState.partnerGender || null) : null,
+              skill_level: isSkillLockedFromProfile ? formatSkillRatingValue(profile!.skill_rating) : formState.skillLevel,
+              partner_skill_level: isDoubles
+                ? (isPartnerSkillLockedFromProfile ? formatSkillRatingValue(formState.selectedPartner!.skill_rating) : formState.partnerSkillLevel)
+                : null,
+              gender: formState.gender,
+              age: formState.age ? parseInt(formState.age, 10) : null,
+              phone: formState.phone?.trim() || null,
+              phone_country_code: extractCallingCode(formState.phone, profile?.phone_country_code),
+              notes: [formState.notes.trim(), formState.selectedPartner ? `Partner: ${formState.selectedPartner.full_name} (${formState.selectedPartner.email})` : formState.partnerFullName ? `Partner: ${formState.partnerFullName} (${formState.partnerEmail})` : null].filter(Boolean).join(' | ') || null,
+            }}
+            onConfirmSubmit={Number((activeTournament as any).registration_fee ?? (activeTournament as any).entry_fee ?? 0) <= 0 ? handleCheckoutConfirm : undefined}
+            onSuccess={(verifyRes) => {
+              void refetchMyRegistration();
+              if (activeTournament?.id) {
+                queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TOURNAMENT_DETAIL(activeTournament.id) });
+                queryClient.invalidateQueries({ queryKey: ['tournaments', activeTournament.id] });
+                queryClient.invalidateQueries({ queryKey: ['tournaments', activeTournament.id, 'teams'] });
+                queryClient.invalidateQueries({ queryKey: ['tournaments', activeTournament.id, 'registrations'] });
+                queryClient.invalidateQueries({ queryKey: ['tournaments', activeTournament.id, 'player-registrations'] });
+                queryClient.invalidateQueries({ queryKey: ['tournament-registrations', activeTournament.id] });
+              }
+              queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_TOURNAMENTS });
+              queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+              queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
+              queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+              if (verifyRes?.booking_or_registration) {
+                setConfirmedRegResult(verifyRes.booking_or_registration as any);
+              }
             }}
           />
         )}

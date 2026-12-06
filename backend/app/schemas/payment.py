@@ -180,6 +180,12 @@ def resolve_payment_display_data(payment) -> dict[str, Any]:
                 pass
         if not activity_title and meta:
             activity_title = meta.get("activity_name") or meta.get("plan_name")
+        if not activity_title and raw_notes:
+            for line in str(raw_notes).split("[META]", 1)[0].splitlines():
+                cleaned_line = line.strip()
+                if cleaned_line.lower().startswith("plan:"):
+                    activity_title = cleaned_line.split(":", 1)[1].strip()
+                    break
         if meta and meta.get("interval"):
             activity_subtitle = f"{str(meta['interval']).capitalize()} Plan"
 
@@ -276,8 +282,10 @@ def resolve_payment_display_data(payment) -> dict[str, Any]:
     if raw_failure:
         f_str = str(raw_failure).strip()
         upper_f = f_str.upper()
-        if "USER_DROPPED" in upper_f:
+        if "USER_DROPPED" in upper_f or "CANCEL" in upper_f:
             clean_failure = "Payment was not completed by the user"
+        elif "EXPIRED" in upper_f or "SESSION_TIMEOUT" in upper_f:
+            clean_failure = "Payment session expired before completion"
         elif "SIGNATURE" in upper_f and "VERIFICATION" in upper_f:
             clean_failure = "Payment verification could not be authenticated"
         elif "FAILED_WEBHOOK" in upper_f or "PAYMENT_FAILED" in upper_f:
@@ -339,6 +347,14 @@ class PaymentResponse(BaseModel):
     paid_at: datetime | None = None
     failed_at: datetime | None = None
     cancelled_at: datetime | None = None
+    initiated_at: datetime | None = None
+    expires_at: datetime | None = None
+    expired_at: datetime | None = None
+    reconciled_at: datetime | None = None
+    reconciliation_attempts: int = 0
+    last_reconciliation_error: str | None = None
+    fulfillment_status: str = "pending"
+    fulfillment_error: str | None = None
     player: PaymentPlayerEmbeddedInfo | None = None
     subscription: PaymentSubscriptionEmbeddedInfo | None = None
 
@@ -412,6 +428,14 @@ class PaymentResponse(BaseModel):
             paid_at=payment.paid_at,
             failed_at=payment.failed_at,
             cancelled_at=payment.cancelled_at,
+            initiated_at=getattr(payment, "initiated_at", None),
+            expires_at=getattr(payment, "expires_at", None),
+            expired_at=getattr(payment, "expired_at", None),
+            reconciled_at=getattr(payment, "reconciled_at", None),
+            reconciliation_attempts=getattr(payment, "reconciliation_attempts", 0) or 0,
+            last_reconciliation_error=getattr(payment, "last_reconciliation_error", None),
+            fulfillment_status=getattr(payment, "fulfillment_status", "pending") or "pending",
+            fulfillment_error=getattr(payment, "fulfillment_error", None),
             player=player_info,
             subscription=sub_info,
         )
@@ -443,11 +467,20 @@ class PlayerPaymentResponse(BaseModel):
     purpose_label: str
     payment_method: PaymentMethod
     payment_method_label: str
+    failure_reason: str | None = None
     refunded_amount: Decimal | None = None
     refund_reason: str | None = None
     refunded_at: datetime | None = None
     created_at: datetime
+    initiated_at: datetime | None = None
+    expires_at: datetime | None = None
     paid_at: datetime | None = None
+    cancelled_at: datetime | None = None
+    expired_at: datetime | None = None
+    reconciled_at: datetime | None = None
+    fulfillment_status: str = "pending"
+    can_retry: bool = False
+    can_reconcile: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -460,6 +493,12 @@ class PlayerPaymentResponse(BaseModel):
 
         display_data = resolve_payment_display_data(payment)
         resolved_status_label, resolved_method_label, resolved_purpose_label = _resolve_payment_labels(payment)
+        st = payment.status
+        can_retry = st in {PaymentStatus.FAILED, PaymentStatus.CANCELLED, PaymentStatus.EXPIRED}
+        can_reconcile = (
+            st in {PaymentStatus.INITIATED, PaymentStatus.PENDING, PaymentStatus.PROCESSING}
+            and payment.payment_method == PaymentMethod.ONLINE
+        )
 
         return cls(
             id=payment.id,
@@ -483,20 +522,33 @@ class PlayerPaymentResponse(BaseModel):
             purpose_label=resolved_purpose_label,
             payment_method=payment.payment_method,
             payment_method_label=resolved_method_label,
+            failure_reason=display_data["failure_reason"],
             refunded_amount=payment.refunded_amount,
             refund_reason=payment.refund_reason,
             refunded_at=payment.refunded_at,
             created_at=payment.created_at,
+            initiated_at=getattr(payment, "initiated_at", None),
+            expires_at=getattr(payment, "expires_at", None),
             paid_at=payment.paid_at,
+            cancelled_at=payment.cancelled_at,
+            expired_at=getattr(payment, "expired_at", None),
+            reconciled_at=getattr(payment, "reconciled_at", None),
+            fulfillment_status=getattr(payment, "fulfillment_status", "pending") or "pending",
+            can_retry=can_retry,
+            can_reconcile=can_reconcile,
         )
 
 
 class PaymentSummaryResponse(BaseModel):
     total_count: int
+    initiated_count: int = 0
     succeeded_count: int
     pending_count: int
     failed_count: int
+    cancelled_count: int = 0
+    expired_count: int = 0
     refunded_count: int = 0
+    pending_amount: Decimal = Decimal("0.00")
     total_amount_collected: Decimal
     total_refunded_amount: Decimal = Decimal("0.00")
     net_collected: Decimal = Decimal("0.00")
@@ -561,6 +613,9 @@ class CheckoutInitiateResponse(BaseModel):
     instant_checkout_available: bool = False
     checkout_flow_mode: str = "pending_collection"
     booking_or_registration: dict[str, Any] | None = None
+    expires_at: datetime | None = None
+    reused_existing: bool = False
+    superseded_payment_ids: list[UUID] = []
 
 
 class CheckoutAuthorizeRequest(BaseModel):
@@ -581,11 +636,34 @@ class CheckoutAuthorizeResponse(BaseModel):
     gateway_status: str
 
 
+class CheckoutCancelRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+    outcome: str = Field(default="cancelled", pattern="^(cancelled|abandoned|failed)$")
+
+
 class CheckoutStatusResponse(BaseModel):
     payment: PlayerPaymentResponse
     reconciled: bool = False
+    action_taken: str | None = None
     membership_status: str | None = None
     subscription_id: UUID | None = None
+    failure_reason: str | None = None
+    can_retry: bool = False
+
+
+class PaymentAuditLogResponse(BaseModel):
+    id: UUID
+    payment_id: UUID
+    from_status: str | None = None
+    to_status: str
+    trigger_source: str
+    provider_status: str | None = None
+    provider_event_id: str | None = None
+    actor_user_id: UUID | None = None
+    message: str | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
 
 
 class CheckoutVerifyRequest(BaseModel):

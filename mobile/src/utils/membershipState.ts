@@ -143,7 +143,7 @@ export function resolveSubscriptionLifecycle(
     };
   }
 
-  if (pmtStatus === 'failed') {
+  if (pmtStatus === 'failed' || pmtStatus === 'expired') {
     return {
       state: 'payment_failed',
       label: LIFECYCLE_LABELS.payment_failed,
@@ -161,7 +161,7 @@ export function resolveSubscriptionLifecycle(
   }
 
   const isPaymentPending =
-    pmtStatus === 'pending' || pmtStatus === 'processing' || pmtStatus === 'not_collected';
+    pmtStatus === 'initiated' || pmtStatus === 'pending' || pmtStatus === 'processing' || pmtStatus === 'not_collected';
   if (isPaymentPending && !isFreePlan) {
     return {
       state: 'payment_pending',

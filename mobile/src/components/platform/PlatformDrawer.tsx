@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
   ChevronRight,
+  CreditCard,
   FileText,
   History,
   ImagePlus,
@@ -160,6 +161,13 @@ export function PlatformDrawer({ adminUser, counts }: PlatformDrawerProps) {
       subtitle: 'Cross-club directory',
       route: '/platform/users',
       icon: Users,
+    },
+    {
+      key: 'payments',
+      label: 'Payments & Ledger',
+      subtitle: 'Cross-club revenue & reconciliation',
+      route: '/platform/payments',
+      icon: CreditCard,
     },
     {
       key: 'audit',

@@ -564,11 +564,13 @@ class BookingService:
             booking_id=booking.id,
             amount=pay_amount,
             currency="USD",
-            status=PaymentStatus.SUCCEEDED,
+            status=PaymentStatus.SUCCEEDED if is_free_booking else PaymentStatus.PENDING,
             purpose=PaymentPurpose.COURT_BOOKING,
-            payment_method=PaymentMethod.OTHER if is_free_booking else PaymentMethod.ONLINE,
-            paid_at=now_dt,
-            notes=f"{'Free court reservation' if is_free_booking else 'Court reservation'}: {locked_court.name}",
+            payment_method=PaymentMethod.OTHER,
+            paid_at=now_dt if is_free_booking else None,
+            fulfilled_at=now_dt if is_free_booking else None,
+            fulfillment_status="fulfilled" if is_free_booking else "pending",
+            notes=f"{'Free court reservation' if is_free_booking else 'Court reservation (pending collection)'}: {locked_court.name}",
             created_by_user_id=user_id,
         )
         await pay_repo.create(payment)

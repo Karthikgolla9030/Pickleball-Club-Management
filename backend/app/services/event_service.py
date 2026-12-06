@@ -483,7 +483,7 @@ class EventService:
                     reference = await pay_repo.generate_reference()
                     fee_amount = Decimal(str(event.registration_fee or "0.00"))
                     is_free_ev = fee_amount <= Decimal("0.00")
-                    is_collected = True if is_free_ev else (payment_collected is not False)
+                    is_collected = is_free_ev
                     created_payment = Payment(
                         reference=reference,
                         club_id=event.club_id,
@@ -493,9 +493,11 @@ class EventService:
                         currency=event.currency or "USD",
                         status=PaymentStatus.SUCCEEDED if is_collected else PaymentStatus.PENDING,
                         purpose=PaymentPurpose.EVENT,
-                        payment_method=PaymentMethod.OTHER if (is_free_ev or not is_collected) else PaymentMethod.ONLINE,
+                        payment_method=PaymentMethod.OTHER,
                         paid_at=now if is_collected else None,
-                        notes=f"{'Free event registration' if is_free_ev else 'Event registration'}: {event.title}",
+                        fulfilled_at=now if is_collected else None,
+                        fulfillment_status="fulfilled" if is_collected else "pending",
+                        notes=f"{'Free event registration' if is_free_ev else 'Event registration (pending collection)'}: {event.title}",
                         created_by_user_id=user_id,
                     )
                     await pay_repo.create(created_payment)

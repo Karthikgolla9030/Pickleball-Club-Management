@@ -48,6 +48,15 @@ async def _get_user_authorized_clubs(user_id: UUID) -> list[str]:
         for row in player_res.scalars().all():
             club_ids.add(str(row))
 
+        # 3. Platform admin stream
+        from app.core.config import get_settings
+        u_res = await session.execute(select(User).where(User.id == user_id))
+        u_obj = u_res.scalar_one_or_none()
+        if u_obj:
+            owner_emails = {e.lower() for e in (get_settings().PLATFORM_OWNER_EMAILS or [])}
+            if bool(getattr(u_obj, "is_platform_admin", False)) or (u_obj.email or "").lower() in owner_emails:
+                club_ids.add("platform")
+
     return list(club_ids)
 
 

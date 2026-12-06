@@ -222,23 +222,62 @@ export function useRefundPayment(clubId: string) {
 /**
  * List caller's own payment history across all clubs.
  */
-export function usePlayerPayments(filters?: {
-  status?: PaymentStatus;
-  purpose?: PaymentPurpose;
-  date_from?: string;
-  date_to?: string;
-  limit?: number;
-  offset?: number;
-}) {
+export function usePlayerPayments(
+  filters?: {
+    status?: PaymentStatus;
+    purpose?: PaymentPurpose;
+    date_from?: string;
+    date_to?: string;
+    limit?: number;
+    offset?: number;
+  },
+  options?: {
+    refetchInterval?: number | false | ((query: any) => number | false);
+  }
+) {
   const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const filterKey = filters ? JSON.stringify(filters) : 'all';
   return useQuery({
     queryKey: QUERY_KEYS.PLAYER_PAYMENTS(filterKey),
     queryFn: () => paymentApi.listPlayerPayments(filters),
     enabled: !authLoading && isAuthenticated && !isPlatformAdmin,
-    staleTime: 15 * 1000,
+    staleTime: 10 * 1000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
+    refetchInterval: options?.refetchInterval,
+  });
+}
+
+/**
+ * Reconcile a player payment on demand.
+ */
+export function useReconcilePlayerPayment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (paymentId: string) => paymentApi.reconcilePlayerPayment(paymentId),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['bookings'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+      queryClient.invalidateQueries({ queryKey: ['clubs', res.payment.club_id] });
+    },
+  });
+}
+
+/**
+ * Safely retry a conclusively failed, cancelled, or expired player payment.
+ */
+export function useRetryPlayerPayment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ paymentId, selectedMethod }: { paymentId: string; selectedMethod?: string }) =>
+      paymentApi.retryPlayerPayment(paymentId, selectedMethod),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+    },
   });
 }
 

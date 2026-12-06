@@ -211,7 +211,7 @@ async def test_checkout_initiate_upi_court_booking(
     assert data["payment_methods"] == "upi"
     assert data["breakdown"]["currency"] == "INR"
     assert data["payment_session_id"] is not None
-    assert data["status"] == "pending"
+    assert data["status"] in ("initiated", "pending")
 
 
 @pytest.mark.asyncio

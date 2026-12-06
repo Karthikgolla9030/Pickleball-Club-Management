@@ -945,11 +945,13 @@ class LessonService:
                         lesson_id=lesson.id,
                         amount=fee_amount,
                         currency=lesson.currency or "USD",
-                        status=PaymentStatus.SUCCEEDED,
+                        status=PaymentStatus.SUCCEEDED if is_free_lesson else PaymentStatus.PENDING,
                         purpose=PaymentPurpose.LESSON,
-                        payment_method=PaymentMethod.OTHER if is_free_lesson else PaymentMethod.ONLINE,
-                        paid_at=now_dt,
-                        notes=f"{'Free lesson registration' if is_free_lesson else 'Lesson registration'}: {lesson.title}",
+                        payment_method=PaymentMethod.OTHER,
+                        paid_at=now_dt if is_free_lesson else None,
+                        fulfilled_at=now_dt if is_free_lesson else None,
+                        fulfillment_status="fulfilled" if is_free_lesson else "pending",
+                        notes=f"{'Free lesson registration' if is_free_lesson else 'Lesson registration (pending collection)'}: {lesson.title}",
                         created_by_user_id=user_id,
                     )
                     pmt = await self.payment_repo.create(payment)

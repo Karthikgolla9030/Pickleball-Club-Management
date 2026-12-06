@@ -26,6 +26,7 @@ import {
   ArrowRight,
   Building2,
   ChevronRight,
+  CreditCard,
   Database,
   FileText,
   Server,
@@ -43,7 +44,10 @@ import {
   ClubApplicationResponse,
   SystemHealthResponse,
   platformApplicationsApi,
+  platformPaymentsApi,
 } from '@/services/api/clubApplications';
+import type { PlatformPaymentsSummary } from '@/types';
+import { formatCurrency } from '@/utils';
 
 interface OverviewMetrics {
   totalApplications: number;
@@ -61,6 +65,7 @@ export default function PlatformOverviewScreen() {
   const { width } = useWindowDimensions();
 
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
+  const [paymentSummary, setPaymentSummary] = useState<PlatformPaymentsSummary | null>(null);
   const [recentDecisions, setRecentDecisions] = useState<ClubApplicationResponse[]>([]);
   const [health, setHealth] = useState<SystemHealthResponse | null>(null);
   const [healthLatencyMs, setHealthLatencyMs] = useState<number | null>(null);
@@ -80,7 +85,7 @@ export default function PlatformOverviewScreen() {
 
     try {
       const startTime = Date.now();
-      const [appsRes, clubsRes, healthRes] = await Promise.all([
+      const [appsRes, clubsRes, healthRes, paySummaryRes] = await Promise.all([
         platformApplicationsApi.listApplications(undefined, 1, 100),
         platformApplicationsApi.listClubs(),
         platformApplicationsApi.getSystemHealth().catch((e) => ({
@@ -88,7 +93,9 @@ export default function PlatformOverviewScreen() {
           version: '1.0.0',
           database: `unreachable (${e?.message || 'offline'})`,
         })),
+        platformPaymentsApi.getSummary().catch(() => null),
       ]);
+      setPaymentSummary(paySummaryRes);
       const latency = Date.now() - startTime;
       setHealthLatencyMs(latency);
       setHealth(healthRes);
@@ -249,6 +256,29 @@ export default function PlatformOverviewScreen() {
               </AppText>
             </TouchableOpacity>
           </View>
+
+          {/* ─── PLATFORM PAYMENTS & REVENUE TELEMETRY CARD ─────────────────── */}
+          {paymentSummary && (
+            <TouchableOpacity
+              style={[styles.statusCard, { marginBottom: 14 }]}
+              onPress={() => router.push('/platform/payments' as any)}
+              activeOpacity={0.85}
+            >
+              <View style={styles.statusCardHeader}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <CreditCard size={17} color="#0D5C46" />
+                  <AppText style={styles.statusCardTitle}>Payments & Reconciliation</AppText>
+                </View>
+                <ChevronRight size={16} color="#0D5C46" />
+              </View>
+              <AppText style={[styles.metricValue, { fontSize: 22, marginTop: 4 }]}>
+                {formatCurrency(paymentSummary.net_collected, paymentSummary.currency)} net
+              </AppText>
+              <AppText style={styles.metricSubtitle}>
+                {paymentSummary.succeeded_count} paid • {paymentSummary.pending_count} pending • {paymentSummary.cancelled_count + paymentSummary.expired_count} abandoned/expired
+              </AppText>
+            </TouchableOpacity>
+          )}
 
           {/* ─── SYSTEM STATUS CARD ───────────────────────────────────────────── */}
           <View style={styles.statusCard}>

@@ -2179,11 +2179,13 @@ export interface PlayerMembershipView {
 // ─── Phase 13 Payments Types ──────────────────────────────────────────────────
 
 export type PaymentStatus =
+  | 'initiated'
   | 'pending'
   | 'processing'
   | 'succeeded'
   | 'failed'
   | 'cancelled'
+  | 'expired'
   | 'refunded'
   | 'partially_refunded'
   | 'TEST_SUCCESS'
@@ -2253,6 +2255,14 @@ export interface Payment {
   paid_at: string | null;
   failed_at: string | null;
   cancelled_at: string | null;
+  initiated_at?: string | null;
+  expires_at?: string | null;
+  expired_at?: string | null;
+  reconciled_at?: string | null;
+  reconciliation_attempts?: number;
+  last_reconciliation_error?: string | null;
+  fulfillment_status?: string;
+  fulfillment_error?: string | null;
   player?: PaymentPlayerInfo | null;
   subscription?: PaymentSubscriptionInfo | null;
 }
@@ -2262,6 +2272,7 @@ export interface PlayerPayment {
   reference: string;
   club_id: string;
   club_name: string | null;
+  subscription_id?: string | null;
   booking_id?: string | null;
   tournament_id?: string | null;
   event_id?: string | null;
@@ -2283,15 +2294,27 @@ export interface PlayerPayment {
   refund_reason?: string | null;
   refunded_at?: string | null;
   created_at: string;
+  initiated_at?: string | null;
+  expires_at?: string | null;
   paid_at: string | null;
+  cancelled_at?: string | null;
+  expired_at?: string | null;
+  reconciled_at?: string | null;
+  fulfillment_status?: string;
+  can_retry?: boolean;
+  can_reconcile?: boolean;
 }
 
 export interface PaymentSummary {
   total_count: number;
+  initiated_count?: number;
   succeeded_count: number;
   pending_count: number;
   failed_count: number;
+  cancelled_count?: number;
+  expired_count?: number;
   refunded_count?: number;
+  pending_amount?: number | string;
   total_amount_collected: number | string;
   total_refunded_amount?: number | string;
   net_collected?: number | string;
@@ -2363,6 +2386,9 @@ export interface CheckoutInitiateResponse {
   instant_checkout_available?: boolean;
   checkout_flow_mode?: string;
   booking_or_registration?: Record<string, any> | null;
+  expires_at?: string | null;
+  reused_existing?: boolean;
+  superseded_payment_ids?: string[];
 }
 
 export interface CheckoutAuthorizePayload {
@@ -2383,11 +2409,88 @@ export interface CheckoutAuthorizeResponse {
   gateway_status: string;
 }
 
+export interface CheckoutCancelPayload {
+  reason?: string | null;
+  outcome?: 'cancelled' | 'abandoned' | 'failed';
+}
+
 export interface CheckoutStatusResponse {
   payment: PlayerPayment;
   reconciled: boolean;
+  action_taken?: string | null;
   membership_status?: string | null;
   subscription_id?: string | null;
+  failure_reason?: string | null;
+  can_retry?: boolean;
+}
+
+export interface PlatformPaymentItem {
+  id: string;
+  reference: string;
+  club_id: string;
+  club_name: string | null;
+  player_id: string;
+  player_name: string | null;
+  player_email: string | null;
+  service_name: string | null;
+  activity_title: string | null;
+  amount: number | string;
+  currency: string;
+  status: string;
+  status_label: string;
+  purpose: string;
+  purpose_label: string;
+  payment_method: string;
+  payment_method_label: string;
+  provider: string | null;
+  provider_order_id: string | null;
+  provider_payment_id: string | null;
+  failure_reason: string | null;
+  refunded_amount: number | string | null;
+  refund_reason: string | null;
+  reconciliation_attempts: number;
+  last_reconciliation_error: string | null;
+  fulfillment_status: string;
+  created_at: string;
+  paid_at: string | null;
+  cancelled_at: string | null;
+  expired_at: string | null;
+  reconciled_at: string | null;
+}
+
+export interface PlatformPaymentsSummary {
+  total_count: number;
+  initiated_count: number;
+  pending_count: number;
+  succeeded_count: number;
+  failed_count: number;
+  cancelled_count: number;
+  expired_count: number;
+  refunded_count: number;
+  pending_amount: number | string;
+  total_collected_amount: number | string;
+  total_refunded_amount: number | string;
+  net_collected: number | string;
+  currency: string;
+}
+
+export interface PlatformPaymentsListResponse {
+  items: PlatformPaymentItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  summary: PlatformPaymentsSummary;
+}
+
+export interface PlatformReconcileResponse {
+  checked: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  expired: number;
+  still_pending: number;
+  errors: number;
+  message: string;
 }
 
 export interface CheckoutVerifyPayload {

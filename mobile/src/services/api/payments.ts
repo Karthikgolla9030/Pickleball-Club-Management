@@ -9,6 +9,7 @@ import { apiClient } from './client';
 import type {
   CheckoutAuthorizePayload,
   CheckoutAuthorizeResponse,
+  CheckoutCancelPayload,
   CheckoutInitiatePayload,
   CheckoutInitiateResponse,
   CheckoutStatusResponse,
@@ -175,6 +176,36 @@ export const paymentApi = {
    */
   getCheckoutStatus(paymentId: string): Promise<CheckoutStatusResponse> {
     return apiClient.get<CheckoutStatusResponse>(API_ENDPOINTS.CHECKOUT_STATUS(paymentId));
+  },
+
+  /**
+   * Reconcile checkout payment status using gateway order_id query parameter after redirect return.
+   */
+  getCheckoutStatusByOrder(orderId: string): Promise<CheckoutStatusResponse> {
+    return apiClient.get<CheckoutStatusResponse>(API_ENDPOINTS.CHECKOUT_STATUS_BY_ORDER(orderId));
+  },
+
+  /**
+   * Cancel or abandon checkout on modal close/dismiss (server checks gateway first).
+   */
+  cancelCheckout(paymentId: string, payload?: CheckoutCancelPayload): Promise<CheckoutStatusResponse> {
+    return apiClient.post<CheckoutStatusResponse>(API_ENDPOINTS.CHECKOUT_CANCEL(paymentId), payload || {});
+  },
+
+  /**
+   * Trigger immediate reconciliation for a player's payment.
+   */
+  reconcilePlayerPayment(paymentId: string): Promise<CheckoutStatusResponse> {
+    return apiClient.post<CheckoutStatusResponse>(API_ENDPOINTS.PLAYER_PAYMENT_RECONCILE(paymentId), {});
+  },
+
+  /**
+   * Safely retry a conclusively failed, cancelled, or expired payment.
+   */
+  retryPlayerPayment(paymentId: string, selectedMethod?: string): Promise<CheckoutInitiateResponse> {
+    const base = API_ENDPOINTS.PLAYER_PAYMENT_RETRY(paymentId);
+    const url = selectedMethod ? `${base}?selected_method=${encodeURIComponent(selectedMethod)}` : base;
+    return apiClient.post<CheckoutInitiateResponse>(url, {});
   },
 
 };

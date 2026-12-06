@@ -7,6 +7,7 @@ Data transfer models for platform-level administration:
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from datetime import datetime
 from uuid import UUID
 
@@ -152,12 +153,82 @@ class PlatformOverviewTickets(BaseModel):
     total: int = 0
 
 
+class PlatformPaymentsSummaryResponse(BaseModel):
+    total_count: int = 0
+    initiated_count: int = 0
+    pending_count: int = 0
+    succeeded_count: int = 0
+    failed_count: int = 0
+    cancelled_count: int = 0
+    expired_count: int = 0
+    refunded_count: int = 0
+    pending_amount: Decimal = Decimal("0.00")
+    total_collected_amount: Decimal = Decimal("0.00")
+    total_refunded_amount: Decimal = Decimal("0.00")
+    net_collected: Decimal = Decimal("0.00")
+    currency: str = "USD"
+
+
+class PlatformPaymentItem(BaseModel):
+    id: UUID
+    reference: str
+    club_id: UUID
+    club_name: str | None = None
+    player_id: UUID
+    player_name: str | None = None
+    player_email: str | None = None
+    service_name: str | None = None
+    activity_title: str | None = None
+    amount: Decimal
+    currency: str
+    status: str
+    status_label: str
+    purpose: str
+    purpose_label: str
+    payment_method: str
+    payment_method_label: str
+    provider: str | None = None
+    provider_order_id: str | None = None
+    provider_payment_id: str | None = None
+    failure_reason: str | None = None
+    refunded_amount: Decimal | None = None
+    refund_reason: str | None = None
+    reconciliation_attempts: int = 0
+    last_reconciliation_error: str | None = None
+    fulfillment_status: str = "pending"
+    created_at: datetime
+    paid_at: datetime | None = None
+    cancelled_at: datetime | None = None
+    expired_at: datetime | None = None
+    reconciled_at: datetime | None = None
+
+
+class PlatformPaymentsListResponse(BaseModel):
+    items: list[PlatformPaymentItem]
+    total: int
+    page: int
+    page_size: int
+    summary: PlatformPaymentsSummaryResponse
+
+
+class PlatformReconcileResponse(BaseModel):
+    checked: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    cancelled: int = 0
+    expired: int = 0
+    still_pending: int = 0
+    errors: int = 0
+    message: str
+
+
 class PlatformOverviewResponse(BaseModel):
     """Consolidated real-time platform overview dashboard metrics."""
     applications: PlatformOverviewApplications
     clubs: PlatformOverviewClubs
     users: PlatformOverviewUsers
     tickets: PlatformOverviewTickets
+    payments: PlatformPaymentsSummaryResponse | None = None
     system_status: str = "operational"
 
 

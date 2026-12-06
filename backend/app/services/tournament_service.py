@@ -2594,7 +2594,8 @@ class TournamentService:
                 pay_ref = await pay_repo.generate_reference()
                 pay_amount = Decimal(str(round(calc_fee, 2)))
                 is_free_entry = pay_amount <= Decimal("0.00")
-                is_collected = True if is_free_entry else (payload.payment_collected is not False if payload else True)
+                # Never mark a positive direct registration SUCCEEDED from an unverified client flag
+                is_collected = is_free_entry
                 created_payment = Payment(
                     reference=pay_ref,
                     club_id=tournament.club_id,
@@ -2602,11 +2603,13 @@ class TournamentService:
                     tournament_id=tournament.id,
                     amount=pay_amount,
                     currency="USD",
-                    status=PaymentStatus.SUCCEEDED if (is_free_entry or is_collected) else PaymentStatus.PENDING,
+                    status=PaymentStatus.SUCCEEDED if is_collected else PaymentStatus.PENDING,
                     purpose=PaymentPurpose.TOURNAMENT,
-                    payment_method=PaymentMethod.OTHER if (is_free_entry or not is_collected) else PaymentMethod.ONLINE,
-                    paid_at=now if (is_free_entry or is_collected) else None,
-                    notes=f"{'Free tournament registration' if is_free_entry else 'Tournament registration'}: {tournament.name}",
+                    payment_method=PaymentMethod.OTHER,
+                    paid_at=now if is_collected else None,
+                    fulfilled_at=now if is_collected else None,
+                    fulfillment_status="fulfilled" if is_collected else "pending",
+                    notes=f"{'Free tournament registration' if is_free_entry else 'Tournament registration (pending collection)'}: {tournament.name}",
                     created_by_user_id=user_id,
                 )
                 await pay_repo.create(created_payment)

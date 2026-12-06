@@ -17,7 +17,7 @@
  * - Ready for future payment gateway (e.g., Cashfree/Stripe/Razorpay) drop-in inside one component
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Clipboard,
@@ -213,6 +213,7 @@ export function CheckoutModal({
   const [copiedRef, setCopiedRef] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const [selectedPayMethod, setSelectedPayMethod] = useState<'upi' | 'card' | 'netbanking'>('upi');
+  const activeSessionRef = useRef<{ paymentId: string; status: string } | null>(null);
   const [policyState, setPolicyState] = useState<PolicyAgreementState>(() => ({
     isLoading: Boolean(clubId),
     canProceed: !clubId,
@@ -246,6 +247,7 @@ export function CheckoutModal({
   // Preview server pricing & validation without premature DB mutation
   useEffect(() => {
     if (!visible) {
+      activeSessionRef.current = null;
       setStep('loading');
       setInitData(null);
       setErrorMessage(null);
@@ -546,8 +548,12 @@ export function CheckoutModal({
       // Path B: Unified Checkout API (Court Booking, Event, Lesson, Membership Renewal)
       const session = await paymentApi.initiateCheckout(buildCheckoutPayload(false));
       setInitData(session);
+      if (!session.is_free && session.payment_id) {
+        activeSessionRef.current = { paymentId: session.payment_id, status: session.status };
+      }
 
       if (session.is_free) {
+        activeSessionRef.current = null;
         const freeVerify: CheckoutVerifyResponse = {
           success: true,
           payment: {
@@ -626,23 +632,62 @@ export function CheckoutModal({
               });
             },
             modal: {
-              ondismiss: () => reject(new Error('Payment was closed before completion.')),
+              ondismiss: async () => {
+                try {
+                  const res = await paymentApi.cancelCheckout(session.payment_id, {
+                    outcome: 'cancelled',
+                    reason: 'Payment window closed before completion.',
+                  });
+                  if (res.payment?.status === 'succeeded') {
+                    resolve({
+                      provider_payment_id: 'reconciled_paid',
+                      provider_order_id: session.provider_order_id || '',
+                      provider_signature: 'reconciled_paid',
+                    });
+                    return;
+                  }
+                } catch {
+                  // Ignore cancel network error and report cancellation
+                }
+                reject(new Error('Payment was cancelled before completion.'));
+              },
             },
           });
-          rzp.on('payment.failed', (err: any) => {
-            reject(new Error(err?.error?.description || 'Payment failed at Razorpay gateway.'));
+          rzp.on('payment.failed', async (err: any) => {
+            const desc = err?.error?.description || 'Payment failed at Razorpay gateway.';
+            try {
+              await paymentApi.cancelCheckout(session.payment_id, {
+                outcome: 'failed',
+                reason: desc,
+              });
+            } catch {
+              // Ignore
+            }
+            reject(new Error(desc));
           });
           rzp.open();
         });
-        verifyRes = await paymentApi.verifyCheckout({
-          payment_id: session.payment_id,
-          provider: 'razorpay',
-          provider_order_id: rzpPayload.provider_order_id,
-          provider_payment_id: rzpPayload.provider_payment_id,
-          provider_signature: rzpPayload.provider_signature,
-          collect_payment: true,
-          ...acceptsPayload,
-        });
+        if (rzpPayload.provider_payment_id === 'reconciled_paid') {
+          const reconciledRes = await paymentApi.getCheckoutStatus(session.payment_id);
+          verifyRes = {
+            success: true,
+            payment: reconciledRes.payment,
+            message: 'Payment confirmed with gateway.',
+            booking_or_registration: reconciledRes.subscription_id
+              ? { subscription_id: reconciledRes.subscription_id, status: reconciledRes.membership_status || 'active' }
+              : null,
+          };
+        } else {
+          verifyRes = await paymentApi.verifyCheckout({
+            payment_id: session.payment_id,
+            provider: 'razorpay',
+            provider_order_id: rzpPayload.provider_order_id,
+            provider_payment_id: rzpPayload.provider_payment_id,
+            provider_signature: rzpPayload.provider_signature,
+            collect_payment: true,
+            ...acceptsPayload,
+          });
+        }
       } else if (
         providerLower === 'cashfree' &&
         session.gateway_ready &&
@@ -662,15 +707,55 @@ export function CheckoutModal({
           redirectTarget: '_modal',
         });
         if (cfResult?.error) {
-          throw new Error(cfResult.error.message || 'Payment failed or was cancelled.');
+          const cancelRes = await paymentApi.cancelCheckout(session.payment_id, {
+            outcome: 'cancelled',
+            reason: cfResult.error.message || 'Checkout exited before payment completion.',
+          });
+          invalidateAfterCheckout();
+          if (cancelRes.payment?.status === 'succeeded') {
+            verifyRes = {
+              success: true,
+              payment: cancelRes.payment,
+              message: 'Payment confirmed with gateway.',
+              booking_or_registration: cancelRes.subscription_id
+                ? { subscription_id: cancelRes.subscription_id, status: cancelRes.membership_status || 'active' }
+                : null,
+            };
+          } else {
+            activeSessionRef.current = null;
+            throw new Error(cancelRes.failure_reason || cfResult.error.message || 'Payment was not completed.');
+          }
+        } else {
+          try {
+            verifyRes = await paymentApi.verifyCheckout({
+              payment_id: session.payment_id,
+              provider: 'cashfree',
+              provider_order_id: session.provider_order_id || '',
+              collect_payment: true,
+              ...acceptsPayload,
+            });
+          } catch (verifyErr: any) {
+            // Check authoritative status via reconciliation if verify reported pending/uncertain
+            const statusCheck = await paymentApi.getCheckoutStatus(session.payment_id).catch(() => null);
+            invalidateAfterCheckout();
+            if (statusCheck?.payment?.status === 'succeeded') {
+              verifyRes = {
+                success: true,
+                payment: statusCheck.payment,
+                message: 'Payment confirmed with gateway.',
+                booking_or_registration: statusCheck.subscription_id
+                  ? { subscription_id: statusCheck.subscription_id, status: statusCheck.membership_status || 'active' }
+                  : null,
+              };
+            } else if (statusCheck?.payment?.status === 'pending' || statusCheck?.payment?.status === 'processing') {
+              activeSessionRef.current = null;
+              throw new Error('Payment is awaiting confirmation from your bank. Check My Payments in a moment to view the updated status.');
+            } else {
+              activeSessionRef.current = null;
+              throw verifyErr;
+            }
+          }
         }
-        verifyRes = await paymentApi.verifyCheckout({
-          payment_id: session.payment_id,
-          provider: 'cashfree',
-          provider_order_id: session.provider_order_id || '',
-          collect_payment: true,
-          ...acceptsPayload,
-        });
       } else if (
         providerLower === 'direct' &&
         Boolean(session.instant_checkout_available || session.checkout_flow_mode === 'sandbox_gateway')
@@ -748,6 +833,7 @@ export function CheckoutModal({
           : '✓ Recorded in My Bookings and My Payments (Pending).',
         rawResult: verifyRes.booking_or_registration,
       });
+      activeSessionRef.current = null;
       setStep('confirmed');
       invalidateAfterCheckout();
       onSuccess(verifyRes);
@@ -790,8 +876,20 @@ export function CheckoutModal({
 
   const handleCloseAction = () => {
     if (step === 'confirmed') {
+      activeSessionRef.current = null;
       onClose();
     } else {
+      const unresolvedSession = activeSessionRef.current;
+      activeSessionRef.current = null;
+      if (unresolvedSession?.paymentId) {
+        void paymentApi
+          .cancelCheckout(unresolvedSession.paymentId, {
+            outcome: 'abandoned',
+            reason: 'Checkout was closed before payment completion.',
+          })
+          .then(() => invalidateAfterCheckout())
+          .catch(() => {});
+      }
       if (onCancel) onCancel();
       onClose();
     }

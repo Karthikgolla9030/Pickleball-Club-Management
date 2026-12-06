@@ -79,14 +79,17 @@ import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import { formatCurrency, parsePaymentDetails } from '@/utils';
 import type { Payment, PaymentPurpose } from '@/types';
 
-type FilterTab = 'all' | 'succeeded' | 'pending' | 'failed' | 'refunded';
+type FilterTab = 'all' | 'succeeded' | 'pending' | 'initiated' | 'failed' | 'cancelled' | 'expired' | 'refunded';
 type CategoryTab = 'all' | 'membership' | 'court_booking' | 'tournament' | 'league' | 'event' | 'lesson';
 
 const STATUS_OPTIONS: { id: FilterTab; label: string }[] = [
   { id: 'all', label: 'All Statuses' },
   { id: 'succeeded', label: 'Succeeded' },
   { id: 'pending', label: 'Pending' },
+  { id: 'initiated', label: 'Initiated' },
   { id: 'failed', label: 'Failed' },
+  { id: 'cancelled', label: 'Cancelled' },
+  { id: 'expired', label: 'Expired' },
   { id: 'refunded', label: 'Refunded' },
 ];
 

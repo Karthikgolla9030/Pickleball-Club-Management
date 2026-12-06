@@ -282,6 +282,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         const targetClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
         queryClient.invalidateQueries({ queryKey: ['payments'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'payments'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
@@ -291,6 +293,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
         queryClient.invalidateQueries({ queryKey: ['bookings'] });
+        queryClient.invalidateQueries({ queryKey: ['events'] });
+        queryClient.invalidateQueries({ queryKey: ['lessons'] });
+        queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+        queryClient.invalidateQueries({ queryKey: ['leagues'] });
         if (targetClubId) {
           const cidStr = String(targetClubId);
           queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'payments'] });

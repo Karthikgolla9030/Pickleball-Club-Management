@@ -64,6 +64,13 @@ class EventType(str, Enum):
     LESSON_REGISTRATION_CREATED = "lesson.registration.created"
     LESSON_REGISTRATION_CANCELLED = "lesson.registration.cancelled"
 
+    # Payments
+    PAYMENT_CONFIRMED = "payment.confirmed"
+    PAYMENT_FAILED = "payment.failed"
+    PAYMENT_CANCELLED = "payment.cancelled"
+    PAYMENT_EXPIRED = "payment.expired"
+    PAYMENT_REFUNDED = "payment.refunded"
+
     # Notifications
     NOTIFICATION_CREATED = "notification.created"
 
@@ -122,6 +129,9 @@ async def dispatch_event(
                 # If target user is also specified and might not be subscribed to club channel, also deliver to user
                 if user_id:
                     await ws_manager.broadcast_to_user(user_id, payload)
+                # Deliver payment & membership lifecycle updates to subscribed Platform Admin sockets
+                if event_name.startswith("payment.") or event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value:
+                    await ws_manager.broadcast_to_club("platform", payload, exclude_user_id=exclude_user_id)
         else:
             # Broadcast to all
             await ws_manager.broadcast_all(payload)

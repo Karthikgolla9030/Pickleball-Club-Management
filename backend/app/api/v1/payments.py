@@ -40,12 +40,14 @@ from app.permissions import Permission
 from app.schemas.payment import (
     CheckoutAuthorizeRequest,
     CheckoutAuthorizeResponse,
+    CheckoutCancelRequest,
     CheckoutInitiateRequest,
     CheckoutInitiateResponse,
     CheckoutStatusResponse,
     CheckoutVerifyRequest,
     CheckoutVerifyResponse,
     CreatePaymentRequest,
+    PaymentAuditLogResponse,
     PaymentCancelRequest,
     PaymentFailRequest,
     PaymentRefundRequest,
@@ -483,6 +485,93 @@ async def get_checkout_status(
         user_id=current_user.id,
         payment_id=payment_id,
     )
+
+
+@player_payments_router.get(
+    "/checkout/by-order/{order_id}/status",
+    response_model=CheckoutStatusResponse,
+    summary="Reconcile and retrieve checkout payment status by gateway order_id",
+)
+async def get_checkout_status_by_order(
+    order_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CheckoutStatusResponse:
+    """Reconcile payment returned from gateway redirect query param (?order_id=...)."""
+    return await PaymentService(db).reconcile_checkout_by_order(
+        user_id=current_user.id,
+        provider_order_id=order_id,
+    )
+
+
+@player_payments_router.post(
+    "/checkout/{payment_id}/cancel",
+    response_model=CheckoutStatusResponse,
+    summary="Cancel or mark abandoned an incomplete checkout session",
+)
+async def cancel_checkout(
+    payment_id: UUID,
+    payload: CheckoutCancelRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CheckoutStatusResponse:
+    """Cancel checkout when player closes or returns without completing payment (after verifying gateway)."""
+    return await PaymentService(db).cancel_checkout(
+        user_id=current_user.id,
+        payment_id=payment_id,
+        payload=payload or CheckoutCancelRequest(),
+    )
+
+
+@player_payments_router.post(
+    "/{payment_id}/reconcile",
+    response_model=CheckoutStatusResponse,
+    summary="Trigger immediate gateway reconciliation for a player payment",
+)
+async def reconcile_player_payment(
+    payment_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CheckoutStatusResponse:
+    """Force server-side reconciliation for caller's payment."""
+    return await PaymentService(db).reconcile_checkout_status(
+        user_id=current_user.id,
+        payment_id=payment_id,
+    )
+
+
+@player_payments_router.post(
+    "/{payment_id}/retry",
+    response_model=CheckoutInitiateResponse,
+    summary="Safely retry a failed, cancelled, or expired payment",
+)
+async def retry_player_payment(
+    payment_id: UUID,
+    selected_method: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CheckoutInitiateResponse:
+    """Safely create a new checkout attempt only after confirming the prior transaction is conclusively settled as failed/cancelled/expired."""
+    return await PaymentService(db).retry_payment(
+        user_id=current_user.id,
+        payment_id=payment_id,
+        selected_method=selected_method,
+    )
+
+
+@player_payments_router.get(
+    "/{payment_id}/audit-logs",
+    response_model=list[PaymentAuditLogResponse],
+    summary="Get lifecycle audit history for caller's payment",
+)
+async def get_player_payment_audit_logs(
+    payment_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[PaymentAuditLogResponse]:
+    """Return immutable audit log trail for caller's own payment."""
+    await PaymentService(db).get_player_payment(user_id=current_user.id, payment_id=payment_id)
+    return await PaymentService(db).get_payment_audit_logs(payment_id)
 
 
 
