@@ -58,10 +58,14 @@ async function extractErrorDetail(response: Response): Promise<string> {
       }
       return `Backend server returned an HTML page (HTTP ${response.status}) instead of API data. Please ensure the backend is running.`;
     }
-    const json = (await response.json()) as ApiError;
+    const json = (await response.json()) as any;
     if (typeof json.detail === 'string') return json.detail;
+    if (json.detail && typeof json.detail === 'object' && !Array.isArray(json.detail)) {
+      if (typeof json.detail.message === 'string') return json.detail.message;
+      if (typeof json.detail.detail === 'string') return json.detail.detail;
+    }
     if (Array.isArray(json.detail)) {
-      return json.detail.map((e) => e.msg).join('; ');
+      return json.detail.map((e: any) => e.msg).join('; ');
     }
     return `HTTP ${response.status}`;
   } catch {

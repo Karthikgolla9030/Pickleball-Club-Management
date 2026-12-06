@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Query, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -197,3 +197,64 @@ async def get_current_platform_owner(
             detail="Forbidden: Platform owner authorization required.",
         )
     return current_user
+
+
+_LEGAL_COMPLIANCE_SAFE_PREFIXES = (
+    "/api/v1/auth",
+    "/api/v1/legal",
+    "/api/v1/help",
+    "/api/v1/platform",
+    "/api/v1/notifications",
+    "/api/v1/ws",
+    "/api/v1/club-applications",
+    "/api/v1/payments/webhook",
+    "/api/v1/player/payments/webhook",
+)
+
+
+async def require_legal_compliance(
+    request: Request,
+    current_user: User | None = Depends(get_optional_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """
+    Operational guard: prevents authenticated users from bypassing mandatory legal
+    acceptance by calling protected operational endpoints directly, while never
+    blocking auth, legal reading/accepting, help, webhooks, or platform admin ops.
+    """
+    if current_user is None:
+        return
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+
+    path = request.url.path or ""
+    if any(path.startswith(prefix) for prefix in _LEGAL_COMPLIANCE_SAFE_PREFIXES):
+        return
+
+    raw_club_id = request.path_params.get("club_id") or request.query_params.get("club_id")
+    parsed_club_id: UUID | None = None
+    if raw_club_id:
+        try:
+            parsed_club_id = UUID(str(raw_club_id))
+        except ValueError:
+            parsed_club_id = None
+
+    from app.services.legal_and_help_service import LegalAndHelpService
+
+    pending = await LegalAndHelpService(db).list_pending_acceptances(
+        user=current_user,
+        club_id=parsed_club_id,
+        auto_seed=False,
+    )
+    if pending.has_pending:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "legal_acceptance_required",
+                "message": "Acceptance of required legal documents is pending.",
+                "resolved_role": pending.resolved_role,
+                "pending_documents": [
+                    item.model_dump(mode="json") for item in pending.pending_documents
+                ],
+            },
+        )

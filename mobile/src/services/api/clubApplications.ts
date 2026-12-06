@@ -37,6 +37,7 @@ export interface SubmitClubApplicationPayload {
   closing_time?: string;
   timezone?: string;
   facilities_summary?: string;
+  accepted_legal_terms?: boolean;
 }
 
 export interface ClubApplicationResponse {

@@ -12,6 +12,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ActivityIndicator,
   Platform,
@@ -111,6 +112,7 @@ function formatPublicationStatus(status?: string | null): { label: string; isAct
 
 export function LegalDocumentLayout({ documentType, version }: LegalDocumentLayoutProps) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
 
@@ -292,6 +294,14 @@ export function LegalDocumentLayout({ documentType, version }: LegalDocumentLayo
     }
   }, [document, canonicalHeading]);
 
+  const canonicalDocType = useMemo(() => {
+    if (normalizedType === 'club-agreement') return 'club_agreement';
+    if (normalizedType === 'club-terms') return 'club_terms';
+    if (normalizedType === 'player-terms' || normalizedType === 'terms') return 'player_terms';
+    if (normalizedType === 'privacy' || normalizedType === 'privacy-policy') return 'privacy_policy';
+    return normalizedType;
+  }, [normalizedType]);
+
   const handleAcceptAgreement = useCallback(async () => {
     if (!document || isAccepting) return;
     setIsAccepting(true);
@@ -300,15 +310,17 @@ export function LegalDocumentLayout({ documentType, version }: LegalDocumentLayo
 
     try {
       const res = await legalApi.acceptDocument({
-        document_type: normalizedType,
+        document_type: canonicalDocType,
         version_id: document.id,
         club_id: activeMembership?.club_id || null,
         source: activePortal === 'club' || activeMembership ? 'club_portal' : 'player_portal',
       });
       setAcceptance(res);
       setAcceptSuccess('Operating agreement accepted and recorded.');
+      queryClient.invalidateQueries({ queryKey: ['legal'] });
     } catch (err: any) {
       const msg =
+        err?.response?.data?.detail?.message ||
         err?.response?.data?.detail ||
         err?.message ||
         'Failed to record agreement acceptance.';
@@ -316,7 +328,7 @@ export function LegalDocumentLayout({ documentType, version }: LegalDocumentLayo
     } finally {
       setIsAccepting(false);
     }
-  }, [document, isAccepting, normalizedType, activeMembership, activePortal]);
+  }, [document, isAccepting, canonicalDocType, activeMembership, activePortal, queryClient]);
 
   const headerTitleSize = cleanTitle.length > 24 ? 16 : 17.5;
   const pubStatus = formatPublicationStatus(document?.status);

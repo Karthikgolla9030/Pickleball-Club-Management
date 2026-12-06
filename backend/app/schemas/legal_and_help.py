@@ -3,10 +3,31 @@ Aught2 Pickleball — Legal Documents and Help & Support Pydantic Schemas
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def _parse_roles_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return [str(v).strip().lower() for v in value if str(v).strip()]
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(v).strip().lower() for v in parsed if str(v).strip()]
+        except Exception:
+            pass
+        return [part.strip().lower() for part in raw.split(",") if part.strip()]
+    return []
 
 
 # ─── Help Category Schemas ───────────────────────────────────────────────────
@@ -165,13 +186,42 @@ class LegalDocumentResponse(BaseModel):
     document_type: str
     title: str
     target_audience: str
+    applicable_roles: list[str] = Field(default_factory=list)
+    is_mandatory: bool = True
+    requires_club_scope: bool = False
     current_version: LegalDocumentVersionResponse | None = None
     created_at: datetime
     updated_at: datetime
 
+    @field_validator("applicable_roles", mode="before")
+    @classmethod
+    def _validate_roles(cls, v: Any) -> list[str]:
+        return _parse_roles_list(v)
+
 
 class LegalDocumentDetailResponse(LegalDocumentResponse):
     versions: list[LegalDocumentVersionResponse] = Field(default_factory=list)
+
+
+class LegalDocumentCreateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    document_type: str = Field(..., min_length=2, max_length=50)
+    title: str = Field(..., min_length=3, max_length=255)
+    target_audience: str = Field(default="platform_admin")
+    applicable_roles: list[str] = Field(default_factory=lambda: ["platform_admin"])
+    is_mandatory: bool = Field(default=True)
+    requires_club_scope: bool = Field(default=False)
+
+
+class LegalDocumentMetadataUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str | None = Field(default=None, min_length=3, max_length=255)
+    target_audience: str | None = None
+    applicable_roles: list[str] | None = None
+    is_mandatory: bool | None = None
+    requires_club_scope: bool | None = None
 
 
 class LegalDocumentVersionCreateRequest(BaseModel):
@@ -226,6 +276,7 @@ class LegalAcceptanceResponse(BaseModel):
     document_title: str | None = None
     club_id: UUID | None = None
     club_name: str | None = None
+    accepted_role: str | None = None
     source: str
     accepted_at: datetime
 
@@ -238,10 +289,18 @@ class PendingAcceptanceItem(BaseModel):
     version: str
     effective_date: datetime | None = None
     requires_renewed_acceptance: bool = False
+    is_mandatory: bool = True
+    requires_club_scope: bool = False
+    applicable_roles: list[str] = Field(default_factory=list)
+    required_for_role: str | None = None
+    club_id: UUID | None = None
+    club_name: str | None = None
     content_summary: str | None = None
 
 
 class PendingAcceptancesResponse(BaseModel):
     pending_documents: list[PendingAcceptanceItem]
     has_pending: bool
+    resolved_role: str = "player"
+    resolved_roles: list[str] = Field(default_factory=list)
 

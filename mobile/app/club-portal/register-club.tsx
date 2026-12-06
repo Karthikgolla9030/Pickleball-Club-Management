@@ -22,6 +22,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
+  Check,
   Clock,
   Globe,
   Mail,
@@ -87,6 +88,7 @@ export default function RegisterClubScreen() {
   const [facilitiesSummary, setFacilitiesSummary] = useState('');
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [agreedLegal, setAgreedLegal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleNameChange = (val: string) => {
@@ -134,6 +136,10 @@ export default function RegisterClubScreen() {
       }
     }
 
+    if (!agreedLegal) {
+      errs.legal = 'Please agree to the Club Terms of Service, Operating Agreement, and Privacy Policy.';
+    }
+
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -170,6 +176,7 @@ export default function RegisterClubScreen() {
         closing_time: closingTime.trim() || '22:00:00',
         timezone: timezone.trim() || 'UTC',
         facilities_summary: facilitiesSummary.trim() || undefined,
+        accepted_legal_terms: agreedLegal,
       });
 
       Alert.alert(
@@ -420,6 +427,56 @@ export default function RegisterClubScreen() {
             />
           </Card>
 
+          {/* Legal Agreements Confirmation (Club Owner Role) */}
+          <Card style={styles.sectionCard}>
+            <TouchableOpacity
+              style={styles.legalConfirmRow}
+              onPress={() => {
+                setAgreedLegal((v) => !v);
+                if (errors.legal) setErrors((prev) => ({ ...prev, legal: '' }));
+              }}
+              activeOpacity={0.8}
+            >
+              <View style={[styles.legalCheckbox, agreedLegal && styles.legalCheckboxActive]}>
+                {agreedLegal && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
+              </View>
+              <View style={styles.legalTextWrap}>
+                <AppText variant="bodySmall" color="secondary" style={styles.legalText}>
+                  I have read and agree to the{' '}
+                  <AppText
+                    variant="bodySmall"
+                    style={styles.legalLink}
+                    onPress={() => router.push('/legal/club_terms' as any)}
+                  >
+                    Club &amp; Facility Terms of Service
+                  </AppText>
+                  ,{' '}
+                  <AppText
+                    variant="bodySmall"
+                    style={styles.legalLink}
+                    onPress={() => router.push('/legal/club_agreement' as any)}
+                  >
+                    Club/Facility Operating Agreement
+                  </AppText>
+                  , and{' '}
+                  <AppText
+                    variant="bodySmall"
+                    style={styles.legalLink}
+                    onPress={() => router.push('/legal/privacy_policy' as any)}
+                  >
+                    Privacy Policy
+                  </AppText>
+                  .
+                </AppText>
+                {errors.legal ? (
+                  <AppText variant="caption" style={styles.legalError}>
+                    {errors.legal}
+                  </AppText>
+                ) : null}
+              </View>
+            </TouchableOpacity>
+          </Card>
+
           {/* Submit Action */}
           <View style={styles.submitSection}>
             <Button
@@ -517,5 +574,40 @@ const styles = StyleSheet.create({
   cancelButton: {
     paddingVertical: Spacing.xs,
     paddingHorizontal: Spacing.md,
+  },
+  legalConfirmRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  legalCheckbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 2,
+    borderColor: '#CBD5E1',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    marginTop: 2,
+  },
+  legalCheckboxActive: {
+    backgroundColor: '#15803D',
+    borderColor: '#15803D',
+  },
+  legalTextWrap: {
+    flex: 1,
+    gap: 4,
+  },
+  legalText: {
+    lineHeight: 20,
+  },
+  legalLink: {
+    color: '#15803D',
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
+  legalError: {
+    color: '#DC2626',
   },
 });

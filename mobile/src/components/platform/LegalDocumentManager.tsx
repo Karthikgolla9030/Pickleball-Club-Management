@@ -488,6 +488,25 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                   </View>
                 ) : null}
 
+                {/* Role Applicability & Scope Metadata */}
+                {docDetail?.applicable_roles && docDetail.applicable_roles.length > 0 ? (
+                  <View style={styles.rolesWrap}>
+                    <AppText style={styles.rolesLabel}>
+                      Applicable Roles ({docDetail.is_mandatory === false ? 'Optional' : 'Mandatory'}
+                      {docDetail.requires_club_scope ? ' · Club-Scoped' : ' · Global'}):
+                    </AppText>
+                    <View style={styles.rolesChips}>
+                      {docDetail.applicable_roles.map((r) => (
+                        <View key={r} style={styles.rolePill}>
+                          <AppText style={styles.rolePillText}>
+                            {r.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())}
+                          </AppText>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                ) : null}
+
                 {/* Content Preview with Expand Toggle */}
                 <View style={styles.contentPreviewSection}>
                   <TouchableOpacity
@@ -845,6 +864,36 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  rolesWrap: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    gap: 6,
+  },
+  rolesLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  rolesChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  rolePill: {
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  rolePillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#166534',
   },
 
   docTitleText: {

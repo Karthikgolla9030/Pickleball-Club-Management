@@ -85,7 +85,9 @@ from app.schemas.legal_and_help import (
     HelpCategoryResponse,
     HelpCategoryUpdateRequest,
     LegalAcceptanceResponse,
+    LegalDocumentCreateRequest,
     LegalDocumentDetailResponse,
+    LegalDocumentMetadataUpdateRequest,
     LegalDocumentPublishRequest,
     LegalDocumentResponse,
     LegalDocumentVersionCreateRequest,
@@ -1446,6 +1448,37 @@ async def platform_list_legal_documents(
     db: AsyncSession = Depends(get_db),
 ) -> list[LegalDocumentResponse]:
     return await LegalAndHelpService(db).admin_list_documents()
+
+
+@router.post(
+    "/legal/documents",
+    response_model=LegalDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new configured legal document with explicit role applicability",
+)
+async def platform_create_legal_document(
+    payload: LegalDocumentCreateRequest,
+    _: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> LegalDocumentResponse:
+    return await LegalAndHelpService(db).admin_create_document(payload=payload)
+
+
+@router.patch(
+    "/legal/documents/{document_id}",
+    response_model=LegalDocumentResponse,
+    summary="Update legal document metadata and role applicability",
+)
+async def platform_update_legal_document(
+    document_id: UUID,
+    payload: LegalDocumentMetadataUpdateRequest,
+    _: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> LegalDocumentResponse:
+    return await LegalAndHelpService(db).admin_update_document(
+        document_id=document_id,
+        payload=payload,
+    )
 
 
 @router.get(

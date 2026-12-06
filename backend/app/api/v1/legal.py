@@ -14,6 +14,7 @@ from app.models.user import User
 from app.schemas.legal_and_help import (
     LegalAcceptanceCreateRequest,
     LegalAcceptanceResponse,
+    LegalDocumentResponse,
     LegalDocumentVersionResponse,
     PendingAcceptancesResponse,
 )
@@ -55,6 +56,24 @@ async def get_specific_version_document(
     return await LegalAndHelpService(db).get_published_document(
         document_type=document_type,
         version=version,
+    )
+
+
+@router.get(
+    "/applicable-documents",
+    response_model=list[LegalDocumentResponse],
+    status_code=status.HTTP_200_OK,
+    summary="List legal documents applicable to the current authenticated user's role",
+    description="Authoritatively resolves and returns only legal documents applicable to the user's real backend role.",
+)
+async def list_applicable_legal_documents(
+    club_id: UUID | None = Query(default=None, description="Optional club context for club staff"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[LegalDocumentResponse]:
+    return await LegalAndHelpService(db).list_applicable_documents(
+        user=current_user,
+        club_id=club_id,
     )
 
 

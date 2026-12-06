@@ -308,6 +308,15 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      // ─── Legal Documents & Compliance ────────────────────────────────────────
+      else if (eventType.startsWith('legal.')) {
+        queryClient.invalidateQueries({ queryKey: ['legal'] });
+        queryClient.invalidateQueries({ queryKey: ['legal', 'pending-acceptances'] });
+        queryClient.invalidateQueries({ queryKey: ['legal', 'applicable-documents'] });
+        queryClient.invalidateQueries({ queryKey: ['legal', 'my-acceptances'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'legal'] });
+      }
+
       // ─── Notifications ─────────────────────────────────────────────────────
       else if (eventType === 'notification.created') {
         queryClient.invalidateQueries({ queryKey: ['notifications'] });
@@ -352,6 +361,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
       queryClient.invalidateQueries({ queryKey: ['public-club-policies'] });
       queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances'] });
+      queryClient.invalidateQueries({ queryKey: ['legal'] });
       const activeClubId = activeMembership?.club_id;
       if (activeClubId) {
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'player-memberships'] });

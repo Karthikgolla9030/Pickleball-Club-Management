@@ -1,11 +1,12 @@
 /**
  * Aught2 Pickleball — Pending Legal Acceptances Modal
  *
- * Automatically prompts authenticated users to review and accept
- * updated legal documents whenever a newly published version has
- * `requires_renewed_acceptance: true`.
+ * Role-aware onboarding and policy renewal modal:
+ * - Queries backend authoritative pending acceptances for the user's real role & club scope
+ * - Syncs in real time via WebSocket events (`legal.document.published`, `legal.acceptance.updated`)
+ * - Temporarily steps aside when user opens `/legal/...` so the full document can be read
  */
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -14,9 +15,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { usePathname, useRouter } from 'expo-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  Building2,
   Check,
   CheckCircle2,
   ExternalLink,
@@ -35,47 +38,104 @@ import {
 import { useAuthStore } from '@/store';
 import { Colors, Radius, Spacing, Typography } from '@/theme';
 
+const ROLE_HEADER_COPY: Record<string, { title: string; subtitle: string; badge: string }> = {
+  club_owner: {
+    title: 'Club Owner Legal Onboarding',
+    subtitle:
+      'Please review and accept your facility terms, operating agreement, and privacy policy to continue.',
+    badge: 'Club Owner',
+  },
+  club_manager: {
+    title: 'Club Manager Compliance',
+    subtitle:
+      'Please review and accept the club terms and privacy disclosures applicable to your manager role.',
+    badge: 'Club Manager',
+  },
+  tournament_director: {
+    title: 'Tournament Director Compliance',
+    subtitle:
+      'Please review and accept the club terms and privacy disclosures for your tournament operations role.',
+    badge: 'Tournament Director',
+  },
+  staff_member: {
+    title: 'Club Staff Compliance',
+    subtitle:
+      'Please review and accept the club terms and privacy disclosures applicable to your club staff role.',
+    badge: 'Club Staff',
+  },
+  platform_admin: {
+    title: 'Platform Admin Disclosures',
+    subtitle:
+      'Please review and accept the platform administration and privacy disclosures below.',
+    badge: 'Platform Admin',
+  },
+  player: {
+    title: 'Terms & Privacy Confirmation',
+    subtitle:
+      'Please review and accept the player terms and privacy disclosures below to continue.',
+    badge: 'Player',
+  },
+};
+
+function getAcceptanceKey(doc: PendingAcceptanceItem): string {
+  return `${doc.version_id}:${doc.club_id || 'global'}`;
+}
+
 export function PendingAcceptancesModal() {
   const router = useRouter();
+  const pathname = usePathname();
+  const queryClient = useQueryClient();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const userId = useAuthStore((s) => s.user?.id || null);
   const activeMembership = useAuthStore((s) => s.activeMembership);
 
-  const [pendingDocs, setPendingDocs] = useState<PendingAcceptanceItem[]>([]);
-  const [acceptedDocIds, setAcceptedDocIds] = useState<Record<string, boolean>>({});
-  const [isOpen, setIsOpen] = useState(false);
+  const [acceptedKeys, setAcceptedKeys] = useState<Record<string, boolean>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const checkPending = useCallback(async () => {
-    if (!isAuthenticated) return;
-    try {
-      const res = await legalApi.getPendingAcceptances(activeMembership?.club_id || null);
-      if (res?.has_pending && res.pending_documents?.length > 0) {
-        setPendingDocs(res.pending_documents);
-        setIsOpen(true);
-      } else {
-        setIsOpen(false);
-        setPendingDocs([]);
-      }
-    } catch (err) {
-      console.warn('Failed to verify pending legal acceptances:', err);
-    }
-  }, [isAuthenticated, activeMembership?.club_id]);
+  const { data } = useQuery({
+    queryKey: ['legal', 'pending-acceptances', userId, activeMembership?.club_id || null],
+    queryFn: () => legalApi.getPendingAcceptances(activeMembership?.club_id || null),
+    enabled: Boolean(isAuthenticated && userId),
+    staleTime: 15_000,
+    retry: 1,
+  });
 
+  const pendingDocs = useMemo(
+    () => (data?.has_pending && Array.isArray(data?.pending_documents) ? data.pending_documents : []),
+    [data]
+  );
+
+  // Prune stale checked keys when pending list changes
   useEffect(() => {
-    checkPending();
-  }, [checkPending]);
+    setAcceptedKeys((prev) => {
+      const validKeys = new Set(pendingDocs.map(getAcceptanceKey));
+      const next: Record<string, boolean> = {};
+      for (const k of Object.keys(prev)) {
+        if (validKeys.has(k) && prev[k]) next[k] = true;
+      }
+      return next;
+    });
+  }, [pendingDocs]);
 
-  const toggleCheck = (versionId: string) => {
-    setAcceptedDocIds((prev) => ({
+  const isViewingLegalDocPage = Boolean(pathname && pathname.startsWith('/legal'));
+  const isOpen = Boolean(isAuthenticated && pendingDocs.length > 0 && !isViewingLegalDocPage);
+
+  const resolvedRole = data?.resolved_role || 'player';
+  const isRenewedUpdate = pendingDocs.some((d) => d.requires_renewed_acceptance);
+  const headerCopy = ROLE_HEADER_COPY[resolvedRole] || ROLE_HEADER_COPY.player;
+
+  const toggleCheck = useCallback((doc: PendingAcceptanceItem) => {
+    const key = getAcceptanceKey(doc);
+    setAcceptedKeys((prev) => ({
       ...prev,
-      [versionId]: !prev[versionId],
+      [key]: !prev[key],
     }));
-  };
+  }, []);
 
   const allChecked =
     pendingDocs.length > 0 &&
-    pendingDocs.every((doc) => Boolean(acceptedDocIds[doc.version_id]));
+    pendingDocs.every((doc) => Boolean(acceptedKeys[getAcceptanceKey(doc)]));
 
   const handleAcceptAll = async () => {
     if (!allChecked || isSubmitting) return;
@@ -84,26 +144,33 @@ export function PendingAcceptancesModal() {
 
     try {
       for (const doc of pendingDocs) {
+        const scopedClubId =
+          doc.club_id ?? (doc.requires_club_scope ? activeMembership?.club_id || null : null);
         await legalApi.acceptDocument({
           document_type: doc.document_type,
           version_id: doc.version_id,
-          club_id: activeMembership?.club_id || null,
-          source: 'renewed_acceptance_modal',
+          club_id: scopedClubId,
+          source: doc.requires_renewed_acceptance
+            ? 'renewed_acceptance_modal'
+            : `${resolvedRole}_onboarding_modal`,
         });
       }
-      setIsOpen(false);
-      setPendingDocs([]);
-      setAcceptedDocIds({});
+      setAcceptedKeys({});
+      await queryClient.invalidateQueries({ queryKey: ['legal'] });
+      await queryClient.invalidateQueries();
     } catch (err: any) {
       setSubmitError(
-        err?.response?.data?.detail || err?.message || 'Failed to record acceptance. Please try again.'
+        err?.response?.data?.detail?.message ||
+          err?.response?.data?.detail ||
+          err?.message ||
+          'Failed to record acceptance. Please try again.'
       );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (!isOpen || pendingDocs.length === 0) {
+  if (!isOpen) {
     return null;
   }
 
@@ -124,9 +191,16 @@ export function PendingAcceptancesModal() {
               <ShieldAlert size={24} color="#D97706" />
             </View>
             <View style={styles.headerText}>
-              <AppText style={styles.title}>Policy & Agreement Updates</AppText>
+              <View style={styles.headerTitleRow}>
+                <AppText style={styles.title}>
+                  {isRenewedUpdate ? 'Updated Legal Terms' : headerCopy.title}
+                </AppText>
+                <Badge variant="default" size="sm" label={headerCopy.badge} />
+              </View>
               <AppText style={styles.subtitle}>
-                We have updated our terms. Please review and accept the changes below to continue using the platform.
+                {isRenewedUpdate
+                  ? 'We have updated terms applicable to your role. Please review and accept below to continue.'
+                  : headerCopy.subtitle}
               </AppText>
             </View>
           </View>
@@ -141,18 +215,19 @@ export function PendingAcceptancesModal() {
           {/* Pending Documents List */}
           <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
             {pendingDocs.map((doc) => {
-              const isChecked = Boolean(acceptedDocIds[doc.version_id]);
+              const itemKey = getAcceptanceKey(doc);
+              const isChecked = Boolean(acceptedKeys[itemKey]);
               const cleanDocTitle = sanitizeProductBranding(doc.document_title);
               const cleanSummary = doc.content_summary
                 ? sanitizeProductBranding(doc.content_summary)
                 : '';
               return (
-                <View key={doc.version_id} style={styles.docItem}>
+                <View key={itemKey} style={styles.docItem}>
                   <View style={styles.docHeader}>
                     <View style={styles.docTitleRow}>
                       <FileText size={16} color={Colors.brand.primary} />
                       <AppText style={styles.docTitle}>{cleanDocTitle}</AppText>
-                      <Badge variant="success" size="sm" label={doc.version} />
+                      <Badge variant="success" size="sm" label={`v${doc.version}`} />
                     </View>
 
                     <TouchableOpacity
@@ -164,6 +239,15 @@ export function PendingAcceptancesModal() {
                       <ExternalLink size={12} color={Colors.brand.primary} />
                     </TouchableOpacity>
                   </View>
+
+                  {doc.club_name ? (
+                    <View style={styles.clubScopeRow}>
+                      <Building2 size={12} color="#15803D" />
+                      <AppText style={styles.clubScopeText}>
+                        Facility Scope: {doc.club_name}
+                      </AppText>
+                    </View>
+                  ) : null}
 
                   {cleanSummary ? (
                     <AppText style={styles.docSummary}>{cleanSummary}</AppText>
@@ -178,14 +262,15 @@ export function PendingAcceptancesModal() {
                   {/* Accept Checkbox */}
                   <TouchableOpacity
                     style={styles.checkboxRow}
-                    onPress={() => toggleCheck(doc.version_id)}
+                    onPress={() => toggleCheck(doc)}
                     activeOpacity={0.8}
                   >
                     <View style={[styles.checkbox, isChecked && styles.checkboxActive]}>
                       {isChecked && <Check size={14} color="#FFFFFF" strokeWidth={3} />}
                     </View>
                     <AppText style={styles.checkboxLabel}>
-                      I have read and agree to the updated {cleanDocTitle} ({doc.version})
+                      I have read and agree to {cleanDocTitle} (v{doc.version})
+                      {doc.club_name ? ` for ${doc.club_name}` : ''}
                     </AppText>
                   </TouchableOpacity>
                 </View>
@@ -250,11 +335,34 @@ const styles = StyleSheet.create({
   headerText: {
     flex: 1,
   },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 4,
+  },
   title: {
     fontSize: Typography.size.base,
     fontWeight: '800',
     color: '#0F172A',
-    marginBottom: 4,
+  },
+  clubScopeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECFDF5',
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.sm,
+    marginBottom: 6,
+  },
+  clubScopeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#15803D',
   },
   subtitle: {
     fontSize: Typography.size.xs,

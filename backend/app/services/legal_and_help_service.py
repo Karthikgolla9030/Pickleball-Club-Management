@@ -9,6 +9,7 @@ Business logic for:
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import uuid
@@ -17,10 +18,13 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import desc, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.branding import normalize_product_name
+from app.core.config import get_settings
+from app.core.events import EventType, dispatch_event
 from app.core.legal_and_help_defaults import (
     DEFAULT_FAQS,
     DEFAULT_HELP_ARTICLES,
@@ -28,14 +32,21 @@ from app.core.legal_and_help_defaults import (
     DEFAULT_LEGAL_DOCUMENTS,
 )
 from app.models.club import Club
+from app.models.club_application import ClubApplication
 from app.models.club_membership import ClubMembership, ClubRole
+from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
 from app.models.legal_and_help import (
+    ALL_LEGAL_ROLES,
     ContentAudience,
+    DEFAULT_APPLICABLE_ROLES_BY_TYPE,
+    DEFAULT_CLUB_SCOPE_BY_TYPE,
+    DEFAULT_MANDATORY_BY_TYPE,
     DocumentVersionStatus,
     FAQ,
     HelpArticle,
     HelpCategory,
     LegalAcceptance,
+    LegalAudienceRole,
     LegalDocument,
     LegalDocumentType,
     LegalDocumentVersion,
@@ -55,7 +66,9 @@ from app.schemas.legal_and_help import (
     HelpCategoryUpdateRequest,
     LegalAcceptanceCreateRequest,
     LegalAcceptanceResponse,
+    LegalDocumentCreateRequest,
     LegalDocumentDetailResponse,
+    LegalDocumentMetadataUpdateRequest,
     LegalDocumentPublishRequest,
     LegalDocumentResponse,
     LegalDocumentVersionCreateRequest,
@@ -66,6 +79,57 @@ from app.schemas.legal_and_help import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _normalize_roles_list(roles: list[str] | str | None, fallback: list[str] | None = None) -> list[str]:
+    valid_set = set(ALL_LEGAL_ROLES)
+    parsed: list[str] = []
+    if isinstance(roles, str):
+        raw = roles.strip()
+        if raw:
+            try:
+                loaded = json.loads(raw)
+                if isinstance(loaded, list):
+                    parsed = [str(r).strip().lower() for r in loaded if str(r).strip()]
+            except Exception:
+                parsed = [part.strip().lower() for part in raw.split(",") if part.strip()]
+    elif isinstance(roles, list):
+        parsed = [str(r).strip().lower() for r in roles if str(r).strip()]
+
+    # Preserve order, deduplicate, and accept only valid canonical roles when matching defaults
+    cleaned: list[str] = []
+    for r in parsed:
+        if r in valid_set and r not in cleaned:
+            cleaned.append(r)
+
+    if cleaned:
+        return cleaned
+    return list(fallback or [])
+
+
+def _parse_doc_roles(doc: LegalDocument) -> list[str]:
+    default_roles = DEFAULT_APPLICABLE_ROLES_BY_TYPE.get(
+        doc.document_type,
+        [LegalAudienceRole.PLAYER.value],
+    )
+    return _normalize_roles_list(getattr(doc, "applicable_roles", None), fallback=default_roles)
+
+
+def _is_version_effective(ver: LegalDocumentVersion, now: datetime) -> bool:
+    if ver.status != DocumentVersionStatus.PUBLISHED.value:
+        return False
+    eff = _as_utc(ver.effective_date)
+    if eff is not None and eff > now:
+        return False
+    return True
 
 
 def _slugify(text: str) -> str:
@@ -114,11 +178,25 @@ class LegalAndHelpService:
                 logger.info("Seeding initial default legal documents...")
                 now = datetime.now(timezone.utc)
                 for item in DEFAULT_LEGAL_DOCUMENTS:
+                    doc_type = item["document_type"]
+                    roles = item.get("applicable_roles") or DEFAULT_APPLICABLE_ROLES_BY_TYPE.get(
+                        doc_type, [LegalAudienceRole.PLAYER.value]
+                    )
                     doc = LegalDocument(
                         id=uuid.uuid4(),
-                        document_type=item["document_type"],
+                        document_type=doc_type,
                         title=item["title"],
                         target_audience=item["target_audience"],
+                        applicable_roles=json.dumps(roles),
+                        is_mandatory=bool(
+                            item.get("is_mandatory", DEFAULT_MANDATORY_BY_TYPE.get(doc_type, True))
+                        ),
+                        requires_club_scope=bool(
+                            item.get(
+                                "requires_club_scope",
+                                DEFAULT_CLUB_SCOPE_BY_TYPE.get(doc_type, False),
+                            )
+                        ),
                         created_at=now,
                         updated_at=now,
                     )
@@ -353,6 +431,7 @@ class LegalAndHelpService:
                 detail=f"Legal document '{document_type}' not found.",
             )
 
+        now = datetime.now(timezone.utc)
         ver_stmt = select(LegalDocumentVersion).where(
             LegalDocumentVersion.document_id == doc.id,
         )
@@ -361,13 +440,18 @@ class LegalAndHelpService:
                 LegalDocumentVersion.version == version,
                 LegalDocumentVersion.status.in_([DocumentVersionStatus.PUBLISHED.value, DocumentVersionStatus.ARCHIVED.value]),
             )
+            ver_res = await self.db.execute(ver_stmt)
+            ver = ver_res.scalars().first()
         else:
             ver_stmt = ver_stmt.where(
                 LegalDocumentVersion.status == DocumentVersionStatus.PUBLISHED.value
             ).order_by(desc(LegalDocumentVersion.published_at), desc(LegalDocumentVersion.created_at))
-
-        ver_res = await self.db.execute(ver_stmt)
-        ver = ver_res.scalars().first()
+            ver_res = await self.db.execute(ver_stmt)
+            candidates = ver_res.scalars().all()
+            ver = next((v for v in candidates if _is_version_effective(v, now)), None)
+            if not ver and candidates:
+                # Fallback to most recent published only if all published have future effective dates
+                ver = candidates[0]
         if not ver:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -375,42 +459,106 @@ class LegalAndHelpService:
             )
         return _to_version_response(ver)
 
+    async def resolve_user_legal_contexts(
+        self,
+        user: User,
+        club_id: UUID | None = None,
+    ) -> list[tuple[UUID | None, str, str | None]]:
+        """
+        Authoritative backend role resolution for legal-document applicability.
+        Returns ordered tuples of (club_id, legal_role, club_name).
+        Never trusts frontend-supplied role labels.
+        """
+        settings = get_settings()
+        owner_emails = {
+            e.lower().strip()
+            for e in (settings.PLATFORM_OWNER_EMAILS or [])
+            if e and e.strip()
+        }
+        user_email = (user.email or "").lower().strip()
+        if user_email and user_email in owner_emails:
+            return [(None, LegalAudienceRole.PLATFORM_ADMIN.value, None)]
+
+        staff_stmt = (
+            select(ClubMembership, Club.name)
+            .join(Club, Club.id == ClubMembership.club_id)
+            .where(
+                ClubMembership.user_id == user.id,
+                ClubMembership.is_active.is_(True),
+            )
+            .order_by(ClubMembership.created_at.asc())
+        )
+        staff_rows = (await self.db.execute(staff_stmt)).all()
+
+        if club_id is not None:
+            for membership, c_name in staff_rows:
+                if membership.club_id == club_id:
+                    return [(membership.club_id, membership.role.value, c_name)]
+
+            # Verify whether the user is actually a player at this club or globally
+            player_at_club = await self.db.scalar(
+                select(ClubPlayerMembership.id).where(
+                    ClubPlayerMembership.user_id == user.id,
+                    ClubPlayerMembership.club_id == club_id,
+                    ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                )
+            )
+            if player_at_club is not None or not staff_rows:
+                return [(None, LegalAudienceRole.PLAYER.value, None)]
+
+            # If user holds active staff roles elsewhere and passed a non-member club_id,
+            # fail safe by still enforcing their real authoritative staff contexts.
+            return [
+                (membership.club_id, membership.role.value, c_name)
+                for membership, c_name in staff_rows
+            ]
+
+        if staff_rows:
+            contexts: list[tuple[UUID | None, str, str | None]] = [
+                (membership.club_id, membership.role.value, c_name)
+                for membership, c_name in staff_rows
+            ]
+            # Only also include Player context if user genuinely registered as a player
+            # or holds active ClubPlayerMemberships (never because of internal owner PlayerProfile).
+            has_player_club_membership = (
+                await self.db.scalar(
+                    select(ClubPlayerMembership.id).where(
+                        ClubPlayerMembership.user_id == user.id,
+                        ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                    )
+                )
+                is not None
+            )
+            if (
+                user.registration_source == "player_registration"
+                or has_player_club_membership
+            ):
+                contexts.append((None, LegalAudienceRole.PLAYER.value, None))
+            return contexts
+
+        return [(None, LegalAudienceRole.PLAYER.value, None)]
+
     async def list_pending_acceptances(
         self,
         user: User,
         club_id: UUID | None = None,
+        auto_seed: bool = True,
     ) -> PendingAcceptancesResponse:
         """
-        Compute which published legal documents currently require acceptance by the user.
-        Evaluates role context (Player vs Club Staff) and checks historical acceptance records.
+        Compute which published & effective legal documents currently require acceptance
+        by the authenticated user, strictly filtered by authoritative backend role metadata
+        and club scope.
         """
-        # Determine applicable document types
-        applicable_types = [LegalDocumentType.PRIVACY_POLICY.value, LegalDocumentType.PLAYER_TERMS.value]
+        if auto_seed:
+            await self.seed_defaults_if_empty()
 
-        # Check if user is active staff of the specified or any club
-        is_club_staff = False
-        if club_id:
-            membership = await self.db.scalar(
-                select(ClubMembership).where(
-                    ClubMembership.user_id == user.id,
-                    ClubMembership.club_id == club_id,
-                    ClubMembership.is_active.is_(True),
-                )
-            )
-            is_club_staff = membership is not None
-        else:
-            staff_count = await self.db.scalar(
-                select(func.count(ClubMembership.id)).where(
-                    ClubMembership.user_id == user.id,
-                    ClubMembership.is_active.is_(True),
-                )
-            ) or 0
-            is_club_staff = staff_count > 0
+        contexts = await self.resolve_user_legal_contexts(user, club_id=club_id)
+        resolved_roles: list[str] = []
+        for _, r, _ in contexts:
+            if r not in resolved_roles:
+                resolved_roles.append(r)
+        primary_role = resolved_roles[0] if resolved_roles else LegalAudienceRole.PLAYER.value
 
-        if is_club_staff:
-            applicable_types.extend([LegalDocumentType.CLUB_TERMS.value, LegalDocumentType.CLUB_AGREEMENT.value])
-
-        # Query current published versions for applicable types
         docs_stmt = (
             select(LegalDocument)
             .options(
@@ -420,53 +568,124 @@ class LegalAndHelpService:
                     )
                 )
             )
-            .where(LegalDocument.document_type.in_(applicable_types))
+            .order_by(LegalDocument.created_at.asc())
         )
         res = await self.db.execute(docs_stmt)
         documents = res.scalars().all()
 
+        now = datetime.now(timezone.utc)
         pending_items: list[PendingAcceptanceItem] = []
+
         for doc in documents:
-            published_vers = [v for v in doc.versions if v.status == DocumentVersionStatus.PUBLISHED.value]
+            if not getattr(doc, "is_mandatory", True):
+                continue
+
+            doc_roles = _parse_doc_roles(doc)
+            matching_contexts = [ctx for ctx in contexts if ctx[1] in doc_roles]
+            if not matching_contexts:
+                continue
+
+            published_vers = [
+                v for v in doc.versions if _is_version_effective(v, now)
+            ]
             if not published_vers:
                 continue
+            published_vers.sort(
+                key=lambda x: (_as_utc(x.published_at) or _as_utc(x.created_at) or now),
+                reverse=True,
+            )
             curr_ver = published_vers[0]
 
-            # Check if user has accepted this specific version
-            accepted = await self.db.scalar(
-                select(LegalAcceptance.id).where(
-                    LegalAcceptance.user_id == user.id,
-                    LegalAcceptance.document_id == doc.id,
-                    LegalAcceptance.version_id == curr_ver.id,
-                )
-            )
+            requires_scope = bool(getattr(doc, "requires_club_scope", False))
+            if requires_scope:
+                seen_club_ids: set[UUID | None] = set()
+                for ctx_club_id, ctx_role, ctx_club_name in matching_contexts:
+                    if ctx_club_id in seen_club_ids:
+                        continue
+                    seen_club_ids.add(ctx_club_id)
 
-            if not accepted:
-                # If never accepted this version:
-                # If it's a version requiring renewed acceptance OR user never accepted any version of this doc:
-                ever_accepted = await self.db.scalar(
-                    select(LegalAcceptance.id).where(
+                    acc_stmt = select(LegalAcceptance.id).where(
+                        LegalAcceptance.user_id == user.id,
+                        LegalAcceptance.document_id == doc.id,
+                        LegalAcceptance.version_id == curr_ver.id,
+                    )
+                    ever_stmt = select(LegalAcceptance.id).where(
                         LegalAcceptance.user_id == user.id,
                         LegalAcceptance.document_id == doc.id,
                     )
+                    if ctx_club_id is not None:
+                        acc_stmt = acc_stmt.where(LegalAcceptance.club_id == ctx_club_id)
+                        ever_stmt = ever_stmt.where(LegalAcceptance.club_id == ctx_club_id)
+                    else:
+                        acc_stmt = acc_stmt.where(LegalAcceptance.club_id.is_(None))
+                        ever_stmt = ever_stmt.where(LegalAcceptance.club_id.is_(None))
+
+                    accepted = await self.db.scalar(acc_stmt)
+                    if not accepted:
+                        ever_accepted = await self.db.scalar(ever_stmt)
+                        if (not ever_accepted) or curr_ver.requires_renewed_acceptance:
+                            pending_items.append(
+                                PendingAcceptanceItem(
+                                    document_type=doc.document_type,
+                                    document_title=normalize_product_name(doc.title),
+                                    document_id=doc.id,
+                                    version_id=curr_ver.id,
+                                    version=curr_ver.version,
+                                    effective_date=curr_ver.effective_date,
+                                    requires_renewed_acceptance=curr_ver.requires_renewed_acceptance,
+                                    is_mandatory=bool(doc.is_mandatory),
+                                    requires_club_scope=True,
+                                    applicable_roles=doc_roles,
+                                    required_for_role=ctx_role,
+                                    club_id=ctx_club_id,
+                                    club_name=ctx_club_name,
+                                    content_summary=normalize_product_name(
+                                        curr_ver.change_summary or doc.title
+                                    ),
+                                )
+                            )
+            else:
+                accepted = await self.db.scalar(
+                    select(LegalAcceptance.id).where(
+                        LegalAcceptance.user_id == user.id,
+                        LegalAcceptance.document_id == doc.id,
+                        LegalAcceptance.version_id == curr_ver.id,
+                    )
                 )
-                if (not ever_accepted) or curr_ver.requires_renewed_acceptance:
-                    pending_items.append(
-                        PendingAcceptanceItem(
-                            document_type=doc.document_type,
-                            document_title=normalize_product_name(doc.title),
-                            document_id=doc.id,
-                            version_id=curr_ver.id,
-                            version=curr_ver.version,
-                            effective_date=curr_ver.effective_date,
-                            requires_renewed_acceptance=curr_ver.requires_renewed_acceptance,
-                            content_summary=normalize_product_name(curr_ver.change_summary or doc.title),
+                if not accepted:
+                    ever_accepted = await self.db.scalar(
+                        select(LegalAcceptance.id).where(
+                            LegalAcceptance.user_id == user.id,
+                            LegalAcceptance.document_id == doc.id,
                         )
                     )
+                    if (not ever_accepted) or curr_ver.requires_renewed_acceptance:
+                        pending_items.append(
+                            PendingAcceptanceItem(
+                                document_type=doc.document_type,
+                                document_title=normalize_product_name(doc.title),
+                                document_id=doc.id,
+                                version_id=curr_ver.id,
+                                version=curr_ver.version,
+                                effective_date=curr_ver.effective_date,
+                                requires_renewed_acceptance=curr_ver.requires_renewed_acceptance,
+                                is_mandatory=bool(doc.is_mandatory),
+                                requires_club_scope=False,
+                                applicable_roles=doc_roles,
+                                required_for_role=matching_contexts[0][1],
+                                club_id=None,
+                                club_name=None,
+                                content_summary=normalize_product_name(
+                                    curr_ver.change_summary or doc.title
+                                ),
+                            )
+                        )
 
         return PendingAcceptancesResponse(
             pending_documents=pending_items,
             has_pending=len(pending_items) > 0,
+            resolved_role=primary_role,
+            resolved_roles=resolved_roles,
         )
 
     async def record_acceptance(
@@ -475,11 +694,15 @@ class LegalAndHelpService:
         payload: LegalAcceptanceCreateRequest,
         ip_address: str | None = None,
         user_agent: str | None = None,
+        auto_seed: bool = True,
     ) -> LegalAcceptanceResponse:
         """
-        Record user acceptance of a legal document version.
-        Ensures idempotency: if already accepted for this version, returns existing record.
+        Record user acceptance of an applicable, published legal document version.
+        Validates role applicability & club scope from authoritative backend identity
+        and preserves immutable version history with strict idempotency.
         """
+        if auto_seed:
+            await self.seed_defaults_if_empty()
         clean_type = payload.document_type.strip().lower()
         doc_stmt = select(LegalDocument).where(LegalDocument.document_type == clean_type)
         doc = (await self.db.execute(doc_stmt)).scalar_one_or_none()
@@ -489,12 +712,18 @@ class LegalAndHelpService:
                 detail=f"Legal document type '{payload.document_type}' not found.",
             )
 
+        now = datetime.now(timezone.utc)
         if payload.version_id:
             ver = await self.db.get(LegalDocumentVersion, payload.version_id)
             if not ver or ver.document_id != doc.id:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Specified document version not found.",
+                )
+            if not _is_version_effective(ver, now):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Only currently effective published document versions can be accepted.",
                 )
         else:
             ver_stmt = (
@@ -503,31 +732,94 @@ class LegalAndHelpService:
                     LegalDocumentVersion.document_id == doc.id,
                     LegalDocumentVersion.status == DocumentVersionStatus.PUBLISHED.value,
                 )
-                .order_by(desc(LegalDocumentVersion.published_at))
+                .order_by(desc(LegalDocumentVersion.published_at), desc(LegalDocumentVersion.created_at))
             )
-            ver = (await self.db.execute(ver_stmt)).scalars().first()
+            candidates = (await self.db.execute(ver_stmt)).scalars().all()
+            ver = next((v for v in candidates if _is_version_effective(v, now)), None)
             if not ver:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="No published version available for acceptance.",
                 )
 
-        # Check existing acceptance
+        # Authoritative backend role validation
+        contexts = await self.resolve_user_legal_contexts(user, club_id=payload.club_id)
+        doc_roles = _parse_doc_roles(doc)
+        matching_contexts = [ctx for ctx in contexts if ctx[1] in doc_roles]
+
+        if not matching_contexts and payload.source == "club_registration" and doc.document_type in (
+            LegalDocumentType.CLUB_TERMS.value,
+            LegalDocumentType.PRIVACY_POLICY.value,
+        ):
+            has_app = await self.db.scalar(
+                select(ClubApplication.id).where(ClubApplication.user_id == user.id)
+            )
+            if has_app is not None:
+                matching_contexts = [(None, LegalAudienceRole.CLUB_OWNER.value, None)]
+
+        if not matching_contexts:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Legal document '{doc.title}' does not apply to your account role.",
+            )
+
+        requires_scope = bool(getattr(doc, "requires_club_scope", False))
+        target_club_id: UUID | None = None
+        accepted_role = matching_contexts[0][1]
+        club_name: str | None = None
+
+        if requires_scope:
+            if payload.club_id is not None:
+                matched_for_club = next(
+                    (ctx for ctx in matching_contexts if ctx[0] == payload.club_id),
+                    None,
+                )
+                if not matched_for_club:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="You do not hold the required role for this club to accept this agreement.",
+                    )
+                target_club_id = matched_for_club[0]
+                accepted_role = matched_for_club[1]
+                club_name = matched_for_club[2]
+            else:
+                club_scoped_matches = [ctx for ctx in matching_contexts if ctx[0] is not None]
+                if len(club_scoped_matches) == 1:
+                    target_club_id = club_scoped_matches[0][0]
+                    accepted_role = club_scoped_matches[0][1]
+                    club_name = club_scoped_matches[0][2]
+                elif len(club_scoped_matches) > 1:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"club_id is required when accepting '{doc.title}' for accounts with multiple clubs.",
+                    )
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"club_id is required when accepting '{doc.title}'.",
+                    )
+
+        # Idempotent check scoped accurately
         existing_stmt = select(LegalAcceptance).where(
             LegalAcceptance.user_id == user.id,
             LegalAcceptance.document_id == doc.id,
             LegalAcceptance.version_id == ver.id,
         )
+        if requires_scope:
+            existing_stmt = existing_stmt.where(LegalAcceptance.club_id == target_club_id)
+        else:
+            existing_stmt = existing_stmt.where(LegalAcceptance.club_id.is_(None))
+
         existing = (await self.db.execute(existing_stmt)).scalar_one_or_none()
         if existing:
             item = LegalAcceptanceResponse.model_validate(existing)
-            item.document_title = doc.title
+            item.document_title = normalize_product_name(doc.title)
+            if club_name:
+                item.club_name = club_name
             return item
 
-        # Validate club if provided
-        club_name = None
-        if payload.club_id:
-            club = await self.db.get(Club, payload.club_id)
+        if target_club_id and not club_name:
+            club = await self.db.get(Club, target_club_id)
             if club:
                 club_name = club.name
 
@@ -538,18 +830,44 @@ class LegalAndHelpService:
             version_id=ver.id,
             document_type=doc.document_type,
             document_version=ver.version,
-            club_id=payload.club_id,
+            club_id=target_club_id,
+            accepted_role=accepted_role,
             source=payload.source or "user_prompt",
             ip_address=ip_address,
             user_agent=user_agent,
             accepted_at=datetime.now(timezone.utc),
         )
         self.db.add(acceptance)
-        await self.db.commit()
-        await self.db.refresh(acceptance)
+        try:
+            await self.db.commit()
+            await self.db.refresh(acceptance)
+        except IntegrityError:
+            await self.db.rollback()
+            existing = (await self.db.execute(existing_stmt)).scalar_one()
+            item = LegalAcceptanceResponse.model_validate(existing)
+            item.document_title = normalize_product_name(doc.title)
+            if club_name:
+                item.club_name = club_name
+            return item
+
+        try:
+            await dispatch_event(
+                EventType.LEGAL_ACCEPTANCE_UPDATED,
+                data={
+                    "document_type": doc.document_type,
+                    "document_id": str(doc.id),
+                    "version_id": str(ver.id),
+                    "version": ver.version,
+                    "club_id": str(target_club_id) if target_club_id else None,
+                    "accepted_role": accepted_role,
+                },
+                user_id=user.id,
+            )
+        except Exception as exc:
+            logger.debug("WS dispatch failed for legal acceptance update: %s", exc)
 
         resp = LegalAcceptanceResponse.model_validate(acceptance)
-        resp.document_title = doc.title
+        resp.document_title = normalize_product_name(doc.title)
         resp.club_name = club_name
         return resp
 
@@ -899,7 +1217,188 @@ class LegalAndHelpService:
         self.db.add(ver)
         await self.db.commit()
         await self.db.refresh(ver)
+
+        doc = await self.db.get(LegalDocument, ver.document_id)
+        if doc:
+            try:
+                await dispatch_event(
+                    EventType.LEGAL_DOCUMENT_PUBLISHED,
+                    data={
+                        "document_id": str(doc.id),
+                        "document_type": doc.document_type,
+                        "document_title": normalize_product_name(doc.title),
+                        "target_audience": doc.target_audience,
+                        "applicable_roles": _parse_doc_roles(doc),
+                        "is_mandatory": bool(doc.is_mandatory),
+                        "requires_club_scope": bool(doc.requires_club_scope),
+                        "version_id": str(ver.id),
+                        "version": ver.version,
+                        "requires_renewed_acceptance": bool(ver.requires_renewed_acceptance),
+                        "effective_date": ver.effective_date.isoformat() if ver.effective_date else None,
+                    },
+                )
+            except Exception as exc:
+                logger.debug("WS dispatch failed for legal document publish: %s", exc)
+
         return LegalDocumentVersionResponse.model_validate(ver)
+
+    async def admin_create_document(
+        self,
+        payload: LegalDocumentCreateRequest,
+    ) -> LegalDocumentResponse:
+        """Create a new configured legal document with explicit role applicability."""
+        clean_type = _slugify(payload.document_type).replace("-", "_")
+        if not clean_type:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid document_type identifier.",
+            )
+        existing = await self.db.scalar(
+            select(LegalDocument.id).where(LegalDocument.document_type == clean_type)
+        )
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Legal document type '{clean_type}' already exists.",
+            )
+        roles = _normalize_roles_list(payload.applicable_roles)
+        if not roles:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="At least one valid applicable role must be specified.",
+            )
+        now = datetime.now(timezone.utc)
+        doc = LegalDocument(
+            id=uuid.uuid4(),
+            document_type=clean_type,
+            title=payload.title.strip(),
+            target_audience=payload.target_audience.strip().lower(),
+            applicable_roles=json.dumps(roles),
+            is_mandatory=payload.is_mandatory,
+            requires_club_scope=payload.requires_club_scope,
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(doc)
+        await self.db.commit()
+        await self.db.refresh(doc)
+        return LegalDocumentResponse.model_validate(doc)
+
+    async def list_applicable_documents(
+        self,
+        user: User,
+        club_id: UUID | None = None,
+    ) -> list[LegalDocumentResponse]:
+        """List published legal documents applicable to the authenticated user's authoritative role(s)."""
+        await self.seed_defaults_if_empty()
+        contexts = await self.resolve_user_legal_contexts(user, club_id=club_id)
+        resolved_roles = {r for _, r, _ in contexts}
+
+        stmt = (
+            select(LegalDocument)
+            .options(selectinload(LegalDocument.versions))
+            .order_by(LegalDocument.created_at.asc())
+        )
+        docs = (await self.db.execute(stmt)).scalars().all()
+        now = datetime.now(timezone.utc)
+        out: list[LegalDocumentResponse] = []
+        for d in docs:
+            doc_roles = _parse_doc_roles(d)
+            if not any(r in doc_roles for r in resolved_roles):
+                continue
+            published_vers = [v for v in d.versions if _is_version_effective(v, now)]
+            if not published_vers:
+                continue
+            published_vers.sort(
+                key=lambda x: (_as_utc(x.published_at) or _as_utc(x.created_at) or now),
+                reverse=True,
+            )
+            resp = LegalDocumentResponse.model_validate(d)
+            resp.current_version = _to_version_response(published_vers[0])
+            out.append(resp)
+        return out
+
+    async def admin_update_document(
+        self,
+        document_id: UUID,
+        payload: LegalDocumentMetadataUpdateRequest,
+    ) -> LegalDocumentResponse:
+        """Update legal document applicability metadata (roles, mandatory flag, scope)."""
+        doc = await self.db.get(LegalDocument, document_id)
+        if not doc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal document not found.")
+
+        if payload.title is not None:
+            doc.title = payload.title.strip()
+        if payload.target_audience is not None:
+            doc.target_audience = payload.target_audience.strip().lower()
+        if payload.applicable_roles is not None:
+            roles = _normalize_roles_list(payload.applicable_roles)
+            if not roles:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="At least one valid applicable role must be specified.",
+                )
+            doc.applicable_roles = json.dumps(roles)
+        if payload.is_mandatory is not None:
+            doc.is_mandatory = payload.is_mandatory
+        if payload.requires_club_scope is not None:
+            doc.requires_club_scope = payload.requires_club_scope
+
+        doc.updated_at = datetime.now(timezone.utc)
+        self.db.add(doc)
+        await self.db.commit()
+        await self.db.refresh(doc)
+
+        try:
+            await dispatch_event(
+                EventType.LEGAL_DOCUMENT_UPDATED,
+                data={
+                    "document_id": str(doc.id),
+                    "document_type": doc.document_type,
+                    "applicable_roles": _parse_doc_roles(doc),
+                    "is_mandatory": bool(doc.is_mandatory),
+                    "requires_club_scope": bool(doc.requires_club_scope),
+                },
+            )
+        except Exception as exc:
+            logger.debug("WS dispatch failed for legal document update: %s", exc)
+
+        return LegalDocumentResponse.model_validate(doc)
+
+    async def list_applicable_documents(
+        self,
+        user: User,
+        club_id: UUID | None = None,
+    ) -> list[LegalDocumentResponse]:
+        """List published legal documents applicable to the authenticated user's authoritative role(s)."""
+        await self.seed_defaults_if_empty()
+        contexts = await self.resolve_user_legal_contexts(user, club_id=club_id)
+        resolved_roles = {r for _, r, _ in contexts}
+
+        stmt = (
+            select(LegalDocument)
+            .options(selectinload(LegalDocument.versions))
+            .order_by(LegalDocument.created_at.asc())
+        )
+        docs = (await self.db.execute(stmt)).scalars().all()
+        now = datetime.now(timezone.utc)
+        out: list[LegalDocumentResponse] = []
+        for d in docs:
+            doc_roles = _parse_doc_roles(d)
+            if not any(r in doc_roles for r in resolved_roles):
+                continue
+            published_vers = [v for v in d.versions if _is_version_effective(v, now)]
+            if not published_vers:
+                continue
+            published_vers.sort(
+                key=lambda x: (_as_utc(x.published_at) or _as_utc(x.created_at) or now),
+                reverse=True,
+            )
+            resp = LegalDocumentResponse.model_validate(d)
+            resp.current_version = _to_version_response(published_vers[0])
+            out.append(resp)
+        return out
 
     async def admin_publish_version(
         self,
@@ -946,7 +1445,188 @@ class LegalAndHelpService:
         self.db.add(ver)
         await self.db.commit()
         await self.db.refresh(ver)
+
+        doc = await self.db.get(LegalDocument, ver.document_id)
+        if doc:
+            try:
+                await dispatch_event(
+                    EventType.LEGAL_DOCUMENT_PUBLISHED,
+                    data={
+                        "document_id": str(doc.id),
+                        "document_type": doc.document_type,
+                        "document_title": normalize_product_name(doc.title),
+                        "target_audience": doc.target_audience,
+                        "applicable_roles": _parse_doc_roles(doc),
+                        "is_mandatory": bool(doc.is_mandatory),
+                        "requires_club_scope": bool(doc.requires_club_scope),
+                        "version_id": str(ver.id),
+                        "version": ver.version,
+                        "requires_renewed_acceptance": bool(ver.requires_renewed_acceptance),
+                        "effective_date": ver.effective_date.isoformat() if ver.effective_date else None,
+                    },
+                )
+            except Exception as exc:
+                logger.debug("WS dispatch failed for legal document publish: %s", exc)
+
         return LegalDocumentVersionResponse.model_validate(ver)
+
+    async def admin_create_document(
+        self,
+        payload: LegalDocumentCreateRequest,
+    ) -> LegalDocumentResponse:
+        """Create a new configured legal document with explicit role applicability."""
+        clean_type = _slugify(payload.document_type).replace("-", "_")
+        if not clean_type:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid document_type identifier.",
+            )
+        existing = await self.db.scalar(
+            select(LegalDocument.id).where(LegalDocument.document_type == clean_type)
+        )
+        if existing:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Legal document type '{clean_type}' already exists.",
+            )
+        roles = _normalize_roles_list(payload.applicable_roles)
+        if not roles:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="At least one valid applicable role must be specified.",
+            )
+        now = datetime.now(timezone.utc)
+        doc = LegalDocument(
+            id=uuid.uuid4(),
+            document_type=clean_type,
+            title=payload.title.strip(),
+            target_audience=payload.target_audience.strip().lower(),
+            applicable_roles=json.dumps(roles),
+            is_mandatory=payload.is_mandatory,
+            requires_club_scope=payload.requires_club_scope,
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(doc)
+        await self.db.commit()
+        await self.db.refresh(doc)
+        return LegalDocumentResponse.model_validate(doc)
+
+    async def list_applicable_documents(
+        self,
+        user: User,
+        club_id: UUID | None = None,
+    ) -> list[LegalDocumentResponse]:
+        """List published legal documents applicable to the authenticated user's authoritative role(s)."""
+        await self.seed_defaults_if_empty()
+        contexts = await self.resolve_user_legal_contexts(user, club_id=club_id)
+        resolved_roles = {r for _, r, _ in contexts}
+
+        stmt = (
+            select(LegalDocument)
+            .options(selectinload(LegalDocument.versions))
+            .order_by(LegalDocument.created_at.asc())
+        )
+        docs = (await self.db.execute(stmt)).scalars().all()
+        now = datetime.now(timezone.utc)
+        out: list[LegalDocumentResponse] = []
+        for d in docs:
+            doc_roles = _parse_doc_roles(d)
+            if not any(r in doc_roles for r in resolved_roles):
+                continue
+            published_vers = [v for v in d.versions if _is_version_effective(v, now)]
+            if not published_vers:
+                continue
+            published_vers.sort(
+                key=lambda x: (_as_utc(x.published_at) or _as_utc(x.created_at) or now),
+                reverse=True,
+            )
+            resp = LegalDocumentResponse.model_validate(d)
+            resp.current_version = _to_version_response(published_vers[0])
+            out.append(resp)
+        return out
+
+    async def admin_update_document(
+        self,
+        document_id: UUID,
+        payload: LegalDocumentMetadataUpdateRequest,
+    ) -> LegalDocumentResponse:
+        """Update legal document applicability metadata (roles, mandatory flag, scope)."""
+        doc = await self.db.get(LegalDocument, document_id)
+        if not doc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Legal document not found.")
+
+        if payload.title is not None:
+            doc.title = payload.title.strip()
+        if payload.target_audience is not None:
+            doc.target_audience = payload.target_audience.strip().lower()
+        if payload.applicable_roles is not None:
+            roles = _normalize_roles_list(payload.applicable_roles)
+            if not roles:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="At least one valid applicable role must be specified.",
+                )
+            doc.applicable_roles = json.dumps(roles)
+        if payload.is_mandatory is not None:
+            doc.is_mandatory = payload.is_mandatory
+        if payload.requires_club_scope is not None:
+            doc.requires_club_scope = payload.requires_club_scope
+
+        doc.updated_at = datetime.now(timezone.utc)
+        self.db.add(doc)
+        await self.db.commit()
+        await self.db.refresh(doc)
+
+        try:
+            await dispatch_event(
+                EventType.LEGAL_DOCUMENT_UPDATED,
+                data={
+                    "document_id": str(doc.id),
+                    "document_type": doc.document_type,
+                    "applicable_roles": _parse_doc_roles(doc),
+                    "is_mandatory": bool(doc.is_mandatory),
+                    "requires_club_scope": bool(doc.requires_club_scope),
+                },
+            )
+        except Exception as exc:
+            logger.debug("WS dispatch failed for legal document update: %s", exc)
+
+        return LegalDocumentResponse.model_validate(doc)
+
+    async def list_applicable_documents(
+        self,
+        user: User,
+        club_id: UUID | None = None,
+    ) -> list[LegalDocumentResponse]:
+        """List published legal documents applicable to the authenticated user's authoritative role(s)."""
+        await self.seed_defaults_if_empty()
+        contexts = await self.resolve_user_legal_contexts(user, club_id=club_id)
+        resolved_roles = {r for _, r, _ in contexts}
+
+        stmt = (
+            select(LegalDocument)
+            .options(selectinload(LegalDocument.versions))
+            .order_by(LegalDocument.created_at.asc())
+        )
+        docs = (await self.db.execute(stmt)).scalars().all()
+        now = datetime.now(timezone.utc)
+        out: list[LegalDocumentResponse] = []
+        for d in docs:
+            doc_roles = _parse_doc_roles(d)
+            if not any(r in doc_roles for r in resolved_roles):
+                continue
+            published_vers = [v for v in d.versions if _is_version_effective(v, now)]
+            if not published_vers:
+                continue
+            published_vers.sort(
+                key=lambda x: (_as_utc(x.published_at) or _as_utc(x.created_at) or now),
+                reverse=True,
+            )
+            resp = LegalDocumentResponse.model_validate(d)
+            resp.current_version = _to_version_response(published_vers[0])
+            out.append(resp)
+        return out
 
     async def admin_list_acceptances(
         self,

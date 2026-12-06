@@ -46,6 +46,10 @@ class ClubApplicationSubmitRequest(BaseModel):
     closing_time: str = Field(default="22:00:00")
     timezone: str = Field(default="UTC", max_length=50)
     facilities_summary: str | None = Field(default=None, max_length=500)
+    accepted_legal_terms: bool = Field(
+        default=False,
+        description="Whether applicant explicitly accepted Club Terms and Privacy Policy on registration form",
+    )
 
     @field_validator("applicant_email", mode="before")
     @classmethod

@@ -74,6 +74,11 @@ class EventType(str, Enum):
     # Notifications
     NOTIFICATION_CREATED = "notification.created"
 
+    # Legal & Compliance
+    LEGAL_DOCUMENT_PUBLISHED = "legal.document.published"
+    LEGAL_DOCUMENT_UPDATED = "legal.document.updated"
+    LEGAL_ACCEPTANCE_UPDATED = "legal.acceptance.updated"
+
 
 def serialize_for_event(obj: Any) -> Any:
     """Helper to ensure all UUIDs and datetimes are JSON-serializable."""

@@ -318,21 +318,24 @@ class ClubApplicationService:
             await self.db.commit()
             await self.db.refresh(created_app)
 
-            # Record initial legal document acceptances for club applicant
-            if user_id:
+            # Record global club terms & privacy acceptance ONLY if applicant explicitly confirmed them
+            # Note: Club/Facility Operating Agreement (club_agreement) requires club_id scope once the club is approved
+            # so a newly provisioned Club Owner explicitly reviews & accepts it for their specific club.
+            if user_id and getattr(payload, "accepted_legal_terms", False):
                 try:
                     applicant_user = await self.user_repo.get_by_id(user_id)
                     if applicant_user:
                         from app.schemas.legal_and_help import LegalAcceptanceCreateRequest
                         from app.services.legal_and_help_service import LegalAndHelpService
                         legal_svc = LegalAndHelpService(self.db)
-                        for doc_type in ("club_terms", "privacy_policy", "club_agreement"):
+                        for doc_type in ("club_terms", "privacy_policy"):
                             await legal_svc.record_acceptance(
                                 user=applicant_user,
                                 payload=LegalAcceptanceCreateRequest(
                                     document_type=doc_type,
                                     source="club_registration",
                                 ),
+                                auto_seed=False,
                             )
                 except Exception as exc:
                     import logging

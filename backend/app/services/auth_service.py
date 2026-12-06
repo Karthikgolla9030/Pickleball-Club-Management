@@ -334,6 +334,7 @@ class AuthService:
                     document_type="player_terms",
                     source="player_registration",
                 ),
+                auto_seed=False,
             )
             await legal_svc.record_acceptance(
                 user=user,
@@ -341,6 +342,7 @@ class AuthService:
                     document_type="privacy_policy",
                     source="player_registration",
                 ),
+                auto_seed=False,
             )
         except Exception as exc:
             import logging

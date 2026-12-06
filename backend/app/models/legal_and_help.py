@@ -23,6 +23,9 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    false,
+    text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -50,7 +53,47 @@ class LegalDocumentType(str, enum.Enum):
 class ContentAudience(str, enum.Enum):
     PLAYER = "player"
     CLUB = "club"
+    PLATFORM_ADMIN = "platform_admin"
     ALL = "all"
+
+
+class LegalAudienceRole(str, enum.Enum):
+    """Canonical authoritative roles used for legal-document applicability resolution."""
+    PLAYER = "player"
+    CLUB_OWNER = "club_owner"
+    CLUB_MANAGER = "club_manager"
+    TOURNAMENT_DIRECTOR = "tournament_director"
+    STAFF_MEMBER = "staff_member"
+    PLATFORM_ADMIN = "platform_admin"
+
+
+ALL_LEGAL_ROLES: tuple[str, ...] = tuple(r.value for r in LegalAudienceRole)
+
+DEFAULT_APPLICABLE_ROLES_BY_TYPE: dict[str, list[str]] = {
+    LegalDocumentType.PLAYER_TERMS.value: [LegalAudienceRole.PLAYER.value],
+    LegalDocumentType.CLUB_TERMS.value: [
+        LegalAudienceRole.CLUB_OWNER.value,
+        LegalAudienceRole.CLUB_MANAGER.value,
+        LegalAudienceRole.TOURNAMENT_DIRECTOR.value,
+        LegalAudienceRole.STAFF_MEMBER.value,
+    ],
+    LegalDocumentType.CLUB_AGREEMENT.value: [LegalAudienceRole.CLUB_OWNER.value],
+    LegalDocumentType.PRIVACY_POLICY.value: list(ALL_LEGAL_ROLES),
+}
+
+DEFAULT_MANDATORY_BY_TYPE: dict[str, bool] = {
+    LegalDocumentType.PLAYER_TERMS.value: True,
+    LegalDocumentType.CLUB_TERMS.value: True,
+    LegalDocumentType.CLUB_AGREEMENT.value: True,
+    LegalDocumentType.PRIVACY_POLICY.value: True,
+}
+
+DEFAULT_CLUB_SCOPE_BY_TYPE: dict[str, bool] = {
+    LegalDocumentType.PLAYER_TERMS.value: False,
+    LegalDocumentType.CLUB_TERMS.value: False,
+    LegalDocumentType.CLUB_AGREEMENT.value: True,
+    LegalDocumentType.PRIVACY_POLICY.value: False,
+}
 
 
 class DocumentVersionStatus(str, enum.Enum):
@@ -228,6 +271,25 @@ class LegalDocument(Base):
         default=ContentAudience.ALL.value,
         nullable=False,
     )
+    # Explicit role applicability metadata (JSON array of LegalAudienceRole strings)
+    applicable_roles: Mapped[str] = mapped_column(
+        Text,
+        default='["player"]',
+        server_default='["player"]',
+        nullable=False,
+    )
+    is_mandatory: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        server_default=true(),
+        nullable=False,
+    )
+    requires_club_scope: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=false(),
+        nullable=False,
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -331,6 +393,26 @@ class LegalAcceptance(Base):
         Index("ix_legal_acceptances_user_doc", "user_id", "document_type"),
         Index("ix_legal_acceptances_club", "club_id"),
         Index("ix_legal_acceptances_accepted_at", "accepted_at"),
+        Index("ix_legal_acceptances_accepted_role", "accepted_role"),
+        Index(
+            "uq_legal_acceptance_global_user_version",
+            "user_id",
+            "document_id",
+            "version_id",
+            unique=True,
+            sqlite_where=text("club_id IS NULL"),
+            postgresql_where=text("club_id IS NULL"),
+        ),
+        Index(
+            "uq_legal_acceptance_club_user_version",
+            "user_id",
+            "document_id",
+            "version_id",
+            "club_id",
+            unique=True,
+            sqlite_where=text("club_id IS NOT NULL"),
+            postgresql_where=text("club_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -364,6 +446,10 @@ class LegalAcceptance(Base):
         ForeignKey("clubs.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+    )
+    accepted_role: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
     )
     source: Mapped[str] = mapped_column(
         String(50),

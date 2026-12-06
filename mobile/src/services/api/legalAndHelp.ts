@@ -73,6 +73,9 @@ export interface LegalDocumentItem {
   document_type: string;
   title: string;
   target_audience: string;
+  applicable_roles?: string[];
+  is_mandatory?: boolean;
+  requires_club_scope?: boolean;
   current_version?: LegalDocumentVersionItem | null;
   created_at: string;
   updated_at: string;
@@ -90,12 +93,20 @@ export interface PendingAcceptanceItem {
   version: string;
   effective_date?: string | null;
   requires_renewed_acceptance: boolean;
+  is_mandatory?: boolean;
+  requires_club_scope?: boolean;
+  applicable_roles?: string[];
+  required_for_role?: string | null;
+  club_id?: string | null;
+  club_name?: string | null;
   content_summary?: string | null;
 }
 
 export interface PendingAcceptancesResponse {
   pending_documents: PendingAcceptanceItem[];
   has_pending: boolean;
+  resolved_role?: string;
+  resolved_roles?: string[];
 }
 
 export interface LegalAcceptanceItem {
@@ -108,6 +119,7 @@ export interface LegalAcceptanceItem {
   document_title?: string | null;
   club_id?: string | null;
   club_name?: string | null;
+  accepted_role?: string | null;
   source: string;
   accepted_at: string;
 }
@@ -160,6 +172,12 @@ export const legalApi = {
   getDocument: (documentType: string, version?: string): Promise<LegalDocumentVersionItem> => {
     const q = version ? `?version=${version}` : '';
     return apiClient.get<LegalDocumentVersionItem>(`/api/v1/legal/documents/${documentType}${q}`);
+  },
+
+  /** List published legal documents applicable to the current authenticated role */
+  getApplicableDocuments: (clubId?: string | null): Promise<LegalDocumentItem[]> => {
+    const q = clubId ? `?club_id=${clubId}` : '';
+    return apiClient.get<LegalDocumentItem[]>(`/api/v1/legal/applicable-documents${q}`);
   },
 
   /** Check unaccepted/updated documents requiring acceptance */
@@ -263,6 +281,31 @@ export const platformLegalApi = {
   },
   getDocumentByType: (documentType: string): Promise<LegalDocumentDetailResponse> => {
     return apiClient.get<LegalDocumentDetailResponse>(`/api/v1/platform/legal/documents/by-type/${documentType}`);
+  },
+  createDocument: (payload: {
+    document_type: string;
+    title: string;
+    target_audience?: string;
+    applicable_roles?: string[];
+    is_mandatory?: boolean;
+    requires_club_scope?: boolean;
+  }): Promise<LegalDocumentItem> => {
+    return apiClient.post<LegalDocumentItem>('/api/v1/platform/legal/documents', payload);
+  },
+  updateDocument: (
+    documentId: string,
+    payload: {
+      title?: string;
+      target_audience?: string;
+      applicable_roles?: string[];
+      is_mandatory?: boolean;
+      requires_club_scope?: boolean;
+    }
+  ): Promise<LegalDocumentItem> => {
+    return apiClient.patch<LegalDocumentItem>(
+      `/api/v1/platform/legal/documents/${documentId}`,
+      payload
+    );
   },
   createVersion: (
     documentId: string,

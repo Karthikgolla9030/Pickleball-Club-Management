@@ -11,6 +11,9 @@ DEFAULT_LEGAL_DOCUMENTS = [
         "document_type": "player_terms",
         "title": "Player Terms of Service",
         "target_audience": "player",
+        "applicable_roles": ["player"],
+        "is_mandatory": True,
+        "requires_club_scope": False,
         "version": "1.0",
         "change_summary": "Initial baseline Player Terms of Service",
         "content": f"""# {PRODUCT_NAME} — Player Terms of Service
@@ -56,6 +59,14 @@ Welcome to {PRODUCT_NAME} ("Platform"). These Player Terms of Service govern you
         "document_type": "club_terms",
         "title": "Club & Facility Terms of Service",
         "target_audience": "club",
+        "applicable_roles": [
+            "club_owner",
+            "club_manager",
+            "tournament_director",
+            "staff_member",
+        ],
+        "is_mandatory": True,
+        "requires_club_scope": False,
         "version": "1.0",
         "change_summary": "Initial baseline Club & Facility Terms of Service",
         "content": f"""# {PRODUCT_NAME} — Club & Facility Terms of Service
@@ -94,6 +105,16 @@ These Club & Facility Terms of Service govern the onboarding, administration, co
         "document_type": "privacy_policy",
         "title": "Privacy Policy",
         "target_audience": "all",
+        "applicable_roles": [
+            "player",
+            "club_owner",
+            "club_manager",
+            "tournament_director",
+            "staff_member",
+            "platform_admin",
+        ],
+        "is_mandatory": True,
+        "requires_club_scope": False,
         "version": "1.0",
         "change_summary": "Initial baseline Privacy Policy across Player, Club, and Platform Admin",
         "content": f"""# {PRODUCT_NAME} — Privacy Policy
@@ -135,6 +156,9 @@ At {PRODUCT_NAME}, we respect your privacy and are committed to protecting the p
         "document_type": "club_agreement",
         "title": "Club/Facility Operating Agreement",
         "target_audience": "club",
+        "applicable_roles": ["club_owner"],
+        "is_mandatory": True,
+        "requires_club_scope": True,
         "version": "1.0",
         "change_summary": "Initial baseline Club/Facility Operating Agreement",
         "content": f"""# {PRODUCT_NAME} — Club/Facility Operating Agreement
