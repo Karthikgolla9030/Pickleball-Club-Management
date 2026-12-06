@@ -20,8 +20,7 @@ export function resolveRoleContext(params: {
   const memberships = params.memberships || [];
   const isPlatformAdmin = Boolean(
     params.user?.is_platform_admin ||
-      isPlatformAdminEmail(params.user?.email) ||
-      params.activePortal === 'platform'
+      isPlatformAdminEmail(params.user?.email)
   );
   const hasClubStaff = memberships.length > 0 && !isPlatformAdmin;
   const activeMembership = params.activeMembership || memberships[0] || null;

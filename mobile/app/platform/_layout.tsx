@@ -92,6 +92,7 @@ export default function PlatformLayout() {
         <Stack.Screen name="applications" />
         <Stack.Screen name="clubs" />
         <Stack.Screen name="users" />
+        <Stack.Screen name="payments" />
         <Stack.Screen name="audit" />
         <Stack.Screen name="support" />
         <Stack.Screen name="banners" />
