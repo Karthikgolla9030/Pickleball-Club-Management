@@ -549,6 +549,19 @@ export const platformApplicationsApi = {
   },
 };
 
+export interface PlatformPaymentAuditLog {
+  id: string;
+  payment_id: string;
+  from_status: string | null;
+  to_status: string;
+  trigger_source: string;
+  provider_status: string | null;
+  provider_event_id: string | null;
+  actor_user_id: string | null;
+  message: string | null;
+  created_at: string;
+}
+
 export const platformPaymentsApi = {
   /** List cross-club payments & aggregate summary for platform administration */
   listPayments: (params?: {
@@ -586,6 +599,11 @@ export const platformPaymentsApi = {
       `/api/v1/platform/payments/reconcile-pending?limit=${limit}`,
       {}
     );
+  },
+
+  /** Retrieve immutable audit trail for a specific platform payment */
+  getPaymentAuditLogs: (paymentId: string): Promise<PlatformPaymentAuditLog[]> => {
+    return apiClient.get<PlatformPaymentAuditLog[]>(`/api/v1/platform/payments/${paymentId}/audit-logs`);
   },
 };
 

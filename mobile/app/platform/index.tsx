@@ -11,7 +11,7 @@
  * - Preserves real database telemetry, error states, refresh control, and role guards
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Platform,
   RefreshControl,
@@ -20,7 +20,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
   Activity,
   ArrowRight,
@@ -72,16 +72,19 @@ export default function PlatformOverviewScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedOnceRef = useRef(false);
 
   const isMobile = width < 768;
 
-  const fetchOverviewData = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
+  const fetchOverviewData = useCallback(async (isRefresh = false, silent = false) => {
+    if (!silent) {
+      if (isRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
     }
-    setError(null);
 
     try {
       const startTime = Date.now();
@@ -131,18 +134,31 @@ export default function PlatformOverviewScreen() {
         .slice(0, 5);
 
       setRecentDecisions(decisions);
+      hasLoadedOnceRef.current = true;
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || err?.message || 'Failed to load platform overview metrics';
-      setError(msg);
+      if (!silent) {
+        const msg = err?.response?.data?.detail || err?.message || 'Failed to load platform overview metrics';
+        setError(msg);
+      }
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (!silent) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     fetchOverviewData();
   }, [fetchOverviewData]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (hasLoadedOnceRef.current) {
+        fetchOverviewData(false, true);
+      }
+    }, [fetchOverviewData])
+  );
 
   const isHealthy = health?.status === 'ok' && (health?.database === 'ok' || health?.database?.toLowerCase().includes('connected'));
 
@@ -257,26 +273,63 @@ export default function PlatformOverviewScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* ─── PLATFORM PAYMENTS & REVENUE TELEMETRY CARD ─────────────────── */}
+          {/* ─── PLATFORM PAYMENTS & RECONCILIATION SUMMARY CARD ─────────────── */}
           {paymentSummary && (
             <TouchableOpacity
-              style={[styles.statusCard, { marginBottom: 14 }]}
+              style={styles.paymentsCard}
               onPress={() => router.push('/platform/payments' as any)}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Payments and Reconciliation summary"
             >
-              <View style={styles.statusCardHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <CreditCard size={17} color="#0D5C46" />
-                  <AppText style={styles.statusCardTitle}>Payments & Reconciliation</AppText>
+              <View style={styles.paymentsCardHeader}>
+                <View style={styles.paymentsTitleGroup}>
+                  <View style={[styles.paymentsIconBox, { backgroundColor: '#E6F4EA' }]}>
+                    <CreditCard size={17} color="#15803D" />
+                  </View>
+                  <AppText style={styles.paymentsCardTitle}>
+                    Payments & Reconciliation
+                  </AppText>
                 </View>
-                <ChevronRight size={16} color="#0D5C46" />
+                <View style={[styles.metricChevronPill, { backgroundColor: '#ECFDF5' }]}>
+                  <ChevronRight size={14} color="#16A34A" strokeWidth={2.4} />
+                </View>
               </View>
-              <AppText style={[styles.metricValue, { fontSize: 22, marginTop: 4 }]}>
-                {formatCurrency(paymentSummary.net_collected, paymentSummary.currency)} net
-              </AppText>
-              <AppText style={styles.metricSubtitle}>
-                {paymentSummary.succeeded_count} paid • {paymentSummary.pending_count} pending • {paymentSummary.cancelled_count + paymentSummary.expired_count} abandoned/expired
-              </AppText>
+
+              <View style={styles.paymentsPrimaryRow}>
+                <AppText style={styles.paymentsNetValue}>
+                  {formatCurrency(paymentSummary.net_collected, paymentSummary.currency)}
+                </AppText>
+                <AppText style={styles.paymentsNetSuffix}>net collected</AppText>
+              </View>
+
+              <View style={styles.paymentsMetaRow}>
+                <View style={styles.paymentsMetaItem}>
+                  <View style={[styles.paymentsMetaDot, { backgroundColor: '#16A34A' }]} />
+                  <AppText style={styles.paymentsMetaText}>
+                    {paymentSummary.succeeded_count} paid
+                  </AppText>
+                </View>
+                <AppText style={styles.paymentsMetaSep}>•</AppText>
+                <View style={styles.paymentsMetaItem}>
+                  <View
+                    style={[
+                      styles.paymentsMetaDot,
+                      { backgroundColor: paymentSummary.pending_count > 0 ? '#D97706' : '#94A3B8' },
+                    ]}
+                  />
+                  <AppText style={styles.paymentsMetaText}>
+                    {paymentSummary.pending_count} pending
+                  </AppText>
+                </View>
+                <AppText style={styles.paymentsMetaSep}>•</AppText>
+                <View style={styles.paymentsMetaItem}>
+                  <View style={[styles.paymentsMetaDot, { backgroundColor: '#94A3B8' }]} />
+                  <AppText style={styles.paymentsMetaText}>
+                    {paymentSummary.cancelled_count + paymentSummary.expired_count} abandoned/expired
+                  </AppText>
+                </View>
+              </View>
             </TouchableOpacity>
           )}
 
@@ -603,6 +656,103 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#94A3B8',
     marginTop: 4,
+  },
+
+  // ─── Payments & Reconciliation Summary Card ────────────────────────────────
+  paymentsCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    borderWidth: 1,
+    borderColor: '#F1F5F9',
+    gap: 10,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+      },
+      default: {
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 1 },
+        shadowOpacity: 0.03,
+        shadowRadius: 3,
+        elevation: 1,
+      },
+    }),
+  },
+  paymentsCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  paymentsTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+    minWidth: 0,
+  },
+  paymentsIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  paymentsCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+    flexShrink: 1,
+  },
+  paymentsPrimaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    gap: 6,
+    minWidth: 0,
+  },
+  paymentsNetValue: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '700',
+    color: '#0F172A',
+    letterSpacing: -0.4,
+  },
+  paymentsNetSuffix: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#64748B',
+  },
+  paymentsMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    minWidth: 0,
+  },
+  paymentsMetaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+  },
+  paymentsMetaDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    flexShrink: 0,
+  },
+  paymentsMetaText: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  paymentsMetaSep: {
+    fontSize: 11,
+    color: '#CBD5E1',
   },
 
   // ─── System Status Card ─────────────────────────────────────────────────────
