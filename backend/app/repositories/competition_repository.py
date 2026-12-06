@@ -29,12 +29,13 @@ from app.models.user import User
 
 
 def _team_member_options():
-    """Consistent eager load chain for team members → player membership → user → profile."""
-    return selectinload(Team.members).selectinload(
-        TeamMember.player_membership
-    ).selectinload(
-        ClubPlayerMembership.user
-    ).selectinload(User.player_profile)
+    """Consistent eager load chain for team members -> player membership / linked user -> profile."""
+    return selectinload(Team.members).options(
+        selectinload(TeamMember.player_membership)
+        .selectinload(ClubPlayerMembership.user)
+        .selectinload(User.player_profile),
+        selectinload(TeamMember.user).selectinload(User.player_profile),
+    )
 
 
 def _match_options():
@@ -139,10 +140,12 @@ class CompetitionRepository:
         player_membership_id: uuid.UUID | None = None,
         guest_name: str | None = None,
         registration_snapshot: dict | None = None,
+        user_id: uuid.UUID | None = None,
     ) -> TeamMember:
         member = TeamMember(
             team_id=team_id,
             player_membership_id=player_membership_id,
+            user_id=user_id,
             guest_name=guest_name,
             registration_snapshot=registration_snapshot,
         )

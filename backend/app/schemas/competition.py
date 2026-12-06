@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.models.competition import MatchStage, MatchStatus
 
@@ -44,6 +44,16 @@ class TeamResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class GuestTeamMemberInput(BaseModel):
+    """External/guest participant details for manual team creation or reassignment."""
+    full_name: str = Field(..., min_length=1, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    phone_country_code: str | None = Field(default=None, max_length=16)
+    phone: str | None = Field(default=None, max_length=50)
+    gender: str | None = Field(default=None, max_length=20)
+    skill_rating: float | None = Field(default=None, ge=1.0, le=7.0)
+
+
 class TeamCreate(BaseModel):
     """
     Create a team / entry for Round Robin, Pool Play, or Bracket.
@@ -51,20 +61,29 @@ class TeamCreate(BaseModel):
     """
     name: str = Field(..., min_length=1, max_length=255)
     seed: int | None = None
-    player_membership_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=2)
+    player_membership_ids: list[uuid.UUID] = Field(default_factory=list, max_length=2)
+    guest_members: list[GuestTeamMemberInput] | None = None
+
+    @model_validator(mode="after")
+    def validate_member_count(self) -> TeamCreate:
+        total = len(self.player_membership_ids) + len(self.guest_members or [])
+        if total < 1:
+            raise ValueError("Team must include at least 1 player or guest member.")
+        if total > 2:
+            raise ValueError("Team cannot have more than 2 members.")
+        return self
 
 
 class TeamUpdate(BaseModel):
     """
     Update team name or seed before matches are generated.
-    Cannot update player_membership_ids after team creation
-    without using the dedicated member-replace endpoint.
     """
     name: str | None = Field(default=None, min_length=1, max_length=255)
     seed: int | None = None
     player_membership_ids: list[uuid.UUID] | None = Field(
-        default=None, min_length=1, max_length=2
+        default=None, max_length=2
     )
+    guest_members: list[GuestTeamMemberInput] | None = None
 
 
 # ─── Match ────────────────────────────────────────────────────────────────────
@@ -86,7 +105,8 @@ class MatchParticipantUpdate(BaseModel):
 class TeamCustomization(BaseModel):
     id: uuid.UUID
     name: str | None = None
-    player_membership_ids: list[uuid.UUID]
+    player_membership_ids: list[uuid.UUID] = Field(default_factory=list)
+    guest_members: list[GuestTeamMemberInput] | None = None
 
 class CustomizeTeamsRequest(BaseModel):
     teams: list[TeamCustomization]

@@ -53,6 +53,8 @@ class UserRepository:
         email_verified: bool = False,
         phone_verified: bool = False,
         is_verified: bool | None = None,
+        is_registered_account: bool = True,
+        registration_source: str | None = None,
     ) -> User:
         resolved_verified = (
             is_verified if is_verified is not None else (email_verified or phone_verified)
@@ -67,6 +69,8 @@ class UserRepository:
             email_verified=email_verified,
             phone_verified=phone_verified,
             is_verified=resolved_verified,
+            is_registered_account=is_registered_account,
+            registration_source=registration_source,
         )
         self.db.add(user)
         await self.db.flush()  # Get ID without full commit

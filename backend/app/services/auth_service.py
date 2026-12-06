@@ -299,6 +299,8 @@ class AuthService:
                 email_verified=False,
                 phone_verified=False,
                 is_verified=False,
+                is_registered_account=True,
+                registration_source="player_registration",
             )
             await self.player_profile_repo.create(
                 user_id=user.id,

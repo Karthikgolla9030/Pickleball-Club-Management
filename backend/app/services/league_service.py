@@ -887,10 +887,12 @@ class LeagueService:
             )
 
         # Validate team size
-        if len(payload.member_player_membership_ids) != league.team_size:
+        guest_inputs = list(payload.guest_members or [])
+        total_members = len(payload.member_player_membership_ids) + len(guest_inputs)
+        if total_members != league.team_size:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Team must have exactly {league.team_size} members (got {len(payload.member_player_membership_ids)}).",
+                detail=f"Team must have exactly {league.team_size} members (got {total_members}).",
             )
 
         # Validate duplicate player members
@@ -899,6 +901,9 @@ class LeagueService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="A team cannot contain duplicate players.",
             )
+
+        members_data: list[dict[str, Any]] = []
+        seen_user_ids: set[uuid.UUID] = set()
 
         # Validate membership existence, club ownership, and active status
         for pm_id in payload.member_player_membership_ids:
@@ -916,11 +921,82 @@ class LeagueService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Player is already a member of team '{already_team.name}' in this league.",
                 )
+            seen_user_ids.add(pm.user_id)
+            members_data.append({
+                "player_membership_id": pm_id,
+                "user_id": pm.user_id,
+                "guest_name": None,
+                "registration_snapshot": None,
+            })
+
+        if guest_inputs:
+            from app.services.identity_matching import resolve_partner_identity
+            for gm in guest_inputs:
+                matched = await resolve_partner_identity(
+                    self.db,
+                    club_id=club_id,
+                    partner_email=gm.email,
+                    partner_phone=gm.phone,
+                    partner_phone_country_code=gm.phone_country_code,
+                )
+                if matched.club_membership is not None:
+                    g_pm = matched.club_membership
+                    if g_pm.user_id in seen_user_ids:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="A team cannot contain duplicate players.",
+                        )
+                    already_team = await self.league_repo.find_player_team_in_league(league_id, g_pm.id)
+                    if already_team:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Player is already a member of team '{already_team.name}' in this league.",
+                        )
+                    seen_user_ids.add(g_pm.user_id)
+                    members_data.append({
+                        "player_membership_id": g_pm.id,
+                        "user_id": g_pm.user_id,
+                        "guest_name": None,
+                        "registration_snapshot": {"is_guest": False},
+                    })
+                else:
+                    linked_uid = matched.user.id if matched.user else None
+                    if linked_uid:
+                        if linked_uid in seen_user_ids:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="A team cannot contain duplicate players.",
+                            )
+                        dup_team = await self.league_repo.find_user_team_in_league(league_id, linked_uid)
+                        if dup_team:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Player is already a member of team '{dup_team.name}' in this league.",
+                            )
+                        seen_user_ids.add(linked_uid)
+                    clean_g_name = gm.full_name.strip()
+                    g_email = matched.normalized_email or (matched.user.email if matched.user else None)
+                    g_phone = matched.parsed_phone.e164 if matched.parsed_phone else (matched.user.phone_e164 if matched.user else None)
+                    members_data.append({
+                        "player_membership_id": None,
+                        "user_id": linked_uid,
+                        "guest_name": clean_g_name,
+                        "registration_snapshot": {
+                            "full_name": clean_g_name,
+                            "display_name": clean_g_name,
+                            "email": g_email,
+                            "phone": g_phone,
+                            "gender": gm.gender,
+                            "skill_rating": gm.skill_rating,
+                            "is_guest": True,
+                            **({"linked_user_id": str(linked_uid)} if linked_uid else {}),
+                        },
+                    })
 
         team = await self.league_repo.create_team(
             league_id=league_id,
             name=name,
-            member_membership_ids=payload.member_player_membership_ids,
+            members_data=members_data,
             seed=payload.seed,
         )
         await self.db.commit()
@@ -974,9 +1050,98 @@ class LeagueService:
         if payload.seed is not None:
             updates["seed"] = payload.seed
 
+        if payload.member_player_membership_ids is not None or payload.guest_members is not None:
+            matches_count = await self.league_repo.count_all_league_matches(league_id)
+            if matches_count > 0:
+                raise HTTPException(status_code=400, detail="Cannot reassign team members after schedule generation.")
+            pm_ids = list(payload.member_player_membership_ids or [])
+            guest_inputs = list(payload.guest_members or [])
+            if len(pm_ids) + len(guest_inputs) != league.team_size:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Team must have exactly {league.team_size} members.",
+                )
+            if len(set(pm_ids)) != len(pm_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="A team cannot contain duplicate players.",
+                )
+            new_members: list[TeamMember] = []
+            seen_uids: set[uuid.UUID] = set()
+            for pm_id in pm_ids:
+                pm = await self.member_repo.get_by_id(pm_id)
+                if not pm or pm.club_id != club_id or pm.status != PlayerMembershipStatus.ACTIVE:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Player membership {pm_id} is not an active member of this club.",
+                    )
+                already_team = await self.league_repo.find_player_team_in_league(league_id, pm_id)
+                if already_team and already_team.id != team_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Player is already a member of team '{already_team.name}' in this league.",
+                    )
+                seen_uids.add(pm.user_id)
+                new_members.append(TeamMember(team_id=team.id, player_membership_id=pm_id, user_id=pm.user_id))
+            if guest_inputs:
+                from app.services.identity_matching import resolve_partner_identity
+                for gm in guest_inputs:
+                    matched = await resolve_partner_identity(
+                        self.db,
+                        club_id=club_id,
+                        partner_email=gm.email,
+                        partner_phone=gm.phone,
+                        partner_phone_country_code=gm.phone_country_code,
+                    )
+                    if matched.club_membership is not None:
+                        g_pm = matched.club_membership
+                        if g_pm.user_id in seen_uids:
+                            raise HTTPException(status_code=400, detail="A team cannot contain duplicate players.")
+                        already_team = await self.league_repo.find_player_team_in_league(league_id, g_pm.id)
+                        if already_team and already_team.id != team_id:
+                            raise HTTPException(status_code=400, detail=f"Player is already a member of team '{already_team.name}' in this league.")
+                        seen_uids.add(g_pm.user_id)
+                        new_members.append(TeamMember(team_id=team.id, player_membership_id=g_pm.id, user_id=g_pm.user_id, registration_snapshot={"is_guest": False}))
+                    else:
+                        linked_uid = matched.user.id if matched.user else None
+                        if linked_uid:
+                            if linked_uid in seen_uids:
+                                raise HTTPException(status_code=400, detail="A team cannot contain duplicate players.")
+                            dup_team = await self.league_repo.find_user_team_in_league(league_id, linked_uid)
+                            if dup_team and dup_team.id != team_id:
+                                raise HTTPException(status_code=400, detail=f"Player is already a member of team '{dup_team.name}' in this league.")
+                            seen_uids.add(linked_uid)
+                        clean_g_name = gm.full_name.strip()
+                        g_email = matched.normalized_email or (matched.user.email if matched.user else None)
+                        g_phone = matched.parsed_phone.e164 if matched.parsed_phone else (matched.user.phone_e164 if matched.user else None)
+                        new_members.append(
+                            TeamMember(
+                                team_id=team.id,
+                                player_membership_id=None,
+                                user_id=linked_uid,
+                                guest_name=clean_g_name,
+                                registration_snapshot={
+                                    "full_name": clean_g_name,
+                                    "display_name": clean_g_name,
+                                    "email": g_email,
+                                    "phone": g_phone,
+                                    "gender": gm.gender,
+                                    "skill_rating": gm.skill_rating,
+                                    "is_guest": True,
+                                    **({"linked_user_id": str(linked_uid)} if linked_uid else {}),
+                                },
+                            )
+                        )
+            for existing_tm in list(team.members or []):
+                await self.db.delete(existing_tm)
+            await self.db.flush()
+            self.db.add_all(new_members)
+            await self.db.flush()
+
         team = await self.league_repo.update_team(team, **updates)
         await self.db.commit()
-        return self._format_team_response(team)
+        refreshed = await self.league_repo.get_team_by_id(team_id, league_id=league_id)
+        return self._format_team_response(refreshed or team)
 
     async def delete_team(
         self,
@@ -1017,8 +1182,9 @@ class LeagueService:
         for m in team.members:
             snap = getattr(m, "registration_snapshot", None) or {}
             is_guest = m.player_membership_id is None
-            u = m.player_membership.user if (m.player_membership and m.player_membership.user) else None
+            u = (m.player_membership.user if (m.player_membership and m.player_membership.user) else None) or getattr(m, "user", None)
             prof = getattr(u, "player_profile", None) if u else None
+            resolved_uid = (m.player_membership.user_id if m.player_membership else None) or m.user_id
 
             full_name = snap.get("full_name") or (u.full_name if u else None) or m.guest_name
             first_name = snap.get("first_name") or (prof.first_name if prof else None)
@@ -1051,6 +1217,7 @@ class LeagueService:
                 LeagueTeamMemberResponse(
                     id=m.id,
                     player_membership_id=m.player_membership_id,
+                    user_id=resolved_uid,
                     display_name=disp_name,
                     full_name=full_name,
                     first_name=first_name,
@@ -2133,6 +2300,7 @@ class LeagueService:
             members_data = [
                 {
                     "player_membership_id": caller_pm.id,
+                    "user_id": user.id,
                     "guest_name": None,
                     "registration_snapshot": caller_snapshot,
                 }
@@ -2236,11 +2404,16 @@ class LeagueService:
                 partner_snapshot["is_guest"] = False
                 partner_member_data = {
                     "player_membership_id": partner_pm.id,
+                    "user_id": partner_pm.user_id,
                     "guest_name": None,
                     "registration_snapshot": partner_snapshot,
                 }
             else:
-                # Guest / Manual partner (never creates an unverified User account)
+                # Manual / Guest partner entry:
+                # 1. Check whether partner matches an existing genuine registered platform user (by normalized email/phone).
+                # 2. If matched AND an active member of this club, link to their ClubPlayerMembership.
+                # 3. If matched outside this club, link to their existing User account as an external/guest participant.
+                # 4. Otherwise create only a guest participant record — NEVER create a User or ClubPlayerMembership.
                 clean_first = (payload.partner_first_name or "").strip() or None
                 clean_last = (payload.partner_last_name or "").strip() or None
                 raw_full = (payload.partner_name or "").strip()
@@ -2261,147 +2434,226 @@ class LeagueService:
                         detail="You cannot enter yourself as your doubles partner.",
                     )
 
-                guest_email: str | None = None
-                if payload.partner_email and payload.partner_email.strip():
-                    try:
-                        guest_email = normalize_email_address(payload.partner_email)
-                    except ValueError as exc:
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Partner email: {exc}") from exc
-                    if user.email and guest_email == user.email.strip().lower():
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Partner email cannot match your own account email.",
-                        )
-                    # Prevent duplicate registration if email maps to an already registered user or guest in this league
-                    existing_user_by_email = await user_repo.get_by_email(guest_email)
-                    if existing_user_by_email:
-                        existing_pm = await self.member_repo.get_by_user_and_club(
-                            existing_user_by_email.id, league.club_id
-                        )
-                        if existing_pm:
-                            dup_team = await self.league_repo.find_player_team_in_league(
-                                league_id, existing_pm.id
-                            )
-                            if dup_team:
-                                raise HTTPException(
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    detail=f"A player with email '{guest_email}' is already registered in team '{dup_team.name}'.",
-                                )
-
-                guest_parsed_phone = None
-                if payload.partner_phone and payload.partner_phone.strip():
-                    try:
-                        guest_parsed_phone = parse_phone_components(
-                            payload.partner_phone,
-                            country_code=payload.partner_phone_country_code,
-                        )
-                    except ValueError as exc:
-                        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Partner phone: {exc}") from exc
-                    caller_e164 = (
-                        (caller_parsed_phone.e164 if caller_parsed_phone else None)
-                        or (caller_profile.phone if caller_profile else None)
-                        or user.phone_e164
-                    )
-                    if guest_parsed_phone and caller_e164 and guest_parsed_phone.e164 == caller_e164:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail="Partner phone number cannot match your own phone number.",
-                        )
-
-                # Prevent duplicate guest email or phone already registered on another team in this league
-                if guest_email or guest_parsed_phone:
-                    league_teams = await self.league_repo.list_teams_by_league(league_id)
-                    for existing_team in league_teams:
-                        for tm in existing_team.members:
-                            snap = getattr(tm, "registration_snapshot", None) or {}
-                            tm_email = (snap.get("email") or "").strip().lower()
-                            tm_phone = (snap.get("phone") or "").strip()
-                            if guest_email and tm_email == guest_email:
-                                raise HTTPException(
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    detail=f"Partner email '{guest_email}' is already registered in team '{existing_team.name}'.",
-                                )
-                            if guest_parsed_phone and tm_phone == guest_parsed_phone.e164:
-                                raise HTTPException(
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    detail=f"Partner phone number is already registered in team '{existing_team.name}'.",
-                                )
-
-                norm_partner_gender = _normalize_gender_str(payload.partner_gender)
-                if payload.partner_date_of_birth is not None and payload.partner_date_of_birth > date.today():
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Partner date of birth cannot be in the future.",
-                    )
-                guest_dob_age = calculate_age_from_dob(payload.partner_date_of_birth)
-                guest_age = guest_dob_age if guest_dob_age is not None else payload.partner_age
-
-                if min_age_val is not None or max_age_val is not None:
-                    if guest_age is None:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Partner ({clean_partner_name}) date of birth / age is required.",
-                        )
-                    if min_age_val is not None and guest_age < min_age_val:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Minimum age for partner ({clean_partner_name}) is {min_age_val}.",
-                        )
-                    if max_age_val is not None and guest_age > max_age_val:
-                        raise HTTPException(
-                            status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"Maximum age for partner ({clean_partner_name}) is {max_age_val}.",
-                        )
-
-                guest_rating = (
-                    round(float(payload.partner_skill_rating), 2)
-                    if payload.partner_skill_rating is not None
-                    else None
+                caller_e164 = (
+                    (caller_parsed_phone.e164 if caller_parsed_phone else None)
+                    or (caller_profile.phone if caller_profile else None)
+                    or user.phone_e164
                 )
-                if guest_rating is not None and (guest_rating < 1.0 or guest_rating > 5.0):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Partner skill rating cannot exceed 5.0.",
+                from app.services.identity_matching import resolve_partner_identity
+
+                matched = await resolve_partner_identity(
+                    self.db,
+                    club_id=league.club_id,
+                    caller_user=user,
+                    caller_phone_e164=caller_e164,
+                    partner_email=payload.partner_email,
+                    partner_phone=payload.partner_phone,
+                    partner_phone_country_code=payload.partner_phone_country_code,
+                    self_email_error="Partner email cannot match your own account email.",
+                    self_phone_error="Partner phone number cannot match your own phone number.",
+                )
+
+                if matched.club_membership is not None and matched.user is not None:
+                    partner_pm = matched.club_membership
+                    partner_user = matched.user
+                    partner_existing_team = await self.league_repo.find_player_team_in_league(
+                        league_id, partner_pm.id
                     )
-                if skill_mode and min_skill_val is not None and max_skill_val is not None:
-                    _validate_individual_skill_rating(
-                        f"Partner ({clean_partner_name})",
-                        guest_rating,
-                        skill_mode=skill_mode,
-                        min_val=min_skill_val,
-                        max_val=max_skill_val,
+                    if partner_existing_team:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=f"Selected partner is already registered in team '{partner_existing_team.name}'.",
+                        )
+
+                    partner_profile = await profile_repo.get_by_user_id(partner_pm.user_id)
+                    partner_payload_skill = (
+                        round(float(payload.partner_skill_rating), 2)
+                        if payload.partner_skill_rating is not None
+                        else None
+                    )
+                    partner_rating = (
+                        partner_payload_skill
+                        if partner_payload_skill is not None
+                        else (
+                            float(partner_profile.skill_rating)
+                            if partner_profile and partner_profile.skill_rating is not None
+                            else None
+                        )
+                    )
+                    if partner_rating is not None and (partner_rating < 1.0 or partner_rating > 5.0):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Partner skill rating cannot exceed 5.0.",
+                        )
+                    partner_label = (
+                        f"Partner ({partner_user.full_name.strip()})"
+                        if partner_user.full_name
+                        else f"Partner ({clean_partner_name})"
+                    )
+                    if skill_mode and min_skill_val is not None and max_skill_val is not None:
+                        _validate_individual_skill_rating(
+                            partner_label,
+                            partner_rating,
+                            skill_mode=skill_mode,
+                            min_val=min_skill_val,
+                            max_val=max_skill_val,
+                        )
+                    partner_dob_age = calculate_age_from_dob(getattr(partner_profile, "date_of_birth", None))
+                    payload_p_dob_age = calculate_age_from_dob(payload.partner_date_of_birth)
+                    partner_age = (
+                        partner_dob_age
+                        if partner_dob_age is not None
+                        else (payload_p_dob_age if payload_p_dob_age is not None else payload.partner_age)
+                    )
+                    if min_age_val is not None or max_age_val is not None:
+                        if partner_age is None:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Date of birth / age for {partner_label} is required for this league.",
+                            )
+                        if min_age_val is not None and partner_age < min_age_val:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Minimum age for {partner_label} is {min_age_val}.",
+                            )
+                        if max_age_val is not None and partner_age > max_age_val:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Maximum age for {partner_label} is {max_age_val}.",
+                            )
+                    partner_snapshot = build_player_registration_snapshot(
+                        partner_user,
+                        partner_profile,
+                        skill_rating=partner_rating,
+                    )
+                    partner_snapshot["is_guest"] = False
+                    partner_member_data = {
+                        "player_membership_id": partner_pm.id,
+                        "user_id": partner_pm.user_id,
+                        "guest_name": None,
+                        "registration_snapshot": partner_snapshot,
+                    }
+                else:
+                    linked_guest_user = matched.user
+                    guest_email = matched.normalized_email or (
+                        linked_guest_user.email.strip().lower()
+                        if linked_guest_user and linked_guest_user.email
+                        else None
+                    )
+                    guest_parsed_phone = matched.parsed_phone
+                    guest_phone_e164 = (
+                        guest_parsed_phone.e164
+                        if guest_parsed_phone is not None
+                        else (linked_guest_user.phone_e164 if linked_guest_user else None)
                     )
 
-                partner_member_data = {
-                    "player_membership_id": None,
-                    "guest_name": clean_partner_name,
-                    "registration_snapshot": {
-                        "full_name": clean_partner_name,
-                        "display_name": clean_partner_name,
-                        "first_name": clean_first,
-                        "last_name": clean_last,
-                        "email": guest_email,
-                        "phone_country_code": (
-                            guest_parsed_phone.country_code
-                            if guest_parsed_phone
-                            else payload.partner_phone_country_code
-                        ),
-                        "phone": guest_parsed_phone.e164 if guest_parsed_phone else None,
-                        "date_of_birth": (
-                            payload.partner_date_of_birth.isoformat()
-                            if payload.partner_date_of_birth is not None
-                            else None
-                        ),
-                        "age": guest_age,
-                        "gender": norm_partner_gender,
-                        "skill_rating": guest_rating,
-                        "is_guest": True,
-                    },
-                }
+                    if linked_guest_user is not None:
+                        dup_user_team = await self.league_repo.find_user_team_in_league(
+                            league_id, linked_guest_user.id
+                        )
+                        if dup_user_team:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Selected partner is already registered in team '{dup_user_team.name}'.",
+                            )
+
+                    # Prevent duplicate guest email or phone already registered on another team in this league
+                    if guest_email or guest_phone_e164:
+                        league_teams = await self.league_repo.list_teams_by_league(league_id)
+                        for existing_team in league_teams:
+                            for tm in existing_team.members:
+                                snap = getattr(tm, "registration_snapshot", None) or {}
+                                tm_email = (snap.get("email") or "").strip().lower()
+                                tm_phone = (snap.get("phone") or "").strip()
+                                if guest_email and tm_email == guest_email:
+                                    raise HTTPException(
+                                        status_code=status.HTTP_400_BAD_REQUEST,
+                                        detail=f"Partner email '{guest_email}' is already registered in team '{existing_team.name}'.",
+                                    )
+                                if guest_phone_e164 and tm_phone == guest_phone_e164:
+                                    raise HTTPException(
+                                        status_code=status.HTTP_400_BAD_REQUEST,
+                                        detail=f"Partner phone number is already registered in team '{existing_team.name}'.",
+                                    )
+
+                    norm_partner_gender = _normalize_gender_str(payload.partner_gender)
+                    if payload.partner_date_of_birth is not None and payload.partner_date_of_birth > date.today():
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Partner date of birth cannot be in the future.",
+                        )
+                    guest_dob_age = calculate_age_from_dob(payload.partner_date_of_birth)
+                    guest_age = guest_dob_age if guest_dob_age is not None else payload.partner_age
+
+                    if min_age_val is not None or max_age_val is not None:
+                        if guest_age is None:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Partner ({clean_partner_name}) date of birth / age is required.",
+                            )
+                        if min_age_val is not None and guest_age < min_age_val:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Minimum age for partner ({clean_partner_name}) is {min_age_val}.",
+                            )
+                        if max_age_val is not None and guest_age > max_age_val:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail=f"Maximum age for partner ({clean_partner_name}) is {max_age_val}.",
+                            )
+
+                    guest_rating = (
+                        round(float(payload.partner_skill_rating), 2)
+                        if payload.partner_skill_rating is not None
+                        else None
+                    )
+                    if guest_rating is not None and (guest_rating < 1.0 or guest_rating > 5.0):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Partner skill rating cannot exceed 5.0.",
+                        )
+                    if skill_mode and min_skill_val is not None and max_skill_val is not None:
+                        _validate_individual_skill_rating(
+                            f"Partner ({clean_partner_name})",
+                            guest_rating,
+                            skill_mode=skill_mode,
+                            min_val=min_skill_val,
+                            max_val=max_skill_val,
+                        )
+
+                    partner_member_data = {
+                        "player_membership_id": None,
+                        "user_id": linked_guest_user.id if linked_guest_user else None,
+                        "guest_name": clean_partner_name,
+                        "registration_snapshot": {
+                            "full_name": clean_partner_name,
+                            "display_name": clean_partner_name,
+                            "first_name": clean_first,
+                            "last_name": clean_last,
+                            "email": guest_email,
+                            "phone_country_code": (
+                                guest_parsed_phone.country_code
+                                if guest_parsed_phone
+                                else payload.partner_phone_country_code
+                            ),
+                            "phone": guest_phone_e164,
+                            "date_of_birth": (
+                                payload.partner_date_of_birth.isoformat()
+                                if payload.partner_date_of_birth is not None
+                                else None
+                            ),
+                            "age": guest_age,
+                            "gender": norm_partner_gender,
+                            "skill_rating": guest_rating,
+                            "is_guest": True,
+                            **({"linked_user_id": str(linked_guest_user.id)} if linked_guest_user else {}),
+                        },
+                    }
 
             members_data = [
                 {
                     "player_membership_id": caller_pm.id,
+                    "user_id": user.id,
                     "guest_name": None,
                     "registration_snapshot": caller_snapshot,
                 },

@@ -54,6 +54,8 @@ class PlayerSelfRegistrationRequest(BaseModel):
     team_name: str | None = Field(default=None, max_length=255)
     partner_membership_id: UUID | None = None
     partner_email: str | None = Field(default=None, max_length=255)
+    partner_phone_country_code: str | None = Field(default=None, max_length=16)
+    partner_phone: str | None = Field(default=None, max_length=50)
     partner_name: str | None = Field(default=None, max_length=255)
     partner_gender: str | None = Field(default=None, max_length=20)
     skill_level: str | None = Field(default=None, max_length=20)
@@ -70,6 +72,8 @@ class PlayerSelfRegistrationRequest(BaseModel):
     @field_validator(
         "team_name",
         "partner_email",
+        "partner_phone_country_code",
+        "partner_phone",
         "partner_name",
         "partner_gender",
         "skill_level",

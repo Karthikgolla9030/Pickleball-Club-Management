@@ -137,10 +137,10 @@ def _build_team_response(team: Team) -> TeamResponse:
     members = []
     for m in (team.members or []):
         pm = m.player_membership
-        user = pm.user if pm and hasattr(pm, "user") else None
+        linked_user = (pm.user if pm and hasattr(pm, "user") and pm.user else None) or getattr(m, "user", None)
         profile = None
-        if user and hasattr(user, "player_profile"):
-            profile = user.player_profile
+        if linked_user and hasattr(linked_user, "player_profile"):
+            profile = linked_user.player_profile
         snap = m.registration_snapshot or {}
         is_guest = (m.player_membership_id is None) or bool(snap.get("is_guest"))
         raw_skill = (
@@ -148,16 +148,17 @@ def _build_team_response(team: Team) -> TeamResponse:
             if profile and profile.skill_rating is not None
             else snap.get("skill_rating")
         )
+        resolved_uid = (pm.user_id if pm else None) or m.user_id
         members.append(
             TeamMemberResponse(
                 id=m.id,
                 team_id=m.team_id,
                 player_membership_id=m.player_membership_id,
-                user_id=user.id if user else None,
-                user_email=(user.email if user else snap.get("email")),
+                user_id=resolved_uid,
+                user_email=(linked_user.email if linked_user else snap.get("email")),
                 display_name=(
                     (profile.display_name if profile and profile.display_name else None)
-                    or (user.full_name if user else None)
+                    or (linked_user.full_name if linked_user else None)
                     or m.guest_name
                     or snap.get("display_name")
                     or snap.get("full_name")
@@ -533,6 +534,128 @@ class CompetitionService:
             teams = await self._get_valid_confirmed_teams(tournament, teams)
         return [_build_team_response(t) for t in teams]
 
+    async def _resolve_manual_team_members(
+        self,
+        tournament_id: uuid.UUID,
+        club_id: uuid.UUID,
+        expected_size: int,
+        player_membership_ids: list[uuid.UUID],
+        guest_members: list | None = None,
+        exclude_team_id: uuid.UUID | None = None,
+    ) -> list[dict]:
+        """Validate and resolve both club-member and guest/external team members without creating Users."""
+        guest_inputs = list(guest_members or [])
+        total = len(player_membership_ids) + len(guest_inputs)
+        if total != expected_size:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Teams must have exactly {expected_size} player{'s' if expected_size > 1 else ''}",
+            )
+        if len(set(player_membership_ids)) != len(player_membership_ids):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Duplicate player membership IDs in team creation request",
+            )
+
+        resolved: list[dict] = []
+        seen_pm_ids: set[uuid.UUID] = set()
+        seen_user_ids: set[uuid.UUID] = set()
+
+        for pm_id in player_membership_ids:
+            await self._validate_team_member(
+                tournament_id, club_id, pm_id, exclude_team_id=exclude_team_id
+            )
+            pm = await self.player_membership_repo.get_by_id(pm_id)
+            seen_pm_ids.add(pm_id)
+            if pm:
+                seen_user_ids.add(pm.user_id)
+            resolved.append({
+                "player_membership_id": pm_id,
+                "user_id": pm.user_id if pm else None,
+                "guest_name": None,
+                "registration_snapshot": None,
+            })
+
+        if guest_inputs:
+            from app.services.identity_matching import resolve_partner_identity
+            existing_teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
+            for gm in guest_inputs:
+                matched = await resolve_partner_identity(
+                    self.db,
+                    club_id=club_id,
+                    partner_email=gm.email,
+                    partner_phone=gm.phone,
+                    partner_phone_country_code=gm.phone_country_code,
+                )
+                if matched.club_membership is not None:
+                    g_pm = matched.club_membership
+                    if g_pm.id in seen_pm_ids or g_pm.user_id in seen_user_ids:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Duplicate player in team assignment request",
+                        )
+                    await self._validate_team_member(
+                        tournament_id, club_id, g_pm.id, exclude_team_id=exclude_team_id
+                    )
+                    seen_pm_ids.add(g_pm.id)
+                    seen_user_ids.add(g_pm.user_id)
+                    resolved.append({
+                        "player_membership_id": g_pm.id,
+                        "user_id": g_pm.user_id,
+                        "guest_name": None,
+                        "registration_snapshot": None,
+                    })
+                else:
+                    linked_uid = matched.user.id if matched.user else None
+                    g_email = matched.normalized_email or (matched.user.email if matched.user else None)
+                    g_phone = matched.parsed_phone.e164 if matched.parsed_phone else (matched.user.phone_e164 if matched.user else None)
+                    if linked_uid and linked_uid in seen_user_ids:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Duplicate player in team assignment request",
+                        )
+                    for et in existing_teams:
+                        if exclude_team_id and et.id == exclude_team_id:
+                            continue
+                        for em in (et.members or []):
+                            esnap = getattr(em, "registration_snapshot", None) or {}
+                            em_uid = em.user_id or (em.player_membership.user_id if em.player_membership else None)
+                            if linked_uid and em_uid == linked_uid:
+                                raise HTTPException(
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"Selected partner is already on team '{et.name}' in this tournament",
+                                )
+                            if g_email and str(esnap.get("email") or "").strip().lower() == g_email:
+                                raise HTTPException(
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"Partner email '{g_email}' is already on team '{et.name}' in this tournament",
+                                )
+                            if g_phone and str(esnap.get("phone") or "").strip() == g_phone:
+                                raise HTTPException(
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail=f"Partner phone is already on team '{et.name}' in this tournament",
+                                )
+                    if linked_uid:
+                        seen_user_ids.add(linked_uid)
+                    clean_g_name = gm.full_name.strip()
+                    resolved.append({
+                        "player_membership_id": None,
+                        "user_id": linked_uid,
+                        "guest_name": clean_g_name,
+                        "registration_snapshot": {
+                            "full_name": clean_g_name,
+                            "display_name": clean_g_name,
+                            "email": g_email,
+                            "phone": g_phone,
+                            "gender": gm.gender,
+                            "skill_rating": gm.skill_rating,
+                            "is_guest": True,
+                            **({"linked_user_id": str(linked_uid)} if linked_uid else {}),
+                        },
+                    })
+
+        return resolved
+
     async def create_team(
         self,
         club_id: uuid.UUID,
@@ -544,24 +667,14 @@ class CompetitionService:
         self._assert_not_completed_or_cancelled(tournament)
         await self._assert_no_matches_generated(tournament_id)
 
-        # Validate team member count (1 for Singles, 2 for Doubles)
         expected_size = self._get_tournament_team_size(tournament)
-        if len(payload.player_membership_ids) != expected_size:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Teams must have exactly {expected_size} player{'s' if expected_size > 1 else ''}",
-            )
-
-        # Validate no duplicates in the provided list
-        if len(set(payload.player_membership_ids)) != expected_size:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Duplicate player membership IDs in team creation request",
-            )
-
-        # Validate each member: confirmed registration + correct club
-        for pm_id in payload.player_membership_ids:
-            await self._validate_team_member(tournament_id, club_id, pm_id)
+        resolved_members = await self._resolve_manual_team_members(
+            tournament_id=tournament_id,
+            club_id=club_id,
+            expected_size=expected_size,
+            player_membership_ids=payload.player_membership_ids,
+            guest_members=payload.guest_members,
+        )
 
         # Enforce tournament team/entry capacity on manual team creation
         existing_teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
@@ -579,10 +692,13 @@ class CompetitionService:
         )
 
         # Add members
-        for pm_id in payload.player_membership_ids:
+        for rm in resolved_members:
             await self.competition_repo.create_team_member(
                 team_id=team.id,
-                player_membership_id=pm_id,
+                player_membership_id=rm["player_membership_id"],
+                user_id=rm["user_id"],
+                guest_name=rm["guest_name"],
+                registration_snapshot=rm["registration_snapshot"],
             )
 
         team_id = team.id
@@ -619,23 +735,25 @@ class CompetitionService:
         if payload.seed is not None:
             update_fields["seed"] = payload.seed
 
-        if payload.player_membership_ids is not None:
+        if payload.player_membership_ids is not None or payload.guest_members is not None:
             expected_size = self._get_tournament_team_size(tournament)
-            if len(set(payload.player_membership_ids)) != expected_size:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Teams must have exactly {expected_size} unique player{'s' if expected_size > 1 else ''}",
-                )
-            for pm_id in payload.player_membership_ids:
-                await self._validate_team_member(
-                    tournament_id, club_id, pm_id, exclude_team_id=team_id
-                )
+            resolved_members = await self._resolve_manual_team_members(
+                tournament_id=tournament_id,
+                club_id=club_id,
+                expected_size=expected_size,
+                player_membership_ids=list(payload.player_membership_ids or []),
+                guest_members=payload.guest_members,
+                exclude_team_id=team_id,
+            )
             # Replace members
             await self.competition_repo.delete_team_members(team_id)
-            for pm_id in payload.player_membership_ids:
+            for rm in resolved_members:
                 await self.competition_repo.create_team_member(
                     team_id=team_id,
-                    player_membership_id=pm_id,
+                    player_membership_id=rm["player_membership_id"],
+                    user_id=rm["user_id"],
+                    guest_name=rm["guest_name"],
+                    registration_snapshot=rm["registration_snapshot"],
                 )
 
         if update_fields:
@@ -4916,10 +5034,30 @@ class CompetitionService:
         self._assert_not_completed_or_cancelled(tournament)
         if tournament.is_competition_locked:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Competition is locked")
+        expected_size = self._get_tournament_team_size(tournament)
         for t in payload.teams:
-            await self.competition_repo.delete_team_members(t.id)
-            for pm_id in t.player_membership_ids:
-                await self.competition_repo.create_team_member(team_id=t.id, player_membership_id=pm_id)
+            if t.guest_members is not None:
+                resolved_members = await self._resolve_manual_team_members(
+                    tournament_id=tournament_id,
+                    club_id=club_id,
+                    expected_size=expected_size,
+                    player_membership_ids=list(t.player_membership_ids or []),
+                    guest_members=t.guest_members,
+                    exclude_team_id=t.id,
+                )
+                await self.competition_repo.delete_team_members(t.id)
+                for rm in resolved_members:
+                    await self.competition_repo.create_team_member(
+                        team_id=t.id,
+                        player_membership_id=rm["player_membership_id"],
+                        user_id=rm["user_id"],
+                        guest_name=rm["guest_name"],
+                        registration_snapshot=rm["registration_snapshot"],
+                    )
+            else:
+                await self.competition_repo.delete_team_members(t.id)
+                for pm_id in t.player_membership_ids:
+                    await self.competition_repo.create_team_member(team_id=t.id, player_membership_id=pm_id)
             if t.name:
                 team_obj = await self.competition_repo.get_team(t.id)
                 if team_obj:

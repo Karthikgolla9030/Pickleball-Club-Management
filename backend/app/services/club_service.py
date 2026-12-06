@@ -1124,6 +1124,8 @@ class ClubService:
                     email_verified=False,
                     phone_verified=False,
                     is_verified=False,
+                    is_registered_account=True,
+                    registration_source="club_staff",
                 )
             except IntegrityError as exc:
                 await self.db.rollback()

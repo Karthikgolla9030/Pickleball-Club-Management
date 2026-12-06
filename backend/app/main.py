@@ -121,6 +121,8 @@ async def _ensure_platform_admin_exists() -> None:
                 full_name="Platform Administrator",
                 is_active=True,
                 is_verified=True,
+                is_registered_account=True,
+                registration_source="platform_admin",
             )
             session.add(admin)
             await session.commit()

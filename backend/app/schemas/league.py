@@ -159,6 +159,7 @@ class LeagueTeamMemberResponse(BaseModel):
 
     id: uuid.UUID
     player_membership_id: uuid.UUID | None = None
+    user_id: uuid.UUID | None = None
     display_name: str | None = None
     full_name: str | None = None
     first_name: str | None = None
@@ -184,17 +185,29 @@ class LeagueTeamResponse(BaseModel):
     created_at: datetime
 
 
+class LeagueGuestMemberInput(BaseModel):
+    full_name: str = Field(..., min_length=1, max_length=255)
+    email: str | None = Field(default=None, max_length=255)
+    phone_country_code: str | None = Field(default=None, max_length=16)
+    phone: str | None = Field(default=None, max_length=50)
+    gender: str | None = Field(default=None, max_length=20)
+    skill_rating: float | None = Field(default=None, ge=1.0, le=5.0)
+
+
 class LeagueTeamCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     member_player_membership_ids: list[uuid.UUID] = Field(
-        ..., min_length=1, max_length=4, description="Player membership IDs (exactly team_size)"
+        default_factory=list, max_length=4, description="Player membership IDs"
     )
+    guest_members: list[LeagueGuestMemberInput] | None = None
     seed: int | None = None
 
 
 class LeagueTeamUpdateRequest(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=255)
     seed: int | None = None
+    member_player_membership_ids: list[uuid.UUID] | None = Field(default=None, max_length=4)
+    guest_members: list[LeagueGuestMemberInput] | None = None
 
 
 # ─── Match & Week Schemas ─────────────────────────────────────────────────────

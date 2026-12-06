@@ -269,9 +269,11 @@ async def get_platform_overview(
     suspended_clubs = club_counts.get(False, 0)
     total_clubs = active_clubs + suspended_clubs
 
-    # Users
+    # Users (only genuine registered platform accounts)
     user_res = await db.execute(
-        select(User.is_active, func.count(User.id)).group_by(User.is_active)
+        select(User.is_active, func.count(User.id))
+        .where(User.is_registered_account.is_(True))
+        .group_by(User.is_active)
     )
     user_counts = dict(user_res.all())
     active_users = user_counts.get(True, 0)
@@ -519,7 +521,7 @@ async def list_platform_users(
     from app.models.club_membership import ClubMembership
     from app.models.club_player_membership import ClubPlayerMembership
 
-    base_query = select(User)
+    base_query = select(User).where(User.is_registered_account.is_(True))
 
     if club_id is not None:
         base_query = base_query.where(
@@ -613,7 +615,7 @@ async def get_platform_user_detail(
 
     query = (
         select(User)
-        .where(User.id == user_id)
+        .where(User.id == user_id, User.is_registered_account.is_(True))
         .options(
             selectinload(User.club_memberships).selectinload(ClubMembership.club),
             selectinload(User.club_player_memberships).selectinload(ClubPlayerMembership.club),
@@ -1181,6 +1183,8 @@ async def reset_database_endpoint(
             full_name="Platform Administrator",
             is_active=True,
             is_verified=True,
+            is_registered_account=True,
+            registration_source="platform_admin",
         )
         db.add(new_admin)
         await db.commit()

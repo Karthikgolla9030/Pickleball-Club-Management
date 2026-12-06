@@ -36,18 +36,25 @@ from app.models.user import User
 
 def _team_eager_options():
     return [
-        selectinload(Team.members).selectinload(
-            TeamMember.player_membership
-        ).selectinload(
-            ClubPlayerMembership.user
-        ).selectinload(User.player_profile),
+        selectinload(Team.members).options(
+            selectinload(TeamMember.player_membership)
+            .selectinload(ClubPlayerMembership.user)
+            .selectinload(User.player_profile),
+            selectinload(TeamMember.user).selectinload(User.player_profile),
+        ),
     ]
 
 
 def _match_eager_options():
     return [
-        selectinload(Match.team_a).selectinload(Team.members).selectinload(TeamMember.player_membership).selectinload(ClubPlayerMembership.user),
-        selectinload(Match.team_b).selectinload(Team.members).selectinload(TeamMember.player_membership).selectinload(ClubPlayerMembership.user),
+        selectinload(Match.team_a).selectinload(Team.members).options(
+            selectinload(TeamMember.player_membership).selectinload(ClubPlayerMembership.user),
+            selectinload(TeamMember.user),
+        ),
+        selectinload(Match.team_b).selectinload(Team.members).options(
+            selectinload(TeamMember.player_membership).selectinload(ClubPlayerMembership.user),
+            selectinload(TeamMember.user),
+        ),
         selectinload(Match.winner_team),
         selectinload(Match.league_week),
         selectinload(Match.next_match),
@@ -221,6 +228,7 @@ class LeagueRepository:
                     TeamMember(
                         team_id=team.id,
                         player_membership_id=md.get("player_membership_id"),
+                        user_id=md.get("user_id"),
                         guest_name=md.get("guest_name"),
                         registration_snapshot=md.get("registration_snapshot"),
                     )
@@ -356,6 +364,30 @@ class LeagueRepository:
             .where(
                 Team.league_id == league_id,
                 TeamMember.player_membership_id == player_membership_id,
+            )
+            .options(*_team_eager_options())
+        )
+        result = await self.db.execute(stmt)
+        return result.scalars().first()
+
+    async def find_user_team_in_league(
+        self,
+        league_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> Team | None:
+        stmt = (
+            select(Team)
+            .join(TeamMember, TeamMember.team_id == Team.id)
+            .outerjoin(
+                ClubPlayerMembership,
+                TeamMember.player_membership_id == ClubPlayerMembership.id,
+            )
+            .where(
+                Team.league_id == league_id,
+                or_(
+                    TeamMember.user_id == user_id,
+                    ClubPlayerMembership.user_id == user_id,
+                ),
             )
             .options(*_team_eager_options())
         )

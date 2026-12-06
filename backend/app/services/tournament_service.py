@@ -2006,11 +2006,16 @@ class TournamentService:
         partner_user = None
         partner_profile = None
         partner_is_guest = False
+        linked_guest_user = None
         guest_partner_email: str | None = None
+        guest_partner_phone: str | None = None
+        guest_partner_phone_cc: str | None = None
         guest_partner_name: str | None = None
         norm_partner_gender = None
         now_utc = datetime.now(timezone.utc)
         if not is_scramble and not is_singles and payload:
+            has_partner_email = bool(payload.partner_email and payload.partner_email.strip())
+            has_partner_phone = bool(getattr(payload, "partner_phone", None) and str(payload.partner_phone).strip())
             if payload.partner_membership_id:
                 if payload.partner_membership_id == player_membership.id:
                     raise HTTPException(
@@ -2039,48 +2044,45 @@ class TournamentService:
                         detail="Selected partner membership has expired",
                     )
                 partner_user = partner_membership.user
-            elif payload.partner_email and payload.partner_email.strip():
-                from app.core.identity import normalize_email_address
+            elif has_partner_email or has_partner_phone:
+                from app.services.identity_matching import resolve_partner_identity
 
-                try:
-                    target_email = normalize_email_address(payload.partner_email) or payload.partner_email.strip().lower()
-                except ValueError as exc:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=str(exc),
-                    ) from exc
-                if user and user.email and target_email == user.email.strip().lower():
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="You cannot select yourself as a partner",
-                    )
-                existing_partner_user = await self.user_repo.get_by_email(target_email)
-                existing_club_pm = None
-                if existing_partner_user:
-                    candidate_pm = await self.player_membership_repo.get_by_user_and_club(
-                        existing_partner_user.id, tournament.club_id
-                    )
-                    if candidate_pm and candidate_pm.status == PlayerMembershipStatus.ACTIVE:
-                        cand_exp = (
-                            candidate_pm.expires_at.replace(tzinfo=timezone.utc)
-                            if (candidate_pm.expires_at and candidate_pm.expires_at.tzinfo is None)
-                            else candidate_pm.expires_at
-                        )
-                        if cand_exp is None or cand_exp >= now_utc:
-                            existing_club_pm = candidate_pm
-
-                if existing_club_pm is not None:
-                    partner_membership = existing_club_pm
-                    partner_user = existing_partner_user
+                matched = await resolve_partner_identity(
+                    self.db,
+                    club_id=tournament.club_id,
+                    caller_user=user,
+                    caller_phone_e164=(getattr(profile, "phone", None) or getattr(user, "phone_e164", None)),
+                    partner_email=payload.partner_email,
+                    partner_phone=getattr(payload, "partner_phone", None),
+                    partner_phone_country_code=getattr(payload, "partner_phone_country_code", None),
+                    self_email_error="You cannot select yourself as a partner",
+                    self_phone_error="You cannot select yourself as a partner",
+                )
+                if matched.club_membership is not None:
+                    partner_membership = matched.club_membership
+                    partner_user = matched.user
                 else:
                     # Non-member partner (with or without a platform account, or member of another club):
-                    # NEVER auto-create User or ClubPlayerMembership; store as guest partner on this tournament team only.
+                    # NEVER auto-create User or ClubPlayerMembership; store as guest/external participant on this team only.
                     partner_is_guest = True
-                    guest_partner_email = target_email
+                    linked_guest_user = matched.user
+                    guest_partner_email = matched.normalized_email or (
+                        matched.user.email.strip().lower() if matched.user and matched.user.email else None
+                    )
+                    guest_partner_phone = (
+                        matched.parsed_phone.e164
+                        if matched.parsed_phone
+                        else (matched.user.phone_e164 if matched.user else None)
+                    )
+                    guest_partner_phone_cc = (
+                        matched.parsed_phone.country_code
+                        if matched.parsed_phone
+                        else getattr(payload, "partner_phone_country_code", None)
+                    )
                     guest_partner_name = (
                         (payload.partner_name.strip() if getattr(payload, "partner_name", None) and payload.partner_name.strip() else None)
-                        or (existing_partner_user.full_name.strip() if existing_partner_user and existing_partner_user.full_name else None)
-                        or target_email.split("@")[0]
+                        or (matched.user.full_name.strip() if matched.user and matched.user.full_name else None)
+                        or (guest_partner_email.split("@")[0] if guest_partner_email else None)
                         or "Partner"
                     )
             elif getattr(payload, "partner_name", None) and payload.partner_name.strip():
@@ -2178,13 +2180,25 @@ class TournamentService:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail="Selected partner is already registered for this tournament",
                     )
-            elif partner_is_guest and guest_partner_email:
+            elif partner_is_guest and (guest_partner_email or guest_partner_phone or linked_guest_user):
                 existing_teams_check = await self.competition_repo.list_teams_by_tournament(tournament.id)
                 for et in existing_teams_check:
                     for em in (et.members or []):
                         esnap = getattr(em, "registration_snapshot", None) or {}
                         e_email = str(esnap.get("email") or "").strip().lower()
-                        if em.player_membership_id is None and e_email and e_email == guest_partner_email:
+                        e_phone = str(esnap.get("phone") or "").strip()
+                        em_uid = em.user_id or (em.player_membership.user_id if em.player_membership else None)
+                        if linked_guest_user and em_uid == linked_guest_user.id:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Selected partner is already registered for this tournament",
+                            )
+                        if guest_partner_email and e_email and e_email == guest_partner_email:
+                            raise HTTPException(
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                detail="Selected partner is already registered for this tournament",
+                            )
+                        if guest_partner_phone and e_phone and e_phone == guest_partner_phone:
                             raise HTTPException(
                                 status_code=status.HTTP_400_BAD_REQUEST,
                                 detail="Selected partner is already registered for this tournament",
@@ -2428,10 +2442,12 @@ class TournamentService:
                     await self.competition_repo.create_team_member(
                         team_id=created_team.id,
                         player_membership_id=player_membership.id,
+                        user_id=user.id,
                     )
                     await self.competition_repo.create_team_member(
                         team_id=created_team.id,
                         player_membership_id=partner_membership.id,
+                        user_id=partner_membership.user_id,
                     )
 
         elif partner_is_guest and target_status == RegistrationStatus.CONFIRMED:
@@ -2463,9 +2479,12 @@ class TournamentService:
                     "full_name": p_disp_name,
                     "display_name": p_disp_name,
                     "email": guest_partner_email,
+                    "phone_country_code": guest_partner_phone_cc,
+                    "phone": guest_partner_phone,
                     "gender": norm_partner_gender,
                     "skill_rating": partner_rating,
                     "is_guest": True,
+                    **({"linked_user_id": str(linked_guest_user.id)} if linked_guest_user else {}),
                 }
                 created_team = await self.competition_repo.create_team(
                     tournament_id=tournament.id,
@@ -2474,10 +2493,12 @@ class TournamentService:
                 await self.competition_repo.create_team_member(
                     team_id=created_team.id,
                     player_membership_id=player_membership.id,
+                    user_id=user.id,
                 )
                 await self.competition_repo.create_team_member(
                     team_id=created_team.id,
                     player_membership_id=None,
+                    user_id=linked_guest_user.id if linked_guest_user else None,
                     guest_name=p_disp_name,
                     registration_snapshot=guest_snapshot,
                 )

@@ -259,6 +259,8 @@ class ClubApplicationService:
                     is_verified=False,
                     email_verified=False,
                     phone_verified=False,
+                    is_registered_account=True,
+                    registration_source="club_application",
                 )
                 self.db.add(new_user)
                 try:
@@ -481,6 +483,8 @@ class ClubApplicationService:
                     is_verified=False,
                     email_verified=False,
                     phone_verified=False,
+                    is_registered_account=True,
+                    registration_source="club_application",
                 )
                 self.db.add(owner_user)
                 try:

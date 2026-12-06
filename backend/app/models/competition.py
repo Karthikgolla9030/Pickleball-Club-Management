@@ -331,6 +331,13 @@ class TeamMember(Base):
         index=True,
     )
 
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     guest_name: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
@@ -347,6 +354,10 @@ class TeamMember(Base):
     team: Mapped["Team"] = relationship("Team", back_populates="members")
     player_membership: Mapped["ClubPlayerMembership | None"] = relationship(  # noqa: F821
         "ClubPlayerMembership"
+    )
+    user: Mapped["User | None"] = relationship(  # noqa: F821
+        "User",
+        foreign_keys=[user_id],
     )
 
     def __repr__(self) -> str:

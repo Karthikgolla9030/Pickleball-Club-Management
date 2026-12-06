@@ -1589,6 +1589,7 @@ class PaymentService:
                 "partner_name": p_meta.get("partner_name"),
                 "partner_email": p_meta.get("partner_email"),
                 "partner_membership_id": p_meta.get("partner_membership_id"),
+                "partner_phone_country_code": p_meta.get("partner_phone_country_code"),
                 "partner_phone": p_meta.get("partner_phone"),
                 "partner_gender": p_meta.get("partner_gender"),
                 "partner_skill_level": p_meta.get("partner_skill_level"),
@@ -2748,6 +2749,8 @@ class PaymentService:
                 t_payload = PlayerSelfRegistrationRequest(
                     partner_name=meta.get("partner_name"),
                     partner_email=meta.get("partner_email"),
+                    partner_phone_country_code=meta.get("partner_phone_country_code"),
+                    partner_phone=meta.get("partner_phone"),
                     partner_membership_id=partner_mem_id,
                     partner_gender=meta.get("partner_gender"),
                     team_name=meta.get("team_name"),
