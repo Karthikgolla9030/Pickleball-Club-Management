@@ -267,12 +267,7 @@ export const API_ENDPOINTS = {
   NOTIFICATION_MARK_READ: (notificationId: string) => `${API_BASE}/api/v1/notifications/${notificationId}/read`,
   NOTIFICATIONS_MARK_ALL_READ: `${API_BASE}/api/v1/notifications/read-all`,
 
-  // Platform Banners & Universal Ads + Platform Payments
-  PLATFORM_PAYMENTS: `${API_BASE}/api/v1/platform/payments`,
-  PLATFORM_PAYMENTS_SUMMARY: `${API_BASE}/api/v1/platform/payments/summary`,
-  PLATFORM_PAYMENT_RECONCILE: (paymentId: string) => `${API_BASE}/api/v1/platform/payments/${paymentId}/reconcile`,
-  PLATFORM_PAYMENTS_RECONCILE_PENDING: `${API_BASE}/api/v1/platform/payments/reconcile-pending`,
-  PLATFORM_PAYMENT_AUDIT_LOGS: (paymentId: string) => `${API_BASE}/api/v1/platform/payments/${paymentId}/audit-logs`,
+  // Platform Banners & Universal Ads
   PLATFORM_BANNERS: `${API_BASE}/api/v1/platform/banners`,
   PLATFORM_BANNER_DETAIL: (bannerType: string) => `${API_BASE}/api/v1/platform/banners/${bannerType}`,
   PLATFORM_BANNER_UPLOAD: (bannerType: string) => `${API_BASE}/api/v1/platform/banners/${bannerType}/upload`,

@@ -123,10 +123,10 @@ async def dispatch_event(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
+    # Never forward payment.* transaction streams or payment references to Platform Admin sockets
     is_platform_relevant = (
         event_name.startswith(
             (
-                "payment.",
                 "player.membership.",
                 "membership.",
                 "club.staff.",
@@ -137,13 +137,24 @@ async def dispatch_event(
         or event_name == EventType.CLUB_UPDATED.value
     )
 
+    def _build_platform_payload() -> dict[str, Any]:
+        sanitized_data = {
+            k: v
+            for k, v in cleaned_data.items()
+            if k not in ("payment_id", "payment_reference", "payment_status", "amount", "reference")
+        }
+        return {
+            **payload,
+            "data": sanitized_data,
+        }
+
     try:
         if user_id and not club_id:
             # Deliver solely to target user
             await ws_manager.broadcast_to_user(user_id, payload)
             if is_platform_relevant:
                 await ws_manager.broadcast_to_club(
-                    "platform", payload, exclude_user_id=exclude_user_id
+                    "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
                 )
         elif club_id:
             if event_name in (
@@ -158,11 +169,15 @@ async def dispatch_event(
                 # If target user is also specified and might not be subscribed to club channel, also deliver to user
                 if user_id:
                     await ws_manager.broadcast_to_user(user_id, payload)
-                # Deliver payment, club, staff, application & membership lifecycle updates to subscribed Platform Admin sockets
+                # Deliver non-financial club, staff, application & membership lifecycle updates to Platform Admin sockets
                 if is_platform_relevant:
-                    await ws_manager.broadcast_to_club("platform", payload, exclude_user_id=exclude_user_id)
+                    await ws_manager.broadcast_to_club(
+                        "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
+                    )
         elif is_platform_relevant:
-            await ws_manager.broadcast_to_club("platform", payload, exclude_user_id=exclude_user_id)
+            await ws_manager.broadcast_to_club(
+                "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
+            )
         else:
             # Broadcast to all
             await ws_manager.broadcast_all(payload)

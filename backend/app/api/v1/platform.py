@@ -43,11 +43,7 @@ from app.schemas.platform import (
     PlatformOverviewResponse,
     PlatformOverviewTickets,
     PlatformOverviewUsers,
-    PlatformPaymentItem,
-    PlatformPaymentsListResponse,
-    PlatformPaymentsSummaryResponse,
     PlatformPlayerProfile,
-    PlatformReconcileResponse,
     PlatformUserItem,
     PlatformUserPlayerMembership,
     PlatformUsersListResponse,
@@ -483,8 +479,6 @@ async def get_platform_overview(
     runtime_settings = await PlatformSettingsService(db).get_or_create_settings()
     system_status = "maintenance" if runtime_settings.maintenance_mode else "operational"
 
-    payments_summary = await _compute_platform_payment_summary(db)
-
     return PlatformOverviewResponse(
         applications=PlatformOverviewApplications(
             pending=pending_apps,
@@ -515,7 +509,6 @@ async def get_platform_overview(
             closed=t_closed,
             total=total_tickets,
         ),
-        payments=payments_summary,
         system_status=system_status,
     )
 
@@ -1038,7 +1031,10 @@ async def list_platform_audit_logs(
     """Retrieve platform-wide audit logs with server-side filtering."""
     from sqlalchemy import func, or_, select
 
-    base_query = select(PlatformAuditLog)
+    base_query = select(PlatformAuditLog).where(
+        PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
+        ~PlatformAuditLog.action.like("payment.%"),
+    )
 
     if action:
         base_query = base_query.where(PlatformAuditLog.action == action.strip().lower())
@@ -1078,9 +1074,13 @@ async def list_platform_audit_logs(
     result = await db.execute(paginated_query)
     logs = result.scalars().all()
 
-    # Global breakdown counts for filter pills
+    # Global breakdown counts for filter pills (excluding restricted payment records)
     counts_query = (
         select(PlatformAuditLog.action, func.count(PlatformAuditLog.id))
+        .where(
+            PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
+            ~PlatformAuditLog.action.like("payment.%"),
+        )
         .group_by(PlatformAuditLog.action)
     )
     counts_result = await db.execute(counts_query)
@@ -1133,7 +1133,7 @@ async def get_platform_audit_log(
 ) -> PlatformAuditLogItem:
     """Retrieve detailed audit log entry."""
     entry = await db.get(PlatformAuditLog, log_id)
-    if not entry:
+    if not entry or entry.entity_type in ("payment", "platform_payments") or str(entry.action).startswith("payment."):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Audit log entry not found.",
@@ -1871,296 +1871,68 @@ async def platform_list_legal_acceptances(
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# PLATFORM PAYMENTS, RECONCILIATION & FINANCIAL AUDIT
+# RETIRED PLATFORM PAYMENTS & LEDGER ENDPOINTS (SCENARIO A: FINANCIAL PRIVACY)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-
-async def _compute_platform_payment_summary(
-    db: AsyncSession,
-    *,
-    club_id: UUID | None = None,
-) -> PlatformPaymentsSummaryResponse:
-    from decimal import Decimal
-    from sqlalchemy import func, select
-    from app.models.payment import Payment, PaymentStatus
-
-    cnt_stmt = select(Payment.status, func.count(Payment.id)).group_by(Payment.status)
-    if club_id is not None:
-        cnt_stmt = cnt_stmt.where(Payment.club_id == club_id)
-    counts = dict((await db.execute(cnt_stmt)).all())
-
-    pending_sum_stmt = select(func.coalesce(func.sum(Payment.amount), 0)).where(
-        Payment.status.in_([PaymentStatus.PENDING, PaymentStatus.PROCESSING])
-    )
-    collected_sum_stmt = select(func.coalesce(func.sum(Payment.amount), 0)).where(
-        Payment.status.in_([
-            PaymentStatus.SUCCEEDED,
-            PaymentStatus.REFUNDED,
-            PaymentStatus.PARTIALLY_REFUNDED,
-        ])
-    )
-    refunded_sum_stmt = select(func.coalesce(func.sum(Payment.refunded_amount), 0))
-    if club_id is not None:
-        pending_sum_stmt = pending_sum_stmt.where(Payment.club_id == club_id)
-        collected_sum_stmt = collected_sum_stmt.where(Payment.club_id == club_id)
-        refunded_sum_stmt = refunded_sum_stmt.where(Payment.club_id == club_id)
-
-    pending_amount = Decimal(str((await db.execute(pending_sum_stmt)).scalar() or 0))
-    total_collected = Decimal(str((await db.execute(collected_sum_stmt)).scalar() or 0))
-    total_refunded = Decimal(str((await db.execute(refunded_sum_stmt)).scalar() or 0))
-    net_collected = max(Decimal("0.00"), total_collected - total_refunded)
-
-    return PlatformPaymentsSummaryResponse(
-        total_count=sum(counts.values()),
-        initiated_count=counts.get(PaymentStatus.INITIATED, 0),
-        pending_count=counts.get(PaymentStatus.PENDING, 0) + counts.get(PaymentStatus.PROCESSING, 0),
-        succeeded_count=counts.get(PaymentStatus.SUCCEEDED, 0),
-        failed_count=counts.get(PaymentStatus.FAILED, 0),
-        cancelled_count=counts.get(PaymentStatus.CANCELLED, 0),
-        expired_count=counts.get(PaymentStatus.EXPIRED, 0),
-        refunded_count=counts.get(PaymentStatus.REFUNDED, 0) + counts.get(PaymentStatus.PARTIALLY_REFUNDED, 0),
-        pending_amount=pending_amount,
-        total_collected_amount=total_collected,
-        total_refunded_amount=total_refunded,
-        net_collected=net_collected,
-        currency="USD",
-    )
-
-
-def _payment_to_platform_item(p) -> PlatformPaymentItem:
-    from app.schemas.payment import _resolve_payment_labels, resolve_payment_display_data
-
-    display_data = resolve_payment_display_data(p)
-    status_label, method_label, purpose_label = _resolve_payment_labels(p)
-    return PlatformPaymentItem(
-        id=p.id,
-        reference=p.reference,
-        club_id=p.club_id,
-        club_name=p.club.name if getattr(p, "club", None) else None,
-        player_id=p.player_id,
-        player_name=p.player.full_name if getattr(p, "player", None) else None,
-        player_email=p.player.email if getattr(p, "player", None) else None,
-        service_name=display_data["service_name"],
-        activity_title=display_data["activity_title"],
-        amount=p.amount,
-        currency=p.currency,
-        status=p.status.value if hasattr(p.status, "value") else str(p.status),
-        status_label=status_label,
-        purpose=p.purpose.value if hasattr(p.purpose, "value") else str(p.purpose),
-        purpose_label=purpose_label,
-        payment_method=p.payment_method.value if hasattr(p.payment_method, "value") else str(p.payment_method),
-        payment_method_label=method_label,
-        provider=p.provider,
-        provider_order_id=p.provider_order_id,
-        provider_payment_id=p.provider_payment_id,
-        failure_reason=display_data["failure_reason"],
-        refunded_amount=p.refunded_amount,
-        refund_reason=p.refund_reason,
-        reconciliation_attempts=getattr(p, "reconciliation_attempts", 0) or 0,
-        last_reconciliation_error=getattr(p, "last_reconciliation_error", None),
-        fulfillment_status=getattr(p, "fulfillment_status", "pending") or "pending",
-        created_at=p.created_at,
-        paid_at=p.paid_at,
-        cancelled_at=p.cancelled_at,
-        expired_at=getattr(p, "expired_at", None),
-        reconciled_at=getattr(p, "reconciled_at", None),
-    )
+_PLATFORM_PAYMENTS_RESTRICTED_ERROR = HTTPException(
+    status_code=status.HTTP_403_FORBIDDEN,
+    detail=(
+        "Financial transactions belong exclusively to individual clubs and players. "
+        "Platform Administrator access to club or player payment records is disabled."
+    ),
+)
 
 
 @router.get(
     "/payments/summary",
-    response_model=PlatformPaymentsSummaryResponse,
-    summary="Get platform-wide financial & payment summary",
+    include_in_schema=False,
 )
 async def platform_get_payments_summary(
-    club_id: UUID | None = Query(default=None),
     _: User = Depends(get_current_platform_owner),
-    db: AsyncSession = Depends(get_db),
-) -> PlatformPaymentsSummaryResponse:
-    return await _compute_platform_payment_summary(db, club_id=club_id)
+) -> None:
+    raise _PLATFORM_PAYMENTS_RESTRICTED_ERROR
 
 
 @router.get(
     "/payments",
-    response_model=PlatformPaymentsListResponse,
-    summary="List and audit payments across all clubs",
+    include_in_schema=False,
 )
 async def platform_list_payments(
-    club_id: UUID | None = Query(default=None),
-    status_filter: str | None = Query(default=None, alias="status"),
-    purpose: str | None = Query(default=None),
-    search: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=30, ge=1, le=100),
     _: User = Depends(get_current_platform_owner),
-    db: AsyncSession = Depends(get_db),
-) -> PlatformPaymentsListResponse:
-    from sqlalchemy import func, or_, select
-    from sqlalchemy.orm import selectinload
-    from app.models.club import Club
-    from app.models.membership import MemberSubscription
-    from app.models.payment import Payment, PaymentPurpose, PaymentStatus
-
-    filters = []
-    if club_id is not None:
-        filters.append(Payment.club_id == club_id)
-    if status_filter and status_filter != "all":
-        try:
-            filters.append(Payment.status == PaymentStatus(status_filter))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid payment status filter: {status_filter}")
-    if purpose and purpose != "all":
-        try:
-            filters.append(Payment.purpose == PaymentPurpose(purpose))
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid payment purpose filter: {purpose}")
-
-    base_stmt = (
-        select(Payment)
-        .outerjoin(Club, Payment.club_id == Club.id)
-        .outerjoin(User, Payment.player_id == User.id)
-    )
-    count_stmt = (
-        select(func.count(Payment.id))
-        .outerjoin(Club, Payment.club_id == Club.id)
-        .outerjoin(User, Payment.player_id == User.id)
-    )
-    for f in filters:
-        base_stmt = base_stmt.where(f)
-        count_stmt = count_stmt.where(f)
-
-    if search and search.strip():
-        q = f"%{search.strip()}%"
-        search_cond = or_(
-            Payment.reference.ilike(q),
-            Payment.provider_order_id.ilike(q),
-            Payment.provider_payment_id.ilike(q),
-            Club.name.ilike(q),
-            User.email.ilike(q),
-            User.full_name.ilike(q),
-        )
-        base_stmt = base_stmt.where(search_cond)
-        count_stmt = count_stmt.where(search_cond)
-
-    total = int((await db.execute(count_stmt)).scalar() or 0)
-    offset = (page - 1) * page_size
-    stmt = (
-        base_stmt.options(
-            selectinload(Payment.club),
-            selectinload(Payment.player),
-            selectinload(Payment.subscription).selectinload(MemberSubscription.plan),
-            selectinload(Payment.booking),
-            selectinload(Payment.tournament),
-            selectinload(Payment.event),
-            selectinload(Payment.lesson),
-            selectinload(Payment.league),
-        )
-        .order_by(Payment.created_at.desc())
-        .limit(page_size)
-        .offset(offset)
-    )
-    rows = list((await db.execute(stmt)).scalars().all())
-    summary = await _compute_platform_payment_summary(db, club_id=club_id)
-    return PlatformPaymentsListResponse(
-        items=[_payment_to_platform_item(p) for p in rows],
-        total=total,
-        page=page,
-        page_size=page_size,
-        summary=summary,
-    )
-
-
-@router.post(
-    "/payments/{payment_id}/reconcile",
-    response_model=PlatformPaymentItem,
-    summary="Reconcile a specific payment with gateway status as platform owner",
-)
-async def platform_reconcile_payment(
-    payment_id: UUID,
-    current_admin: User = Depends(get_current_platform_owner),
-    db: AsyncSession = Depends(get_db),
-) -> PlatformPaymentItem:
-    from app.repositories.payment_repository import PaymentRepository
-    from app.services.payment_reconciliation import PaymentReconciliationService
-
-    repo = PaymentRepository(db)
-    payment = await repo.get_by_id(payment_id)
-    if not payment:
-        raise HTTPException(status_code=404, detail="Payment record not found")
-
-    changed, action = await PaymentReconciliationService(db).reconcile_payment(
-        payment,
-        trigger_source="platform_admin_reconcile",
-        actor_user_id=current_admin.id,
-        allow_late_recovery=True,
-    )
-    await record_platform_audit_event(
-        db,
-        actor=current_admin,
-        action="payment.reconciled",
-        entity_type="payment",
-        entity_id=str(payment.id),
-        entity_name=payment.reference,
-        details={"changed": changed, "action_taken": action},
-    )
-    await db.commit()
-    fresh = await repo.get_by_id(payment_id)
-    return _payment_to_platform_item(fresh)
+) -> None:
+    raise _PLATFORM_PAYMENTS_RESTRICTED_ERROR
 
 
 @router.post(
     "/payments/reconcile-pending",
-    response_model=PlatformReconcileResponse,
-    summary="Run batch reconciliation across unresolved platform payments",
+    include_in_schema=False,
 )
 async def platform_reconcile_pending_payments(
-    limit: int = Query(default=100, ge=1, le=500),
-    current_admin: User = Depends(get_current_platform_owner),
-    db: AsyncSession = Depends(get_db),
-) -> PlatformReconcileResponse:
-    from app.services.payment_reconciliation import PaymentReconciliationService
+    _: User = Depends(get_current_platform_owner),
+) -> None:
+    raise _PLATFORM_PAYMENTS_RESTRICTED_ERROR
 
-    stats = await PaymentReconciliationService(db).reconcile_unresolved_batch(
-        limit=limit,
-        trigger_source="platform_admin_batch",
-    )
-    await record_platform_audit_event(
-        db,
-        actor=current_admin,
-        action="payment.batch_reconciled",
-        entity_type="platform_payments",
-        entity_id="batch",
-        entity_name="Batch Reconciliation",
-        details=stats,
-    )
-    await db.commit()
-    return PlatformReconcileResponse(
-        **stats,
-        message=(
-            f"Checked {stats['checked']} payments: {stats['succeeded']} confirmed, "
-            f"{stats['cancelled']} cancelled, {stats['expired']} expired, {stats['failed']} failed."
-        ),
-    )
+
+@router.post(
+    "/payments/{payment_id}/reconcile",
+    include_in_schema=False,
+)
+async def platform_reconcile_payment(
+    payment_id: UUID,
+    _: User = Depends(get_current_platform_owner),
+) -> None:
+    raise _PLATFORM_PAYMENTS_RESTRICTED_ERROR
 
 
 @router.get(
     "/payments/{payment_id}/audit-logs",
-    summary="Get immutable lifecycle audit trail for a payment",
+    include_in_schema=False,
 )
 async def platform_get_payment_audit_logs(
     payment_id: UUID,
     _: User = Depends(get_current_platform_owner),
-    db: AsyncSession = Depends(get_db),
-):
-    from app.repositories.payment_repository import PaymentRepository
-    from app.schemas.payment import PaymentAuditLogResponse
-
-    repo = PaymentRepository(db)
-    payment = await repo.get_by_id(payment_id)
-    if not payment:
-        raise HTTPException(status_code=404, detail="Payment record not found")
-    logs = await repo.list_audit_logs(payment_id)
-    return [PaymentAuditLogResponse.model_validate(entry) for entry in logs]
+) -> None:
+    raise _PLATFORM_PAYMENTS_RESTRICTED_ERROR
 
 
 

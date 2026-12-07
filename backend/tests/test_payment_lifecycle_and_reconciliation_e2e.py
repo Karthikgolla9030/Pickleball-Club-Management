@@ -188,18 +188,14 @@ async def test_1_successful_membership_plan_title_and_cross_role_sync(async_clie
     assert ver_res.json()["payment"]["status"] == "succeeded"
     assert ver_res.json()["payment"]["activity_title"] == "Base Plan"
 
-    # Verify Player, Club Overview, Club Payments Summary, and Platform Admin all agree
+    # Verify Player, Club Overview, and Club Payments Summary agree; Platform Admin cannot access club/player ledger
     club_sum = (await async_client.get(f"/api/v1/clubs/{club.id}/payments/summary", headers=make_auth_header(owner))).json()
     assert club_sum["succeeded_count"] == 1
     assert club_sum["pending_count"] == 0
     assert Decimal(str(club_sum["total_amount_collected"])) == Decimal("1048.95")
 
     plat_res = await async_client.get("/api/v1/platform/payments", headers=make_auth_header(admin))
-    assert plat_res.status_code == 200
-    plat_data = plat_res.json()
-    assert plat_data["total"] == 1
-    assert plat_data["summary"]["succeeded_count"] == 1
-    assert Decimal(str(plat_data["summary"]["net_collected"])) == Decimal("1048.95")
+    assert plat_res.status_code == 403
 
     audits = await async_client.get(f"/api/v1/payments/{payment_id}/audit-logs", headers=make_auth_header(player))
     assert audits.status_code == 200
@@ -365,12 +361,17 @@ async def test_4_auto_expiry_backoff_late_recovery_and_refund_flows(async_client
     pay_obj.next_reconciliation_at = datetime.now(timezone.utc) - timedelta(seconds=10)
     await db_session.commit()
 
-    batch_res = await async_client.post(
+    # Platform admin endpoint is retired/forbidden; background reconciliation engine handles expiry sweep
+    plat_batch = await async_client.post(
         "/api/v1/platform/payments/reconcile-pending",
         headers=make_auth_header(admin),
     )
-    assert batch_res.status_code == 200
-    assert batch_res.json()["expired"] >= 1
+    assert plat_batch.status_code == 403
+    batch_stats = await PaymentReconciliationService(db_session).reconcile_unresolved_batch(
+        limit=100,
+        trigger_source="background_scheduler",
+    )
+    assert batch_stats["expired"] >= 1
 
     # B. Safe retry on EXPIRED payment creates a brand new session -> fail it -> late Cashfree webhook recovers!
     retry_res = await async_client.post(
@@ -495,11 +496,10 @@ async def test_4_auto_expiry_backoff_late_recovery_and_refund_flows(async_client
     recovered = (await async_client.get(f"/api/v1/payments/{exp_id}", headers=make_auth_header(player))).json()
     assert recovered["status"] == "succeeded"
 
-    # Platform admin overview reflects updated payments metrics
+    # Platform admin overview must NOT expose club/player payments or financial aggregates
     ov = await async_client.get("/api/v1/platform/overview", headers=make_auth_header(admin))
     assert ov.status_code == 200
-    assert ov.json()["payments"] is not None
-    assert ov.json()["payments"]["refunded_count"] >= 1
+    assert "payments" not in ov.json()
 
 
 @pytest.mark.asyncio

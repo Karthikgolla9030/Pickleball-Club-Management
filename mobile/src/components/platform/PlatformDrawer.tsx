@@ -8,7 +8,7 @@
  * - Clean white header with official Pickleball logo, "Platform Admin" label, and circular close button
  * - Subtle pale-green Platform Owner account panel with Shield icon, badge, and non-truncated wrapping email
  * - "PLATFORM ADMINISTRATION" section header
- * - 7 compact navigation rows with green icon tiles, title, subtitle, and right chevron
+ * - Compact navigation rows with green icon tiles, title, subtitle, and right chevron
  * - Prominent active route indicator with pale-green card background, green border, and left accent bar
  * - Pale-red rounded "Sign Out of Platform" button at the bottom
  * - Smooth animated slide-in, dismiss on backdrop tap, close button, Android back, or Escape key
@@ -32,7 +32,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
   ChevronRight,
-  CreditCard,
   FileText,
   History,
   ImagePlus,
@@ -161,13 +160,6 @@ export function PlatformDrawer({ adminUser, counts }: PlatformDrawerProps) {
       subtitle: 'Cross-club directory',
       route: '/platform/users',
       icon: Users,
-    },
-    {
-      key: 'payments',
-      label: 'Payments & Ledger',
-      subtitle: 'Cross-club revenue & reconciliation',
-      route: '/platform/payments',
-      icon: CreditCard,
     },
     {
       key: 'audit',

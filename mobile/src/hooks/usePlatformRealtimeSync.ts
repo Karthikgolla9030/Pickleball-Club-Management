@@ -8,7 +8,6 @@ const PLATFORM_SYNC_EVENT_PREFIXES = [
   'club_application.',
   'player.membership.',
   'membership.',
-  'payment.',
   'support.',
 ];
 
