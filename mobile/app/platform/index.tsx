@@ -26,11 +26,8 @@ import {
   ArrowRight,
   Building2,
   ChevronRight,
-  CreditCard,
   Database,
-  FileText,
   Server,
-  TrendingUp,
   Users,
 } from 'lucide-react-native';
 
@@ -41,19 +38,12 @@ import {
   PlatformShell,
 } from '@/components';
 import {
-  ClubApplicationResponse,
   SystemHealthResponse,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
 import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
-import type { PlatformPaymentsSummary } from '@/types';
-import { formatCurrency } from '@/utils';
 
 interface OverviewMetrics {
-  totalApplications: number;
-  pendingApplications: number;
-  approvedApplications: number;
-  rejectedApplications: number;
   totalClubs: number;
   activeClubs: number;
   inactiveClubs: number;
@@ -69,8 +59,6 @@ export default function PlatformOverviewScreen() {
   const { width } = useWindowDimensions();
 
   const [metrics, setMetrics] = useState<OverviewMetrics | null>(null);
-  const [paymentSummary, setPaymentSummary] = useState<PlatformPaymentsSummary | null>(null);
-  const [recentDecisions, setRecentDecisions] = useState<ClubApplicationResponse[]>([]);
   const [health, setHealth] = useState<SystemHealthResponse | null>(null);
   const [healthLatencyMs, setHealthLatencyMs] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -92,27 +80,19 @@ export default function PlatformOverviewScreen() {
 
     try {
       const startTime = Date.now();
-      const [overviewRes, appsRes, healthRes] = await Promise.all([
+      const [overviewRes, healthRes] = await Promise.all([
         platformApplicationsApi.getOverview(),
-        platformApplicationsApi.listApplications(undefined, 1, 20),
         platformApplicationsApi.getSystemHealth().catch((e) => ({
           status: 'degraded' as const,
           version: '1.0.0',
           database: `unreachable (${e?.message || 'offline'})`,
         })),
       ]);
-      setPaymentSummary(overviewRes.payments ?? null);
       const latency = Date.now() - startTime;
       setHealthLatencyMs(latency);
       setHealth(healthRes);
 
-      const apps = appsRes.items || [];
-
       setMetrics({
-        totalApplications: overviewRes.applications.total,
-        pendingApplications: overviewRes.applications.pending,
-        approvedApplications: overviewRes.applications.approved,
-        rejectedApplications: overviewRes.applications.rejected,
         totalClubs: overviewRes.clubs.total,
         activeClubs: overviewRes.clubs.active,
         inactiveClubs: overviewRes.clubs.suspended,
@@ -123,13 +103,6 @@ export default function PlatformOverviewScreen() {
         activeClubMemberships: overviewRes.clubs.active_player_memberships,
       });
 
-      // Filter recent admin decisions: apps that were either approved or rejected with reviewed_at
-      const decisions = apps
-        .filter((a) => a.status !== 'pending' && a.reviewed_at)
-        .sort((a, b) => new Date(b.reviewed_at || b.updated_at).getTime() - new Date(a.reviewed_at || a.updated_at).getTime())
-        .slice(0, 5);
-
-      setRecentDecisions(decisions);
       hasLoadedOnceRef.current = true;
     } catch (err: any) {
       if (!silent) {
@@ -230,124 +203,6 @@ export default function PlatformOverviewScreen() {
               </AppText>
             </TouchableOpacity>
           </View>
-
-          {/* ─── 3. CLUB APPLICATIONS SUMMARY CARD ───────────────────────────── */}
-          <TouchableOpacity
-            style={styles.paymentsCard}
-            onPress={() => router.push('/platform/applications?tab=all' as any)}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-            accessibilityLabel={`Club Applications: ${metrics.totalApplications} submitted`}
-          >
-            <View style={styles.paymentsCardHeader}>
-              <View style={styles.paymentsTitleGroup}>
-                <View style={[styles.paymentsIconBox, { backgroundColor: '#F3E8FF' }]}>
-                  <FileText size={17} color="#9333EA" />
-                </View>
-                <AppText style={styles.paymentsCardTitle}>
-                  Club Applications
-                </AppText>
-              </View>
-              <View style={[styles.metricChevronPill, { backgroundColor: '#FAF5FF' }]}>
-                <ChevronRight size={14} color="#9333EA" strokeWidth={2.4} />
-              </View>
-            </View>
-
-            <View style={styles.paymentsPrimaryRow}>
-              <AppText style={styles.paymentsNetValue}>
-                {metrics.totalApplications}
-              </AppText>
-              <AppText style={styles.paymentsNetSuffix}>submitted</AppText>
-            </View>
-
-            <View style={styles.paymentsMetaRow}>
-              <View style={styles.paymentsMetaItem}>
-                <View style={[styles.paymentsMetaDot, { backgroundColor: '#16A34A' }]} />
-                <AppText style={styles.paymentsMetaText}>
-                  {metrics.approvedApplications} approved
-                </AppText>
-              </View>
-              <AppText style={styles.paymentsMetaSep}>•</AppText>
-              <View style={styles.paymentsMetaItem}>
-                <View
-                  style={[
-                    styles.paymentsMetaDot,
-                    { backgroundColor: metrics.pendingApplications > 0 ? '#D97706' : '#94A3B8' },
-                  ]}
-                />
-                <AppText style={styles.paymentsMetaText}>
-                  {metrics.pendingApplications} pending
-                </AppText>
-              </View>
-              <AppText style={styles.paymentsMetaSep}>•</AppText>
-              <View style={styles.paymentsMetaItem}>
-                <View style={[styles.paymentsMetaDot, { backgroundColor: '#DC2626' }]} />
-                <AppText style={styles.paymentsMetaText}>
-                  {metrics.rejectedApplications} rejected
-                </AppText>
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          {/* ─── PLATFORM PAYMENTS & RECONCILIATION SUMMARY CARD ─────────────── */}
-          {paymentSummary && (
-            <TouchableOpacity
-              style={styles.paymentsCard}
-              onPress={() => router.push('/platform/payments' as any)}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Payments and Reconciliation summary"
-            >
-              <View style={styles.paymentsCardHeader}>
-                <View style={styles.paymentsTitleGroup}>
-                  <View style={[styles.paymentsIconBox, { backgroundColor: '#E6F4EA' }]}>
-                    <CreditCard size={17} color="#15803D" />
-                  </View>
-                  <AppText style={styles.paymentsCardTitle}>
-                    Payments & Reconciliation
-                  </AppText>
-                </View>
-                <View style={[styles.metricChevronPill, { backgroundColor: '#ECFDF5' }]}>
-                  <ChevronRight size={14} color="#16A34A" strokeWidth={2.4} />
-                </View>
-              </View>
-
-              <View style={styles.paymentsPrimaryRow}>
-                <AppText style={styles.paymentsNetValue}>
-                  {formatCurrency(paymentSummary.net_collected, paymentSummary.currency)}
-                </AppText>
-                <AppText style={styles.paymentsNetSuffix}>net collected</AppText>
-              </View>
-
-              <View style={styles.paymentsMetaRow}>
-                <View style={styles.paymentsMetaItem}>
-                  <View style={[styles.paymentsMetaDot, { backgroundColor: '#16A34A' }]} />
-                  <AppText style={styles.paymentsMetaText}>
-                    {paymentSummary.succeeded_count} paid
-                  </AppText>
-                </View>
-                <AppText style={styles.paymentsMetaSep}>•</AppText>
-                <View style={styles.paymentsMetaItem}>
-                  <View
-                    style={[
-                      styles.paymentsMetaDot,
-                      { backgroundColor: paymentSummary.pending_count > 0 ? '#D97706' : '#94A3B8' },
-                    ]}
-                  />
-                  <AppText style={styles.paymentsMetaText}>
-                    {paymentSummary.pending_count} pending
-                  </AppText>
-                </View>
-                <AppText style={styles.paymentsMetaSep}>•</AppText>
-                <View style={styles.paymentsMetaItem}>
-                  <View style={[styles.paymentsMetaDot, { backgroundColor: '#94A3B8' }]} />
-                  <AppText style={styles.paymentsMetaText}>
-                    {paymentSummary.cancelled_count + paymentSummary.expired_count} abandoned/expired
-                  </AppText>
-                </View>
-              </View>
-            </TouchableOpacity>
-          )}
 
           {/* ─── SYSTEM STATUS CARD ───────────────────────────────────────────── */}
           <View style={styles.statusCard}>
@@ -467,40 +322,7 @@ export default function PlatformOverviewScreen() {
           </View>
 
           <View style={styles.activityCard}>
-            {/* Row 1: Application updates */}
-            <TouchableOpacity
-              style={styles.activityRow}
-              onPress={() => router.push('/platform/applications?tab=all' as any)}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.activityIconBox, { backgroundColor: '#FEF3C7' }]}>
-                <FileText size={18} color="#D97706" />
-              </View>
-              <View style={styles.activityTextCol}>
-                <AppText style={styles.activityItemTitle} numberOfLines={1}>
-                  {metrics.pendingApplications > 0
-                    ? `${metrics.pendingApplications} pending application${metrics.pendingApplications === 1 ? '' : 's'}`
-                    : recentDecisions.length > 0
-                    ? `${recentDecisions[0].club_name} (${recentDecisions[0].status})`
-                    : 'No recent application updates'}
-                </AppText>
-                <AppText style={styles.activityItemSub} numberOfLines={1}>
-                  {metrics.pendingApplications > 0
-                    ? 'Awaiting platform onboarding review.'
-                    : recentDecisions.length > 0
-                    ? `${recentDecisions[0].applicant_name} • ${new Date(recentDecisions[0].reviewed_at || recentDecisions[0].updated_at).toLocaleDateString()}`
-                    : 'New club applications will appear here.'}
-                </AppText>
-              </View>
-              <View style={styles.activityTrailing}>
-                <AppText style={styles.activityDashText}>-</AppText>
-                <ChevronRight size={15} color="#94A3B8" strokeWidth={2} />
-              </View>
-            </TouchableOpacity>
-
-            <View style={styles.cardDivider} />
-
-            {/* Row 2: Club updates */}
+            {/* Row 1: Club updates */}
             <TouchableOpacity
               style={styles.activityRow}
               onPress={() => router.push('/platform/clubs' as any)}

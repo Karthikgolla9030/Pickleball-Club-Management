@@ -21,6 +21,7 @@ import {
   StyleSheet,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -80,6 +81,9 @@ export default function PlatformApplicationsScreen() {
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string | string[] }>();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const isVeryNarrow = width < 360;
+  const isNarrow = width < 410;
 
   const [filter, setFilter] = useState<FilterTab>(() => parseFilterTab(tab));
   const [allApplications, setAllApplications] = useState<ClubApplicationResponse[]>([]);
@@ -334,8 +338,13 @@ export default function PlatformApplicationsScreen() {
                 </AppText>
               </View>
 
-              {/* 2. Status Filter Chips (Horizontally Scrollable) */}
-              <View style={styles.tabsContainer}>
+              {/* 2. Status Filter Row (Always single horizontal row across mobile & desktop) */}
+              <View
+                style={[
+                  styles.tabsContainer,
+                  isVeryNarrow ? styles.tabsContainerVeryNarrow : isNarrow ? styles.tabsContainerNarrow : null,
+                ]}
+              >
                 {(['pending', 'approved', 'rejected', 'all'] as FilterTab[]).map((tab) => {
                   const isActive = filter === tab;
                   const count = tabCounts[tab];
@@ -343,26 +352,45 @@ export default function PlatformApplicationsScreen() {
                   return (
                     <TouchableOpacity
                       key={tab}
-                      style={[styles.filterTab, isActive && styles.filterTabActive]}
+                      style={[
+                        styles.filterTab,
+                        isVeryNarrow
+                          ? styles.filterTabVeryNarrow
+                          : isNarrow
+                            ? styles.filterTabNarrow
+                            : null,
+                        isActive && styles.filterTabActive,
+                      ]}
                       onPress={() => handleSelectTab(tab)}
                       activeOpacity={0.7}
                       accessibilityRole="tab"
                       accessibilityState={{ selected: isActive }}
                     >
                       <AppText
-                        style={[styles.filterTabText, isActive && styles.filterTabTextActive]}
+                        style={[
+                          styles.filterTabText,
+                          isVeryNarrow
+                            ? styles.filterTabTextVeryNarrow
+                            : isNarrow
+                              ? styles.filterTabTextNarrow
+                              : null,
+                          isActive && styles.filterTabTextActive,
+                        ]}
+                        numberOfLines={1}
                       >
                         {label}
                       </AppText>
                       <View
                         style={[
                           styles.countPill,
+                          isVeryNarrow && styles.countPillVeryNarrow,
                           isActive ? styles.countPillActive : styles.countPillInactive,
                         ]}
                       >
                         <AppText
                           style={[
                             styles.countPillText,
+                            isVeryNarrow && styles.countPillTextVeryNarrow,
                             isActive ? styles.countPillTextActive : styles.countPillTextInactive,
                           ]}
                         >
@@ -833,23 +861,44 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  // ─── Filter Tabs (Wrapping row) ───────────────────────────────────────────
+  // ─── Filter Tabs (Single horizontal row, no wrapping/scrolling) ────────────
   tabsContainer: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     alignItems: 'center',
-    gap: 7,
+    justifyContent: 'space-between',
+    gap: 8,
     marginBottom: 12,
     width: '100%',
   },
+  tabsContainerNarrow: {
+    gap: 6,
+  },
+  tabsContainerVeryNarrow: {
+    gap: 4,
+  },
   filterTab: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    minHeight: 34,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 18,
     backgroundColor: '#F1F5F9',
+  },
+  filterTabNarrow: {
+    paddingHorizontal: 7,
+    gap: 4,
+  },
+  filterTabVeryNarrow: {
+    paddingHorizontal: 5,
+    gap: 3,
+    minHeight: 32,
   },
   filterTabActive: {
     backgroundColor: '#15803D',
@@ -858,6 +907,13 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '600',
     color: '#334155',
+    flexShrink: 0,
+  },
+  filterTabTextNarrow: {
+    fontSize: 11.5,
+  },
+  filterTabTextVeryNarrow: {
+    fontSize: 11,
   },
   filterTabTextActive: {
     color: '#FFFFFF',
@@ -869,6 +925,11 @@ const styles = StyleSheet.create({
     minWidth: 18,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  countPillVeryNarrow: {
+    paddingHorizontal: 4,
+    minWidth: 15,
   },
   countPillInactive: {
     backgroundColor: '#E2E8F0',
@@ -880,6 +941,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#475569',
+  },
+  countPillTextVeryNarrow: {
+    fontSize: 10,
   },
   countPillTextActive: {
     color: '#FFFFFF',
