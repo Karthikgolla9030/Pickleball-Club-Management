@@ -109,6 +109,72 @@ function parseStatusParam(raw?: string | string[]): StatusFilter {
   return 'all';
 }
 
+function getRoleSummaryLabels(role: RoleFilter): {
+  title: string;
+  subtitle: string;
+  totalLabel: string;
+  activeLabel: string;
+  inactiveLabel: string;
+  chipLabel: string;
+} {
+  switch (role) {
+    case 'player':
+      return {
+        title: 'Registered Players',
+        subtitle: 'Genuine authenticated player accounts',
+        totalLabel: 'Total Player Accounts',
+        activeLabel: 'Active Player Accounts',
+        inactiveLabel: 'Inactive Player Accounts',
+        chipLabel: 'Players',
+      };
+    case 'staff':
+      return {
+        title: 'Club Staff',
+        subtitle: 'Club owners, managers, and staff accounts',
+        totalLabel: 'Total Staff Accounts',
+        activeLabel: 'Active Staff Accounts',
+        inactiveLabel: 'Inactive Staff Accounts',
+        chipLabel: 'Club Staff',
+      };
+    case 'club_owner':
+      return {
+        title: 'Club Owners',
+        subtitle: 'Accounts holding club owner roles',
+        totalLabel: 'Total Owner Accounts',
+        activeLabel: 'Active Owner Accounts',
+        inactiveLabel: 'Inactive Owner Accounts',
+        chipLabel: 'Club Owners',
+      };
+    case 'platform_admin':
+      return {
+        title: 'Platform Admins',
+        subtitle: 'Authorized platform administrator accounts',
+        totalLabel: 'Total Admin Accounts',
+        activeLabel: 'Active Admin Accounts',
+        inactiveLabel: 'Inactive Admin Accounts',
+        chipLabel: 'Platform Admins',
+      };
+    case 'club_applicant':
+      return {
+        title: 'Club Applicants',
+        subtitle: 'Facility registration applicant accounts',
+        totalLabel: 'Total Applicant Accounts',
+        activeLabel: 'Active Applicant Accounts',
+        inactiveLabel: 'Inactive Applicant Accounts',
+        chipLabel: 'Club Applicants',
+      };
+    default:
+      return {
+        title: 'Users',
+        subtitle: 'Manage all platform accounts and their access',
+        totalLabel: 'Total Accounts',
+        activeLabel: 'Active Accounts',
+        inactiveLabel: 'Inactive Accounts',
+        chipLabel: 'All Accounts',
+      };
+  }
+}
+
 function getRoleTheme(role?: string): { bg: string; text: string } {
   switch (role) {
     case 'platform_admin':
@@ -211,16 +277,47 @@ export default function PlatformUsersScreen() {
   });
 
   useEffect(() => {
-    if (roleParam !== undefined) {
-      setRoleFilter(parseRoleParam(roleParam));
-    }
+    setRoleFilter(parseRoleParam(roleParam));
   }, [roleParam]);
 
   useEffect(() => {
-    if (tabParam !== undefined) {
-      setStatusFilter(parseStatusParam(tabParam));
-    }
+    setStatusFilter(parseStatusParam(tabParam));
   }, [tabParam]);
+
+  const applyRoleFilter = useCallback(
+    (nextRole: RoleFilter) => {
+      setRoleFilter(nextRole);
+      try {
+        router.setParams({ role: nextRole === 'all' ? undefined : nextRole });
+      } catch {
+        // Ignore if router param mutation is unavailable
+      }
+    },
+    [router]
+  );
+
+  const applyStatusFilter = useCallback(
+    (nextStatus: StatusFilter) => {
+      setStatusFilter(nextStatus);
+      try {
+        router.setParams({ tab: nextStatus === 'all' ? undefined : nextStatus });
+      } catch {
+        // Ignore if router param mutation is unavailable
+      }
+    },
+    [router]
+  );
+
+  const clearAllFilters = useCallback(() => {
+    setRoleFilter('all');
+    setStatusFilter('all');
+    setVerificationFilter('all');
+    try {
+      router.setParams({ role: undefined, tab: undefined });
+    } catch {
+      // Ignore
+    }
+  }, [router]);
 
   // User detail inspection modal
   const [selectedUser, setSelectedUser] = useState<PlatformUserItem | null>(null);
@@ -251,6 +348,12 @@ export default function PlatformUsersScreen() {
             statusFilter === 'active'
               ? true
               : statusFilter === 'inactive'
+                ? false
+                : undefined,
+          isVerified:
+            verificationFilter === 'verified'
+              ? true
+              : verificationFilter === 'unverified'
                 ? false
                 : undefined,
           role: roleFilter !== 'all' ? roleFilter : undefined,
@@ -294,7 +397,7 @@ export default function PlatformUsersScreen() {
         setIsLoadingMore(false);
       }
     },
-    [statusFilter, roleFilter, searchQuery]
+    [statusFilter, roleFilter, verificationFilter, searchQuery]
   );
 
   const didMountRef = useRef(false);
@@ -312,16 +415,7 @@ export default function PlatformUsersScreen() {
 
   usePlatformRealtimeSync(() => fetchUsers(true, 1), true);
 
-  // Verification filter applies smoothly on loaded records
-  const filteredUsers = useMemo(() => {
-    if (verificationFilter === 'verified') {
-      return allUsers.filter((u) => u.is_verified);
-    }
-    if (verificationFilter === 'unverified') {
-      return allUsers.filter((u) => !u.is_verified);
-    }
-    return allUsers;
-  }, [allUsers, verificationFilter]);
+  const filteredUsers = allUsers;
 
   const copyToClipboard = (text: string, label: string) => {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -336,6 +430,7 @@ export default function PlatformUsersScreen() {
   const isNarrowPhone = width < 380;
   const isSuperNarrow = width < 340;
   const hasActiveAdvancedFilters = roleFilter !== 'all' || verificationFilter !== 'all';
+  const roleCopy = useMemo(() => getRoleSummaryLabels(roleFilter), [roleFilter]);
 
   return (
     <PlatformShell
@@ -360,48 +455,48 @@ export default function PlatformUsersScreen() {
           <View style={styles.headerContainer}>
             {/* 1. Page Heading */}
             <View style={styles.headerSection}>
-              <AppText style={styles.screenTitle}>Users</AppText>
+              <AppText style={styles.screenTitle}>{roleCopy.title}</AppText>
               <AppText style={styles.screenSubtitle}>
-                Manage all platform accounts and their access
+                {roleCopy.subtitle}
               </AppText>
             </View>
 
-            {/* 2. Account Summary Cards (Total = Active + Inactive) */}
+            {/* 2. Account Summary Cards (Total = Active + Inactive for current role scope) */}
             <View style={styles.summaryCardsRow}>
-              {/* Total Accounts */}
+              {/* Total */}
               <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
                 <View style={[styles.summaryIconBox, { backgroundColor: '#E6F4EA' }]}>
                   <Users size={19} color="#16A34A" strokeWidth={2.2} />
                 </View>
                 <View style={styles.summaryTextBox}>
-                  <AppText style={styles.summaryLabel} numberOfLines={1}>
-                    Total Accounts
+                  <AppText style={styles.summaryLabel}>
+                    {roleCopy.totalLabel}
                   </AppText>
                   <AppText style={styles.summaryValue}>{platformMetrics.total}</AppText>
                 </View>
               </View>
 
-              {/* Active Accounts */}
+              {/* Active */}
               <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
                 <View style={[styles.summaryIconBox, { backgroundColor: '#E0F2FE' }]}>
                   <User size={19} color="#0284C7" strokeWidth={2.2} />
                 </View>
                 <View style={styles.summaryTextBox}>
-                  <AppText style={styles.summaryLabel} numberOfLines={1}>
-                    Active Accounts
+                  <AppText style={styles.summaryLabel}>
+                    {roleCopy.activeLabel}
                   </AppText>
                   <AppText style={styles.summaryValue}>{platformMetrics.active}</AppText>
                 </View>
               </View>
 
-              {/* Inactive Accounts */}
+              {/* Inactive */}
               <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
                 <View style={[styles.summaryIconBox, { backgroundColor: '#FEF3C7' }]}>
                   <ShieldAlert size={19} color="#D97706" strokeWidth={2.2} />
                 </View>
                 <View style={styles.summaryTextBox}>
-                  <AppText style={styles.summaryLabel} numberOfLines={1}>
-                    Inactive Accounts
+                  <AppText style={styles.summaryLabel}>
+                    {roleCopy.inactiveLabel}
                   </AppText>
                   <AppText style={styles.summaryValue}>{platformMetrics.inactive}</AppText>
                 </View>
@@ -421,7 +516,7 @@ export default function PlatformUsersScreen() {
                   styles.filterTab,
                   statusFilter === 'all' ? styles.filterTabActive : styles.filterTabInactive,
                 ]}
-                onPress={() => setStatusFilter('all')}
+                onPress={() => applyStatusFilter('all')}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: statusFilter === 'all' }}
@@ -434,7 +529,7 @@ export default function PlatformUsersScreen() {
                       : styles.filterTabTextInactive,
                   ]}
                 >
-                  All Accounts
+                  {roleFilter === 'all' ? 'All Accounts' : 'All'}
                 </AppText>
                 <View
                   style={[
@@ -463,7 +558,7 @@ export default function PlatformUsersScreen() {
                   styles.filterTab,
                   statusFilter === 'active' ? styles.filterTabActive : styles.filterTabInactive,
                 ]}
-                onPress={() => setStatusFilter('active')}
+                onPress={() => applyStatusFilter('active')}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: statusFilter === 'active' }}
@@ -505,7 +600,7 @@ export default function PlatformUsersScreen() {
                   styles.filterTab,
                   statusFilter === 'inactive' ? styles.filterTabActive : styles.filterTabInactive,
                 ]}
-                onPress={() => setStatusFilter('inactive')}
+                onPress={() => applyStatusFilter('inactive')}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: statusFilter === 'inactive' }}
@@ -576,24 +671,35 @@ export default function PlatformUsersScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Active filters notice */}
+            {/* Compact inline filter chips (unobtrusive, individual clear) */}
             {hasActiveAdvancedFilters && (
-              <View style={styles.activeFilterNotice}>
-                <AppText style={styles.activeFilterNoticeText}>
-                  Filters active:{' '}
-                  {roleFilter !== 'all' ? `Role: ${roleFilter}` : ''}
-                  {roleFilter !== 'all' && verificationFilter !== 'all' ? ' · ' : ''}
-                  {verificationFilter !== 'all' ? `Status: ${verificationFilter}` : ''}
-                </AppText>
-                <TouchableOpacity
-                  onPress={() => {
-                    setRoleFilter('all');
-                    setVerificationFilter('all');
-                  }}
-                  hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                >
-                  <AppText style={styles.clearFilterText}>Reset</AppText>
-                </TouchableOpacity>
+              <View style={styles.compactChipsRow}>
+                {roleFilter !== 'all' && (
+                  <TouchableOpacity
+                    style={styles.compactChip}
+                    onPress={() => applyRoleFilter('all')}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Clear ${roleCopy.chipLabel} filter`}
+                  >
+                    <AppText style={styles.compactChipText}>{roleCopy.chipLabel}</AppText>
+                    <X size={13} color="#15803D" strokeWidth={2.4} />
+                  </TouchableOpacity>
+                )}
+                {verificationFilter !== 'all' && (
+                  <TouchableOpacity
+                    style={styles.compactChip}
+                    onPress={() => setVerificationFilter('all')}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Clear ${verificationFilter} filter`}
+                  >
+                    <AppText style={styles.compactChipText}>
+                      {verificationFilter === 'verified' ? 'Verified' : 'Unverified'}
+                    </AppText>
+                    <X size={13} color="#15803D" strokeWidth={2.4} />
+                  </TouchableOpacity>
+                )}
               </View>
             )}
           </View>
@@ -898,7 +1004,7 @@ export default function PlatformUsersScreen() {
                     styles.modalFilterPill,
                     roleFilter === 'all' && styles.modalFilterPillActive,
                   ]}
-                  onPress={() => setRoleFilter('all')}
+                  onPress={() => applyRoleFilter('all')}
                 >
                   <AppText
                     style={[
@@ -906,7 +1012,7 @@ export default function PlatformUsersScreen() {
                       roleFilter === 'all' && styles.modalFilterPillTextActive,
                     ]}
                   >
-                    All Roles
+                    All Accounts
                   </AppText>
                 </TouchableOpacity>
 
@@ -915,7 +1021,7 @@ export default function PlatformUsersScreen() {
                     styles.modalFilterPill,
                     roleFilter === 'player' && styles.modalFilterPillActive,
                   ]}
-                  onPress={() => setRoleFilter('player')}
+                  onPress={() => applyRoleFilter('player')}
                 >
                   <AppText
                     style={[
@@ -923,7 +1029,7 @@ export default function PlatformUsersScreen() {
                       roleFilter === 'player' && styles.modalFilterPillTextActive,
                     ]}
                   >
-                    Players ({platformMetrics.registeredPlayers})
+                    Players
                   </AppText>
                 </TouchableOpacity>
 
@@ -932,7 +1038,7 @@ export default function PlatformUsersScreen() {
                     styles.modalFilterPill,
                     roleFilter === 'staff' && styles.modalFilterPillActive,
                   ]}
-                  onPress={() => setRoleFilter('staff')}
+                  onPress={() => applyRoleFilter('staff')}
                 >
                   <AppText
                     style={[
@@ -940,7 +1046,7 @@ export default function PlatformUsersScreen() {
                       roleFilter === 'staff' && styles.modalFilterPillTextActive,
                     ]}
                   >
-                    Club Staff ({platformMetrics.staff})
+                    Club Staff
                   </AppText>
                 </TouchableOpacity>
 
@@ -949,7 +1055,7 @@ export default function PlatformUsersScreen() {
                     styles.modalFilterPill,
                     roleFilter === 'club_owner' && styles.modalFilterPillActive,
                   ]}
-                  onPress={() => setRoleFilter('club_owner')}
+                  onPress={() => applyRoleFilter('club_owner')}
                 >
                   <AppText
                     style={[
@@ -966,7 +1072,7 @@ export default function PlatformUsersScreen() {
                     styles.modalFilterPill,
                     roleFilter === 'platform_admin' && styles.modalFilterPillActive,
                   ]}
-                  onPress={() => setRoleFilter('platform_admin')}
+                  onPress={() => applyRoleFilter('platform_admin')}
                 >
                   <AppText
                     style={[
@@ -974,28 +1080,81 @@ export default function PlatformUsersScreen() {
                       roleFilter === 'platform_admin' && styles.modalFilterPillTextActive,
                     ]}
                   >
-                    Platform Admins ({platformMetrics.admins})
+                    Platform Admins
                   </AppText>
                 </TouchableOpacity>
 
-                {platformMetrics.applicants > 0 && (
-                  <TouchableOpacity
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    roleFilter === 'club_applicant' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => applyRoleFilter('club_applicant')}
+                >
+                  <AppText
                     style={[
-                      styles.modalFilterPill,
-                      roleFilter === 'club_applicant' && styles.modalFilterPillActive,
+                      styles.modalFilterPillText,
+                      roleFilter === 'club_applicant' && styles.modalFilterPillTextActive,
                     ]}
-                    onPress={() => setRoleFilter('club_applicant')}
                   >
-                    <AppText
-                      style={[
-                        styles.modalFilterPillText,
-                        roleFilter === 'club_applicant' && styles.modalFilterPillTextActive,
-                      ]}
-                    >
-                      Applicants ({platformMetrics.applicants})
-                    </AppText>
-                  </TouchableOpacity>
-                )}
+                    Club Applicants
+                  </AppText>
+                </TouchableOpacity>
+              </View>
+
+              {/* Status Filter */}
+              <AppText style={[styles.filterGroupTitle, { marginTop: 14 }]}>
+                Account Status
+              </AppText>
+              <View style={styles.filterPillGroup}>
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    statusFilter === 'all' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => applyStatusFilter('all')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      statusFilter === 'all' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    All Statuses
+                  </AppText>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    statusFilter === 'active' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => applyStatusFilter('active')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      statusFilter === 'active' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    Active Only
+                  </AppText>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    statusFilter === 'inactive' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => applyStatusFilter('inactive')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      statusFilter === 'inactive' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    Inactive Only
+                  </AppText>
+                </TouchableOpacity>
               </View>
 
               {/* Verification Filter */}
@@ -1060,12 +1219,11 @@ export default function PlatformUsersScreen() {
               <TouchableOpacity
                 style={styles.filterResetBtn}
                 onPress={() => {
-                  setRoleFilter('all');
-                  setVerificationFilter('all');
+                  clearAllFilters();
                   setIsFilterModalOpen(false);
                 }}
               >
-                <AppText style={styles.filterResetText}>Reset All</AppText>
+                <AppText style={styles.filterResetText}>Clear filters</AppText>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -1519,27 +1677,29 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#15803D',
   },
-  activeFilterNotice: {
+  compactChipsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#E6F4EA',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 8,
+    gap: 8,
     marginBottom: 12,
     width: '100%',
   },
-  activeFilterNoticeText: {
-    fontSize: 12,
-    color: '#15803D',
-    fontWeight: '600',
+  compactChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
   },
-  clearFilterText: {
+  compactChipText: {
     fontSize: 12,
+    fontWeight: '600',
     color: '#15803D',
-    fontWeight: '700',
-    textDecorationLine: 'underline',
   },
 
   // ─── User Account Cards (Full width with 16px outer shell gutter) ──────────

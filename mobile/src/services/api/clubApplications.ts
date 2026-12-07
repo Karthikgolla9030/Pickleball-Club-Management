@@ -173,6 +173,7 @@ export interface PlatformUsersSummary {
   club_staff: number;
   platform_admins: number;
   club_applicants: number;
+  filtered_role?: string | null;
 }
 
 export interface PlatformUserItem {
@@ -477,6 +478,7 @@ export const platformApplicationsApi = {
     pageSize?: number;
     search?: string;
     isActive?: boolean;
+    isVerified?: boolean;
     clubId?: string;
     role?: string;
   }): Promise<PlatformUsersListResponse> => {
@@ -485,6 +487,7 @@ export const platformApplicationsApi = {
     if (params?.pageSize) query.append('page_size', String(params.pageSize));
     if (params?.search && params.search.trim()) query.append('search', params.search.trim());
     if (params?.isActive !== undefined) query.append('is_active', String(params.isActive));
+    if (params?.isVerified !== undefined) query.append('is_verified', String(params.isVerified));
     if (params?.clubId) query.append('club_id', params.clubId);
     if (params?.role) query.append('role', params.role);
     return apiClient.get<PlatformUsersListResponse>(`/api/v1/platform/users?${query.toString()}`);

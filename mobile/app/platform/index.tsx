@@ -182,31 +182,11 @@ export default function PlatformOverviewScreen() {
             </AppText>
           </View>
 
-          {/* ─── 2X2 METRIC CARDS GRID ────────────────────────────────────────── */}
+          {/* ─── 1 & 2: REGISTERED CLUBS & REGISTERED PLAYERS ───────────────── */}
           <View style={styles.metricGrid}>
-            {/* Top-Left: Pending Applications */}
+            {/* 1. Registered Clubs */}
             <TouchableOpacity
-              style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardDesktop]}
-              onPress={() => router.push('/platform/applications?tab=pending' as any)}
-              activeOpacity={0.8}
-              accessibilityLabel={`Pending Applications: ${metrics.pendingApplications}`}
-              accessibilityRole="button"
-            >
-              <View style={styles.metricCardTopRow}>
-                <View style={[styles.metricIconBox, { backgroundColor: '#FEF3C7' }]}>
-                  <FileText size={19} color="#D97706" />
-                </View>
-                <View style={[styles.metricChevronPill, { backgroundColor: '#ECFDF5' }]}>
-                  <ChevronRight size={13} color="#16A34A" strokeWidth={2.4} />
-                </View>
-              </View>
-              <AppText style={styles.metricValue}>{metrics.pendingApplications}</AppText>
-              <AppText style={styles.metricLabel}>Pending Applications</AppText>
-            </TouchableOpacity>
-
-            {/* Top-Right: Registered Clubs */}
-            <TouchableOpacity
-              style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardDesktop]}
+              style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardHalfDesktop]}
               onPress={() => router.push('/platform/clubs' as any)}
               activeOpacity={0.8}
               accessibilityLabel={`Registered Clubs: ${metrics.totalClubs}`}
@@ -227,93 +207,87 @@ export default function PlatformOverviewScreen() {
               </AppText>
             </TouchableOpacity>
 
-            {/* Bottom-Left: Registered Players (+ direct Total Accounts link) */}
-            <View
-              style={[
-                styles.metricCard,
-                isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
-              ]}
+            {/* 2. Registered Players */}
+            <TouchableOpacity
+              style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardHalfDesktop]}
+              onPress={() => router.push('/platform/users?role=player' as any)}
+              activeOpacity={0.8}
+              accessibilityLabel={`Registered Players: ${metrics.registeredPlayers}`}
+              accessibilityRole="button"
             >
-              <TouchableOpacity
-                onPress={() => router.push('/platform/users?role=player' as any)}
-                activeOpacity={0.8}
-                accessibilityLabel={`Registered Players: ${metrics.registeredPlayers}`}
-                accessibilityRole="button"
-              >
-                <View style={styles.metricCardTopRow}>
-                  <View style={[styles.metricIconBox, { backgroundColor: '#E0F2FE' }]}>
-                    <Users size={19} color="#0284C7" />
-                  </View>
-                  <View style={[styles.metricChevronPill, { backgroundColor: '#EFF6FF' }]}>
-                    <ChevronRight size={13} color="#0284C7" strokeWidth={2.4} />
-                  </View>
+              <View style={styles.metricCardTopRow}>
+                <View style={[styles.metricIconBox, { backgroundColor: '#E0F2FE' }]}>
+                  <Users size={19} color="#0284C7" />
                 </View>
-                <AppText style={styles.metricValue}>{metrics.registeredPlayers}</AppText>
-                <AppText style={styles.metricLabel}>Registered Players</AppText>
-              </TouchableOpacity>
-              <View style={styles.metricFooterPills}>
-                <TouchableOpacity
-                  onPress={() => router.push('/platform/users?tab=all' as any)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`View all ${metrics.totalUsers} platform accounts`}
-                >
-                  <AppText style={styles.metricLinkText}>
-                    {metrics.totalUsers} total accounts
-                  </AppText>
-                </TouchableOpacity>
+                <View style={[styles.metricChevronPill, { backgroundColor: '#EFF6FF' }]}>
+                  <ChevronRight size={13} color="#0284C7" strokeWidth={2.4} />
+                </View>
+              </View>
+              <AppText style={styles.metricValue}>{metrics.registeredPlayers}</AppText>
+              <AppText style={styles.metricLabel}>Registered Players</AppText>
+              <AppText style={styles.metricSubtitle}>
+                Verified role accounts
+              </AppText>
+            </TouchableOpacity>
+          </View>
+
+          {/* ─── 3. CLUB APPLICATIONS SUMMARY CARD ───────────────────────────── */}
+          <TouchableOpacity
+            style={styles.paymentsCard}
+            onPress={() => router.push('/platform/applications?tab=all' as any)}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Club Applications: ${metrics.totalApplications} submitted`}
+          >
+            <View style={styles.paymentsCardHeader}>
+              <View style={styles.paymentsTitleGroup}>
+                <View style={[styles.paymentsIconBox, { backgroundColor: '#F3E8FF' }]}>
+                  <FileText size={17} color="#9333EA" />
+                </View>
+                <AppText style={styles.paymentsCardTitle}>
+                  Club Applications
+                </AppText>
+              </View>
+              <View style={[styles.metricChevronPill, { backgroundColor: '#FAF5FF' }]}>
+                <ChevronRight size={14} color="#9333EA" strokeWidth={2.4} />
               </View>
             </View>
 
-            {/* Bottom-Right: Lifetime Applications (+ direct Approved / Rejected links) */}
-            <View
-              style={[
-                styles.metricCard,
-                isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
-              ]}
-            >
-              <TouchableOpacity
-                onPress={() => router.push('/platform/applications?tab=all' as any)}
-                activeOpacity={0.8}
-                accessibilityLabel={`Lifetime Applications: ${metrics.totalApplications}`}
-                accessibilityRole="button"
-              >
-                <View style={styles.metricCardTopRow}>
-                  <View style={[styles.metricIconBox, { backgroundColor: '#F3E8FF' }]}>
-                    <TrendingUp size={19} color="#9333EA" />
-                  </View>
-                  <View style={[styles.metricChevronPill, { backgroundColor: '#FAF5FF' }]}>
-                    <ChevronRight size={13} color="#9333EA" strokeWidth={2.4} />
-                  </View>
-                </View>
-                <AppText style={styles.metricValue}>{metrics.totalApplications}</AppText>
-                <AppText style={styles.metricLabel}>Lifetime Applications</AppText>
-              </TouchableOpacity>
-              <View style={styles.metricFooterPills}>
-                <TouchableOpacity
-                  onPress={() => router.push('/platform/applications?tab=approved' as any)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${metrics.approvedApplications} approved applications`}
-                >
-                  <AppText style={styles.metricLinkText}>
-                    {metrics.approvedApplications} approved
-                  </AppText>
-                </TouchableOpacity>
-                <AppText style={styles.metricLinkSep}>•</AppText>
-                <TouchableOpacity
-                  onPress={() => router.push('/platform/applications?tab=rejected' as any)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${metrics.rejectedApplications} rejected applications`}
-                >
-                  <AppText style={styles.metricLinkText}>
-                    {metrics.rejectedApplications} rejected
-                  </AppText>
-                </TouchableOpacity>
+            <View style={styles.paymentsPrimaryRow}>
+              <AppText style={styles.paymentsNetValue}>
+                {metrics.totalApplications}
+              </AppText>
+              <AppText style={styles.paymentsNetSuffix}>submitted</AppText>
+            </View>
+
+            <View style={styles.paymentsMetaRow}>
+              <View style={styles.paymentsMetaItem}>
+                <View style={[styles.paymentsMetaDot, { backgroundColor: '#16A34A' }]} />
+                <AppText style={styles.paymentsMetaText}>
+                  {metrics.approvedApplications} approved
+                </AppText>
+              </View>
+              <AppText style={styles.paymentsMetaSep}>•</AppText>
+              <View style={styles.paymentsMetaItem}>
+                <View
+                  style={[
+                    styles.paymentsMetaDot,
+                    { backgroundColor: metrics.pendingApplications > 0 ? '#D97706' : '#94A3B8' },
+                  ]}
+                />
+                <AppText style={styles.paymentsMetaText}>
+                  {metrics.pendingApplications} pending
+                </AppText>
+              </View>
+              <AppText style={styles.paymentsMetaSep}>•</AppText>
+              <View style={styles.paymentsMetaItem}>
+                <View style={[styles.paymentsMetaDot, { backgroundColor: '#DC2626' }]} />
+                <AppText style={styles.paymentsMetaText}>
+                  {metrics.rejectedApplications} rejected
+                </AppText>
               </View>
             </View>
-          </View>
+          </TouchableOpacity>
 
           {/* ─── PLATFORM PAYMENTS & RECONCILIATION SUMMARY CARD ─────────────── */}
           {paymentSummary && (
@@ -496,7 +470,7 @@ export default function PlatformOverviewScreen() {
             {/* Row 1: Application updates */}
             <TouchableOpacity
               style={styles.activityRow}
-              onPress={() => router.push('/platform/applications' as any)}
+              onPress={() => router.push('/platform/applications?tab=all' as any)}
               activeOpacity={0.7}
             >
               <View style={[styles.activityIconBox, { backgroundColor: '#FEF3C7' }]}>
@@ -558,7 +532,7 @@ export default function PlatformOverviewScreen() {
             {/* Row 3: User updates */}
             <TouchableOpacity
               style={styles.activityRow}
-              onPress={() => router.push('/platform/users?tab=all' as any)}
+              onPress={() => router.push('/platform/users?role=player' as any)}
               activeOpacity={0.7}
             >
               <View style={[styles.activityIconBox, { backgroundColor: '#E0F2FE' }]}>
@@ -566,14 +540,14 @@ export default function PlatformOverviewScreen() {
               </View>
               <View style={styles.activityTextCol}>
                 <AppText style={styles.activityItemTitle} numberOfLines={1}>
-                  {metrics.totalUsers > 0
-                    ? `${metrics.registeredPlayers} registered player${metrics.registeredPlayers === 1 ? '' : 's'} • ${metrics.totalUsers} accounts`
-                    : 'No recent user updates'}
+                  {metrics.registeredPlayers > 0
+                    ? `${metrics.registeredPlayers} registered player${metrics.registeredPlayers === 1 ? '' : 's'}`
+                    : 'No registered players yet'}
                 </AppText>
                 <AppText style={styles.activityItemSub} numberOfLines={1}>
-                  {metrics.totalUsers > 0
-                    ? `${metrics.activeUsers} active • ${metrics.inactiveUsers} inactive`
-                    : 'User activity will appear here.'}
+                  {metrics.registeredPlayers > 0
+                    ? 'Tap to view player accounts'
+                    : 'Registered player accounts will appear here.'}
                 </AppText>
               </View>
               <View style={styles.activityTrailing}>
@@ -661,6 +635,9 @@ const styles = StyleSheet.create({
   },
   metricCardDesktop: {
     width: '23.5%',
+  },
+  metricCardHalfDesktop: {
+    width: '48.8%',
   },
   metricCardTopRow: {
     flexDirection: 'row',

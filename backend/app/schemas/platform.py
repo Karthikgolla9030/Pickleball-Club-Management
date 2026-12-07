@@ -51,7 +51,7 @@ class PlatformPlayerProfile(BaseModel):
 
 
 class PlatformUsersSummary(BaseModel):
-    """Aggregate summary counts across all genuine registered platform accounts."""
+    """Aggregate summary counts matching the active Users directory filter scope."""
     total: int = 0
     active: int = 0
     inactive: int = 0
@@ -59,6 +59,7 @@ class PlatformUsersSummary(BaseModel):
     club_staff: int = 0
     platform_admins: int = 0
     club_applicants: int = 0
+    filtered_role: str | None = None
 
 
 class PlatformUserItem(BaseModel):

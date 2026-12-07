@@ -241,7 +241,6 @@ export default function PlatformClubsScreen() {
   const activeCount = clubsSummary?.active_facilities ?? clubs.filter((c) => c.is_active).length;
   const inactiveCount = clubsSummary?.inactive_facilities ?? clubs.filter((c) => !c.is_active).length;
   const totalCount = clubsSummary?.total_facilities ?? clubs.length;
-  const registeredPlayersCount = clubsSummary?.registered_player_accounts ?? 0;
 
   const filteredClubs = clubs
     .filter((c) => {
@@ -294,7 +293,7 @@ export default function PlatformClubsScreen() {
                 </AppText>
               </View>
 
-              {/* 2x2 Summary Metrics Grid */}
+              {/* Facility Summary Metrics Grid */}
               <View style={styles.kpiGrid}>
                 {/* Total Facilities */}
                 <View style={[styles.kpiCard, isMobile ? styles.kpiCardMobile : styles.kpiCardDesktop]}>
@@ -326,17 +325,6 @@ export default function PlatformClubsScreen() {
                   <View style={styles.kpiTextBox}>
                     <AppText style={styles.kpiLabel}>Inactive / Suspended</AppText>
                     <AppText style={styles.kpiValue}>{inactiveCount}</AppText>
-                  </View>
-                </View>
-
-                {/* Registered Players */}
-                <View style={[styles.kpiCard, isMobile ? styles.kpiCardMobile : styles.kpiCardDesktop]}>
-                  <View style={[styles.kpiIconBox, { backgroundColor: '#F3E8FF' }]}>
-                    <User size={20} color="#9333EA" />
-                  </View>
-                  <View style={styles.kpiTextBox}>
-                    <AppText style={styles.kpiLabel}>Registered Players</AppText>
-                    <AppText style={styles.kpiValue}>{registeredPlayersCount}</AppText>
                   </View>
                 </View>
               </View>
@@ -1142,12 +1130,11 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  // ─── 2x2 KPI Grid ──────────────────────────────────────────────────────────
+  // ─── Facility KPI Grid ─────────────────────────────────────────────────────
   kpiGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    rowGap: 10,
+    gap: 10,
     marginBottom: 16,
   },
   kpiCard: {
@@ -1173,10 +1160,13 @@ const styles = StyleSheet.create({
     }),
   },
   kpiCardMobile: {
-    width: '48.5%',
+    flexGrow: 1,
+    flexBasis: '46%',
+    minWidth: 132,
   },
   kpiCardDesktop: {
-    width: '23.8%',
+    flex: 1,
+    minWidth: 0,
   },
   kpiIconBox: {
     width: 38,

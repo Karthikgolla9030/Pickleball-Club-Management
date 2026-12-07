@@ -251,51 +251,65 @@ def _get_platform_owner_emails() -> set[str]:
 def _platform_admin_sql_condition(owner_emails: set[str]):
     from sqlalchemy import func, or_
 
+    src_expr = func.coalesce(User.registration_source, "")
+    email_expr = func.lower(func.trim(func.coalesce(User.email, "")))
     if owner_emails:
         return or_(
-            User.registration_source == "platform_admin",
-            func.lower(func.trim(User.email)).in_(owner_emails),
+            src_expr == "platform_admin",
+            email_expr.in_(owner_emails),
         )
-    return User.registration_source == "platform_admin"
+    return src_expr == "platform_admin"
 
 
 def _player_sql_conditions(owner_emails: set[str]):
-    from sqlalchemy import and_, or_, select
+    from sqlalchemy import and_, exists, func, not_, or_, select
     from app.models.club_membership import ClubMembership
     from app.models.club_player_membership import ClubPlayerMembership
 
+    src_expr = func.coalesce(User.registration_source, "")
     is_admin_cond = _platform_admin_sql_condition(owner_emails)
-    has_staff_cond = User.id.in_(select(ClubMembership.user_id))
-    has_player_membership_cond = User.id.in_(select(ClubPlayerMembership.user_id))
+    has_staff_cond = exists(select(ClubMembership.id).where(ClubMembership.user_id == User.id))
+    has_player_membership_cond = exists(
+        select(ClubPlayerMembership.id).where(ClubPlayerMembership.user_id == User.id)
+    )
     is_applicant_cond = and_(
-        ~is_admin_cond,
-        ~has_staff_cond,
-        User.registration_source == "club_application",
-        ~has_player_membership_cond,
+        not_(is_admin_cond),
+        not_(has_staff_cond),
+        src_expr == "club_application",
+        not_(has_player_membership_cond),
     )
     is_player_cond = and_(
-        ~is_admin_cond,
-        ~has_staff_cond,
+        not_(is_admin_cond),
+        not_(has_staff_cond),
         or_(
-            User.registration_source != "club_application",
-            User.registration_source.is_(None),
+            src_expr != "club_application",
             has_player_membership_cond,
         ),
     )
     return is_admin_cond, has_staff_cond, is_applicant_cond, is_player_cond
 
 
-async def _compute_platform_user_summary(db: AsyncSession) -> PlatformUsersSummary:
-    from sqlalchemy import and_, func, select
+async def _compute_platform_user_summary(
+    db: AsyncSession,
+    base_scope_query=None,
+    filtered_role: str | None = None,
+) -> PlatformUsersSummary:
+    from sqlalchemy import and_, func, not_, select
 
     owner_emails = _get_platform_owner_emails()
     is_admin_cond, has_staff_cond, is_applicant_cond, is_player_cond = _player_sql_conditions(
         owner_emails
     )
 
+    if base_scope_query is None:
+        base_scope_query = select(User).where(User.is_registered_account.is_(True))
+
+    scope_ids_subq = base_scope_query.with_only_columns(User.id).order_by(None).subquery()
+    in_scope = User.id.in_(select(scope_ids_subq.c.id))
+
     user_res = await db.execute(
-        select(User.is_active, func.count(User.id))
-        .where(User.is_registered_account.is_(True))
+        select(User.is_active, func.count(func.distinct(User.id)))
+        .where(in_scope)
         .group_by(User.is_active)
     )
     user_counts = dict(user_res.all())
@@ -305,8 +319,8 @@ async def _compute_platform_user_summary(db: AsyncSession) -> PlatformUsersSumma
 
     platform_admins = (
         await db.scalar(
-            select(func.count(User.id)).where(
-                User.is_registered_account.is_(True),
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
                 is_admin_cond,
             )
         )
@@ -314,9 +328,9 @@ async def _compute_platform_user_summary(db: AsyncSession) -> PlatformUsersSumma
     )
     club_staff = (
         await db.scalar(
-            select(func.count(User.id)).where(
-                User.is_registered_account.is_(True),
-                ~is_admin_cond,
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
+                not_(is_admin_cond),
                 has_staff_cond,
             )
         )
@@ -324,8 +338,8 @@ async def _compute_platform_user_summary(db: AsyncSession) -> PlatformUsersSumma
     )
     club_applicants = (
         await db.scalar(
-            select(func.count(User.id)).where(
-                User.is_registered_account.is_(True),
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
                 is_applicant_cond,
             )
         )
@@ -333,8 +347,8 @@ async def _compute_platform_user_summary(db: AsyncSession) -> PlatformUsersSumma
     )
     registered_players = (
         await db.scalar(
-            select(func.count(User.id)).where(
-                User.is_registered_account.is_(True),
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
                 is_player_cond,
             )
         )
@@ -349,6 +363,7 @@ async def _compute_platform_user_summary(db: AsyncSession) -> PlatformUsersSumma
         club_staff=club_staff,
         platform_admins=platform_admins,
         club_applicants=club_applicants,
+        filtered_role=filtered_role,
     )
 
 
@@ -751,13 +766,14 @@ async def list_platform_users(
     page_size: int = Query(default=50, ge=1, le=100, description="Items per page"),
     search: str | None = Query(default=None, description="Search by name, email, or exact user ID"),
     is_active: bool | None = Query(default=None, description="Filter by active status"),
+    is_verified: bool | None = Query(default=None, description="Filter by verification status"),
     club_id: UUID | None = Query(default=None, description="Filter users with memberships in club"),
     role: str | None = Query(default=None, description="Filter by platform role, staff role, 'staff', or 'player'"),
     current_platform_owner: User = Depends(get_current_platform_owner),
     db: AsyncSession = Depends(get_db),
 ) -> PlatformUsersListResponse:
-    """Retrieve platform-wide user directory with memberships."""
-    from sqlalchemy import and_, func, or_, select
+    """Retrieve platform-wide user directory with memberships and scope-consistent summary counts."""
+    from sqlalchemy import and_, exists, func, not_, or_, select
     from sqlalchemy.orm import selectinload
     from app.models.club_membership import ClubMembership
     from app.models.club_player_membership import ClubPlayerMembership
@@ -767,39 +783,54 @@ async def list_platform_users(
         owner_emails
     )
 
-    base_query = select(User).where(User.is_registered_account.is_(True))
+    scope_query = select(User).where(User.is_registered_account.is_(True))
 
     if club_id is not None:
-        base_query = base_query.where(
+        scope_query = scope_query.where(
             or_(
-                User.id.in_(
-                    select(ClubMembership.user_id).where(ClubMembership.club_id == club_id)
+                exists(
+                    select(ClubMembership.id).where(
+                        ClubMembership.user_id == User.id,
+                        ClubMembership.club_id == club_id,
+                    )
                 ),
-                User.id.in_(
-                    select(ClubPlayerMembership.user_id).where(ClubPlayerMembership.club_id == club_id)
+                exists(
+                    select(ClubPlayerMembership.id).where(
+                        ClubPlayerMembership.user_id == User.id,
+                        ClubPlayerMembership.club_id == club_id,
+                    )
                 ),
             )
         )
 
+    normalized_role: str | None = None
     if role is not None and role.strip():
         clean_role = role.strip().lower()
-        if clean_role == "platform_admin":
-            base_query = base_query.where(is_admin_cond)
-        elif clean_role == "staff":
-            base_query = base_query.where(and_(~is_admin_cond, has_staff_cond))
-        elif clean_role == "club_applicant":
-            base_query = base_query.where(is_applicant_cond)
-        elif clean_role == "player":
-            base_query = base_query.where(is_player_cond)
-        else:
-            base_query = base_query.where(
-                User.id.in_(
-                    select(ClubMembership.user_id).where(ClubMembership.role == clean_role)
+        if clean_role != "all":
+            normalized_role = clean_role
+            if clean_role == "platform_admin":
+                scope_query = scope_query.where(is_admin_cond)
+            elif clean_role == "staff":
+                scope_query = scope_query.where(and_(not_(is_admin_cond), has_staff_cond))
+            elif clean_role == "club_applicant":
+                scope_query = scope_query.where(is_applicant_cond)
+            elif clean_role == "player":
+                scope_query = scope_query.where(is_player_cond)
+            else:
+                scope_query = scope_query.where(
+                    and_(
+                        not_(is_admin_cond),
+                        exists(
+                            select(ClubMembership.id).where(
+                                ClubMembership.user_id == User.id,
+                                ClubMembership.role == clean_role,
+                            )
+                        ),
+                    )
                 )
-            )
 
-    if is_active is not None:
-        base_query = base_query.where(User.is_active == is_active)
+    if is_verified is not None:
+        scope_query = scope_query.where(User.is_verified == is_verified)
 
     if search and search.strip():
         term = search.strip()
@@ -812,7 +843,17 @@ async def list_platform_users(
             search_filter = or_(search_filter, User.id == val_uuid)
         except (ValueError, TypeError):
             pass
-        base_query = base_query.where(search_filter)
+        scope_query = scope_query.where(search_filter)
+
+    user_summary = await _compute_platform_user_summary(
+        db,
+        base_scope_query=scope_query,
+        filtered_role=normalized_role,
+    )
+
+    base_query = scope_query
+    if is_active is not None:
+        base_query = base_query.where(User.is_active == is_active)
 
     count_query = select(func.count()).select_from(base_query.subquery())
     total_result = await db.execute(count_query)
@@ -831,7 +872,6 @@ async def list_platform_users(
     )
     users_result = await db.execute(paginated_query)
     users = users_result.scalars().all()
-    user_summary = await _compute_platform_user_summary(db)
 
     return PlatformUsersListResponse(
         items=[_map_user_to_platform_item(u, owner_emails=owner_emails) for u in users],

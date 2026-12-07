@@ -939,7 +939,17 @@ async def test_platform_admin_overview_clubs_users_applications_audit(
     assert (await async_client.post(f"/api/v1/player/clubs/{club_a.id}/join", headers=make_auth_header(multi_id))).status_code == 201
     assert (await async_client.post(f"/api/v1/player/clubs/{club_b.id}/join", headers=make_auth_header(multi_id))).status_code == 201
 
-    # Add an expired & an inactive membership to Alpha Club (must NOT inflate active_members_count)
+    # Add a legacy registered player with registration_source=None (pre-migration row)
+    # and a dormant player to verify SQL NULL handling & active/inactive player counts.
+    legacy_player = User(
+        email="legacy.player@example.com",
+        hashed_password=hash_password("StrongPassword123!"),
+        full_name="Legacy Player",
+        is_active=True,
+        is_verified=True,
+        is_registered_account=True,
+        registration_source=None,
+    )
     dormant_player = User(
         email="dormant.player@example.com",
         hashed_password=hash_password("StrongPassword123!"),
@@ -949,7 +959,7 @@ async def test_platform_admin_overview_clubs_users_applications_audit(
         is_registered_account=True,
         registration_source="player_registration",
     )
-    db_session.add(dormant_player)
+    db_session.add_all([legacy_player, dormant_player])
     await db_session.flush()
     db_session.add_all([
         ClubPlayerMembership(
@@ -968,12 +978,12 @@ async def test_platform_admin_overview_clubs_users_applications_audit(
     # Verify /api/v1/platform/overview
     ov = (await async_client.get("/api/v1/platform/overview", headers=admin_headers)).json()
     assert ov["applications"] == {"pending": 1, "approved": 0, "rejected": 1, "total": 2}
-    # Users: 1 platform_admin + 3 staff (owner_a, owner_b, mgr_a) + 2 applicants + 3 players (solo, multi, dormant) = 9
-    assert ov["users"]["total"] == 9
-    assert ov["users"]["active"] == 8
+    # Users: 1 platform_admin + 3 staff (owner_a, owner_b, mgr_a) + 2 applicants + 4 players (solo, multi, legacy, dormant) = 10
+    assert ov["users"]["total"] == 10
+    assert ov["users"]["active"] == 9
     assert ov["users"]["inactive"] == 1
     assert ov["users"]["active"] + ov["users"]["inactive"] == ov["users"]["total"]
-    assert ov["users"]["registered_players"] == 3
+    assert ov["users"]["registered_players"] == 4
     assert ov["users"]["club_staff"] == 3
     assert ov["users"]["platform_admins"] == 1
     assert ov["users"]["club_applicants"] == 2
@@ -986,22 +996,43 @@ async def test_platform_admin_overview_clubs_users_applications_audit(
     # Verify /api/v1/platform/clubs (Beta Club has 1 active player, Alpha has 1 active player; Doe-style 0-player club has 0!)
     clubs_res = (await async_client.get("/api/v1/platform/clubs", headers=admin_headers)).json()
     assert clubs_res["summary"]["total_facilities"] == 2
-    assert clubs_res["summary"]["registered_player_accounts"] == 3
+    assert clubs_res["summary"]["registered_player_accounts"] == 4
     alpha_item = next(c for c in clubs_res["items"] if c["id"] == str(club_a.id))
     assert alpha_item["active_members_count"] == 1
     assert alpha_item["staff_count"] == 2  # owner_a + mgr_a
 
-    # Verify /api/v1/platform/users role classification & role=player includes clubless solo_player!
+    # Verify /api/v1/platform/users?role=player includes clubless & legacy NULL registration_source players
+    # AND returns summary scoped to the Player role (total == 4, active == 3, inactive == 1)
     players_list = (await async_client.get("/api/v1/platform/users?role=player", headers=admin_headers)).json()
     player_emails = {u["email"] for u in players_list["items"]}
-    assert player_emails == {"solo.player@example.com", "multi.player@example.com", "dormant.player@example.com"}
+    assert player_emails == {
+        "solo.player@example.com",
+        "multi.player@example.com",
+        "legacy.player@example.com",
+        "dormant.player@example.com",
+    }
     assert all(u["platform_role"] == "player" for u in players_list["items"])
+    assert players_list["total"] == 4
+    assert players_list["summary"]["total"] == 4
+    assert players_list["summary"]["active"] == 3
+    assert players_list["summary"]["inactive"] == 1
+    assert players_list["summary"]["filtered_role"] == "player"
 
+    # Active-only player view keeps role summary consistent (total=4, active=3, inactive=1) while listing 3 active players
+    active_players_only = (await async_client.get("/api/v1/platform/users?role=player&is_active=true", headers=admin_headers)).json()
+    assert active_players_only["total"] == 3
+    assert active_players_only["summary"]["total"] == 4
+    assert active_players_only["summary"]["active"] == 3
+    assert active_players_only["summary"]["inactive"] == 1
+
+    # Removing role filter restores global totals (10 total, 9 active, 1 inactive)
     all_users_page1 = (await async_client.get("/api/v1/platform/users?page=1&page_size=4", headers=admin_headers)).json()
     assert len(all_users_page1["items"]) == 4
-    assert all_users_page1["total"] == 9
-    assert all_users_page1["summary"]["total"] == 9
+    assert all_users_page1["total"] == 10
+    assert all_users_page1["summary"]["total"] == 10
+    assert all_users_page1["summary"]["active"] == 9
     assert all_users_page1["summary"]["inactive"] == 1
+    assert all_users_page1["summary"]["filtered_role"] is None
 
     owner_item = next(
         u for u in (await async_client.get("/api/v1/platform/users?role=club_owner", headers=admin_headers)).json()["items"]
