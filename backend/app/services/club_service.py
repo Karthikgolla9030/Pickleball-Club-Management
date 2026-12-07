@@ -1211,6 +1211,16 @@ class ClubService:
                 await self.db.commit()
             except Exception:
                 pass
+            try:
+                from app.core.events import EventType, dispatch_event_background
+                dispatch_event_background(
+                    event_type=EventType.CLUB_STAFF_UPDATED,
+                    data={"club_id": club_id, "user_id": user.id, "role": role.value},
+                    club_id=club_id,
+                    user_id=user.id,
+                )
+            except Exception:
+                pass
             return _build_member_response(updated)
 
         new_membership = await self.membership_repo.create(
@@ -1260,6 +1270,16 @@ class ClubService:
                 mandatory=True,
             )
             await self.db.commit()
+        except Exception:
+            pass
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.CLUB_STAFF_UPDATED,
+                data={"club_id": club_id, "user_id": user.id, "role": role.value},
+                club_id=club_id,
+                user_id=user.id,
+            )
         except Exception:
             pass
         return _build_member_response(new_membership)
@@ -1387,6 +1407,21 @@ class ClubService:
                 mandatory=True,
             )
             await self.db.commit()
+        except Exception:
+            pass
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.CLUB_STAFF_UPDATED,
+                data={
+                    "club_id": club_id,
+                    "user_id": target.user_id,
+                    "role": updated.role.value,
+                    "is_active": updated.is_active,
+                },
+                club_id=club_id,
+                user_id=target.user_id,
+            )
         except Exception:
             pass
         return _build_member_response(updated)

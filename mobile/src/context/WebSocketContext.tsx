@@ -217,9 +217,18 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // ─── Clubs & Club Policies ─────────────────────────────────────────────
-      else if (eventType === 'club.updated') {
+      // ─── Clubs, Staff, Applications & Users ──────────────────────────────────
+      else if (
+        eventType === 'club.updated' ||
+        eventType.startsWith('club.staff.') ||
+        eventType.startsWith('club_application.') ||
+        eventType.startsWith('user.')
+      ) {
         const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
+        queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'clubs'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'users'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'applications'] });
         queryClient.invalidateQueries({ queryKey: ['clubs'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
@@ -228,6 +237,9 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ['clubs', cidStr] });
           queryClient.invalidateQueries({ queryKey: ['public-club', cidStr] });
           queryClient.invalidateQueries({ queryKey: ['public-membership-plans', cidStr] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'staff'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'members'] });
         }
       } else if (eventType.startsWith('club.policy.')) {
         const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
@@ -260,6 +272,9 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['memberships'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'clubs'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'users'] });
         if (targetClubId) {
           const cidStr = String(targetClubId);
           // Ensure the live WebSocket socket also subscribes to newly joined/upgraded clubs
@@ -362,6 +377,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['public-club-policies'] });
       queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances'] });
       queryClient.invalidateQueries({ queryKey: ['legal'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'applications'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'users'] });
       const activeClubId = activeMembership?.club_id;
       if (activeClubId) {
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'player-memberships'] });

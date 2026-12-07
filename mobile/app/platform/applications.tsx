@@ -10,7 +10,7 @@
  * - Standardized PlatformShell with consistent navigation, light theme, and error/empty/loading states
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -23,7 +23,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
@@ -60,15 +60,28 @@ import {
   ClubApplicationResponse,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
+import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Colors, Radius, Spacing } from '@/theme';
 
 type FilterTab = 'pending' | 'approved' | 'rejected' | 'all';
 
+const VALID_TABS: readonly FilterTab[] = ['pending', 'approved', 'rejected', 'all'];
+
+function parseFilterTab(rawTab?: string | string[]): FilterTab {
+  const val = Array.isArray(rawTab) ? rawTab[0] : rawTab;
+  const normalized = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  if ((VALID_TABS as readonly string[]).includes(normalized)) {
+    return normalized as FilterTab;
+  }
+  return 'pending';
+}
+
 export default function PlatformApplicationsScreen() {
   const router = useRouter();
+  const { tab } = useLocalSearchParams<{ tab?: string | string[] }>();
   const insets = useSafeAreaInsets();
 
-  const [filter, setFilter] = useState<FilterTab>('pending');
+  const [filter, setFilter] = useState<FilterTab>(() => parseFilterTab(tab));
   const [allApplications, setAllApplications] = useState<ClubApplicationResponse[]>([]);
   const [statusCounts, setStatusCounts] = useState<{ pending: number; approved: number; rejected: number; all: number }>({
     pending: 0,
@@ -93,40 +106,90 @@ export default function PlatformApplicationsScreen() {
   // Approval Loading
   const [isApproving, setIsApproving] = useState(false);
 
-  const fetchApplications = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
+  // Sync local filter state when URL search param changes (Overview shortcuts, Back/Forward, refresh)
+  useEffect(() => {
+    setFilter(parseFilterTab(tab));
+  }, [tab]);
+
+  const handleSelectTab = useCallback(
+    (nextTab: FilterTab) => {
+      setFilter(nextTab);
+      try {
+        router.setParams({ tab: nextTab });
+      } catch {
+        // Fallback silently if router params update is unavailable
+      }
+    },
+    [router]
+  );
+
+  const didMountRef = useRef(false);
+  const fetchApplications = useCallback(async (isRefresh = false, silent = false) => {
+    if (!silent) {
+      if (isRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
     }
-    setError(null);
 
     try {
-      const res = await platformApplicationsApi.listApplications(undefined, 1, 100);
-      const items = res.items || [];
+      const firstPage = await platformApplicationsApi.listApplications(undefined, 1, 100);
+      let items = firstPage.items || [];
+      const totalItems = firstPage.total ?? items.length;
+      if (totalItems > items.length) {
+        const totalPages = Math.ceil(totalItems / 100);
+        const remainingPages = await Promise.all(
+          Array.from({ length: totalPages - 1 }, (_, idx) =>
+            platformApplicationsApi.listApplications(undefined, idx + 2, 100)
+          )
+        );
+        for (const pageRes of remainingPages) {
+          if (pageRes.items?.length) {
+            items = items.concat(pageRes.items);
+          }
+        }
+      }
+
       setAllApplications(items);
-      if (res.counts) {
-        setStatusCounts(res.counts);
+      if (firstPage.counts) {
+        setStatusCounts(firstPage.counts);
       } else {
         setStatusCounts({
           pending: items.filter((a) => a.status === 'pending').length,
           approved: items.filter((a) => a.status === 'approved').length,
           rejected: items.filter((a) => a.status === 'rejected').length,
-          all: res.total || items.length,
+          all: firstPage.total || items.length,
         });
       }
+      didMountRef.current = true;
     } catch (err: any) {
-      const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch club applications';
-      setError(msg);
+      if (!silent) {
+        const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch club applications';
+        setError(msg);
+      }
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (!silent) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     fetchApplications();
   }, [fetchApplications]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (didMountRef.current) {
+        fetchApplications(false, true);
+      }
+    }, [fetchApplications])
+  );
+
+  usePlatformRealtimeSync(() => fetchApplications(false, true), true);
 
   const handleApprove = (app: ClubApplicationResponse) => {
     const confirmApprove = async () => {
@@ -281,7 +344,7 @@ export default function PlatformApplicationsScreen() {
                     <TouchableOpacity
                       key={tab}
                       style={[styles.filterTab, isActive && styles.filterTabActive]}
-                      onPress={() => setFilter(tab)}
+                      onPress={() => handleSelectTab(tab)}
                       activeOpacity={0.7}
                       accessibilityRole="tab"
                       accessibilityState={{ selected: isActive }}
@@ -331,10 +394,10 @@ export default function PlatformApplicationsScreen() {
                 <TouchableOpacity
                   style={styles.filterBtn}
                   onPress={() => {
-                    if (filter === 'pending') setFilter('approved');
-                    else if (filter === 'approved') setFilter('rejected');
-                    else if (filter === 'rejected') setFilter('all');
-                    else setFilter('pending');
+                    if (filter === 'pending') handleSelectTab('approved');
+                    else if (filter === 'approved') handleSelectTab('rejected');
+                    else if (filter === 'rejected') handleSelectTab('all');
+                    else handleSelectTab('pending');
                   }}
                   activeOpacity={0.7}
                   accessibilityRole="button"

@@ -348,6 +348,16 @@ class AuthService:
             import logging
             logging.getLogger(__name__).warning("Could not auto-record player registration legal acceptances: %s", exc)
 
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.USER_REGISTERED,
+                data={"user_id": user.id, "registration_source": "player_registration"},
+                user_id=user.id,
+            )
+        except Exception:
+            pass
+
         user_id_str = str(user.id)
         return AuthResponse(
             access_token=create_access_token(user_id_str),

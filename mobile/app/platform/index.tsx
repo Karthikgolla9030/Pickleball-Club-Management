@@ -44,8 +44,8 @@ import {
   ClubApplicationResponse,
   SystemHealthResponse,
   platformApplicationsApi,
-  platformPaymentsApi,
 } from '@/services/api/clubApplications';
+import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import type { PlatformPaymentsSummary } from '@/types';
 import { formatCurrency } from '@/utils';
 
@@ -57,7 +57,11 @@ interface OverviewMetrics {
   totalClubs: number;
   activeClubs: number;
   inactiveClubs: number;
-  totalPlatformMembers: number;
+  registeredPlayers: number;
+  totalUsers: number;
+  activeUsers: number;
+  inactiveUsers: number;
+  activeClubMemberships: number;
 }
 
 export default function PlatformOverviewScreen() {
@@ -88,43 +92,35 @@ export default function PlatformOverviewScreen() {
 
     try {
       const startTime = Date.now();
-      const [appsRes, clubsRes, healthRes, paySummaryRes] = await Promise.all([
-        platformApplicationsApi.listApplications(undefined, 1, 100),
-        platformApplicationsApi.listClubs(),
+      const [overviewRes, appsRes, healthRes] = await Promise.all([
+        platformApplicationsApi.getOverview(),
+        platformApplicationsApi.listApplications(undefined, 1, 20),
         platformApplicationsApi.getSystemHealth().catch((e) => ({
           status: 'degraded' as const,
           version: '1.0.0',
           database: `unreachable (${e?.message || 'offline'})`,
         })),
-        platformPaymentsApi.getSummary().catch(() => null),
       ]);
-      setPaymentSummary(paySummaryRes);
+      setPaymentSummary(overviewRes.payments ?? null);
       const latency = Date.now() - startTime;
       setHealthLatencyMs(latency);
       setHealth(healthRes);
 
       const apps = appsRes.items || [];
-      const clubs = clubsRes.items || [];
-
-      // Authoritative database-wide counts from counts payload
-      const pendingCount = appsRes.counts?.pending ?? apps.filter((a) => a.status === 'pending').length;
-      const approvedCount = appsRes.counts?.approved ?? apps.filter((a) => a.status === 'approved').length;
-      const rejectedCount = appsRes.counts?.rejected ?? apps.filter((a) => a.status === 'rejected').length;
-      const totalAppsCount = appsRes.counts?.all ?? appsRes.total ?? apps.length;
-
-      const activeClubsCount = clubs.filter((c) => c.is_active).length;
-      const inactiveClubsCount = clubs.filter((c) => !c.is_active).length;
-      const membersCount = clubs.reduce((sum, c) => sum + (c.active_members_count || 0), 0);
 
       setMetrics({
-        totalApplications: totalAppsCount,
-        pendingApplications: pendingCount,
-        approvedApplications: approvedCount,
-        rejectedApplications: rejectedCount,
-        totalClubs: clubsRes.total || clubs.length,
-        activeClubs: activeClubsCount,
-        inactiveClubs: inactiveClubsCount,
-        totalPlatformMembers: membersCount,
+        totalApplications: overviewRes.applications.total,
+        pendingApplications: overviewRes.applications.pending,
+        approvedApplications: overviewRes.applications.approved,
+        rejectedApplications: overviewRes.applications.rejected,
+        totalClubs: overviewRes.clubs.total,
+        activeClubs: overviewRes.clubs.active,
+        inactiveClubs: overviewRes.clubs.suspended,
+        registeredPlayers: overviewRes.users.registered_players,
+        totalUsers: overviewRes.users.total,
+        activeUsers: overviewRes.users.active,
+        inactiveUsers: overviewRes.users.inactive,
+        activeClubMemberships: overviewRes.clubs.active_player_memberships,
       });
 
       // Filter recent admin decisions: apps that were either approved or rejected with reviewed_at
@@ -160,6 +156,8 @@ export default function PlatformOverviewScreen() {
     }, [fetchOverviewData])
   );
 
+  usePlatformRealtimeSync(() => fetchOverviewData(false, true), true);
+
   const isHealthy = health?.status === 'ok' && (health?.database === 'ok' || health?.database?.toLowerCase().includes('connected'));
 
   return (
@@ -189,7 +187,7 @@ export default function PlatformOverviewScreen() {
             {/* Top-Left: Pending Applications */}
             <TouchableOpacity
               style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardDesktop]}
-              onPress={() => router.push('/platform/applications' as any)}
+              onPress={() => router.push('/platform/applications?tab=pending' as any)}
               activeOpacity={0.8}
               accessibilityLabel={`Pending Applications: ${metrics.pendingApplications}`}
               accessibilityRole="button"
@@ -224,53 +222,97 @@ export default function PlatformOverviewScreen() {
               </View>
               <AppText style={styles.metricValue}>{metrics.totalClubs}</AppText>
               <AppText style={styles.metricLabel}>Registered Clubs</AppText>
-            </TouchableOpacity>
-
-            {/* Bottom-Left: Active Members */}
-            <TouchableOpacity
-              style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardDesktop]}
-              onPress={() => router.push('/platform/users' as any)}
-              activeOpacity={0.8}
-              accessibilityLabel={`Active Members: ${metrics.totalPlatformMembers}`}
-              accessibilityRole="button"
-            >
-              <View style={styles.metricCardTopRow}>
-                <View style={[styles.metricIconBox, { backgroundColor: '#E0F2FE' }]}>
-                  <Users size={19} color="#0284C7" />
-                </View>
-                <View style={[styles.metricChevronPill, { backgroundColor: '#EFF6FF' }]}>
-                  <ChevronRight size={13} color="#0284C7" strokeWidth={2.4} />
-                </View>
-              </View>
-              <AppText style={styles.metricValue}>{metrics.totalPlatformMembers}</AppText>
-              <AppText style={styles.metricLabel}>Active Members</AppText>
               <AppText style={styles.metricSubtitle}>
-                Across {metrics.activeClubs} {metrics.activeClubs === 1 ? 'club' : 'clubs'}
+                {metrics.activeClubs} active • {metrics.inactiveClubs} suspended
               </AppText>
             </TouchableOpacity>
 
-            {/* Bottom-Right: Lifetime Applications */}
-            <TouchableOpacity
-              style={[styles.metricCard, isMobile ? styles.metricCardMobile : styles.metricCardDesktop]}
-              onPress={() => router.push('/platform/applications?tab=all' as any)}
-              activeOpacity={0.8}
-              accessibilityLabel={`Lifetime Applications: ${metrics.totalApplications}`}
-              accessibilityRole="button"
+            {/* Bottom-Left: Registered Players (+ direct Total Accounts link) */}
+            <View
+              style={[
+                styles.metricCard,
+                isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
+              ]}
             >
-              <View style={styles.metricCardTopRow}>
-                <View style={[styles.metricIconBox, { backgroundColor: '#F3E8FF' }]}>
-                  <TrendingUp size={19} color="#9333EA" />
+              <TouchableOpacity
+                onPress={() => router.push('/platform/users?role=player' as any)}
+                activeOpacity={0.8}
+                accessibilityLabel={`Registered Players: ${metrics.registeredPlayers}`}
+                accessibilityRole="button"
+              >
+                <View style={styles.metricCardTopRow}>
+                  <View style={[styles.metricIconBox, { backgroundColor: '#E0F2FE' }]}>
+                    <Users size={19} color="#0284C7" />
+                  </View>
+                  <View style={[styles.metricChevronPill, { backgroundColor: '#EFF6FF' }]}>
+                    <ChevronRight size={13} color="#0284C7" strokeWidth={2.4} />
+                  </View>
                 </View>
-                <View style={[styles.metricChevronPill, { backgroundColor: '#FAF5FF' }]}>
-                  <ChevronRight size={13} color="#9333EA" strokeWidth={2.4} />
-                </View>
+                <AppText style={styles.metricValue}>{metrics.registeredPlayers}</AppText>
+                <AppText style={styles.metricLabel}>Registered Players</AppText>
+              </TouchableOpacity>
+              <View style={styles.metricFooterPills}>
+                <TouchableOpacity
+                  onPress={() => router.push('/platform/users?tab=all' as any)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`View all ${metrics.totalUsers} platform accounts`}
+                >
+                  <AppText style={styles.metricLinkText}>
+                    {metrics.totalUsers} total accounts
+                  </AppText>
+                </TouchableOpacity>
               </View>
-              <AppText style={styles.metricValue}>{metrics.totalApplications}</AppText>
-              <AppText style={styles.metricLabel}>Lifetime Applications</AppText>
-              <AppText style={styles.metricSubtitle}>
-                {metrics.approvedApplications} approved • {metrics.rejectedApplications} rejected
-              </AppText>
-            </TouchableOpacity>
+            </View>
+
+            {/* Bottom-Right: Lifetime Applications (+ direct Approved / Rejected links) */}
+            <View
+              style={[
+                styles.metricCard,
+                isMobile ? styles.metricCardMobile : styles.metricCardDesktop,
+              ]}
+            >
+              <TouchableOpacity
+                onPress={() => router.push('/platform/applications?tab=all' as any)}
+                activeOpacity={0.8}
+                accessibilityLabel={`Lifetime Applications: ${metrics.totalApplications}`}
+                accessibilityRole="button"
+              >
+                <View style={styles.metricCardTopRow}>
+                  <View style={[styles.metricIconBox, { backgroundColor: '#F3E8FF' }]}>
+                    <TrendingUp size={19} color="#9333EA" />
+                  </View>
+                  <View style={[styles.metricChevronPill, { backgroundColor: '#FAF5FF' }]}>
+                    <ChevronRight size={13} color="#9333EA" strokeWidth={2.4} />
+                  </View>
+                </View>
+                <AppText style={styles.metricValue}>{metrics.totalApplications}</AppText>
+                <AppText style={styles.metricLabel}>Lifetime Applications</AppText>
+              </TouchableOpacity>
+              <View style={styles.metricFooterPills}>
+                <TouchableOpacity
+                  onPress={() => router.push('/platform/applications?tab=approved' as any)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${metrics.approvedApplications} approved applications`}
+                >
+                  <AppText style={styles.metricLinkText}>
+                    {metrics.approvedApplications} approved
+                  </AppText>
+                </TouchableOpacity>
+                <AppText style={styles.metricLinkSep}>•</AppText>
+                <TouchableOpacity
+                  onPress={() => router.push('/platform/applications?tab=rejected' as any)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${metrics.rejectedApplications} rejected applications`}
+                >
+                  <AppText style={styles.metricLinkText}>
+                    {metrics.rejectedApplications} rejected
+                  </AppText>
+                </TouchableOpacity>
+              </View>
+            </View>
           </View>
 
           {/* ─── PLATFORM PAYMENTS & RECONCILIATION SUMMARY CARD ─────────────── */}
@@ -516,7 +558,7 @@ export default function PlatformOverviewScreen() {
             {/* Row 3: User updates */}
             <TouchableOpacity
               style={styles.activityRow}
-              onPress={() => router.push('/platform/users' as any)}
+              onPress={() => router.push('/platform/users?tab=all' as any)}
               activeOpacity={0.7}
             >
               <View style={[styles.activityIconBox, { backgroundColor: '#E0F2FE' }]}>
@@ -524,13 +566,13 @@ export default function PlatformOverviewScreen() {
               </View>
               <View style={styles.activityTextCol}>
                 <AppText style={styles.activityItemTitle} numberOfLines={1}>
-                  {metrics.totalPlatformMembers > 0
-                    ? `${metrics.totalPlatformMembers} active member${metrics.totalPlatformMembers === 1 ? '' : 's'}`
+                  {metrics.totalUsers > 0
+                    ? `${metrics.registeredPlayers} registered player${metrics.registeredPlayers === 1 ? '' : 's'} • ${metrics.totalUsers} accounts`
                     : 'No recent user updates'}
                 </AppText>
                 <AppText style={styles.activityItemSub} numberOfLines={1}>
-                  {metrics.totalPlatformMembers > 0
-                    ? 'User activity and memberships are synced.'
+                  {metrics.totalUsers > 0
+                    ? `${metrics.activeUsers} active • ${metrics.inactiveUsers} inactive`
                     : 'User activity will appear here.'}
                 </AppText>
               </View>
@@ -656,6 +698,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: '#94A3B8',
     marginTop: 4,
+  },
+  metricFooterPills: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 5,
+  },
+  metricLinkText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#15803D',
+  },
+  metricLinkSep: {
+    fontSize: 11,
+    color: '#CBD5E1',
   },
 
   // ─── Payments & Reconciliation Summary Card ────────────────────────────────

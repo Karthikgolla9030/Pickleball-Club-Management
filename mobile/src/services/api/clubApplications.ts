@@ -121,6 +121,15 @@ export interface PlatformClubItem {
   timezone?: string;
   created_at?: string;
   active_members_count: number;
+  staff_count?: number;
+}
+
+export interface PlatformClubsSummary {
+  total_facilities: number;
+  active_facilities: number;
+  inactive_facilities: number;
+  registered_player_accounts: number;
+  active_club_memberships: number;
 }
 
 export interface SystemHealthResponse {
@@ -156,12 +165,26 @@ export interface PlatformPlayerProfile {
   skill_rating?: number;
 }
 
+export interface PlatformUsersSummary {
+  total: number;
+  active: number;
+  inactive: number;
+  registered_players: number;
+  club_staff: number;
+  platform_admins: number;
+  club_applicants: number;
+}
+
 export interface PlatformUserItem {
   id: string;
   email: string;
   full_name: string | null;
   is_active: boolean;
   is_verified: boolean;
+  is_platform_admin?: boolean;
+  platform_role?: string;
+  platform_role_label?: string;
+  registration_source?: string | null;
   created_at: string;
   player_profile?: PlatformPlayerProfile;
   club_memberships: PlatformUserStaffMembership[];
@@ -174,6 +197,33 @@ export interface PlatformUsersListResponse {
   total: number;
   page: number;
   page_size: number;
+  summary?: PlatformUsersSummary;
+}
+
+export interface PlatformOverviewResponse {
+  applications: {
+    pending: number;
+    approved: number;
+    rejected: number;
+    total: number;
+  };
+  clubs: {
+    total: number;
+    active: number;
+    suspended: number;
+    active_player_memberships: number;
+  };
+  users: PlatformUsersSummary;
+  tickets: {
+    open: number;
+    in_progress: number;
+    waiting_for_requester: number;
+    resolved: number;
+    closed: number;
+    total: number;
+  };
+  payments?: PlatformPaymentsSummary | null;
+  system_status: string;
 }
 
 export interface PlatformClubStatusUpdateResponse {
@@ -406,9 +456,14 @@ export const platformApplicationsApi = {
     return apiClient.get<PlatformOwnerProfile>('/api/v1/platform/me');
   },
 
+  /** Consolidated real-time platform overview metrics */
+  getOverview: (): Promise<PlatformOverviewResponse> => {
+    return apiClient.get<PlatformOverviewResponse>('/api/v1/platform/overview');
+  },
+
   /** List all registered clubs on the platform */
-  listClubs: (): Promise<{ items: PlatformClubItem[]; total: number }> => {
-    return apiClient.get<{ items: PlatformClubItem[]; total: number }>('/api/v1/platform/clubs');
+  listClubs: (): Promise<{ items: PlatformClubItem[]; total: number; summary?: PlatformClubsSummary }> => {
+    return apiClient.get<{ items: PlatformClubItem[]; total: number; summary?: PlatformClubsSummary }>('/api/v1/platform/clubs');
   },
 
   /** Retrieve live backend & database system health */

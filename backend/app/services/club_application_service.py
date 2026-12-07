@@ -341,6 +341,19 @@ class ClubApplicationService:
                     import logging
                     logging.getLogger(__name__).warning("Could not auto-record club registration legal acceptances: %s", exc)
 
+            try:
+                from app.core.events import EventType, dispatch_event_background
+                dispatch_event_background(
+                    event_type=EventType.CLUB_APPLICATION_SUBMITTED,
+                    data={
+                        "application_id": created_app.id,
+                        "status": "pending",
+                        "club_name": created_app.club_name,
+                    },
+                )
+            except Exception:
+                pass
+
             return _build_application_response(created_app)
         except Exception as exc:
             await self.db.rollback()
@@ -572,6 +585,19 @@ class ClubApplicationService:
 
             await self.db.commit()
             await self.db.refresh(app)
+            try:
+                from app.core.events import EventType, dispatch_event_background
+                dispatch_event_background(
+                    event_type=EventType.CLUB_APPLICATION_REVIEWED,
+                    data={
+                        "application_id": app.id,
+                        "status": "approved",
+                        "club_id": club.id,
+                    },
+                    club_id=club.id,
+                )
+            except Exception:
+                pass
             return _build_application_response(app)
 
         except HTTPException:
@@ -636,6 +662,17 @@ class ClubApplicationService:
 
             await self.db.commit()
             await self.db.refresh(app)
+            try:
+                from app.core.events import EventType, dispatch_event_background
+                dispatch_event_background(
+                    event_type=EventType.CLUB_APPLICATION_REVIEWED,
+                    data={
+                        "application_id": app.id,
+                        "status": "rejected",
+                    },
+                )
+            except Exception:
+                pass
             return _build_application_response(app)
         except HTTPException:
             await self.db.rollback()

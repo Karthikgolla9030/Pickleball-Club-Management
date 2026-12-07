@@ -17,12 +17,18 @@ logger = logging.getLogger(__name__)
 
 
 class EventType(str, Enum):
+    # Accounts & Users
+    USER_REGISTERED = "user.registered"
+
     # Player / Profile
     PLAYER_PROFILE_UPDATED = "player.profile.updated"
     PLAYER_MEMBERSHIP_UPDATED = "player.membership.updated"
 
-    # Clubs
+    # Clubs & Applications
     CLUB_UPDATED = "club.updated"
+    CLUB_STAFF_UPDATED = "club.staff.updated"
+    CLUB_APPLICATION_SUBMITTED = "club_application.submitted"
+    CLUB_APPLICATION_REVIEWED = "club_application.reviewed"
     CLUB_POLICY_PUBLISHED = "club.policy.published"
     CLUB_POLICY_UPDATED = "club.policy.updated"
     CLUB_POLICY_ARCHIVED = "club.policy.archived"
@@ -117,10 +123,28 @@ async def dispatch_event(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
+    is_platform_relevant = (
+        event_name.startswith(
+            (
+                "payment.",
+                "player.membership.",
+                "membership.",
+                "club.staff.",
+                "club_application.",
+                "user.",
+            )
+        )
+        or event_name == EventType.CLUB_UPDATED.value
+    )
+
     try:
         if user_id and not club_id:
             # Deliver solely to target user
             await ws_manager.broadcast_to_user(user_id, payload)
+            if is_platform_relevant:
+                await ws_manager.broadcast_to_club(
+                    "platform", payload, exclude_user_id=exclude_user_id
+                )
         elif club_id:
             if event_name in (
                 EventType.CLUB_POLICY_PUBLISHED.value,
@@ -134,9 +158,11 @@ async def dispatch_event(
                 # If target user is also specified and might not be subscribed to club channel, also deliver to user
                 if user_id:
                     await ws_manager.broadcast_to_user(user_id, payload)
-                # Deliver payment & membership lifecycle updates to subscribed Platform Admin sockets
-                if event_name.startswith("payment.") or event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value:
+                # Deliver payment, club, staff, application & membership lifecycle updates to subscribed Platform Admin sockets
+                if is_platform_relevant:
                     await ws_manager.broadcast_to_club("platform", payload, exclude_user_id=exclude_user_id)
+        elif is_platform_relevant:
+            await ws_manager.broadcast_to_club("platform", payload, exclude_user_id=exclude_user_id)
         else:
             # Broadcast to all
             await ws_manager.broadcast_all(payload)

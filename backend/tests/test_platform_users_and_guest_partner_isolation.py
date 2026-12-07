@@ -283,15 +283,41 @@ async def test_platform_users_vs_guest_partners_scenarios_1_to_7(
     )
     assert conflict_res.status_code == 400
 
-    # 3b: Registered player Member A2 enters External B (registered on platform, NOT member of Club A)
-    #     via normalized email (uppercase/spaces) -> links TeamMember.user_id = u_ext_b_id,
-    #     does NOT auto-enroll External B into Club A, does NOT create duplicate User!
+    # 3b: Entering email ALONE for External B must NOT automatically associate
+    #     the guest entry with External B's account (stays unlinked guest snapshot).
+    r_ext_email_only = await async_client.post(
+        f"/api/v1/tournaments/{t2.id}/register",
+        json={
+            "team_name": "A2 & EmailGuest",
+            "partner_name": "Email Only Guest",
+            "partner_email": "  EXTERNAL.B@EXAMPLE.COM ",
+            "partner_gender": "Female",
+            "partner_skill_level": "3.5",
+        },
+        headers=make_auth_header(u_mem_a_id),
+    )
+    assert r_ext_email_only.status_code == 201, r_ext_email_only.text
+
+    t2_teams = (
+        await async_client.get(
+            f"/api/v1/clubs/{club_a.id}/tournaments/{t2.id}/teams",
+            headers=make_auth_header(owner_a.id),
+        )
+    ).json()
+    email_only_team = next(t for t in t2_teams if t["name"] == "A2 & EmailGuest")
+    email_only_tm = next(m for m in email_only_team["members"] if m["is_guest"] is True)
+    assert email_only_tm["user_id"] is None
+    assert email_only_tm["player_membership_id"] is None
+
+    # 3b-ii: Confirmed match via BOTH email AND phone links External B's user_id
+    #        without auto-enrolling External B into Club A or creating a duplicate User.
     r_ext = await async_client.post(
         f"/api/v1/tournaments/{t1.id}/register",
         json={
             "team_name": "A2 & ExtB",
             "partner_name": "External Beta",
             "partner_email": "  EXTERNAL.B@EXAMPLE.COM ",
+            "partner_phone": "+14155550104",
             "partner_gender": "Female",
             "partner_skill_level": "3.5",
         },
@@ -799,3 +825,199 @@ def test_alembic_migration_j3d4e5f6a7b8_idempotent():
         assert guest_tms[0].registration_snapshot.get("is_guest") is True
 
     engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_overview_clubs_users_applications_audit(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """
+    End-to-end integrity audit of Platform Admin Overview, Users, Clubs, and Applications:
+    - True account counts (Platform Admin, Club Staff, Registered Players with 0..N clubs, Club Applicants)
+    - Active + Inactive == Total invariant across Overview and Users
+    - Club active_members_count excludes ClubMembership staff and counts actual ClubPlayerMembership
+    - Multi-club & free->paid upgrades do not duplicate users
+    - Guest entries add 0 accounts and can subsequently self-register cleanly
+    - Suspended clubs & inactive users update platform metrics consistently
+    """
+    from app.models.club_application import ClubApplication, ClubApplicationStatus
+    from app.models.club_membership import ClubMembership, ClubRole
+
+    platform_admin = await _create_platform_admin(db_session)
+    club_a, owner_a = await _create_club_with_owner(db_session, "Alpha Club", "owner.alpha@example.com")
+    club_b, owner_b = await _create_club_with_owner(db_session, "Beta Club", "owner.beta@example.com")
+    admin_headers = make_auth_header(platform_admin.id)
+
+    # Create 1 staff manager at Alpha Club
+    mgr_a = User(
+        email="manager.alpha@example.com",
+        hashed_password=hash_password("StrongPassword123!"),
+        full_name="Alpha Manager",
+        is_active=True,
+        is_verified=True,
+        is_registered_account=True,
+        registration_source="club_staff",
+    )
+    db_session.add(mgr_a)
+    await db_session.flush()
+    db_session.add(ClubMembership(club_id=club_a.id, user_id=mgr_a.id, role=ClubRole.CLUB_MANAGER, is_active=True))
+
+    # Pending & Rejected applications (1 pending applicant user + 1 rejected applicant user)
+    pending_applicant = User(
+        email="pending.applicant@example.com",
+        hashed_password=hash_password("StrongPassword123!"),
+        full_name="Pending Applicant",
+        is_active=True,
+        is_verified=False,
+        is_registered_account=True,
+        registration_source="club_application",
+    )
+    rejected_applicant = User(
+        email="rejected.applicant@example.com",
+        hashed_password=hash_password("StrongPassword123!"),
+        full_name="Rejected Applicant",
+        is_active=True,
+        is_verified=False,
+        is_registered_account=True,
+        registration_source="club_application",
+    )
+    db_session.add_all([pending_applicant, rejected_applicant])
+    await db_session.flush()
+    db_session.add_all([
+        ClubApplication(
+            reference_number="APP-PEND0001",
+            applicant_name="Pending Applicant",
+            applicant_email="pending.applicant@example.com",
+            user_id=pending_applicant.id,
+            club_name="Gamma Courts",
+            slug="gamma-courts",
+            status=ClubApplicationStatus.PENDING,
+        ),
+        ClubApplication(
+            reference_number="APP-REJ00001",
+            applicant_name="Rejected Applicant",
+            applicant_email="rejected.applicant@example.com",
+            user_id=rejected_applicant.id,
+            club_name="Delta Courts",
+            slug="delta-courts",
+            status=ClubApplicationStatus.REJECTED,
+        ),
+    ])
+    await db_session.commit()
+
+    # Register 2 real players via /auth/player/register:
+    # - solo_player joins 0 clubs (must still appear in role=player & registered_players)
+    # - multi_player joins BOTH Alpha and Beta clubs (must still count as 1 user & 1 registered player)
+    r_solo = await async_client.post(
+        "/api/v1/auth/player/register",
+        json={
+            "email": "solo.player@example.com",
+            "password": "StrongPassword123!",
+            "full_name": "Solo Player",
+            "phone": "+14155550701",
+            "gender": "Female",
+            "skill_rating": 3.5,
+        },
+    )
+    assert r_solo.status_code == 201, r_solo.text
+
+    r_multi = await async_client.post(
+        "/api/v1/auth/player/register",
+        json={
+            "email": "multi.player@example.com",
+            "password": "StrongPassword123!",
+            "full_name": "Multi Club Player",
+            "phone": "+14155550702",
+            "gender": "Male",
+            "skill_rating": 4.0,
+        },
+    )
+    assert r_multi.status_code == 201, r_multi.text
+    multi_id = r_multi.json()["user"]["id"]
+
+    assert (await async_client.post(f"/api/v1/player/clubs/{club_a.id}/join", headers=make_auth_header(multi_id))).status_code == 201
+    assert (await async_client.post(f"/api/v1/player/clubs/{club_b.id}/join", headers=make_auth_header(multi_id))).status_code == 201
+
+    # Add an expired & an inactive membership to Alpha Club (must NOT inflate active_members_count)
+    dormant_player = User(
+        email="dormant.player@example.com",
+        hashed_password=hash_password("StrongPassword123!"),
+        full_name="Dormant Player",
+        is_active=False,
+        is_verified=False,
+        is_registered_account=True,
+        registration_source="player_registration",
+    )
+    db_session.add(dormant_player)
+    await db_session.flush()
+    db_session.add_all([
+        ClubPlayerMembership(
+            club_id=club_a.id,
+            user_id=dormant_player.id,
+            status=PlayerMembershipStatus.ACTIVE,
+        ),
+        ClubPlayerMembership(
+            club_id=club_a.id,
+            user_id=owner_a.id,
+            status=PlayerMembershipStatus.ACTIVE,
+        ),  # Staff holding player membership on their own club is excluded per club_service parity
+    ])
+    await db_session.commit()
+
+    # Verify /api/v1/platform/overview
+    ov = (await async_client.get("/api/v1/platform/overview", headers=admin_headers)).json()
+    assert ov["applications"] == {"pending": 1, "approved": 0, "rejected": 1, "total": 2}
+    # Users: 1 platform_admin + 3 staff (owner_a, owner_b, mgr_a) + 2 applicants + 3 players (solo, multi, dormant) = 9
+    assert ov["users"]["total"] == 9
+    assert ov["users"]["active"] == 8
+    assert ov["users"]["inactive"] == 1
+    assert ov["users"]["active"] + ov["users"]["inactive"] == ov["users"]["total"]
+    assert ov["users"]["registered_players"] == 3
+    assert ov["users"]["club_staff"] == 3
+    assert ov["users"]["platform_admins"] == 1
+    assert ov["users"]["club_applicants"] == 2
+    assert ov["clubs"]["total"] == 2
+    assert ov["clubs"]["active"] == 2
+    assert ov["clubs"]["suspended"] == 0
+    # 1 active player in Alpha (multi) + 1 active player in Beta (multi) = 2 active player memberships
+    assert ov["clubs"]["active_player_memberships"] == 2
+
+    # Verify /api/v1/platform/clubs (Beta Club has 1 active player, Alpha has 1 active player; Doe-style 0-player club has 0!)
+    clubs_res = (await async_client.get("/api/v1/platform/clubs", headers=admin_headers)).json()
+    assert clubs_res["summary"]["total_facilities"] == 2
+    assert clubs_res["summary"]["registered_player_accounts"] == 3
+    alpha_item = next(c for c in clubs_res["items"] if c["id"] == str(club_a.id))
+    assert alpha_item["active_members_count"] == 1
+    assert alpha_item["staff_count"] == 2  # owner_a + mgr_a
+
+    # Verify /api/v1/platform/users role classification & role=player includes clubless solo_player!
+    players_list = (await async_client.get("/api/v1/platform/users?role=player", headers=admin_headers)).json()
+    player_emails = {u["email"] for u in players_list["items"]}
+    assert player_emails == {"solo.player@example.com", "multi.player@example.com", "dormant.player@example.com"}
+    assert all(u["platform_role"] == "player" for u in players_list["items"])
+
+    all_users_page1 = (await async_client.get("/api/v1/platform/users?page=1&page_size=4", headers=admin_headers)).json()
+    assert len(all_users_page1["items"]) == 4
+    assert all_users_page1["total"] == 9
+    assert all_users_page1["summary"]["total"] == 9
+    assert all_users_page1["summary"]["inactive"] == 1
+
+    owner_item = next(
+        u for u in (await async_client.get("/api/v1/platform/users?role=club_owner", headers=admin_headers)).json()["items"]
+        if u["email"] == "owner.alpha@example.com"
+    )
+    assert owner_item["platform_role"] == "club_owner"
+    assert owner_item["platform_role_label"] == "Club Owner"
+
+    # Suspend Beta Club and verify Overview + Clubs reflect suspension accurately
+    suspend_res = await async_client.patch(
+        f"/api/v1/platform/clubs/{club_b.id}/status",
+        json={"is_active": False, "reason": "Routine compliance suspension check"},
+        headers=admin_headers,
+    )
+    assert suspend_res.status_code == 200
+    ov_after_suspend = (await async_client.get("/api/v1/platform/overview", headers=admin_headers)).json()
+    assert ov_after_suspend["clubs"]["active"] == 1
+    assert ov_after_suspend["clubs"]["suspended"] == 1
+    assert ov_after_suspend["clubs"]["total"] == 2

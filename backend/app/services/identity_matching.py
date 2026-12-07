@@ -8,11 +8,14 @@ ClubPlayerMembership records.
 Rules enforced:
 - Email and E.164 phone normalization before matching.
 - Matches only genuine active registered accounts (`is_registered_account=True`, `is_active=True`).
+- Entering an email address alone MUST NOT automatically associate a guest with an
+  existing account (treat as an unlinked guest snapshot unless confirmed by matching
+  phone or explicit club member selection).
 - Detects conflicting/duplicate identities (e.g. email belongs to Account A, phone to Account B,
   or entered contact conflicts with a verified contact on the matched account).
 - Links an active non-expired ClubPlayerMembership in the target club if one already exists.
-- Otherwise preserves `user` (for external registered account linking) with `club_membership=None`,
-  or returns `user=None, club_membership=None` for unregistered guest participants.
+- Otherwise preserves `user` (for confirmed external registered account linking) with
+  `club_membership=None`, or returns `user=None, club_membership=None` for guest participants.
 """
 from __future__ import annotations
 
@@ -172,7 +175,9 @@ async def resolve_partner_identity(
                     "for this registered account."
                 ),
             )
-        matched_user = email_match
+        # Never associate an account by email address alone without phone confirmation
+        # or explicit club-member selection.
+        matched_user = None
     elif phone_match is not None:
         if norm_email is not None:
             # Phone matched a registered account whose email differs from the entered email

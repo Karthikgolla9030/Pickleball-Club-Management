@@ -35,7 +35,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Building2,
@@ -69,11 +69,62 @@ import {
   PlatformUserItem,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
+import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
-type RoleFilter = 'all' | 'staff' | 'player';
+type RoleFilter =
+  | 'all'
+  | 'player'
+  | 'staff'
+  | 'club_owner'
+  | 'platform_admin'
+  | 'club_applicant';
 type VerificationFilter = 'all' | 'verified' | 'unverified';
+
+const VALID_ROLE_FILTERS: readonly RoleFilter[] = [
+  'all',
+  'player',
+  'staff',
+  'club_owner',
+  'platform_admin',
+  'club_applicant',
+];
+
+function parseRoleParam(raw?: string | string[]): RoleFilter {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  if ((VALID_ROLE_FILTERS as readonly string[]).includes(clean)) {
+    return clean as RoleFilter;
+  }
+  return 'all';
+}
+
+function parseStatusParam(raw?: string | string[]): StatusFilter {
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  if (clean === 'active' || clean === 'inactive' || clean === 'all') {
+    return clean;
+  }
+  return 'all';
+}
+
+function getRoleTheme(role?: string): { bg: string; text: string } {
+  switch (role) {
+    case 'platform_admin':
+      return { bg: '#FEF3C7', text: '#B45309' };
+    case 'club_owner':
+      return { bg: '#EDE9FE', text: '#6D28D9' };
+    case 'club_manager':
+    case 'tournament_director':
+    case 'staff_member':
+      return { bg: '#E0F2FE', text: '#0369A1' };
+    case 'club_applicant':
+      return { bg: '#FCE7F3', text: '#BE185D' };
+    default:
+      return { bg: '#E6F4EA', text: '#15803D' };
+  }
+}
 
 function formatJoinedDate(dateStr?: string | null): string {
   if (!dateStr) return '';
@@ -129,13 +180,19 @@ function getClubAssociationText(user: PlatformUserItem): string {
 
 export default function PlatformUsersScreen() {
   const router = useRouter();
+  const { role: roleParam, tab: tabParam } = useLocalSearchParams<{
+    role?: string | string[];
+    tab?: string | string[];
+  }>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
   const [allUsers, setAllUsers] = useState<PlatformUserItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => parseStatusParam(tabParam));
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>(() => parseRoleParam(roleParam));
   const [verificationFilter, setVerificationFilter] = useState<VerificationFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -147,8 +204,23 @@ export default function PlatformUsersScreen() {
     total: 0,
     active: 0,
     inactive: 0,
+    registeredPlayers: 0,
     staff: 0,
+    admins: 0,
+    applicants: 0,
   });
+
+  useEffect(() => {
+    if (roleParam !== undefined) {
+      setRoleFilter(parseRoleParam(roleParam));
+    }
+  }, [roleParam]);
+
+  useEffect(() => {
+    if (tabParam !== undefined) {
+      setStatusFilter(parseStatusParam(tabParam));
+    }
+  }, [tabParam]);
 
   // User detail inspection modal
   const [selectedUser, setSelectedUser] = useState<PlatformUserItem | null>(null);
@@ -160,106 +232,96 @@ export default function PlatformUsersScreen() {
   // Advanced filter bottom modal
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
 
-  const fetchUsers = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setError(null);
+  const fetchUsers = useCallback(
+    async (isRefresh = false, pageToLoad = 1) => {
+      if (pageToLoad > 1) {
+        setIsLoadingMore(true);
+      } else if (isRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
 
-    try {
-      const [res, resActive] = await Promise.all([
-        platformApplicationsApi.listUsers({
-          page: 1,
-          pageSize: 100,
-        }),
-        platformApplicationsApi.listUsers({
-          page: 1,
-          pageSize: 1,
-          isActive: true,
-        }).catch(() => null),
-      ]);
+      try {
+        const res = await platformApplicationsApi.listUsers({
+          page: pageToLoad,
+          pageSize: 50,
+          isActive:
+            statusFilter === 'active'
+              ? true
+              : statusFilter === 'inactive'
+                ? false
+                : undefined,
+          role: roleFilter !== 'all' ? roleFilter : undefined,
+          search: searchQuery.trim() || undefined,
+        });
 
-      const items = res.items || [];
-      const total = res.total ?? items.length;
-      const active = resActive?.total ?? items.filter((u) => u.is_active).length;
-      const inactive = Math.max(0, total - active);
-      const staff = items.filter((u) => u.club_memberships && u.club_memberships.length > 0).length;
+        const items = res.items || [];
+        setCurrentPage(pageToLoad);
+        setAllUsers((prev) => (pageToLoad > 1 ? [...prev, ...items] : items));
+        setTotalCount(res.total ?? items.length);
 
-      setAllUsers(items);
-      setTotalCount(total);
-      setPlatformMetrics({
-        total,
-        active,
-        inactive,
-        staff,
-      });
-    } catch (err: any) {
-      const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch platform users';
-      setError(msg);
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
+        if (res.summary) {
+          setPlatformMetrics({
+            total: res.summary.total,
+            active: res.summary.active,
+            inactive: res.summary.inactive,
+            registeredPlayers: res.summary.registered_players,
+            staff: res.summary.club_staff,
+            admins: res.summary.platform_admins,
+            applicants: res.summary.club_applicants,
+          });
+        } else {
+          const total = res.total ?? items.length;
+          const active = items.filter((u) => u.is_active).length;
+          setPlatformMetrics({
+            total,
+            active,
+            inactive: Math.max(0, total - active),
+            registeredPlayers: items.filter((u) => u.platform_role === 'player').length,
+            staff: items.filter((u) => (u.club_memberships?.length || 0) > 0).length,
+            admins: items.filter((u) => u.is_platform_admin).length,
+            applicants: items.filter((u) => u.platform_role === 'club_applicant').length,
+          });
+        }
+      } catch (err: any) {
+        const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch platform users';
+        setError(msg);
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
+        setIsLoadingMore(false);
+      }
+    },
+    [statusFilter, roleFilter, searchQuery]
+  );
 
   const didMountRef = useRef(false);
   useEffect(() => {
     didMountRef.current = true;
-    fetchUsers();
+    fetchUsers(false, 1);
   }, [fetchUsers]);
 
   useFocusEffect(
     useCallback(() => {
       if (!didMountRef.current) return;
-      fetchUsers(true);
+      fetchUsers(true, 1);
     }, [fetchUsers])
   );
 
-  // Client-side filtering matching status tabs, search, and filter options
+  usePlatformRealtimeSync(() => fetchUsers(true, 1), true);
+
+  // Verification filter applies smoothly on loaded records
   const filteredUsers = useMemo(() => {
-    let result = [...allUsers];
-
-    // Status filter
-    if (statusFilter === 'active') {
-      result = result.filter((u) => u.is_active);
-    } else if (statusFilter === 'inactive') {
-      result = result.filter((u) => !u.is_active);
-    }
-
-    // Role filter
-    if (roleFilter === 'staff') {
-      result = result.filter((u) => u.club_memberships && u.club_memberships.length > 0);
-    } else if (roleFilter === 'player') {
-      result = result.filter(
-        (u) =>
-          u.club_player_memberships &&
-          u.club_player_memberships.length > 0 &&
-          (!u.club_memberships || u.club_memberships.length === 0)
-      );
-    }
-
-    // Verification filter
     if (verificationFilter === 'verified') {
-      result = result.filter((u) => u.is_verified);
-    } else if (verificationFilter === 'unverified') {
-      result = result.filter((u) => !u.is_verified);
+      return allUsers.filter((u) => u.is_verified);
     }
-
-    // Search query
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      result = result.filter(
-        (u) =>
-          (u.full_name && u.full_name.toLowerCase().includes(q)) ||
-          (u.email && u.email.toLowerCase().includes(q)) ||
-          (u.id && u.id.toLowerCase().includes(q))
-      );
+    if (verificationFilter === 'unverified') {
+      return allUsers.filter((u) => !u.is_verified);
     }
-
-    return result;
-  }, [allUsers, statusFilter, roleFilter, verificationFilter, searchQuery]);
+    return allUsers;
+  }, [allUsers, verificationFilter]);
 
   const copyToClipboard = (text: string, label: string) => {
     if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
@@ -304,12 +366,12 @@ export default function PlatformUsersScreen() {
               </AppText>
             </View>
 
-            {/* 2. Account Summary Cards (2-column responsive row) */}
+            {/* 2. Account Summary Cards (Total = Active + Inactive) */}
             <View style={styles.summaryCardsRow}>
               {/* Total Accounts */}
-              <View style={styles.summaryCard}>
+              <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
                 <View style={[styles.summaryIconBox, { backgroundColor: '#E6F4EA' }]}>
-                  <Users size={20} color="#16A34A" strokeWidth={2.2} />
+                  <Users size={19} color="#16A34A" strokeWidth={2.2} />
                 </View>
                 <View style={styles.summaryTextBox}>
                   <AppText style={styles.summaryLabel} numberOfLines={1}>
@@ -320,15 +382,28 @@ export default function PlatformUsersScreen() {
               </View>
 
               {/* Active Accounts */}
-              <View style={styles.summaryCard}>
+              <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
                 <View style={[styles.summaryIconBox, { backgroundColor: '#E0F2FE' }]}>
-                  <User size={20} color="#0284C7" strokeWidth={2.2} />
+                  <User size={19} color="#0284C7" strokeWidth={2.2} />
                 </View>
                 <View style={styles.summaryTextBox}>
                   <AppText style={styles.summaryLabel} numberOfLines={1}>
                     Active Accounts
                   </AppText>
                   <AppText style={styles.summaryValue}>{platformMetrics.active}</AppText>
+                </View>
+              </View>
+
+              {/* Inactive Accounts */}
+              <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
+                <View style={[styles.summaryIconBox, { backgroundColor: '#FEF3C7' }]}>
+                  <ShieldAlert size={19} color="#D97706" strokeWidth={2.2} />
+                </View>
+                <View style={styles.summaryTextBox}>
+                  <AppText style={styles.summaryLabel} numberOfLines={1}>
+                    Inactive Accounts
+                  </AppText>
+                  <AppText style={styles.summaryValue}>{platformMetrics.inactive}</AppText>
                 </View>
               </View>
             </View>
@@ -559,11 +634,28 @@ export default function PlatformUsersScreen() {
                   </AppText>
                 </View>
 
-                {/* Middle: Name & Email with natural wrapping */}
+                {/* Middle: Name, Role Badge & Email with natural wrapping */}
                 <View style={styles.userInfoCol}>
-                  <AppText style={styles.userName}>
-                    {displayName}
-                  </AppText>
+                  <View style={styles.userNameRoleRow}>
+                    <AppText style={styles.userName}>
+                      {displayName}
+                    </AppText>
+                    <View
+                      style={[
+                        styles.rolePill,
+                        { backgroundColor: getRoleTheme(item.platform_role).bg },
+                      ]}
+                    >
+                      <AppText
+                        style={[
+                          styles.rolePillText,
+                          { color: getRoleTheme(item.platform_role).text },
+                        ]}
+                      >
+                        {item.platform_role_label || 'Player'}
+                      </AppText>
+                    </View>
+                  </View>
                   <AppText style={styles.userEmail}>
                     {item.email}
                   </AppText>
@@ -643,6 +735,19 @@ export default function PlatformUsersScreen() {
             </Card>
           );
         }}
+        ListFooterComponent={
+          allUsers.length < totalCount ? (
+            <View style={{ paddingVertical: 12, alignItems: 'center' }}>
+              <PlatformButton
+                size="sm"
+                variant="secondary"
+                label={isLoadingMore ? 'Loading more accounts...' : `Load more (${allUsers.length} of ${totalCount})`}
+                disabled={isLoadingMore}
+                onPress={() => fetchUsers(false, currentPage + 1)}
+              />
+            </View>
+          ) : null
+        }
       />
 
       {/* ─── 3-Dots Quick Actions Bottom Sheet ──────────────────────────────── */}
@@ -808,6 +913,23 @@ export default function PlatformUsersScreen() {
                 <TouchableOpacity
                   style={[
                     styles.modalFilterPill,
+                    roleFilter === 'player' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => setRoleFilter('player')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      roleFilter === 'player' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    Players ({platformMetrics.registeredPlayers})
+                  </AppText>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
                     roleFilter === 'staff' && styles.modalFilterPillActive,
                   ]}
                   onPress={() => setRoleFilter('staff')}
@@ -825,19 +947,55 @@ export default function PlatformUsersScreen() {
                 <TouchableOpacity
                   style={[
                     styles.modalFilterPill,
-                    roleFilter === 'player' && styles.modalFilterPillActive,
+                    roleFilter === 'club_owner' && styles.modalFilterPillActive,
                   ]}
-                  onPress={() => setRoleFilter('player')}
+                  onPress={() => setRoleFilter('club_owner')}
                 >
                   <AppText
                     style={[
                       styles.modalFilterPillText,
-                      roleFilter === 'player' && styles.modalFilterPillTextActive,
+                      roleFilter === 'club_owner' && styles.modalFilterPillTextActive,
                     ]}
                   >
-                    Players
+                    Club Owners
                   </AppText>
                 </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    roleFilter === 'platform_admin' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => setRoleFilter('platform_admin')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      roleFilter === 'platform_admin' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    Platform Admins ({platformMetrics.admins})
+                  </AppText>
+                </TouchableOpacity>
+
+                {platformMetrics.applicants > 0 && (
+                  <TouchableOpacity
+                    style={[
+                      styles.modalFilterPill,
+                      roleFilter === 'club_applicant' && styles.modalFilterPillActive,
+                    ]}
+                    onPress={() => setRoleFilter('club_applicant')}
+                  >
+                    <AppText
+                      style={[
+                        styles.modalFilterPillText,
+                        roleFilter === 'club_applicant' && styles.modalFilterPillTextActive,
+                      ]}
+                    >
+                      Applicants ({platformMetrics.applicants})
+                    </AppText>
+                  </TouchableOpacity>
+                )}
               </View>
 
               {/* Verification Filter */}
@@ -1181,17 +1339,19 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  // ─── Account Summary Cards (2-column responsive row) ───────────────────────
+  // ─── Account Summary Cards (responsive 2-up / 3-up row) ─────────────────────
   summaryCardsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+    flexWrap: 'wrap',
+    alignItems: 'stretch',
+    gap: 10,
     marginBottom: 14,
     width: '100%',
   },
   summaryCard: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 1,
+    flexBasis: '30%',
+    minWidth: 140,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
@@ -1209,6 +1369,10 @@ const styles = StyleSheet.create({
         elevation: 1,
       },
     }),
+  },
+  summaryCardCompact: {
+    flexBasis: '46%',
+    minWidth: 132,
   },
   summaryIconBox: {
     width: 42,
@@ -1419,6 +1583,24 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     paddingRight: 4,
+  },
+  userNameRoleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+    minWidth: 0,
+  },
+  rolePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    alignSelf: 'flex-start',
+  },
+  rolePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.1,
   },
   userName: {
     fontSize: 16,

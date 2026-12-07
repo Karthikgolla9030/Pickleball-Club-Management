@@ -75,8 +75,10 @@ import {
 } from '@/components';
 import {
   PlatformClubItem,
+  PlatformClubsSummary,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
+import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 import { resolveMediaUrl } from '@/utils';
 
@@ -95,6 +97,7 @@ export default function PlatformClubsScreen() {
   const { width } = useWindowDimensions();
 
   const [clubs, setClubs] = useState<PlatformClubItem[]>([]);
+  const [clubsSummary, setClubsSummary] = useState<PlatformClubsSummary | null>(null);
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -210,6 +213,7 @@ export default function PlatformClubsScreen() {
     try {
       const res = await platformApplicationsApi.listClubs();
       setClubs(res.items || []);
+      setClubsSummary(res.summary ?? null);
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch platform clubs';
       setError(msg);
@@ -232,10 +236,12 @@ export default function PlatformClubsScreen() {
     }, [fetchClubs])
   );
 
-  const activeCount = clubs.filter((c) => c.is_active).length;
-  const inactiveCount = clubs.filter((c) => !c.is_active).length;
-  const totalCount = clubs.length;
-  const totalMembers = clubs.reduce((sum, c) => sum + (c.active_members_count || 0), 0);
+  usePlatformRealtimeSync(() => fetchClubs(true), true);
+
+  const activeCount = clubsSummary?.active_facilities ?? clubs.filter((c) => c.is_active).length;
+  const inactiveCount = clubsSummary?.inactive_facilities ?? clubs.filter((c) => !c.is_active).length;
+  const totalCount = clubsSummary?.total_facilities ?? clubs.length;
+  const registeredPlayersCount = clubsSummary?.registered_player_accounts ?? 0;
 
   const filteredClubs = clubs
     .filter((c) => {
@@ -323,14 +329,14 @@ export default function PlatformClubsScreen() {
                   </View>
                 </View>
 
-                {/* Platform Members */}
+                {/* Registered Players */}
                 <View style={[styles.kpiCard, isMobile ? styles.kpiCardMobile : styles.kpiCardDesktop]}>
                   <View style={[styles.kpiIconBox, { backgroundColor: '#F3E8FF' }]}>
                     <User size={20} color="#9333EA" />
                   </View>
                   <View style={styles.kpiTextBox}>
-                    <AppText style={styles.kpiLabel}>Platform Members</AppText>
-                    <AppText style={styles.kpiValue}>{totalMembers}</AppText>
+                    <AppText style={styles.kpiLabel}>Registered Players</AppText>
+                    <AppText style={styles.kpiValue}>{registeredPlayersCount}</AppText>
                   </View>
                 </View>
               </View>
@@ -550,7 +556,15 @@ export default function PlatformClubsScreen() {
                       <AppText variant="heading3" color="primary">
                         {selectedClub.active_members_count}
                       </AppText>
-                      <AppText variant="caption" color="secondary">Active Members</AppText>
+                      <AppText variant="caption" color="secondary">Active Players</AppText>
+                    </View>
+
+                    <View style={styles.modalStatTile}>
+                      <ShieldCheck size={16} color="#0284C7" />
+                      <AppText variant="heading3" color="primary">
+                        {selectedClub.staff_count ?? 0}
+                      </AppText>
+                      <AppText variant="caption" color="secondary">Club Staff</AppText>
                     </View>
 
                     <View style={styles.modalStatTile}>
@@ -1056,7 +1070,8 @@ function ClubItemCard({
           <View style={styles.clubMetaRow}>
             <Users size={13} color="#64748B" />
             <AppText style={styles.clubMetaText}>
-              {item.active_members_count} active {item.active_members_count === 1 ? 'member' : 'members'}
+              {item.active_members_count} active player {item.active_members_count === 1 ? 'member' : 'members'}
+              {item.staff_count !== undefined ? ` • ${item.staff_count} staff` : ''}
             </AppText>
           </View>
 

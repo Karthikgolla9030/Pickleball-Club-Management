@@ -50,6 +50,17 @@ class PlatformPlayerProfile(BaseModel):
     skill_rating: float | None = None
 
 
+class PlatformUsersSummary(BaseModel):
+    """Aggregate summary counts across all genuine registered platform accounts."""
+    total: int = 0
+    active: int = 0
+    inactive: int = 0
+    registered_players: int = 0
+    club_staff: int = 0
+    platform_admins: int = 0
+    club_applicants: int = 0
+
+
 class PlatformUserItem(BaseModel):
     """Administrative user record with cross-club relationships. Excludes all sensitive credentials."""
     model_config = ConfigDict(from_attributes=True)
@@ -59,6 +70,10 @@ class PlatformUserItem(BaseModel):
     full_name: str | None = None
     is_active: bool
     is_verified: bool
+    is_platform_admin: bool = False
+    platform_role: str = "player"
+    platform_role_label: str = "Player"
+    registration_source: str | None = None
     created_at: datetime
     player_profile: PlatformPlayerProfile | None = None
     club_memberships: list[PlatformUserStaffMembership] = Field(default_factory=list)
@@ -72,6 +87,7 @@ class PlatformUsersListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+    summary: PlatformUsersSummary | None = None
 
 
 class PlatformClubStatusUpdateRequest(BaseModel):
@@ -137,11 +153,17 @@ class PlatformOverviewClubs(BaseModel):
     total: int = 0
     active: int = 0
     suspended: int = 0
+    active_player_memberships: int = 0
 
 
 class PlatformOverviewUsers(BaseModel):
     total: int = 0
     active: int = 0
+    inactive: int = 0
+    registered_players: int = 0
+    club_staff: int = 0
+    platform_admins: int = 0
+    club_applicants: int = 0
 
 
 class PlatformOverviewTickets(BaseModel):
