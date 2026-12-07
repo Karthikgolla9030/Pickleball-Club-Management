@@ -310,6 +310,7 @@ export default function PlatformClubsScreen() {
   return (
     <PlatformShell
       activeTab="clubs"
+      title="Clubs"
       onRefresh={() => fetchClubs(true)}
       isRefreshing={isRefreshing}
     >
@@ -332,10 +333,9 @@ export default function PlatformClubsScreen() {
           }
           ListHeaderComponent={
             <View style={styles.listHeaderWrapper}>
-              {/* Screen Title & Subtitle */}
-              <View style={styles.headerSection}>
-                <AppText style={styles.screenTitle}>Clubs</AppText>
-                <AppText style={styles.screenSubtitle}>
+              {/* Intro Subtitle */}
+              <View style={styles.introSection}>
+                <AppText style={styles.introText}>
                   All registered facilities on the platform
                 </AppText>
               </View>
@@ -1158,27 +1158,14 @@ const styles = StyleSheet.create({
   },
 
   // ─── Header Section ────────────────────────────────────────────────────────
-  headerSection: {
-    paddingTop: 2,
-    paddingBottom: 12,
+  introSection: {
+    paddingBottom: 10,
   },
-  screenTitle: {
-    fontSize: 27,
-    fontWeight: '700',
-    color: '#0F172A',
-    letterSpacing: -0.5,
-    lineHeight: 32,
-    ...Platform.select({
-      web: {
-        fontSize: 'clamp(25px, 6vw, 29px)' as any,
-      },
-    }),
-  },
-  screenSubtitle: {
-    fontSize: 14,
-    color: '#64748B',
-    lineHeight: 20,
-    marginTop: 4,
+  introText: {
+    fontSize: 13,
+    color: '#4B6358',
+    lineHeight: 18,
+    fontWeight: '400',
     flexWrap: 'wrap',
   },
 

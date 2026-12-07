@@ -4,7 +4,13 @@ import { LegalDocumentManager } from '@/components/platform/LegalDocumentManager
 
 export default function PlatformClubTermsScreen() {
   return (
-    <PlatformShell activeTab="settings" scrollable={false}>
+    <PlatformShell
+      activeTab="settings"
+      title="Club Terms of Service"
+      showBack
+      fallbackRoute="/platform/settings"
+      scrollable={false}
+    >
       <LegalDocumentManager documentType="club_terms" />
     </PlatformShell>
   );

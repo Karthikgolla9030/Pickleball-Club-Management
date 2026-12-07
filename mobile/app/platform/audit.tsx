@@ -427,6 +427,7 @@ export default function PlatformAuditLogScreen() {
   return (
     <PlatformShell
       activeTab="audit"
+      title="Audit Log"
       onRefresh={() => fetchLogs(true, 1)}
       isRefreshing={isRefreshing}
       scrollable={false}
@@ -445,10 +446,9 @@ export default function PlatformAuditLogScreen() {
         }
         ListHeaderComponent={
           <View style={styles.headerContainer}>
-            {/* 1. Page Heading — Moderate Size, Balanced & Refined */}
-            <View style={styles.headerSection}>
-              <AppText style={styles.screenTitle}>Audit Log</AppText>
-              <AppText style={styles.screenSubtitle}>
+            {/* 1. Intro Subtitle */}
+            <View style={styles.introSection}>
+              <AppText style={styles.introText}>
                 Review administrative actions and platform changes
               </AppText>
             </View>
@@ -1389,31 +1389,18 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
   },
 
-  // ─── Header Section — Moderate Size & Compact Line Height ──────────────────
+  // ─── Intro Section ─────────────────────────────────────────────────────────
   headerContainer: {
     width: '100%',
   },
-  headerSection: {
-    paddingTop: 2,
-    paddingBottom: 12,
+  introSection: {
+    paddingBottom: 10,
   },
-  screenTitle: {
-    fontSize: 27,
-    fontWeight: '700',
-    color: '#0F172A',
-    letterSpacing: -0.5,
-    lineHeight: 32,
-    ...Platform.select({
-      web: {
-        fontSize: 'clamp(25px, 6vw, 29px)' as any,
-      },
-    }),
-  },
-  screenSubtitle: {
-    fontSize: 14,
-    color: '#64748B',
-    lineHeight: 20,
-    marginTop: 4,
+  introText: {
+    fontSize: 13,
+    color: '#4B6358',
+    lineHeight: 18,
+    fontWeight: '400',
     flexWrap: 'wrap',
     ...Platform.select({
       web: {

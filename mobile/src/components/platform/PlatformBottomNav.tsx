@@ -91,7 +91,7 @@ export function PlatformBottomNav({
           <View style={[styles.iconContainer, isOverviewActive && styles.iconContainerActive]}>
             <Home
               size={20}
-              color={isOverviewActive ? '#15803D' : '#6B7280'}
+              color={isOverviewActive ? '#176F5B' : '#7A8C87'}
               strokeWidth={isOverviewActive ? 2.4 : 1.8}
             />
           </View>
@@ -114,7 +114,7 @@ export function PlatformBottomNav({
           <View style={[styles.iconContainer, isApplicationsActive && styles.iconContainerActive]}>
             <FileText
               size={20}
-              color={isApplicationsActive ? '#15803D' : '#6B7280'}
+              color={isApplicationsActive ? '#176F5B' : '#7A8C87'}
               strokeWidth={isApplicationsActive ? 2.4 : 1.8}
             />
             {pendingApplicationsCount > 0 && (
@@ -144,7 +144,7 @@ export function PlatformBottomNav({
           <View style={[styles.iconContainer, isClubsActive && styles.iconContainerActive]}>
             <Building2
               size={20}
-              color={isClubsActive ? '#15803D' : '#6B7280'}
+              color={isClubsActive ? '#176F5B' : '#7A8C87'}
               strokeWidth={isClubsActive ? 2.4 : 1.8}
             />
           </View>
@@ -167,7 +167,7 @@ export function PlatformBottomNav({
           <View style={[styles.iconContainer, isUsersActive && styles.iconContainerActive]}>
             <Users
               size={20}
-              color={isUsersActive ? '#15803D' : '#6B7280'}
+              color={isUsersActive ? '#176F5B' : '#7A8C87'}
               strokeWidth={isUsersActive ? 2.4 : 1.8}
             />
           </View>
@@ -190,7 +190,7 @@ export function PlatformBottomNav({
           <View style={[styles.iconContainer, isMoreActive && styles.iconContainerActive]}>
             <MoreHorizontal
               size={20}
-              color={isMoreActive ? '#15803D' : '#6B7280'}
+              color={isMoreActive ? '#176F5B' : '#7A8C87'}
               strokeWidth={isMoreActive ? 2.4 : 1.8}
             />
           </View>
@@ -210,7 +210,7 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    borderTopColor: '#EEF4F1',
     position: 'absolute',
     left: 0,
     right: 0,
@@ -244,18 +244,18 @@ const styles = StyleSheet.create({
     borderRadius: Radius.full,
   },
   iconContainerActive: {
-    backgroundColor: '#EBF5ED',
+    backgroundColor: '#E4F4EC',
     width: 48,
     height: 28,
   },
   navLabel: {
     fontSize: 11,
     fontWeight: '500',
-    color: '#6B7280',
+    color: '#7A8C87',
     marginTop: 2,
   },
   navLabelActive: {
-    color: '#15803D',
+    color: '#176F5B',
     fontWeight: '700',
   },
   badgePillWarning: {

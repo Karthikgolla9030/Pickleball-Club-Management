@@ -431,16 +431,16 @@ export default function PlatformBannersScreen() {
 
   return (
     <PlatformShell
-      activeTab="settings"
+      activeTab="banners"
+      title="Banners & Image Defaults"
       onRefresh={refetch}
       isRefreshing={isLoading}
       scrollable
     >
       <View style={styles.container}>
-        {/* ── Page Heading ── */}
-        <View style={styles.headerSection}>
-          <AppText style={styles.screenTitle}>Banners & Image Defaults</AppText>
-          <AppText style={styles.screenSubtitle}>
+        {/* ── Intro Subtitle ── */}
+        <View style={styles.introSection}>
+          <AppText style={styles.introText}>
             Manage global home banners, tournament format defaults, and category banners
           </AppText>
         </View>
@@ -854,22 +854,15 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
 
-  // Page Heading
-  headerSection: {
-    paddingTop: 4,
-    marginBottom: 14,
+  // Intro Subtitle
+  introSection: {
+    marginBottom: 12,
   },
-  screenTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.3,
-    marginBottom: 2,
-  },
-  screenSubtitle: {
-    fontSize: 12.5,
-    color: '#64748B',
-    lineHeight: 17,
+  introText: {
+    fontSize: 13,
+    color: '#4B6358',
+    lineHeight: 18,
+    fontWeight: '400',
   },
 
   // Status Alerts

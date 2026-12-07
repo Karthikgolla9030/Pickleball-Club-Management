@@ -15,13 +15,15 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { RefreshCw } from 'lucide-react-native';
 
-import { AppText, DrawerOverlay, Screen } from '@/components';
+import { AppText, DrawerOverlay, PortalSectionHeader, Screen } from '@/components';
 import {
   platformApplicationsApi,
   PlatformOwnerProfile,
@@ -40,6 +42,9 @@ interface PlatformShellProps {
   activeTab: PlatformTabKey;
   title?: string;
   subtitle?: string;
+  showBack?: boolean;
+  onBack?: () => void;
+  fallbackRoute?: string;
   headerRight?: React.ReactNode;
   onRefresh?: () => void;
   isRefreshing?: boolean;
@@ -50,7 +55,10 @@ interface PlatformShellProps {
 export function PlatformShell({
   activeTab,
   title,
-  subtitle,
+  subtitle: _subtitle,
+  showBack = false,
+  onBack,
+  fallbackRoute,
   headerRight,
   onRefresh,
   isRefreshing = false,
@@ -164,37 +172,74 @@ export function PlatformShell({
     );
   }
 
+  const isHomeOverview = activeTab === 'overview' && !title;
+
+  const sectionHeaderRight =
+    !isHomeOverview && (headerRight || onRefresh) ? (
+      <View style={styles.sectionHeaderRight}>
+        {headerRight}
+        {onRefresh && (
+          <TouchableOpacity
+            style={styles.sectionRefreshBtn}
+            onPress={onRefresh}
+            disabled={isRefreshing}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Refresh"
+            accessibilityRole="button"
+          >
+            <RefreshCw
+              size={20}
+              color={isRefreshing ? '#94A3B8' : '#0F2E28'}
+              strokeWidth={2.1}
+            />
+          </TouchableOpacity>
+        )}
+      </View>
+    ) : (
+      headerRight
+    );
+
   return (
-    <Screen style={styles.screen}>
-      {/* Dim dismiss overlay & Slide-out Menu Drawer */}
+    <Screen style={[styles.screen, isHomeOverview && styles.overviewScreen]}>
+      {/* Dim dismiss overlay & Unified Slide-out AppDrawer */}
       <DrawerOverlay />
       <PlatformDrawer adminUser={adminUser} counts={badgeCounts} />
 
-      {/* Top Header */}
-      <PlatformHeader
-        activeTab={activeTab}
-        title={title}
-        subtitle={subtitle}
-        adminUser={adminUser}
-        onRefresh={onRefresh}
-        isRefreshing={isRefreshing}
-        rightElement={headerRight}
-        onSignOut={handleSignOut}
-      />
+      {/* Top Header: Home Header on Overview, PortalSectionHeader on all section & sub-screens */}
+      {isHomeOverview ? (
+        <PlatformHeader
+          activeTab={activeTab}
+          adminUser={adminUser}
+          onRefresh={onRefresh}
+          isRefreshing={isRefreshing}
+          rightElement={headerRight}
+          onSignOut={handleSignOut}
+        />
+      ) : (
+        <PortalSectionHeader
+          title={title || 'Platform Admin'}
+          showMenu={!showBack}
+          showBack={showBack}
+          onBack={onBack}
+          fallbackRoute={fallbackRoute}
+          rightElement={sectionHeaderRight}
+        />
+      )}
 
       {/* Main Content Area */}
       {(() => {
-        const mobileBottomNavHeight = 56 + Math.max(insets.bottom, 12);
+        const mobileBottomNavHeight = 60 + Math.max(insets.bottom, 10);
         if (scrollable) {
           return (
             <ScrollView
               style={styles.contentScrollView}
               contentContainerStyle={[
                 styles.scrollContentContainer,
+                isHomeOverview && styles.overviewScrollContentContainer,
                 {
                   paddingBottom: isDesktop
                     ? Math.max(insets.bottom, 24) + 32
-                    : mobileBottomNavHeight + 36,
+                    : mobileBottomNavHeight + 28,
                 },
               ]}
               showsVerticalScrollIndicator={false}
@@ -207,10 +252,11 @@ export function PlatformShell({
           <View
             style={[
               styles.staticContentContainer,
+              isHomeOverview && styles.overviewScrollContentContainer,
               {
                 paddingBottom: isDesktop
                   ? Math.max(insets.bottom, 24) + 16
-                  : mobileBottomNavHeight + 12,
+                  : mobileBottomNavHeight + 8,
               },
             ]}
           >
@@ -233,6 +279,20 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F8FAF9',
   },
+  overviewScreen: {
+    backgroundColor: '#F4F8F6',
+  },
+  sectionHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  sectionRefreshBtn: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   loadingContainer: {
     flex: 1,
     alignItems: 'center',
@@ -248,12 +308,15 @@ const styles = StyleSheet.create({
   },
   scrollContentContainer: {
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
+    paddingTop: 12,
+  },
+  overviewScrollContentContainer: {
+    paddingTop: 4,
   },
   staticContentContainer: {
     flex: 1,
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
+    paddingTop: 12,
   },
   contentInnerMaxWidth: {
     maxWidth: 1280,

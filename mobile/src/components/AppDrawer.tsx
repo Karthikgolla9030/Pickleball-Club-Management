@@ -4,9 +4,11 @@
  * Slide-out navigation drawer with strict separation between:
  *   1. PLAYER EXPERIENCE (mode="player")
  *   2. CLUB MANAGEMENT EXPERIENCE (mode="club")
+ *   3. PLATFORM ADMINISTRATION EXPERIENCE (mode="platform")
  *
  * Players NEVER see Club Management items or "Club Owner" badge.
  * Club staff see only features permitted for their backend role.
+ * Platform Admins see strictly Platform Administration routes.
  */
 
 import React, { useEffect, useRef } from 'react';
@@ -37,8 +39,11 @@ import {
   FileText,
   GraduationCap,
   HelpCircle,
+  History,
   Home,
+  ImagePlus,
   LayoutGrid,
+  LifeBuoy,
   LogOut,
   Medal,
   PlusCircle,
@@ -63,9 +68,26 @@ interface NavItemConfig {
   icon: React.ComponentType<{ size: number; color: string; strokeWidth: number }>;
   route?: string;
   action?: 'logout';
+  badgeCount?: number;
 }
 
-export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
+export interface AppDrawerProps {
+  mode?: 'player' | 'club' | 'platform';
+  platformProfile?: {
+    full_name?: string | null;
+    email?: string | null;
+  } | null;
+  platformBadgeCounts?: {
+    pendingApplications?: number;
+    openTickets?: number;
+  };
+}
+
+export function AppDrawer({
+  mode = 'club',
+  platformProfile,
+  platformBadgeCounts,
+}: AppDrawerProps) {
   const isOpen = useDrawerStore((s) => s.isOpen);
   const closeDrawer = useDrawerStore((s) => s.closeDrawer);
 
@@ -83,9 +105,9 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
   const { platformName } = usePlatformBranding();
   const permissions = usePermission();
 
-  const isPlatformAdmin = Boolean(
-    user?.is_platform_admin || isPlatformAdminEmail(user?.email) || activePortal === 'platform'
-  );
+  const isPlatformAdmin =
+    mode === 'platform' ||
+    Boolean(user?.is_platform_admin || isPlatformAdminEmail(user?.email) || activePortal === 'platform');
 
   // Strict check: if mode is player OR user has no active club membership -> Player experience
   // Platform Administrator is strictly distinct from player accounts.
@@ -132,7 +154,10 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
     if (!route) return;
     const [rawPath, rawQuery] = route.split('?');
     const cleanTargetPath = rawPath.replace(/\/$/, '') || '/';
-    if (normalizedPath === cleanTargetPath) {
+    const isSamePlatformHome =
+      cleanTargetPath === '/platform' &&
+      (normalizedPath === '/platform' || normalizedPath === '/platform/index');
+    if (normalizedPath === cleanTargetPath || isSamePlatformHome) {
       if (!rawQuery) return;
       const targetTab = new URLSearchParams(rawQuery).get('tab');
       if (targetTab && targetTab === globalParams.tab) return;
@@ -158,8 +183,12 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
     }
   };
 
-  const displayName = user?.full_name || (user as any)?.display_name || (isPlatformAdmin ? 'Platform Administrator' : isPlayer ? 'Player' : 'Staff Member');
-  const email = user?.email || '';
+  const resolvedDisplayName =
+    (isPlatformAdmin && platformProfile?.full_name) ||
+    user?.full_name ||
+    (user as any)?.display_name;
+  const displayName = resolvedDisplayName || (isPlatformAdmin ? 'Platform Owner' : isPlayer ? 'Player' : 'Staff Member');
+  const email = (isPlatformAdmin && platformProfile?.email) || user?.email || '';
   const initial = displayName.charAt(0).toUpperCase() || (isPlatformAdmin ? 'P' : isPlayer ? 'P' : 'S');
 
   // Role Badge configuration
@@ -203,14 +232,30 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
   }
 
   // ─── 0. PLATFORM ADMIN NAVIGATION ──────────────────────────────────────────
-  const platformAdminActivities: NavItemConfig[] = [
-    { key: 'platform_dashboard', label: 'Platform Dashboard', icon: Home, route: '/platform' },
+  const platformAdminSection1: NavItemConfig[] = [
+    { key: 'platform_overview', label: 'Overview', icon: LayoutGrid, route: '/platform' },
+    {
+      key: 'platform_applications',
+      label: 'Club Applications',
+      icon: FileText,
+      route: '/platform/applications',
+      badgeCount: platformBadgeCounts?.pendingApplications,
+    },
     { key: 'platform_clubs', label: 'Clubs Directory', icon: Building2, route: '/platform/clubs' },
-    { key: 'platform_applications', label: 'Club Applications', icon: FileText, route: '/platform/applications' },
     { key: 'platform_users', label: 'Platform Users', icon: Users, route: '/platform/users' },
-    { key: 'platform_audit', label: 'Audit Logs', icon: ShieldCheck, route: '/platform/audit' },
+  ];
+
+  const platformAdminSection2: NavItemConfig[] = [
+    { key: 'platform_audit', label: 'Audit Log', icon: History, route: '/platform/audit' },
+    {
+      key: 'platform_support',
+      label: 'Support Tickets',
+      icon: LifeBuoy,
+      route: '/platform/support',
+      badgeCount: platformBadgeCounts?.openTickets,
+    },
+    { key: 'platform_banners', label: 'Home Page Banners', icon: ImagePlus, route: '/platform/banners' },
     { key: 'platform_settings', label: 'Platform Settings', icon: Settings, route: '/platform/settings' },
-    { key: 'platform_support', label: 'Support & Tickets', icon: HelpCircle, route: '/platform/support' },
   ];
 
   // ─── 1. PLAYER NAVIGATION ─────────────────────────────────────────────────
@@ -364,7 +409,17 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
     const itemRouteWithoutQuery = (item.route || '').split('?')[0];
 
     let isActive = false;
-    if (isItemHome) {
+    if (item.key === 'platform_overview') {
+      isActive = normalizedPath === '/platform' || normalizedPath === '/platform/index';
+    } else if (item.key === 'platform_settings') {
+      isActive =
+        normalizedPath === '/platform/settings' ||
+        normalizedPath.startsWith('/platform/legal');
+    } else if (isPlatformAdmin) {
+      isActive =
+        normalizedPath === itemRouteWithoutQuery ||
+        (!!itemRouteWithoutQuery && normalizedPath.startsWith(`${itemRouteWithoutQuery}/`));
+    } else if (isItemHome) {
       isActive = isPlayer
         ? normalizedPath === '/player' || normalizedPath === '/player/index'
         : normalizedPath === '/club-portal' || normalizedPath === '/club-portal/index';
@@ -406,12 +461,21 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
           </AppText>
         </View>
 
-        <ChevronRight
-          size={14}
-          color={isActive ? '#176F5B' : '#A0B0AB'}
-          strokeWidth={2}
-          style={styles.chevronIcon}
-        />
+        <View style={styles.navRowRight}>
+          {item.badgeCount !== undefined && item.badgeCount > 0 && (
+            <View style={[styles.navBadgePill, isActive && styles.navBadgePillActive]}>
+              <AppText style={[styles.navBadgeText, isActive && styles.navBadgeTextActive]}>
+                {item.badgeCount > 99 ? '99+' : item.badgeCount}
+              </AppText>
+            </View>
+          )}
+          <ChevronRight
+            size={14}
+            color={isActive ? '#176F5B' : '#A0B0AB'}
+            strokeWidth={2}
+            style={styles.chevronIcon}
+          />
+        </View>
       </Pressable>
     );
   };
@@ -485,9 +549,17 @@ export function AppDrawer({ mode = 'club' }: { mode?: 'player' | 'club' }) {
         <View style={styles.profileDivider} />
 
         {isPlatformAdmin ? (
-          <View style={styles.itemGroup}>
-            {platformAdminActivities.map(renderNavRow)}
-          </View>
+          <>
+            <View style={styles.itemGroup}>
+              {platformAdminSection1.map(renderNavRow)}
+            </View>
+
+            <View style={styles.divider} />
+
+            <View style={styles.itemGroup}>
+              {platformAdminSection2.map(renderNavRow)}
+            </View>
+          </>
         ) : isPlayer ? (
           <>
             {/* Player Main Activities */}
@@ -702,9 +774,35 @@ const styles = StyleSheet.create({
     color: '#176F5B',
     fontWeight: '700',
   },
+  navRowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: 6,
+    marginLeft: 6,
+  },
+  navBadgePill: {
+    backgroundColor: '#E4F4EC',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 10,
+    minWidth: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navBadgePillActive: {
+    backgroundColor: '#176F5B',
+  },
+  navBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#176F5B',
+  },
+  navBadgeTextActive: {
+    color: '#FFFFFF',
+  },
   chevronIcon: {
     flexShrink: 0,
-    marginLeft: 6,
   },
 
   divider: {

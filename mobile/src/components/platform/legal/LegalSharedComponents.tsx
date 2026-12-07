@@ -27,7 +27,6 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   Calendar,
   CheckCircle2,
   ChevronDown,
@@ -71,39 +70,15 @@ export interface LegalPageHeaderProps {
 }
 
 export function LegalPageHeader({
-  title,
   subtitle,
-  icon: HeaderIcon,
-  onBack,
   primaryAction,
   secondaryAction,
 }: LegalPageHeaderProps) {
   return (
     <View style={styles.headerContainer}>
-      {/* Back to Settings Link */}
-      <TouchableOpacity
-        style={styles.backButtonRow}
-        onPress={onBack}
-        activeOpacity={0.7}
-        accessibilityLabel="Back to Settings"
-      >
-        <ArrowLeft size={14} color="#0F172A" strokeWidth={2.4} />
-        <AppText style={styles.backButtonText}>Back to Settings</AppText>
-      </TouchableOpacity>
-
-      {/* Main Header Content */}
+      {/* Compact Subtitle & Action Toolbar Row (Title & Back rendered by PortalSectionHeader) */}
       <View style={styles.headerContentRow}>
         <View style={styles.headerTextGroup}>
-          <View style={styles.titleRow}>
-            {HeaderIcon && (
-              <View style={styles.headerIconTile}>
-                <HeaderIcon size={16} color="#15803D" strokeWidth={2.2} />
-              </View>
-            )}
-            <AppText style={styles.headerTitle} numberOfLines={2}>
-              {title}
-            </AppText>
-          </View>
           <AppText style={styles.headerSubtitle}>{subtitle}</AppText>
         </View>
 
@@ -645,19 +620,6 @@ const styles = StyleSheet.create({
   headerContainer: {
     marginBottom: 12,
   },
-  backButtonRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 3,
-    marginBottom: 6,
-    alignSelf: 'flex-start',
-  },
-  backButtonText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
   headerContentRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -669,32 +631,11 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 200,
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  headerIconTile: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    backgroundColor: '#EAF8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  headerTitle: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.3,
-    flexShrink: 1,
-  },
   headerSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
-    lineHeight: 16,
+    fontSize: 13,
+    color: '#4B6358',
+    lineHeight: 18,
+    fontWeight: '400',
   },
   headerActionsGroup: {
     flexDirection: 'row',

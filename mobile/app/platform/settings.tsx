@@ -40,7 +40,6 @@ import { QUERY_KEYS } from '@/constants';
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Building2,
   CheckCircle2,
@@ -312,6 +311,10 @@ export default function PlatformSettingsScreen() {
   return (
     <PlatformShell
       activeTab="settings"
+      title={currentView === 'operational' ? 'Operational Controls' : 'Settings'}
+      showBack={currentView === 'operational'}
+      onBack={currentView === 'operational' ? () => setCurrentView('menu') : undefined}
+      fallbackRoute="/platform/settings"
       onRefresh={() => fetchSettings(true)}
       isRefreshing={isRefreshing}
       scrollable
@@ -325,10 +328,9 @@ export default function PlatformSettingsScreen() {
           {/* ─── 1. SETTINGS OVERVIEW MENU VIEW ───────────────────────────── */}
           {currentView === 'menu' && (
             <>
-              {/* Page Heading & Subtitle */}
-              <View style={styles.headerSection}>
-                <AppText style={styles.screenTitle}>Settings</AppText>
-                <AppText style={styles.screenSubtitle}>
+              {/* Intro Subtitle */}
+              <View style={styles.introSection}>
+                <AppText style={styles.introText}>
                   Operational parameters & global configuration
                 </AppText>
               </View>
@@ -546,19 +548,9 @@ export default function PlatformSettingsScreen() {
           {/* ─── 2. OPERATIONAL CONTROLS SUB-VIEW ──────────────────────────── */}
           {currentView === 'operational' && (
             <>
-              {/* Back to Settings Header */}
-              <TouchableOpacity
-                style={styles.backButtonRow}
-                onPress={() => setCurrentView('menu')}
-                activeOpacity={0.7}
-              >
-                <ArrowLeft size={18} color="#0F172A" strokeWidth={2.2} />
-                <AppText style={styles.backButtonText}>Back to Settings</AppText>
-              </TouchableOpacity>
-
-              <View style={styles.headerSection}>
-                <AppText style={styles.screenTitle}>Operational Controls</AppText>
-                <AppText style={styles.screenSubtitle}>
+              {/* Intro Subtitle */}
+              <View style={styles.introSection}>
+                <AppText style={styles.introText}>
                   Platform settings, defaults, limits and configurations
                 </AppText>
               </View>
@@ -1057,39 +1049,14 @@ const styles = StyleSheet.create({
   container: {
     paddingBottom: 80, // Clearance for fixed platform bottom navigation
   },
-  headerSection: {
-    paddingTop: 4,
-    paddingBottom: 16,
+  introSection: {
+    paddingBottom: 12,
   },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#0F172A',
-    letterSpacing: -0.5,
-    lineHeight: 34,
-    ...Platform.select({
-      web: {
-        fontSize: 'clamp(26px, 6vw, 30px)' as any,
-      },
-    }),
-  },
-  screenSubtitle: {
-    fontSize: 14,
-    color: '#64748B',
-    lineHeight: 20,
-    marginTop: 4,
-  },
-  backButtonRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    marginBottom: 4,
-  },
-  backButtonText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
+  introText: {
+    fontSize: 13,
+    color: '#4B6358',
+    lineHeight: 18,
+    fontWeight: '400',
   },
 
   // ─── Reference Section Containers ───────────────────────────────────────────

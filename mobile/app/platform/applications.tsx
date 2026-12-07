@@ -306,6 +306,7 @@ export default function PlatformApplicationsScreen() {
   return (
     <PlatformShell
       activeTab="applications"
+      title="Club Applications"
       onRefresh={() => fetchApplications(true)}
       isRefreshing={isRefreshing}
       scrollable={false}
@@ -330,10 +331,9 @@ export default function PlatformApplicationsScreen() {
           }
           ListHeaderComponent={
             <View style={styles.headerContainer}>
-              {/* 1. Page Title & Subtitle */}
-              <View style={styles.headerSection}>
-                <AppText style={styles.screenTitle}>Club Applications</AppText>
-                <AppText style={styles.screenSubtitle}>
+              {/* 1. Intro Subtitle */}
+              <View style={styles.introSection}>
+                <AppText style={styles.introText}>
                   Review and manage club registration applications
                 </AppText>
               </View>
@@ -838,26 +838,14 @@ const styles = StyleSheet.create({
   headerContainer: {
     width: '100%',
   },
-  headerSection: {
-    paddingTop: 2,
-    paddingBottom: 12,
+  introSection: {
+    paddingBottom: 10,
   },
-  screenTitle: {
-    fontSize: 27,
-    fontWeight: '700',
-    color: '#0F172A',
-    letterSpacing: -0.5,
-    ...Platform.select({
-      web: {
-        fontSize: 'clamp(25px, 6vw, 29px)' as any,
-      },
-    }),
-  },
-  screenSubtitle: {
-    fontSize: 14,
-    color: '#64748B',
-    lineHeight: 20,
-    marginTop: 4,
+  introText: {
+    fontSize: 13,
+    color: '#4B6358',
+    lineHeight: 18,
+    fontWeight: '400',
     flexWrap: 'wrap',
   },
 
