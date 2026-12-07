@@ -39,8 +39,10 @@ import {
   AlertTriangle,
   Building2,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   Eye,
   Globe,
@@ -91,6 +93,73 @@ function formatRegistrationDate(dateStr?: string | null): string {
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
 
+const ORDERED_WEEKDAYS = [
+  { abbr: 'mon', full: 'Monday' },
+  { abbr: 'tue', full: 'Tuesday' },
+  { abbr: 'wed', full: 'Wednesday' },
+  { abbr: 'thu', full: 'Thursday' },
+  { abbr: 'fri', full: 'Friday' },
+  { abbr: 'sat', full: 'Saturday' },
+  { abbr: 'sun', full: 'Sunday' },
+] as const;
+
+function formatOperatingDays(raw?: string | null): string {
+  if (!raw || !raw.trim()) return 'Schedule not configured';
+  const trimmed = raw.trim();
+  if (/closed/i.test(trimmed)) return 'Closed';
+
+  // Handle comma/array-like lists such as "Mon,Tue,Wed,Thu,Fri,Sat,Sun" or '["Mon","Tue"]'
+  const cleaned = trimmed.replace(/[\[\]"']/g, '');
+  const parts = cleaned
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length <= 1) {
+    return cleaned.replace(/\s*-\s*/g, ' – ');
+  }
+
+  const indices: number[] = [];
+  for (const part of parts) {
+    const key = part.toLowerCase().slice(0, 3);
+    const idx = ORDERED_WEEKDAYS.findIndex((d) => d.abbr === key);
+    if (idx === -1) {
+      return parts.join(', ');
+    }
+    if (!indices.includes(idx)) indices.push(idx);
+  }
+  indices.sort((a, b) => a - b);
+
+  if (indices.length === 7) return 'Monday – Sunday';
+  if (
+    indices.length === 5 &&
+    indices[0] === 0 &&
+    indices[4] === 4
+  ) {
+    return 'Monday – Friday';
+  }
+  if (indices.length === 2 && indices[0] === 5 && indices[1] === 6) {
+    return 'Saturday – Sunday';
+  }
+
+  // Contiguous multi-day span (>= 3 days)
+  const isContiguous =
+    indices.length >= 3 &&
+    indices.every((v, i) => i === 0 || v === indices[i - 1] + 1);
+  if (isContiguous) {
+    return `${ORDERED_WEEKDAYS[indices[0]].full} – ${ORDERED_WEEKDAYS[indices[indices.length - 1]].full}`;
+  }
+
+  return indices.map((i) => ORDERED_WEEKDAYS[i].full).join(', ');
+}
+
+function formatOperatingHours(opening?: string | null, closing?: string | null): string {
+  if (!opening && !closing) return 'Hours not specified';
+  const start = opening ? opening.slice(0, 5) : '--:--';
+  const end = closing ? closing.slice(0, 5) : '--:--';
+  return `${start} – ${end}`;
+}
+
 export default function PlatformClubsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -106,6 +175,18 @@ export default function PlatformClubsScreen() {
 
   // Detail Modal
   const [selectedClub, setSelectedClub] = useState<PlatformClubItem | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const handleCopyValue = (key: string, value?: string | null) => {
+    if (!value) return;
+    if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(value).catch(() => {});
+    }
+    setCopiedKey(key);
+    setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 2000);
+  };
 
   // Administrative Public Facility Preview (In-App Preview without portal/session switching)
   const [previewClub, setPreviewClub] = useState<PlatformClubItem | null>(null);
@@ -472,117 +553,238 @@ export default function PlatformClubsScreen() {
       {/* ─── Club Details Inspection Modal ───────────────────────────────────── */}
       <Modal
         visible={!!selectedClub}
-        animationType="slide"
+        animationType={isMobile ? 'slide' : 'fade'}
         transparent
         onRequestClose={() => setSelectedClub(null)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
+        <View
+          style={[
+            styles.modalOverlay,
+            !isMobile && styles.modalOverlayDesktop,
+          ]}
+        >
+          <TouchableOpacity
+            style={styles.modalBackdropHit}
+            activeOpacity={1}
+            onPress={() => setSelectedClub(null)}
+            accessibilityLabel="Close facility inspection overlay"
+          />
+
+          <View
+            style={[
+              styles.modalCard,
+              isMobile ? styles.modalCardMobile : styles.modalCardDesktop,
+            ]}
+          >
+            {/* 1. Compact Sticky Header */}
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderTitleGroup}>
-                <AppText variant="heading3" color="primary">
-                  {selectedClub?.name}
-                </AppText>
-                <AppText variant="caption" color="secondary">
-                  Slug: /{selectedClub?.slug} · Platform ID: {selectedClub?.id}
-                </AppText>
+                <View style={styles.modalTitleRow}>
+                  <AppText style={styles.modalClubTitle}>
+                    {selectedClub?.name}
+                  </AppText>
+                </View>
+
+                <View style={styles.modalMetaLine}>
+                  <AppText style={styles.modalMetaSlug} numberOfLines={1}>
+                    /{selectedClub?.slug}
+                  </AppText>
+                </View>
+
+                {selectedClub?.id && (
+                  <View style={styles.modalIdRow}>
+                    <AppText style={styles.modalIdText} selectable>
+                      Platform ID: {selectedClub.id}
+                    </AppText>
+                    <TouchableOpacity
+                      style={styles.inlineCopyBtn}
+                      onPress={() => handleCopyValue('id', selectedClub.id)}
+                      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Copy Platform ID"
+                    >
+                      {copiedKey === 'id' ? (
+                        <Check size={12} color="#15803D" strokeWidth={2.5} />
+                      ) : (
+                        <Copy size={12} color="#64748B" />
+                      )}
+                      <AppText
+                        style={[
+                          styles.inlineCopyText,
+                          copiedKey === 'id' && { color: '#15803D' },
+                        ]}
+                      >
+                        {copiedKey === 'id' ? 'Copied' : 'Copy'}
+                      </AppText>
+                    </TouchableOpacity>
+                  </View>
+                )}
               </View>
+
               <TouchableOpacity
                 onPress={() => setSelectedClub(null)}
                 style={styles.modalCloseBtn}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close facility inspection"
               >
-                <X size={20} color="#2A4540" />
+                <X size={18} color="#334155" strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+            {/* 2. Independently Scrollable Body */}
+            <ScrollView
+              style={styles.modalScroll}
+              contentContainerStyle={styles.modalBody}
+              showsVerticalScrollIndicator={false}
+            >
               {selectedClub && (
-                <View style={styles.modalBody}>
+                <>
                   {statusSuccessMessage && (
                     <View style={styles.modalSuccessBanner}>
-                      <CheckCircle2 size={16} color="#18794E" />
+                      <CheckCircle2 size={16} color="#15803D" style={{ flexShrink: 0 }} />
                       <AppText style={styles.modalSuccessText}>{statusSuccessMessage}</AppText>
                     </View>
                   )}
 
-                  {/* Status Banner */}
-                  <View
-                    style={[
-                      styles.modalStatusBanner,
-                      selectedClub.is_active ? styles.statusBannerActive : styles.statusBannerInactive,
-                    ]}
-                  >
-                    <View style={styles.statusBannerLeft}>
-                      {selectedClub.is_active ? (
-                        <CheckCircle2 size={18} color="#18794E" />
-                      ) : (
-                        <AlertTriangle size={18} color="#DC2626" />
-                      )}
-                      <View>
+                  {/* Compact Facility Status Card */}
+                  <View style={styles.modalSection}>
+                    <AppText style={styles.modalSectionTitle}>Facility Status</AppText>
+                    <View
+                      style={[
+                        styles.modalStatusCard,
+                        selectedClub.is_active
+                          ? styles.statusBannerActive
+                          : styles.statusBannerInactive,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.statusTagPill,
+                          selectedClub.is_active
+                            ? styles.statusTagPillActive
+                            : styles.statusTagPillInactive,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.statusTagDot,
+                            { backgroundColor: selectedClub.is_active ? '#16A34A' : '#DC2626' },
+                          ]}
+                        />
                         <AppText
                           style={[
-                            styles.statusBannerTitle,
-                            { color: selectedClub.is_active ? '#18794E' : '#DC2626' },
+                            styles.statusTagText,
+                            { color: selectedClub.is_active ? '#15803D' : '#DC2626' },
                           ]}
                         >
-                          Facility is currently {selectedClub.is_active ? 'ACTIVE' : 'SUSPENDED'}
+                          {selectedClub.is_active ? 'Active' : 'Suspended'}
                         </AppText>
-                        <AppText variant="caption" color="secondary">
-                          {selectedClub.is_active
-                            ? 'All court bookings, memberships, and club portals are operational.'
-                            : 'This facility has been administratively suspended from platform operations.'}
+                      </View>
+                      <AppText style={styles.statusBannerDesc}>
+                        {selectedClub.is_active
+                          ? 'All facility services are operational.'
+                          : 'This facility is suspended from platform operations.'}
+                      </AppText>
+                    </View>
+                  </View>
+
+                  {/* Overview Statistics (2 balanced metric cards + compact metadata rows) */}
+                  <View style={styles.modalSection}>
+                    <AppText style={styles.modalSectionTitle}>Overview</AppText>
+                    <View style={styles.modalStatRow}>
+                      <View style={styles.modalStatCard}>
+                        <View style={styles.modalStatHeader}>
+                          <View style={[styles.modalStatIcon, { backgroundColor: '#ECFDF5' }]}>
+                            <Users size={15} color="#15803D" />
+                          </View>
+                          <AppText style={styles.modalStatLabel}>Active Players</AppText>
+                        </View>
+                        <AppText style={styles.modalStatNumber}>
+                          {selectedClub.active_members_count}
                         </AppText>
+                      </View>
+
+                      <View style={styles.modalStatCard}>
+                        <View style={styles.modalStatHeader}>
+                          <View style={[styles.modalStatIcon, { backgroundColor: '#EFF6FF' }]}>
+                            <ShieldCheck size={15} color="#0284C7" />
+                          </View>
+                          <AppText style={styles.modalStatLabel}>Club Staff</AppText>
+                        </View>
+                        <AppText style={styles.modalStatNumber}>
+                          {selectedClub.staff_count ?? 0}
+                        </AppText>
+                      </View>
+                    </View>
+
+                    <View style={styles.modalSectionCard}>
+                      <View style={styles.compactMetaRow}>
+                        <View style={styles.compactMetaLeft}>
+                          <Link2 size={14} color="#64748B" style={styles.compactMetaIcon} />
+                          <View style={styles.infoTextCol}>
+                            <AppText style={styles.infoLabel}>Unique Slug</AppText>
+                            <AppText style={styles.infoValueMono} selectable>
+                              /{selectedClub.slug}
+                            </AppText>
+                          </View>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.inlineCopyBtn}
+                          onPress={() => handleCopyValue('slug', `/${selectedClub.slug}`)}
+                          hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                          accessibilityRole="button"
+                          accessibilityLabel="Copy Unique Slug"
+                        >
+                          {copiedKey === 'slug' ? (
+                            <Check size={12} color="#15803D" strokeWidth={2.5} />
+                          ) : (
+                            <Copy size={12} color="#64748B" />
+                          )}
+                          <AppText
+                            style={[
+                              styles.inlineCopyText,
+                              copiedKey === 'slug' && { color: '#15803D' },
+                            ]}
+                          >
+                            {copiedKey === 'slug' ? 'Copied' : 'Copy'}
+                          </AppText>
+                        </TouchableOpacity>
+                      </View>
+
+                      <View style={styles.rowDivider} />
+
+                      <View style={styles.compactMetaRow}>
+                        <View style={styles.compactMetaLeft}>
+                          <Clock size={14} color="#64748B" style={styles.compactMetaIcon} />
+                          <View style={styles.infoTextCol}>
+                            <AppText style={styles.infoLabel}>Timezone</AppText>
+                            <AppText style={styles.infoValue}>
+                              {selectedClub.timezone || 'UTC'}
+                            </AppText>
+                          </View>
+                        </View>
+                        {selectedClub.created_at ? (
+                          <View style={styles.compactDateBadge}>
+                            <Calendar size={12} color="#64748B" />
+                            <AppText style={styles.compactDateText}>
+                              Since {formatRegistrationDate(selectedClub.created_at)}
+                            </AppText>
+                          </View>
+                        ) : null}
                       </View>
                     </View>
                   </View>
 
-                  {/* Quick Stat Tiles */}
-                  <View style={styles.modalStatGrid}>
-                    <View style={styles.modalStatTile}>
-                      <Users size={16} color="#18794E" />
-                      <AppText variant="heading3" color="primary">
-                        {selectedClub.active_members_count}
-                      </AppText>
-                      <AppText variant="caption" color="secondary">Active Players</AppText>
-                    </View>
-
-                    <View style={styles.modalStatTile}>
-                      <ShieldCheck size={16} color="#0284C7" />
-                      <AppText variant="heading3" color="primary">
-                        {selectedClub.staff_count ?? 0}
-                      </AppText>
-                      <AppText variant="caption" color="secondary">Club Staff</AppText>
-                    </View>
-
-                    <View style={styles.modalStatTile}>
-                      <Globe size={16} color="#18794E" />
-                      <AppText variant="heading3" color="primary" numberOfLines={1}>
-                        /{selectedClub.slug}
-                      </AppText>
-                      <AppText variant="caption" color="secondary">Unique Slug</AppText>
-                    </View>
-
-                    <View style={styles.modalStatTile}>
-                      <Clock size={16} color="#18794E" />
-                      <AppText variant="heading3" color="primary" numberOfLines={1}>
-                        {selectedClub.timezone || 'UTC'}
-                      </AppText>
-                      <AppText variant="caption" color="secondary">Timezone</AppText>
-                    </View>
-                  </View>
-
-                  {/* Contact & Location Details */}
+                  {/* Contact & Location */}
                   <View style={styles.modalSection}>
-                    <AppText variant="heading3" color="primary" style={styles.modalSectionTitle}>
-                      Contact & Location
-                    </AppText>
+                    <AppText style={styles.modalSectionTitle}>Contact & Location</AppText>
                     <View style={styles.modalSectionCard}>
                       <View style={styles.infoRow}>
-                        <MapPin size={15} color="#667776" style={styles.infoIcon} />
+                        <MapPin size={15} color="#64748B" style={styles.infoIcon} />
                         <View style={styles.infoTextCol}>
-                          <AppText variant="caption" color="secondary">Physical Address</AppText>
-                          <AppText variant="bodySmall" color="primary">
+                          <AppText style={styles.infoLabel}>Physical Address</AppText>
+                          <AppText style={styles.infoValue}>
                             {[
                               selectedClub.address_line1,
                               selectedClub.address_line2,
@@ -597,97 +799,122 @@ export default function PlatformClubsScreen() {
                         </View>
                       </View>
 
-                      {selectedClub.contact_email && (
-                        <View style={styles.infoRow}>
-                          <Mail size={15} color="#667776" style={styles.infoIcon} />
-                          <View style={styles.infoTextCol}>
-                            <AppText variant="caption" color="secondary">Contact Email</AppText>
-                            <AppText variant="bodySmall" color="primary">
-                              {selectedClub.contact_email}
-                            </AppText>
+                      {selectedClub.contact_email ? (
+                        <>
+                          <View style={styles.rowDivider} />
+                          <View style={styles.infoRow}>
+                            <Mail size={15} color="#64748B" style={styles.infoIcon} />
+                            <View style={styles.infoTextCol}>
+                              <AppText style={styles.infoLabel}>Contact Email</AppText>
+                              <AppText style={styles.infoValue} selectable>
+                                {selectedClub.contact_email}
+                              </AppText>
+                            </View>
                           </View>
-                        </View>
-                      )}
+                        </>
+                      ) : null}
 
-                      {selectedClub.contact_phone && (
-                        <View style={styles.infoRow}>
-                          <Phone size={15} color="#667776" style={styles.infoIcon} />
-                          <View style={styles.infoTextCol}>
-                            <AppText variant="caption" color="secondary">Contact Phone</AppText>
-                            <AppText variant="bodySmall" color="primary">
-                              {selectedClub.contact_phone}
-                            </AppText>
+                      {selectedClub.contact_phone ? (
+                        <>
+                          <View style={styles.rowDivider} />
+                          <View style={styles.infoRow}>
+                            <Phone size={15} color="#64748B" style={styles.infoIcon} />
+                            <View style={styles.infoTextCol}>
+                              <AppText style={styles.infoLabel}>Contact Phone</AppText>
+                              <AppText style={styles.infoValue} selectable>
+                                {selectedClub.contact_phone}
+                              </AppText>
+                            </View>
                           </View>
-                        </View>
-                      )}
+                        </>
+                      ) : null}
 
-                      {selectedClub.website && (
-                        <View style={styles.infoRow}>
-                          <Globe size={15} color="#667776" style={styles.infoIcon} />
-                          <View style={styles.infoTextCol}>
-                            <AppText variant="caption" color="secondary">Official Website</AppText>
-                            <AppText variant="bodySmall" color="brand">
-                              {selectedClub.website}
-                            </AppText>
+                      {selectedClub.website ? (
+                        <>
+                          <View style={styles.rowDivider} />
+                          <View style={styles.infoRow}>
+                            <Globe size={15} color="#64748B" style={styles.infoIcon} />
+                            <View style={styles.infoTextCol}>
+                              <AppText style={styles.infoLabel}>Official Website</AppText>
+                              <AppText style={[styles.infoValue, { color: '#15803D' }]} selectable>
+                                {selectedClub.website}
+                              </AppText>
+                            </View>
                           </View>
-                        </View>
-                      )}
+                        </>
+                      ) : null}
                     </View>
                   </View>
 
-                  {/* Operating Hours */}
+                  {/* Operating Schedule */}
                   <View style={styles.modalSection}>
-                    <AppText variant="heading3" color="primary" style={styles.modalSectionTitle}>
-                      Operating Schedule
-                    </AppText>
+                    <AppText style={styles.modalSectionTitle}>Operating Schedule</AppText>
                     <View style={styles.modalSectionCard}>
                       <View style={styles.infoRow}>
-                        <Clock size={15} color="#667776" style={styles.infoIcon} />
+                        <Clock size={15} color="#64748B" style={styles.infoIcon} />
                         <View style={styles.infoTextCol}>
-                          <AppText variant="caption" color="secondary">Operating Schedule</AppText>
-                          <AppText variant="bodySmall" color="primary">
-                            {selectedClub.operating_days || 'Standard Weekly'} ·{' '}
-                            {selectedClub.opening_time ? `${selectedClub.opening_time.slice(0, 5)} - ${selectedClub.closing_time?.slice(0, 5)}` : 'Standard Hours'}
+                          <AppText style={styles.scheduleDaysText}>
+                            {formatOperatingDays(selectedClub.operating_days)}
+                          </AppText>
+                          <AppText style={styles.scheduleHoursText}>
+                            {formatOperatingHours(
+                              selectedClub.opening_time,
+                              selectedClub.closing_time
+                            )}
                           </AppText>
                         </View>
                       </View>
                     </View>
                   </View>
-
-                  {/* Action Row */}
-                  <View style={styles.modalActionsSection}>
-                    {selectedClub.is_active ? (
-                      <TouchableOpacity
-                        style={styles.suspendBtn}
-                        onPress={() => openStatusModal(selectedClub, false)}
-                        activeOpacity={0.8}
-                      >
-                        <ShieldAlert size={15} color="#DC2626" />
-                        <AppText style={styles.suspendBtnText}>Suspend Facility</AppText>
-                      </TouchableOpacity>
-                    ) : (
-                      <TouchableOpacity
-                        style={styles.reactivateBtn}
-                        onPress={() => openStatusModal(selectedClub, true)}
-                        activeOpacity={0.8}
-                      >
-                        <CheckCircle2 size={15} color="#15803D" />
-                        <AppText style={styles.reactivateBtnText}>Reactivate Facility</AppText>
-                      </TouchableOpacity>
-                    )}
-
-                    <Button
-                      label="View Public Club"
-                      variant="outline"
-                      size="sm"
-                      style={{ flex: 1, height: 40 }}
-                      onPress={() => openPublicPreview(selectedClub)}
-                      leftIcon={<ExternalLink size={14} color="#18794E" />}
-                    />
-                  </View>
-                </View>
+                </>
               )}
             </ScrollView>
+
+            {/* 3. Compact Fixed Bottom Action Bar */}
+            {selectedClub && (
+              <View
+                style={[
+                  styles.modalFooter,
+                  width < 360 ? styles.modalFooterStacked : !isMobile ? styles.modalFooterDesktop : null,
+                  { paddingBottom: Math.max(insets.bottom, 12) + 2 },
+                ]}
+              >
+                {selectedClub.is_active ? (
+                  <TouchableOpacity
+                    style={[styles.suspendBtn, !isMobile && styles.footerBtnDesktop]}
+                    onPress={() => openStatusModal(selectedClub, false)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Suspend Facility"
+                  >
+                    <ShieldAlert size={15} color="#DC2626" />
+                    <AppText style={styles.suspendBtnText}>Suspend Facility</AppText>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    style={[styles.reactivateBtn, !isMobile && styles.footerBtnDesktop]}
+                    onPress={() => openStatusModal(selectedClub, true)}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Reactivate Facility"
+                  >
+                    <CheckCircle2 size={15} color="#15803D" />
+                    <AppText style={styles.reactivateBtnText}>Reactivate Facility</AppText>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  style={[styles.viewPublicBtn, !isMobile && styles.footerBtnDesktop]}
+                  onPress={() => openPublicPreview(selectedClub)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="View Public Club"
+                >
+                  <ExternalLink size={15} color="#15803D" />
+                  <AppText style={styles.viewPublicBtnText}>View Public Club</AppText>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
         </View>
       </Modal>
@@ -1431,143 +1658,388 @@ const styles = StyleSheet.create({
     padding: Spacing.lg,
   },
 
-  // ─── Modal Styles ──────────────────────────────────────────────────────────
+  // ─── Inspection Sheet / Dialog Styles ──────────────────────────────────────
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
     justifyContent: 'flex-end',
   },
+  modalOverlayDesktop: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalBackdropHit: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   modalCard: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    maxHeight: '90%',
+    backgroundColor: '#F8FAFC',
     width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
+    flexDirection: 'column',
     overflow: 'hidden',
+    ...Platform.select({
+      web: {
+        boxShadow: '0 20px 50px rgba(15, 23, 42, 0.2)',
+      },
+      default: {
+        elevation: 10,
+      },
+    }),
+  },
+  modalCardMobile: {
+    height: '92%',
+    maxHeight: '92%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+  },
+  modalCardDesktop: {
+    maxWidth: 620,
+    maxHeight: '88%',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    padding: Spacing.md,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E2EBE6',
+    borderBottomColor: '#E2E8F0',
+    flexShrink: 0,
+    zIndex: 2,
+    gap: 10,
   },
   modalHeaderTitleGroup: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
-    marginRight: 10,
+    gap: 4,
+  },
+  modalTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minWidth: 0,
+  },
+  modalClubTitle: {
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
+    color: '#0F172A',
+    letterSpacing: -0.3,
+    flexShrink: 1,
+  },
+  modalMetaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minWidth: 0,
+  },
+  modalMetaSlug: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  modalIdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    minWidth: 0,
+  },
+  modalIdText: {
+    fontSize: 11.5,
+    color: '#64748B',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    flexShrink: 1,
+    ...Platform.select({
+      web: {
+        wordBreak: 'break-all',
+        overflowWrap: 'anywhere',
+      },
+    }),
+  },
+  inlineCopyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    flexShrink: 0,
+  },
+  inlineCopyText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#475569',
   },
   modalCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: Radius.md,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EAF0EC',
+    backgroundColor: '#F1F5F9',
+    flexShrink: 0,
   },
   modalScroll: {
-    flexGrow: 1,
+    flex: 1,
+    minHeight: 0,
   },
   modalBody: {
-    padding: Spacing.md,
-    gap: Spacing.md,
+    padding: 16,
+    paddingBottom: 24,
+    gap: 16,
   },
   modalSuccessBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#EAF6F0',
+    backgroundColor: '#F0FDF4',
     borderWidth: 1,
-    borderColor: '#A3D9C0',
+    borderColor: '#BBF7D0',
     padding: 12,
-    borderRadius: Radius.md,
+    borderRadius: 12,
   },
   modalSuccessText: {
     fontSize: 13,
-    color: '#18794E',
+    color: '#15803D',
     fontWeight: '600',
     flex: 1,
+    minWidth: 0,
   },
-  modalStatusBanner: {
-    padding: Spacing.md,
-    borderRadius: Radius.md,
+  modalStatusCard: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 14,
     borderWidth: 1,
   },
   statusBannerActive: {
-    backgroundColor: '#EAF6F0',
-    borderColor: '#A3D9C0',
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
   },
   statusBannerInactive: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: '#FEF2F2',
     borderColor: '#FECACA',
   },
-  statusBannerLeft: {
+  statusTagPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    flexShrink: 0,
+  },
+  statusTagPillActive: {
+    backgroundColor: '#DCFCE7',
+  },
+  statusTagPillInactive: {
+    backgroundColor: '#FEE2E2',
+  },
+  statusTagDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  statusTagText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  statusBannerDesc: {
+    flex: 1,
+    minWidth: 180,
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#334155',
+  },
+  modalStatRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  modalStatCard: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 12,
+    gap: 8,
+  },
+  modalStatHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  modalStatIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  modalStatLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#64748B',
+    flexShrink: 1,
+  },
+  modalStatNumber: {
+    fontSize: 22,
+    lineHeight: 26,
+    fontWeight: '700',
+    color: '#0F172A',
+    letterSpacing: -0.4,
+  },
+  compactMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    minWidth: 0,
+  },
+  compactMetaLeft: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
-  },
-  statusBannerTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  modalStatGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  modalStatTile: {
     flex: 1,
-    minWidth: 90,
-    backgroundColor: '#F8FAF9',
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: '#E2EBE6',
-    padding: Spacing.sm,
+    minWidth: 0,
+  },
+  compactMetaIcon: {
+    marginTop: 3,
+    flexShrink: 0,
+  },
+  compactDateBadge: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    flexShrink: 0,
+  },
+  compactDateText: {
+    fontSize: 11.5,
+    color: '#475569',
+    fontWeight: '500',
   },
   modalSection: {
-    gap: 6,
+    gap: 8,
   },
   modalSectionTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '700',
+    color: '#475569',
+    letterSpacing: 0.1,
   },
   modalSectionCard: {
-    backgroundColor: '#F8FAF9',
-    borderRadius: Radius.md,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E2EBE6',
-    padding: Spacing.md,
+    borderColor: '#E2E8F0',
+    padding: 14,
     gap: 12,
+  },
+  rowDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
   },
   infoRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
+    minWidth: 0,
   },
   infoIcon: {
     marginTop: 2,
+    flexShrink: 0,
   },
   infoTextCol: {
     flex: 1,
     minWidth: 0,
     gap: 2,
   },
-  modalActionsSection: {
+  infoLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#64748B',
+  },
+  infoValue: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '500',
+    color: '#0F172A',
+    ...Platform.select({
+      web: {
+        wordBreak: 'break-word',
+        overflowWrap: 'anywhere',
+      },
+    }),
+  },
+  infoValueMono: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
+    color: '#0F172A',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    ...Platform.select({
+      web: {
+        wordBreak: 'break-word',
+        overflowWrap: 'anywhere',
+      },
+    }),
+  },
+  scheduleDaysText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  scheduleHoursText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#475569',
+    marginTop: 1,
+  },
+  modalFooter: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: Spacing.sm,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 16,
+    paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#E2EBE6',
+    borderTopColor: '#E2E8F0',
     gap: 10,
+    flexShrink: 0,
+    zIndex: 2,
+  },
+  modalFooterStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  modalFooterDesktop: {
+    justifyContent: 'flex-end',
+  },
+  footerBtnDesktop: {
+    flex: 0,
+    minWidth: 160,
   },
   suspendBtn: {
     flex: 1,
@@ -1576,14 +2048,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    borderRadius: Radius.md,
-    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
   },
   suspendBtnText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: '#DC2626',
   },
@@ -1594,14 +2066,32 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 12,
-    borderRadius: Radius.md,
-    backgroundColor: '#EAF6F0',
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#F0FDF4',
     borderWidth: 1,
-    borderColor: '#A3D9C0',
+    borderColor: '#BBF7D0',
   },
   reactivateBtnText: {
-    fontSize: 12,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#15803D',
+  },
+  viewPublicBtn: {
+    flex: 1,
+    height: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#15803D',
+  },
+  viewPublicBtnText: {
+    fontSize: 13,
     fontWeight: '600',
     color: '#15803D',
   },
