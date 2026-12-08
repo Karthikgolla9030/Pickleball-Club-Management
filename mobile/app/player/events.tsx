@@ -182,7 +182,7 @@ export default function PlayerEventsScreen() {
 
   // Auto-open event detail modal if navigated with ?id=<eventId>
   React.useEffect(() => {
-    if (!paramEventId) return;
+    if (!paramEventId || isDiscoverLoading) return;
     const found = discoverEvents.find((e) => e.id === paramEventId);
     if (found) {
       setSelectedDetailEvent(found);
@@ -196,7 +196,7 @@ export default function PlayerEventsScreen() {
         })
         .catch(() => { });
     }
-  }, [paramEventId, discoverEvents]);
+  }, [paramEventId, discoverEvents, isDiscoverLoading]);
 
   // My Events query
   const {

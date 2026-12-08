@@ -566,10 +566,16 @@ async def player_list_leagues(
 )
 async def player_get_league(
     league_id: uuid.UUID,
+    discover: bool = Query(False, description="Allow public discovery view of active club leagues without membership"),
     current_user: User | None = Depends(get_optional_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeagueResponse:
-    return await LeagueService(db).get_league(None, league_id, current_user=current_user)
+    return await LeagueService(db).get_league(
+        None,
+        league_id,
+        current_user=current_user,
+        allow_public_discovery=discover,
+    )
 
 
 @player_league_router.get(

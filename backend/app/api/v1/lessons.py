@@ -612,6 +612,7 @@ async def list_my_lessons(
 )
 async def get_player_lesson_detail(
     lesson_id: UUID,
+    discover: bool = Query(default=False, description="Allow read-only discovery preview for active club public lessons"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PlayerLessonDetailResponse:
@@ -619,6 +620,7 @@ async def get_player_lesson_detail(
     return await service.get_player_lesson_detail(
         lesson_id=lesson_id,
         user_id=current_user.id,
+        allow_public_discovery=discover,
     )
 
 

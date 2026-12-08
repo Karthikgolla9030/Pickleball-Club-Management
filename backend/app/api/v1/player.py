@@ -512,6 +512,7 @@ async def get_player_activity(
 async def get_upcoming_activities(
     activity_type: str | None = Query(None, description="Filter by type: tournament, league, event, lesson, all"),
     club_id: UUID | None = Query(None, description="Optional club filter"),
+    include_public: bool = Query(False, description="When true, includes publicly discoverable activities across active clubs even if not yet joined"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     current_user: User | None = Depends(get_optional_current_user),
@@ -522,6 +523,7 @@ async def get_upcoming_activities(
         user_id=current_user.id if current_user else None,
         activity_type=activity_type,
         club_id=club_id,
+        include_public=include_public,
         limit=limit,
         offset=offset,
     )

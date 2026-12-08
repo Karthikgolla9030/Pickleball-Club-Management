@@ -614,12 +614,16 @@ export function usePlayerLeagues(
   });
 }
 
-export function usePlayerLeagueDetails(leagueId: string | null) {
+export function usePlayerLeagueDetails(leagueId: string | null, discover = false) {
   return useQuery<LeagueSummary, Error>({
-    queryKey: leagueId ? QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId) : ['leagues', 'none'],
+    queryKey: leagueId
+      ? discover
+        ? [...QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId), 'discover']
+        : QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId)
+      : ['leagues', 'none'],
     queryFn: () => {
       if (!leagueId) throw new Error('League ID required');
-      return leagueApi.getPlayerLeague(leagueId);
+      return leagueApi.getPlayerLeague(leagueId, discover);
     },
     enabled: Boolean(leagueId),
     staleTime: 15 * 1000,

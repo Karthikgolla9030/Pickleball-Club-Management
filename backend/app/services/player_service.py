@@ -1103,13 +1103,17 @@ class PlayerService:
         user_id: UUID | None = None,
         activity_type: str | None = None,
         club_id: UUID | None = None,
+        include_public: bool = False,
         limit: int = 20,
         offset: int = 0,
     ) -> UpcomingActivitiesResponse:
         """
         Unified multi-club activity discovery for players.
         Aggregates persisted upcoming tournaments, leagues, events, and lessons.
-        Respects active status, publication, and date filters.
+        When `include_public` is False (default), enforces active club membership
+        isolation. When `include_public` is True, also includes publicly discoverable
+        activities from active clubs the player has not yet joined while still
+        excluding private/members-only/draft/cancelled/expired activities.
         """
         now = datetime.now(timezone.utc)
         all_activities: list[UpcomingActivityItem] = []
@@ -1121,7 +1125,11 @@ class PlayerService:
                 return dt.replace(tzinfo=timezone.utc)
             return dt.astimezone(timezone.utc)
 
-        # 1. Fetch user's registered activity IDs to populate is_registered (if caller is authenticated)
+        def format_club_loc(club_obj: Club) -> str | None:
+            parts = [p.strip() for p in (getattr(club_obj, "city", None), getattr(club_obj, "state", None)) if p and p.strip()]
+            return ", ".join(parts) if parts else None
+
+        # 1. Fetch user's registered activity IDs & active memberships (if authenticated)
         user_tourney_ids: set[UUID] = set()
         user_league_ids: set[UUID] = set()
         user_event_ids: set[UUID] = set()
@@ -1194,18 +1202,15 @@ class PlayerService:
             for cid in sm_res.scalars().all():
                 user_club_ids.add(cid)
 
-        # ─── MEMBERSHIP GATE ─────────────────────────────────────────────────
-        # Upcoming Activities are strictly club-member-only. Unauthenticated
-        # users and authenticated users with no active memberships see nothing.
-        if user_id is None or not user_club_ids:
+        # Default mode preserves strict club-member isolation when include_public is False
+        if not include_public and (user_id is None or not user_club_ids):
             return UpcomingActivitiesResponse(items=[], total=0, has_more=False)
 
         norm_type = activity_type.lower().strip() if activity_type else "all"
 
         # ─── 2. TOURNAMENTS ──────────────────────────────────────────────────
         if norm_type in ("all", "tournament", "tournaments"):
-            # Only show tournaments from clubs where the player has an active membership
-            if user_club_ids:
+            if include_public or user_club_ids:
                 t_query = (
                     select(Tournament, Club)
                     .join(Club, Tournament.club_id == Club.id)
@@ -1217,9 +1222,21 @@ class PlayerService:
                             TournamentStatus.IN_PROGRESS,
                         ]),
                         Tournament.end_date >= now,
-                        Tournament.club_id.in_(user_club_ids),
                     )
                 )
+                if include_public:
+                    if user_club_ids:
+                        t_query = t_query.where(
+                            or_(
+                                Tournament.visibility == TournamentVisibility.PUBLIC,
+                                Tournament.club_id.in_(user_club_ids),
+                            )
+                        )
+                    else:
+                        t_query = t_query.where(Tournament.visibility == TournamentVisibility.PUBLIC)
+                else:
+                    t_query = t_query.where(Tournament.club_id.in_(user_club_ids))
+
                 if club_id:
                     t_query = t_query.where(Tournament.club_id == club_id)
                 t_res = await self.db.execute(t_query)
@@ -1232,14 +1249,28 @@ class PlayerService:
                         continue
                     t_open_at = to_utc(tourney.registration_open_at) if tourney.registration_open_at else None
                     t_close_at = to_utc(tourney.registration_close_at) if tourney.registration_close_at else None
+                    t_counts = counts_map.get(tourney.id)
+                    avail_spots = (
+                        max(0, tourney.max_participants - t_counts.participant_count)
+                        if (tourney.max_participants is not None and t_counts is not None)
+                        else None
+                    )
                     reg_open = (
                         tourney.status == TournamentStatus.REGISTRATION_OPEN
                         and (t_open_at is None or t_open_at <= now)
                         and (t_close_at is None or now <= t_close_at)
+                        and (avail_spots is None or avail_spots > 0)
                     )
 
                     if tourney.status == TournamentStatus.REGISTRATION_OPEN:
-                        st_label = "Registration Open"
+                        if reg_open:
+                            st_label = "Registration Open"
+                        elif avail_spots is not None and avail_spots == 0:
+                            st_label = "Full"
+                        elif t_open_at is not None and now < t_open_at:
+                            st_label = "Opens Soon"
+                        else:
+                            st_label = "Registration Closed"
                     elif tourney.status == TournamentStatus.IN_PROGRESS:
                         st_label = "In Progress"
                     elif tourney.status == TournamentStatus.REGISTRATION_CLOSED:
@@ -1254,12 +1285,6 @@ class PlayerService:
                         else str(tourney.format).replace("_", " ").title()
                     )
                     img = tourney.banner_image_url or club.default_tournament_banner_url or club.cover_image_url
-                    t_counts = counts_map.get(tourney.id)
-                    avail_spots = (
-                        max(0, tourney.max_participants - t_counts.participant_count)
-                        if (tourney.max_participants is not None and t_counts is not None)
-                        else None
-                    )
 
                     all_activities.append(
                         UpcomingActivityItem(
@@ -1269,10 +1294,12 @@ class PlayerService:
                             description=tourney.description,
                             club_id=club.id,
                             club_name=club.name,
+                            club_location=format_club_loc(club),
+                            is_member=(club.id in user_club_ids),
                             start_date=tourney.start_date,
                             end_date=tourney.end_date,
                             image_url=img,
-                            location=tourney.location_name or club.name,
+                            location=tourney.location_name or format_club_loc(club) or club.name,
                             price=fee if fee > 0 else 0.0,
                             currency="USD",
                             status=tourney.status.value,
@@ -1287,8 +1314,7 @@ class PlayerService:
 
         # ─── 3. LEAGUES ──────────────────────────────────────────────────────
         if norm_type in ("all", "league", "leagues"):
-            # Only show leagues from clubs where the player has an active membership
-            if user_club_ids:
+            if include_public or user_club_ids:
                 l_query = (
                     select(League, Club)
                     .join(Club, League.club_id == Club.id)
@@ -1300,9 +1326,10 @@ class PlayerService:
                             LeagueStatus.IN_PROGRESS,
                             LeagueStatus.PLAYOFFS,
                         ]),
-                        League.club_id.in_(user_club_ids),
                     )
                 )
+                if not include_public:
+                    l_query = l_query.where(League.club_id.in_(user_club_ids))
                 if club_id:
                     l_query = l_query.where(League.club_id == club_id)
                 l_res = await self.db.execute(l_query)
@@ -1322,8 +1349,31 @@ class PlayerService:
                     if lg.end_date and to_utc(lg.end_date) < now:
                         continue
 
+                    l_open_at = to_utc(lg.registration_open_at) if lg.registration_open_at else None
+                    l_close_at = to_utc(lg.registration_close_at) if lg.registration_close_at else None
+                    team_size = lg.team_size or 1
+                    used_teams = league_team_counts.get(lg.id, 0)
+                    avail_spots = (
+                        max(0, (lg.max_teams - used_teams) * team_size)
+                        if lg.max_teams is not None
+                        else None
+                    )
+                    reg_open = (
+                        lg.status == LeagueStatus.REGISTRATION_OPEN
+                        and (l_open_at is None or l_open_at <= now)
+                        and (l_close_at is None or now <= l_close_at)
+                        and (avail_spots is None or avail_spots > 0)
+                    )
+
                     if lg.status == LeagueStatus.REGISTRATION_OPEN:
-                        st_label = "Registration Open"
+                        if reg_open:
+                            st_label = "Registration Open"
+                        elif avail_spots is not None and avail_spots == 0:
+                            st_label = "Full"
+                        elif l_open_at is not None and now < l_open_at:
+                            st_label = "Opens Soon"
+                        else:
+                            st_label = "Registration Closed"
                     elif lg.status == LeagueStatus.IN_PROGRESS:
                         st_label = "In Progress"
                     elif lg.status == LeagueStatus.PLAYOFFS:
@@ -1333,23 +1383,9 @@ class PlayerService:
                     else:
                         st_label = "Upcoming"
 
-                    l_open_at = to_utc(lg.registration_open_at) if lg.registration_open_at else None
-                    l_close_at = to_utc(lg.registration_close_at) if lg.registration_close_at else None
-                    reg_open = (
-                        lg.status == LeagueStatus.REGISTRATION_OPEN
-                        and (l_open_at is None or l_open_at <= now)
-                        and (l_close_at is None or now <= l_close_at)
-                    )
                     fee = float(lg.registration_fee or 0)
                     fmt_lbl = f"{lg.number_of_weeks} Weeks League"
                     img = lg.banner_image_url or club.default_league_banner_url or club.cover_image_url
-                    team_size = lg.team_size or 1
-                    used_teams = league_team_counts.get(lg.id, 0)
-                    avail_spots = (
-                        max(0, (lg.max_teams - used_teams) * team_size)
-                        if lg.max_teams is not None
-                        else None
-                    )
 
                     all_activities.append(
                         UpcomingActivityItem(
@@ -1359,10 +1395,12 @@ class PlayerService:
                             description=lg.description,
                             club_id=club.id,
                             club_name=club.name,
+                            club_location=format_club_loc(club),
+                            is_member=(club.id in user_club_ids),
                             start_date=lg.start_date or lg.created_at,
                             end_date=lg.end_date,
                             image_url=img,
-                            location=club.name,
+                            location=format_club_loc(club) or club.name,
                             price=fee if fee > 0 else 0.0,
                             currency="USD",
                             status=lg.status.value,
@@ -1377,8 +1415,7 @@ class PlayerService:
 
         # ─── 4. EVENTS ───────────────────────────────────────────────────────
         if norm_type in ("all", "event", "events"):
-            # Only show events from clubs where the player has an active membership
-            if user_club_ids:
+            if include_public or user_club_ids:
                 e_query = (
                     select(Event, Club)
                     .join(Club, Event.club_id == Club.id)
@@ -1386,9 +1423,21 @@ class PlayerService:
                         Club.is_active == True,
                         Event.status == EventStatus.PUBLISHED,
                         Event.end_at >= now,
-                        Event.club_id.in_(user_club_ids),
                     )
                 )
+                if include_public:
+                    if user_club_ids:
+                        e_query = e_query.where(
+                            or_(
+                                Event.visibility == EventVisibility.PUBLIC,
+                                Event.club_id.in_(user_club_ids),
+                            )
+                        )
+                    else:
+                        e_query = e_query.where(Event.visibility == EventVisibility.PUBLIC)
+                else:
+                    e_query = e_query.where(Event.club_id.in_(user_club_ids))
+
                 if club_id:
                     e_query = e_query.where(Event.club_id == club_id)
                 e_res = await self.db.execute(e_query)
@@ -1410,17 +1459,33 @@ class PlayerService:
                 for ev, club in event_rows:
                     if ev.end_at and to_utc(ev.end_at) < now:
                         continue
-                    # Private events are visible only to players who are registered for them
+                    # Private events visible only to registered players; Members-Only strictly to club members
                     if ev.visibility == EventVisibility.PRIVATE and ev.id not in user_event_ids:
+                        continue
+                    if ev.visibility == EventVisibility.MEMBERS_ONLY and club.id not in user_club_ids:
                         continue
 
                     e_open_at = to_utc(ev.registration_opens_at) if ev.registration_opens_at else None
                     e_close_at = to_utc(ev.registration_closes_at) if ev.registration_closes_at else None
+                    used_ev = event_reg_counts.get(ev.id, 0)
+                    avail_spots = (
+                        max(0, ev.capacity - used_ev)
+                        if ev.capacity is not None
+                        else None
+                    )
                     reg_open = (
                         (e_open_at is None or e_open_at <= now)
                         and (e_close_at is None or now <= e_close_at)
+                        and (avail_spots is None or avail_spots > 0)
                     )
-                    st_label = "Registration Open" if reg_open else "Upcoming"
+                    if avail_spots is not None and avail_spots == 0:
+                        st_label = "Waitlist"
+                    elif e_close_at is not None and now > e_close_at:
+                        st_label = "Registration Closed"
+                    elif reg_open:
+                        st_label = "Registration Open"
+                    else:
+                        st_label = "Upcoming"
                     fee = float(ev.registration_fee or 0)
                     ev_type_val = (
                         ev.event_type.value
@@ -1429,12 +1494,6 @@ class PlayerService:
                     )
                     fmt_lbl = ev_type_val.replace("_", " ").title()
                     img = ev.cover_image_url or club.default_event_banner_url or club.cover_image_url
-                    used_ev = event_reg_counts.get(ev.id, 0)
-                    avail_spots = (
-                        max(0, ev.capacity - used_ev)
-                        if ev.capacity is not None
-                        else None
-                    )
 
                     all_activities.append(
                         UpcomingActivityItem(
@@ -1444,10 +1503,12 @@ class PlayerService:
                             description=ev.description,
                             club_id=club.id,
                             club_name=club.name,
+                            club_location=format_club_loc(club),
+                            is_member=(club.id in user_club_ids),
                             start_date=ev.start_at,
                             end_date=ev.end_at,
                             image_url=img,
-                            location=ev.location or club.name,
+                            location=ev.location or format_club_loc(club) or club.name,
                             price=fee if fee > 0 else 0.0,
                             currency=ev.currency or "USD",
                             status=ev.status.value,
@@ -1462,24 +1523,36 @@ class PlayerService:
 
         # ─── 5. LESSONS ──────────────────────────────────────────────────────
         if norm_type in ("all", "lesson", "lessons"):
-            # Only show lessons from clubs where the player has an active membership
-            if user_club_ids:
+            if include_public or user_club_ids:
                 ls_query = (
-                    select(Lesson, Club, LessonType)
+                    select(Lesson, Club, LessonType, Court)
                     .join(Club, Lesson.club_id == Club.id)
                     .join(LessonType, Lesson.lesson_type_id == LessonType.id)
+                    .outerjoin(Court, Lesson.court_id == Court.id)
                     .where(
                         Club.is_active == True,
                         Lesson.status == LessonStatus.PUBLISHED,
                         Lesson.end_at >= now,
-                        Lesson.club_id.in_(user_club_ids),
                     )
                 )
+                if include_public:
+                    if user_club_ids:
+                        ls_query = ls_query.where(
+                            or_(
+                                LessonType.is_private == False,
+                                Lesson.club_id.in_(user_club_ids),
+                            )
+                        )
+                    else:
+                        ls_query = ls_query.where(LessonType.is_private == False)
+                else:
+                    ls_query = ls_query.where(Lesson.club_id.in_(user_club_ids))
+
                 if club_id:
                     ls_query = ls_query.where(Lesson.club_id == club_id)
                 ls_res = await self.db.execute(ls_query)
                 lesson_rows = ls_res.all()
-                lesson_ids = [ls.id for ls, _, _ in lesson_rows]
+                lesson_ids = [ls.id for ls, _, _, _ in lesson_rows]
                 lesson_reg_counts: dict[UUID, int] = {}
                 if lesson_ids:
                     ls_cnt_stmt = (
@@ -1493,25 +1566,35 @@ class PlayerService:
                     ls_cnt_res = await self.db.execute(ls_cnt_stmt)
                     lesson_reg_counts = {lid: int(cnt) for lid, cnt in ls_cnt_res.all()}
 
-                for ls, club, lt in lesson_rows:
+                for ls, club, lt, court_obj in lesson_rows:
                     if ls.end_at and to_utc(ls.end_at) < now:
                         continue
                     ls_open_at = to_utc(ls.registration_opens_at) if ls.registration_opens_at else None
                     ls_close_at = to_utc(ls.registration_closes_at) if ls.registration_closes_at else None
-                    reg_open = (
-                        (ls_open_at is None or ls_open_at <= now)
-                        and (ls_close_at is None or now <= ls_close_at)
-                    )
-                    st_label = "Registration Open" if reg_open else "Upcoming"
-                    fee = float(ls.price or 0)
-                    fmt_lbl = "Private Lesson" if lt.is_private else (lt.name or "Group Clinic")
-                    img = ls.image_url or lt.image_url or club.default_lesson_banner_url or club.cover_image_url
                     used_ls = lesson_reg_counts.get(ls.id, 0)
                     avail_spots = (
                         max(0, ls.capacity - used_ls)
                         if ls.capacity is not None
                         else None
                     )
+                    reg_open = (
+                        (ls_open_at is None or ls_open_at <= now)
+                        and (ls_close_at is None or now <= ls_close_at)
+                        and (avail_spots is None or avail_spots > 0)
+                    )
+                    if avail_spots is not None and avail_spots == 0:
+                        st_label = "Full"
+                    elif ls_close_at is not None and now > ls_close_at:
+                        st_label = "Registration Closed"
+                    elif include_public:
+                        st_label = "Available" if reg_open else "Upcoming"
+                    else:
+                        st_label = "Registration Open" if reg_open else "Upcoming"
+
+                    fee = float(ls.price or 0)
+                    fmt_lbl = "Private Lesson" if lt.is_private else (lt.name or "Group Clinic")
+                    img = ls.image_url or lt.image_url or club.default_lesson_banner_url or club.cover_image_url
+                    court_label = (court_obj.display_name or court_obj.name) if court_obj is not None else None
 
                     all_activities.append(
                         UpcomingActivityItem(
@@ -1521,10 +1604,12 @@ class PlayerService:
                             description=ls.description or lt.description,
                             club_id=club.id,
                             club_name=club.name,
+                            club_location=court_label or format_club_loc(club),
+                            is_member=(club.id in user_club_ids),
                             start_date=ls.start_at,
                             end_date=ls.end_at,
                             image_url=img,
-                            location=club.name,
+                            location=court_label or format_club_loc(club) or club.name,
                             price=fee if fee > 0 else 0.0,
                             currency=ls.currency or "USD",
                             status=ls.status.value,
@@ -1546,7 +1631,21 @@ class PlayerService:
                 seen.add(item_key)
                 unique_activities.append(item)
 
-        unique_activities.sort(key=lambda x: to_utc(x.start_date))
+        def discovery_sort_key(item: UpcomingActivityItem):
+            dt = to_utc(item.start_date)
+            if not include_public:
+                return (0, dt)
+            if item.activity_type in ("tournament", "league") and item.is_registration_open:
+                tier = 0
+            elif item.activity_type == "event" and (item.available_spots is None or item.available_spots > 0):
+                tier = 1
+            elif item.activity_type == "lesson" and (item.available_spots is None or item.available_spots > 0):
+                tier = 2
+            else:
+                tier = 3
+            return (tier, dt)
+
+        unique_activities.sort(key=discovery_sort_key)
 
         total = len(unique_activities)
         paginated = unique_activities[offset : offset + limit]

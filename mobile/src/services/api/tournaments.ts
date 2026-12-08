@@ -181,9 +181,10 @@ export const tournamentApi = {
   /**
    * View tournament details by tournament ID.
    */
-  getTournament(tournamentId: string): Promise<Tournament> {
+  getTournament(tournamentId: string, discover = false): Promise<Tournament> {
+    const qs = discover ? '?discover=true' : '';
     return apiClient.get<Tournament>(
-      `${API_ENDPOINTS.TOURNAMENTS}/${tournamentId}`
+      `${API_ENDPOINTS.TOURNAMENTS}/${tournamentId}${qs}`
     );
   },
 

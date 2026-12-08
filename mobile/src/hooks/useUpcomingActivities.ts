@@ -11,6 +11,7 @@ import type { UpcomingActivitiesResponse, UpcomingActivityItem } from '@/types';
 export interface UseUpcomingActivitiesParams {
   activity_type?: string;
   club_id?: string;
+  include_public?: boolean;
   limit?: number;
   offset?: number;
   enabled?: boolean;

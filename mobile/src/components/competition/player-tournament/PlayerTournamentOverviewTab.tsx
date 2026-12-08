@@ -18,6 +18,7 @@
 
 import React, { useMemo } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { useQuery } from '@tanstack/react-query';
 import {
   Calendar,
   FileText,
@@ -29,7 +30,7 @@ import {
 
 import { AppText } from '@/components/AppText';
 import { Card } from '@/components/Card';
-import { useClubDetails } from '@/hooks';
+import { clubsApi } from '@/services/api';
 import { normalizeTournamentFormat } from '@/navigation';
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
 import type { Tournament } from '@/types';
@@ -245,7 +246,12 @@ export function PlayerTournamentOverviewTab({ tournament }: PlayerTournamentOver
   }, [parsed]);
 
   // ─── 5. Dates & Deadline ───────────────────────────────────────────────
-  const { club } = useClubDetails(tournament?.club_id);
+  const { data: club } = useQuery({
+    queryKey: ['public-club', tournament?.club_id ?? null],
+    queryFn: () => clubsApi.getPublicClub(tournament!.club_id),
+    enabled: Boolean(tournament?.club_id),
+    staleTime: 60 * 1000,
+  });
   const tournamentTimezone =
     (tournament as any)?.timezone ||
     (tournament as any)?.club_timezone ||

@@ -259,8 +259,9 @@ export const leagueApi = {
     return apiClient.get<LeagueSummary[]>(url);
   },
 
-  getPlayerLeague(leagueId: string): Promise<LeagueSummary> {
-    return apiClient.get<LeagueSummary>(`${playerLeagueBase()}/${leagueId}`);
+  getPlayerLeague(leagueId: string, discover = false): Promise<LeagueSummary> {
+    const qs = discover ? '?discover=true' : '';
+    return apiClient.get<LeagueSummary>(`${playerLeagueBase()}/${leagueId}${qs}`);
   },
 
   getPlayerTeams(leagueId: string): Promise<LeagueTeam[]> {

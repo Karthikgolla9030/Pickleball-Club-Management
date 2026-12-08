@@ -51,6 +51,7 @@ class EventRepository:
             select(Event)
             .where(Event.id == event_id)
             .options(
+                selectinload(Event.club),
                 selectinload(Event.created_by),
                 selectinload(Event.registrations).selectinload(EventRegistration.user),
             )
@@ -78,6 +79,7 @@ class EventRepository:
             select(Event)
             .where(Event.club_id == club_id)
             .options(
+                selectinload(Event.club),
                 selectinload(Event.created_by),
                 selectinload(Event.registrations),
             )
@@ -116,6 +118,7 @@ class EventRepository:
                 Event.status == EventStatus.PUBLISHED,
             )
             .options(
+                selectinload(Event.club),
                 selectinload(Event.created_by),
                 selectinload(Event.registrations),
             )

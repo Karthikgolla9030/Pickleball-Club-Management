@@ -18,6 +18,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.club_player_membership import PlayerMembershipStatus
@@ -911,7 +912,7 @@ class EventService:
             is_open = opens_ok and closes_ok
 
         club_name = None
-        club = getattr(event, "club", None)
+        club = getattr(event, "club", None) if "club" not in sa_inspect(event).unloaded else None
         if club and hasattr(club, "name"):
             club_name = club.name
         else:

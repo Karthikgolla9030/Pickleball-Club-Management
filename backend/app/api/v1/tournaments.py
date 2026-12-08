@@ -329,12 +329,15 @@ async def update_registration(
 )
 async def get_tournament_public(
     tournament_id: UUID,
+    discover: bool = Query(False, description="Allow public discovery view of public tournaments without active club membership"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TournamentResponse:
     """Retrieve tournament by ID."""
     return await TournamentService(db).get_tournament_by_id(
-        tournament_id=tournament_id, current_user_id=current_user.id
+        tournament_id=tournament_id,
+        current_user_id=current_user.id,
+        allow_public_discovery=discover,
     )
 
 

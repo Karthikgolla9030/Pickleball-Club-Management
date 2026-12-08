@@ -29,8 +29,14 @@ import { useTournamentDetails } from '@/hooks';
 
 export default function PlayerTournamentDetailsScreen() {
   const router = useRouter();
-  const { id, tab, register } = useLocalSearchParams<{ id: string; tab?: string; register?: string }>();
+  const { id, tab, register, discover } = useLocalSearchParams<{
+    id: string;
+    tab?: string;
+    register?: string;
+    discover?: string;
+  }>();
   const tournamentId = id ?? null;
+  const allowPublicDiscovery = discover === '1' || discover === 'true';
 
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showRegisterModal, setShowRegisterModal] = useState(register === '1');
@@ -47,7 +53,7 @@ export default function PlayerTournamentDetailsScreen() {
     isLoading: isLoadingTournament,
     error: tournamentError,
     refetch: refetchTournament,
-  } = useTournamentDetails(null, tournamentId);
+  } = useTournamentDetails(null, tournamentId, allowPublicDiscovery);
 
   const handleBack = () => {
     if (router.canGoBack()) {

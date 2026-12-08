@@ -275,8 +275,10 @@ export const lessonApi = {
   /**
    * Get single lesson detail for player.
    */
-  getPlayerLessonDetail(lessonId: string): Promise<PlayerLessonDetail> {
-    return apiClient.get<PlayerLessonDetail>(API_ENDPOINTS.PLAYER_LESSON_DETAIL(lessonId));
+  getPlayerLessonDetail(lessonId: string, discover?: boolean): Promise<PlayerLessonDetail> {
+    const base = API_ENDPOINTS.PLAYER_LESSON_DETAIL(lessonId);
+    const url = discover ? `${base}?discover=true` : base;
+    return apiClient.get<PlayerLessonDetail>(url);
   },
 
   /**

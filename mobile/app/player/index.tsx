@@ -10,7 +10,7 @@
  *   6. Fixed Bottom Navigation: Home, Bookings, Central Book (+), Events, Profile.
  */
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -18,13 +18,13 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
-  ArrowRight,
   Bell,
   Building2,
   Calendar,
@@ -33,22 +33,19 @@ import {
   Clock,
   Compass,
   GraduationCap,
-  Lightbulb,
   MapPin,
   Medal,
   Menu,
   Sparkles,
+  Store,
   Trophy,
 } from 'lucide-react-native';
 
 import { AppText, HomeNavigationBanners } from '@/components';
 import {
   useAuth,
-  useDiscoverClubEvents,
   usePlatformBranding,
   usePlayerBookings,
-  usePlayerProfile,
-  usePlayerTournaments,
   usePlatformBanners,
   useUniversalPromotionalAds,
   useUnreadNotificationCount,
@@ -56,9 +53,41 @@ import {
 } from '@/hooks';
 import { useDrawerStore } from '@/navigation';
 import { Colors } from '@/theme';
-import { BUILTIN_FALLBACKS, formatCurrency, normalizeAppRoute, resolveMediaUrl } from '@/utils';
-import { resolveEventCover, resolveTournamentBanner } from '@/utils/imageResolution';
-import type { Booking, TournamentDiscoveryItem, UpcomingActivityItem } from '@/types';
+import { formatCurrency, resolveMediaUrl } from '@/utils';
+import type { Booking, UpcomingActivityItem } from '@/types';
+
+type DiscoverFilterKey = 'all' | 'tournament' | 'league' | 'event' | 'lesson';
+
+const DISCOVER_FILTERS: { key: DiscoverFilterKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'tournament', label: 'Tournaments' },
+  { key: 'league', label: 'Leagues' },
+  { key: 'event', label: 'Events' },
+  { key: 'lesson', label: 'Lessons' },
+];
+
+const EMPTY_FILTER_MESSAGES: Record<DiscoverFilterKey, { title: string; subtitle: string }> = {
+  all: {
+    title: 'No discoverable games available right now.',
+    subtitle: 'Check back soon for open tournaments, leagues, events, and coaching lessons.',
+  },
+  tournament: {
+    title: 'No tournaments available right now.',
+    subtitle: 'New public and club tournaments will appear here as soon as registration opens.',
+  },
+  league: {
+    title: 'No leagues available right now.',
+    subtitle: 'Weekly club leagues and competitive seasons will appear here once published.',
+  },
+  event: {
+    title: 'No events available right now.',
+    subtitle: 'Upcoming club socials, mixers, and community events will appear here.',
+  },
+  lesson: {
+    title: 'No lessons available right now.',
+    subtitle: 'Published coaching sessions and clinics will appear here when open for booking.',
+  },
+};
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -103,7 +132,7 @@ function getActivityBadgeInfo(type: string) {
         label: 'Tournament',
         icon: Trophy,
         bg: '#FEF3C7',
-        color: '#B45309',
+        color: '#D97706',
       };
     case 'league':
       return {
@@ -123,8 +152,8 @@ function getActivityBadgeInfo(type: string) {
       return {
         label: 'Lesson',
         icon: GraduationCap,
-        bg: '#F3E8FF',
-        color: '#7E22CE',
+        bg: '#EBF3FE',
+        color: '#2563EB',
       };
     default:
       return {
@@ -136,66 +165,114 @@ function getActivityBadgeInfo(type: string) {
   }
 }
 
-function formatTournamentCardDate(startIso: string, endIso?: string | null): string {
+function getStatusPillStyle(statusLabel: string, isRegistered: boolean) {
+  const norm = statusLabel.toLowerCase();
+  if (isRegistered || norm.includes('open') || norm === 'available') {
+    return {
+      bg: '#DCFCE7',
+      text: '#15803D',
+    };
+  }
+  if (norm.includes('progress') || norm.includes('playoff') || norm === 'upcoming' || norm.includes('soon')) {
+    return {
+      bg: '#E0F2FE',
+      text: '#0369A1',
+    };
+  }
+  return {
+    bg: '#F1F5F9',
+    text: '#475569',
+  };
+}
+
+function formatDiscoverDateRange(startIso: string, endIso?: string | null, includeTime = false): string {
   try {
     const s = new Date(startIso);
     if (isNaN(s.getTime())) return startIso;
 
-    const weekday = s.toLocaleDateString('en-GB', { weekday: 'short' });
+    const weekday = s.toLocaleDateString('en-US', { weekday: 'short' });
     const day = s.getDate();
-    const month = s.toLocaleDateString('en-GB', { month: 'short' });
-    const year = s.getFullYear();
+    const month = s.toLocaleDateString('en-US', { month: 'short' });
+    const startPart = `${weekday}, ${day} ${month}`;
+
+    if (includeTime) {
+      const startTime = s.toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+      if (endIso) {
+        const e = new Date(endIso);
+        if (!isNaN(e.getTime())) {
+          const sameDay =
+            s.getFullYear() === e.getFullYear() &&
+            s.getMonth() === e.getMonth() &&
+            s.getDate() === e.getDate();
+          const endTime = e.toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          });
+          if (sameDay) {
+            return `${startPart} · ${startTime} – ${endTime}`;
+          }
+        }
+      }
+      return `${startPart} · ${startTime}`;
+    }
 
     if (endIso) {
       const e = new Date(endIso);
       if (!isNaN(e.getTime())) {
-        const isSameDay =
+        const sameDay =
           s.getFullYear() === e.getFullYear() &&
           s.getMonth() === e.getMonth() &&
           s.getDate() === e.getDate();
-
-        if (!isSameDay) {
-          const endWeekday = e.toLocaleDateString('en-GB', { weekday: 'short' });
+        if (!sameDay) {
+          const endWeekday = e.toLocaleDateString('en-US', { weekday: 'short' });
           const endDay = e.getDate();
-          const endMonth = e.toLocaleDateString('en-GB', { month: 'short' });
-          const endYear = e.getFullYear();
-          if (year === endYear) {
-            return `${weekday}, ${day} ${month} – ${endWeekday}, ${endDay} ${endMonth} ${year}`;
-          }
-          return `${weekday}, ${day} ${month} ${year} – ${endWeekday}, ${endDay} ${endMonth} ${endYear}`;
+          const endMonth = e.toLocaleDateString('en-US', { month: 'short' });
+          return `${startPart} – ${endWeekday}, ${endDay} ${endMonth}`;
         }
       }
     }
 
-    return `${weekday}, ${day} ${month} ${year}`;
+    return startPart;
   } catch {
     return startIso;
   }
 }
 
-function formatActivityDate(iso: string): string {
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
-    const weekday = d.toLocaleDateString('en-GB', { weekday: 'short' });
-    const day = d.getDate();
-    const month = d.toLocaleDateString('en-GB', { month: 'short' });
-    const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-    return `${weekday}, ${day} ${month} · ${time}`;
-  } catch {
-    return iso;
-  }
-}
+function ActivityThumb({
+  imageUrl,
+  bg,
+  color,
+  IconComponent,
+}: {
+  imageUrl?: string | null;
+  bg: string;
+  color: string;
+  IconComponent: React.ComponentType<any>;
+}) {
+  const [failed, setFailed] = useState(false);
+  const uri = resolveMediaUrl(imageUrl);
 
-function formatEventDate(dateString: string): string {
-  try {
-    const d = new Date(dateString);
-    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return `${days[d.getDay()]}, ${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
-  } catch {
-    return dateString;
+  if (uri && !failed) {
+    return (
+      <Image
+        source={{ uri }}
+        style={styles.activityThumbnail}
+        resizeMode="cover"
+        onError={() => setFailed(true)}
+      />
+    );
   }
+
+  return (
+    <View style={[styles.activityThumbnailFallback, { backgroundColor: bg }]}>
+      <IconComponent size={24} color={color} strokeWidth={1.9} />
+    </View>
+  );
 }
 
 // ─── Main Screen Component ───────────────────────────────────────────────────
@@ -205,10 +282,10 @@ export default function PlayerHomeScreen() {
   const router = useRouter();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
 
-  const { user } = useAuth();
-  const { profile } = usePlayerProfile();
   const { platformName, maintenanceMode } = usePlatformBranding();
   const { refetch: refetchPlatformBanners } = usePlatformBanners();
+
+  const [discoverFilter, setDiscoverFilter] = useState<DiscoverFilterKey>('all');
 
   // 1. Next Booking (real authenticated player bookings)
   const {
@@ -217,12 +294,17 @@ export default function PlayerHomeScreen() {
     refetch: refetchBookings,
   } = usePlayerBookings({ upcomingOnly: true });
 
-  // 2. Upcoming Activities across clubs
+  // 2. Discover Games across active clubs (including public games from non-joined clubs)
   const {
-    activities: upcomingActivities,
+    activities: discoverActivities,
     isLoading: isActivitiesLoading,
+    isError: isActivitiesError,
     refetch: refetchUpcomingActivities,
-  } = useUpcomingActivities({ limit: 3 });
+  } = useUpcomingActivities({
+    activity_type: discoverFilter === 'all' ? undefined : discoverFilter,
+    include_public: true,
+    limit: 6,
+  });
 
   // 3. Real-time Unread Notifications
   const { data: unreadNotifsCount } = useUnreadNotificationCount();
@@ -236,7 +318,8 @@ export default function PlayerHomeScreen() {
   useFocusEffect(
     useCallback(() => {
       refetchPlatformBanners();
-    }, [refetchPlatformBanners])
+      refetchUpcomingActivities();
+    }, [refetchPlatformBanners, refetchUpcomingActivities])
   );
 
   // ─── Compute Next Upcoming Booking ─────────────────────────────────────────
@@ -260,13 +343,13 @@ export default function PlayerHomeScreen() {
       case 'tournament':
         router.push({
           pathname: '/player/tournament-details',
-          params: { id: activity.id },
+          params: { id: activity.id, discover: '1' },
         } as any);
         break;
       case 'league':
         router.push({
           pathname: '/player/league-details',
-          params: { id: activity.id },
+          params: { id: activity.id, discover: '1' },
         } as any);
         break;
       case 'event':
@@ -278,12 +361,19 @@ export default function PlayerHomeScreen() {
       case 'lesson':
         router.push({
           pathname: '/player/lessons',
-          params: { id: activity.id, clubId: activity.club_id },
+          params: { id: activity.id, clubId: activity.club_id, discover: '1' },
         } as any);
         break;
       default:
         router.push('/player/upcoming-activities' as any);
     }
+  };
+
+  const handleViewAllDiscover = () => {
+    router.push({
+      pathname: '/player/upcoming-activities',
+      params: discoverFilter === 'all' ? {} : { filter: discoverFilter },
+    } as any);
   };
 
   const handleRefresh = async () => {
@@ -373,22 +463,25 @@ export default function PlayerHomeScreen() {
         )}
 
         {/* ─── 1. WELCOME SECTION + LOCATION PILL ───────────────────────────── */}
-        <View style={styles.welcomeRow}>
-          <View style={styles.welcomeTextCol}>
-            <AppText style={styles.welcomeSub}>Welcome back,</AppText>
-            <AppText style={styles.welcomeMain}>
-              Let's make today amazing
-            </AppText>
-          </View>
+        <View style={styles.welcomeBlock} testID="player-welcome-section">
+          <View style={styles.welcomeRow}>
+            <View style={styles.welcomeTextCol}>
+              <AppText style={styles.welcomeSub}>Welcome back,</AppText>
+              <AppText style={styles.welcomeMain}>Ready to play?</AppText>
+            </View>
 
-          {/* Right Location Tag Pill */}
-          <View style={styles.locationPill}>
-            <MapPin size={13} color="#18794E" strokeWidth={2.4} />
-            <View style={styles.locationTextStack}>
-              <AppText style={styles.locationTitle}>Good People</AppText>
-              <AppText style={styles.locationSubtitle}>Great Games</AppText>
+            {/* Right Location Tag Pill */}
+            <View style={styles.locationPill}>
+              <MapPin size={13} color="#18794E" strokeWidth={2.4} />
+              <View style={styles.locationTextStack}>
+                <AppText style={styles.locationTitle}>Good People</AppText>
+                <AppText style={styles.locationSubtitle}>Great Games</AppText>
+              </View>
             </View>
           </View>
+          <AppText style={styles.welcomeTagline}>
+            Discover games, meet players and find your next competition.
+          </AppText>
         </View>
 
         {/* ─── 2. UNIFIED CAROUSEL: PROMOTIONAL ADS (IF ANY) -> TOURNAMENTS -> LEAGUES */}
@@ -400,51 +493,98 @@ export default function PlayerHomeScreen() {
           />
         </View>
 
-        {/* ─── 3. UPCOMING ACTIVITIES (Multi-Club Discovery Preview) ────────────────── */}
-        <View style={styles.sectionContainer}>
+        {/* ─── 3. DISCOVER GAMES (Multi-Club Public & Member Discovery) ──────── */}
+        <View style={styles.sectionContainer} testID="discover-games-section">
           <View style={styles.sectionHeaderRow}>
-            <View style={styles.sectionTitleBlock}>
-              <AppText style={styles.sectionTitle}>Upcoming Activities</AppText>
-              <AppText style={styles.sectionSubtitle}>
-                Discover what's happening across your clubs.
-              </AppText>
-            </View>
+            <AppText style={styles.sectionTitle}>Discover Games</AppText>
             <Pressable
-              onPress={() => router.push('/player/upcoming-activities' as any)}
+              onPress={handleViewAllDiscover}
               hitSlop={8}
               style={styles.viewAllRow}
               accessibilityRole="button"
-              accessibilityLabel="View all upcoming activities"
+              accessibilityLabel="View all discoverable games"
+              testID="discover-games-view-all"
             >
-              <AppText style={styles.viewAllText}>View All</AppText>
-              <ChevronRight size={15} color="#176B57" strokeWidth={2.2} />
+              <AppText style={styles.viewAllText}>View All →</AppText>
             </Pressable>
           </View>
+
+          {/* Horizontal Filter Pills matching Club Tournaments reference styling */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.filterTabsScrollView}
+            contentContainerStyle={styles.filterTabsRow}
+            testID="discover-games-filters"
+          >
+            {DISCOVER_FILTERS.map((f) => {
+              const isSelected = discoverFilter === f.key;
+              return (
+                <TouchableOpacity
+                  key={f.key}
+                  style={[styles.filterTab, isSelected && styles.filterTabActive]}
+                  onPress={() => setDiscoverFilter(f.key)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  testID={`discover-filter-${f.key}`}
+                >
+                  <AppText
+                    style={[styles.filterTabText, isSelected && styles.filterTabTextActive]}
+                    numberOfLines={1}
+                  >
+                    {f.label}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
 
           {isActivitiesLoading ? (
             <View style={styles.homeActivitiesLoadingCard}>
               <ActivityIndicator size="small" color="#176B57" />
-              <AppText style={styles.homeActivitiesLoadingText}>Checking upcoming activities...</AppText>
+              <AppText style={styles.homeActivitiesLoadingText}>Loading games...</AppText>
             </View>
-          ) : upcomingActivities.length === 0 ? (
+          ) : isActivitiesError ? (
             <View style={styles.homeActivitiesEmptyContainer}>
+              <AppText style={styles.homeActivitiesEmptyTitle}>Could not load games right now.</AppText>
+              <TouchableOpacity
+                style={styles.retryPillBtn}
+                onPress={() => void refetchUpcomingActivities()}
+                activeOpacity={0.8}
+              >
+                <AppText style={styles.retryPillText}>Try Again</AppText>
+              </TouchableOpacity>
+            </View>
+          ) : discoverActivities.length === 0 ? (
+            <View style={styles.homeActivitiesEmptyContainer} testID="discover-games-empty">
               <View style={styles.homeActivitiesEmptyIconPill}>
-                <Compass size={24} color="#176B57" strokeWidth={1.9} />
+                <Compass size={22} color="#176B57" strokeWidth={1.9} />
               </View>
-              <AppText style={styles.homeActivitiesEmptyTitle}>No upcoming activities</AppText>
+              <AppText style={styles.homeActivitiesEmptyTitle}>
+                {EMPTY_FILTER_MESSAGES[discoverFilter].title}
+              </AppText>
               <AppText style={styles.homeActivitiesEmptySubtitle}>
-                There are currently no upcoming activities scheduled across your clubs. Check back soon for tournaments, leagues, events, and lessons!
+                {EMPTY_FILTER_MESSAGES[discoverFilter].subtitle}
               </AppText>
             </View>
           ) : (
             <View style={styles.activityListCol}>
-              {upcomingActivities.slice(0, 3).map((act) => {
+              {discoverActivities.slice(0, 4).map((act) => {
                 const badgeInfo = getActivityBadgeInfo(act.activity_type);
                 const BadgeIcon = badgeInfo.icon;
-                const formattedDate =
-                  act.activity_type === 'tournament'
-                    ? formatTournamentCardDate(act.start_date, act.end_date)
-                    : formatActivityDate(act.start_date);
+                const statusText = act.is_registered ? 'Registered' : act.status_label;
+                const pillColors = getStatusPillStyle(statusText, act.is_registered);
+                const formattedDate = formatDiscoverDateRange(
+                  act.start_date,
+                  act.end_date,
+                  act.activity_type === 'event' || act.activity_type === 'lesson'
+                );
+                const subLocation =
+                  act.club_location &&
+                  act.club_location.trim().toLowerCase() !== act.club_name.trim().toLowerCase()
+                    ? act.club_location
+                    : null;
 
                 return (
                   <Pressable
@@ -456,73 +596,71 @@ export default function PlayerHomeScreen() {
                     onPress={() => handleActivityPress(act)}
                     accessibilityRole="button"
                     accessibilityLabel={`${act.title}, ${badgeInfo.label} at ${act.club_name}`}
+                    testID={`discover-card-${act.activity_type}-${act.id}`}
                   >
-                    {/* Activity Thumbnail */}
-                    {act.image_url ? (
-                      <Image
-                        source={{ uri: resolveMediaUrl(act.image_url) }}
-                        style={styles.activityThumbnail}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <View style={[styles.activityThumbnailFallback, { backgroundColor: badgeInfo.bg }]}>
-                        <BadgeIcon size={24} color={badgeInfo.color} strokeWidth={1.8} />
-                      </View>
-                    )}
+                    <ActivityThumb
+                      imageUrl={act.image_url}
+                      bg={badgeInfo.bg}
+                      color={badgeInfo.color}
+                      IconComponent={BadgeIcon}
+                    />
 
-                    {/* Activity Content */}
                     <View style={styles.activityContentCol}>
-                      {/* Top Badges Row */}
-                      <View style={styles.activityBadgesRow}>
-                        <View style={[styles.activityTypeBadge, { backgroundColor: badgeInfo.bg }]}>
-                          <BadgeIcon size={10} color={badgeInfo.color} strokeWidth={2.2} style={{ marginRight: 3 }} />
-                          <AppText style={[styles.activityTypeBadgeText, { color: badgeInfo.color }]}>
-                            {badgeInfo.label}
-                          </AppText>
-                        </View>
-
-                        <View
-                          style={[
-                            styles.activityStatusBadge,
-                            act.is_registered ? styles.badgeRegistered : styles.badgeOpen,
-                          ]}
+                      {/* Row 1: Category on left, Status badge on right */}
+                      <View style={styles.activityHeaderRow}>
+                        <AppText
+                          style={[styles.activityCategoryLabel, { color: badgeInfo.color }]}
+                          numberOfLines={1}
                         >
+                          {badgeInfo.label}
+                        </AppText>
+
+                        <View style={[styles.activityStatusBadge, { backgroundColor: pillColors.bg }]}>
                           <AppText
-                            style={[
-                              styles.activityStatusText,
-                              act.is_registered ? styles.textRegistered : styles.textOpen,
-                            ]}
+                            style={[styles.activityStatusText, { color: pillColors.text }]}
+                            numberOfLines={1}
                           >
-                            {act.is_registered ? 'Registered' : act.status_label}
+                            {statusText}
                           </AppText>
                         </View>
                       </View>
 
-                      {/* Title */}
-                      <AppText style={styles.activityItemTitle} numberOfLines={3}>
+                      {/* Row 2: Activity Title */}
+                      <AppText style={styles.activityItemTitle} numberOfLines={2}>
                         {act.title}
                       </AppText>
 
-                      {/* Date & Time */}
-                      <View style={styles.metaRow}>
-                        <Calendar size={12} color="#718580" strokeWidth={1.9} />
-                        <AppText style={styles.metaText} numberOfLines={1}>
-                          {formattedDate}
-                        </AppText>
-                      </View>
+                      {/* Row 3+: Vertical meta rows with right chevron */}
+                      <View style={styles.activityBodyRow}>
+                        <View style={styles.activityMetaStack}>
+                          <View style={styles.metaRow}>
+                            <Calendar size={12.5} color="#64748B" strokeWidth={1.9} />
+                            <AppText style={styles.metaText} numberOfLines={1}>
+                              {formattedDate}
+                            </AppText>
+                          </View>
 
-                      {/* Hosting Club */}
-                      <View style={styles.metaRow}>
-                        <Building2 size={12} color="#718580" strokeWidth={1.9} />
-                        <AppText style={styles.metaText} numberOfLines={1}>
-                          {act.club_name}
-                        </AppText>
-                      </View>
-                    </View>
+                          <View style={styles.metaRow}>
+                            <Building2 size={12.5} color="#64748B" strokeWidth={1.9} />
+                            <AppText style={styles.metaText} numberOfLines={1}>
+                              {act.club_name}
+                            </AppText>
+                          </View>
 
-                    {/* Right Chevron */}
-                    <View style={styles.chevronSlot}>
-                      <ChevronRight size={18} color="#94A3B8" strokeWidth={2} />
+                          {subLocation && (
+                            <View style={styles.metaRow}>
+                              <MapPin size={12.5} color="#64748B" strokeWidth={1.9} />
+                              <AppText style={styles.metaText} numberOfLines={1}>
+                                {subLocation}
+                              </AppText>
+                            </View>
+                          )}
+                        </View>
+
+                        <View style={styles.chevronSlot}>
+                          <ChevronRight size={18} color="#64748B" strokeWidth={2} />
+                        </View>
+                      </View>
                     </View>
                   </Pressable>
                 );
@@ -635,40 +773,61 @@ export default function PlayerHomeScreen() {
           </View>
         )}
 
-        {/* ─── 5. DISCOVER MORE (Always Visible) ─────────────────────────────── */}
-        <View style={styles.sectionContainer}>
-          <View style={styles.sectionHeaderRow}>
-            <AppText style={styles.sectionTitle}>Discover More</AppText>
+        {/* ─── 5. EXPLORE CLUBS ────────────────────────────────────────────── */}
+        <View style={styles.sectionContainer} testID="explore-clubs-section">
+          <View style={styles.sectionTitleBlock}>
+            <AppText style={styles.sectionTitle}>Explore Clubs</AppText>
+            <AppText style={styles.sectionSubtitle}>
+              Find pickleball clubs and facilities to play at.
+            </AppText>
           </View>
 
           <Pressable
             style={({ pressed }) => [
-              styles.discoverCard,
+              styles.exploreClubsCard,
               pressed && styles.cardPressed,
             ]}
-            onPress={() => router.push('/player/lessons' as any)}
+            onPress={() => router.push('/player/explore-clubs' as any)}
             accessibilityRole="button"
-            accessibilityLabel="Improve Your Game"
+            accessibilityLabel="Discover clubs near your preferred area"
+            testID="explore-clubs-card"
           >
-            {/* Lightbulb in pale green circle */}
-            <View style={styles.discoverIconPill}>
-              <Lightbulb size={23} color="#176B57" strokeWidth={2.2} />
+            <View style={styles.exploreClubsIconPill}>
+              <Store size={20} color="#176B57" strokeWidth={2.1} />
             </View>
 
-            {/* Description */}
-            <View style={styles.discoverTextCol}>
-              <AppText style={styles.discoverTitle}>Improve Your Game</AppText>
-              <AppText style={styles.discoverDescription}>
-                Find lessons, practice sessions and tournaments at your club.
-              </AppText>
-            </View>
+            <AppText style={styles.exploreClubsTitle} numberOfLines={2}>
+              Discover clubs near your preferred area
+            </AppText>
 
-            {/* Right Chevron */}
             <View style={styles.chevronSlot}>
-              <ChevronRight size={20} color="#728782" strokeWidth={2.2} />
+              <ChevronRight size={18} color="#176B57" strokeWidth={2.2} />
             </View>
           </Pressable>
         </View>
+
+        {/* ─── 6. IMPROVE YOUR GAME ────────────────────────────────────────── */}
+        <Pressable
+          style={({ pressed }) => [
+            styles.improveGameRow,
+            pressed && styles.cardPressed,
+          ]}
+          onPress={() => router.push('/player/lessons' as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Improve Your Game"
+          testID="improve-your-game-row"
+        >
+          <View style={styles.sectionTitleBlock}>
+            <AppText style={styles.sectionTitle}>Improve Your Game</AppText>
+            <AppText style={styles.sectionSubtitle}>
+              Discover coaching, lessons and ways to develop your skills.
+            </AppText>
+          </View>
+
+          <View style={styles.chevronSlot}>
+            <ChevronRight size={19} color="#475569" strokeWidth={2.2} />
+          </View>
+        </Pressable>
       </ScrollView>
     </View>
   );
@@ -733,31 +892,39 @@ const styles = StyleSheet.create({
   },
 
   // Welcome Section
+  welcomeBlock: {
+    gap: 6,
+    marginTop: 2,
+  },
   welcomeRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: 12,
-    marginTop: 2,
-    marginBottom: 0,
   },
   welcomeTextCol: {
     flex: 1,
     minWidth: 0,
-    gap: 4,
+    gap: 2,
   },
   welcomeSub: {
-    fontSize: 14,
+    fontSize: 13.5,
     color: '#5E736E',
     fontWeight: '500',
-    lineHeight: 19,
+    lineHeight: 18,
   },
   welcomeMain: {
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: '800',
     color: '#102F2B',
-    lineHeight: 29,
+    lineHeight: 27,
     letterSpacing: -0.35,
+  },
+  welcomeTagline: {
+    fontSize: 13,
+    color: '#5E736E',
+    fontWeight: '500',
+    lineHeight: 18,
   },
   locationPill: {
     flexDirection: 'row',
@@ -789,84 +956,42 @@ const styles = StyleSheet.create({
     lineHeight: 13,
   },
 
-  // Hero Banner
-  heroSection: {
-    marginTop: 0,
+  // Discover Games Horizontal Filters
+  filterTabsScrollView: {
+    marginHorizontal: -16,
   },
-  heroCard: {
-    borderRadius: 22,
-    backgroundColor: '#DCEFE7',
-    overflow: 'hidden',
-    minHeight: 185,
-    position: 'relative',
-    justifyContent: 'center',
-  },
-  heroImage: {
-    position: 'absolute',
-    right: -25,
-    top: 0,
-    bottom: 0,
-    width: '62%',
-    height: '100%',
-  },
-  heroGradientOverlay: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: '65%',
-    backgroundColor: '#DCEFE7',
-    opacity: 0.95,
-  },
-  heroContent: {
-    paddingHorizontal: 20,
-    paddingVertical: 18,
-    width: '74%',
-    gap: 4,
-  },
-  heroTagline: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#176B57',
-    letterSpacing: 1.2,
-    marginBottom: 2,
-  },
-  heroGreeting: {
-    fontSize: 25,
-    fontWeight: '800',
-    color: '#102B2A',
-    lineHeight: 29,
-  },
-  heroDescription: {
-    fontSize: 13,
-    color: '#4B625E',
-    lineHeight: 17,
-    marginTop: 4,
-    marginBottom: 8,
-  },
-  findCourtButton: {
+  filterTabsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#114D3F',
-    alignSelf: 'flex-start',
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 20,
     gap: 8,
-    shadowColor: '#114D3F',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
+    paddingHorizontal: 16,
   },
-  findCourtButtonPressed: {
-    opacity: 0.85,
-    transform: [{ scale: 0.97 }],
+  filterTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
+    borderRadius: 17,
+    height: 34,
+    minHeight: 34,
+    paddingHorizontal: 14,
+    flexShrink: 0,
   },
-  findCourtButtonText: {
+  filterTabActive: {
+    backgroundColor: '#176B57',
+    borderColor: '#176B57',
+  },
+  filterTabText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#3D544F',
+    letterSpacing: 0.1,
+  },
+  filterTabTextActive: {
     color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
   },
 
   // Section Headers
@@ -1021,9 +1146,9 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
 
-  // Upcoming Activities (Discovery)
+  // Discover Games Activity Cards
   activityListCol: {
-    gap: 14,
+    gap: 12,
   },
   activityDiscoveryCard: {
     flexDirection: 'row',
@@ -1041,71 +1166,74 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   activityThumbnail: {
-    width: 90,
-    height: 86,
-    borderRadius: 12,
+    width: 68,
+    height: 68,
+    borderRadius: 14,
+    flexShrink: 0,
   },
   activityThumbnailFallback: {
-    width: 90,
-    height: 86,
-    borderRadius: 12,
+    width: 68,
+    height: 68,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   activityContentCol: {
     flex: 1,
     minWidth: 0,
     gap: 5,
   },
+  activityHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  activityCategoryLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
   activityItemTitle: {
-    fontSize: 14.5,
+    fontSize: 15,
     fontWeight: '700',
     color: '#102B2A',
-    lineHeight: 19,
+    lineHeight: 20,
   },
-  activityBadgesRow: {
+  activityBodyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
+    justifyContent: 'space-between',
+    gap: 8,
     marginTop: 1,
-    marginBottom: 2,
   },
-  activityTypeBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  activityTypeBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
+  activityMetaStack: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   activityStatusBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    flexShrink: 0,
   },
   activityStatusText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
   },
-  badgeOpen: {
-    backgroundColor: '#E0F2FE',
+  retryPillBtn: {
+    marginTop: 6,
+    backgroundColor: '#176B57',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
-  textOpen: {
-    fontSize: 11,
+  retryPillText: {
+    fontSize: 12.5,
     fontWeight: '700',
-    color: '#0369A1',
-  },
-  badgeRegistered: {
-    backgroundColor: '#DCFCE7',
-  },
-  textRegistered: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#15803D',
+    color: '#FFFFFF',
   },
 
   // Home Activities Loading & Empty States
@@ -1164,91 +1292,50 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     maxWidth: 290,
   },
-  eventTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#102B2A',
-  },
-  eventBadgesRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 2,
-  },
-  eventBadgeBlue: {
-    backgroundColor: '#E0F2FE',
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-  },
-  eventBadgeBlueText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0369A1',
-  },
-  eventBadgeGreen: {
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-  },
-  eventBadgeGreenText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#15803D',
-  },
-  eventBadgeLightBlue: {
-    backgroundColor: '#E0F2FE',
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 6,
-  },
-  eventBadgeLightBlueText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0284C7',
-  },
 
   bannerStack: {
     width: '100%',
     gap: 14,
   },
 
-  // Discover More Card
-  discoverCard: {
+  // Explore Clubs Card
+  exploreClubsCard: {
     flexDirection: 'row',
-    backgroundColor: '#EBF6F1',
+    backgroundColor: '#EAF5EF',
     borderRadius: 18,
-    padding: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#D7ECE1',
-    gap: 14,
+    borderColor: '#D4EAE0',
+    gap: 12,
   },
-  discoverIconPill: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#D6EFE3',
+  exploreClubsIconPill: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: '#D1EDE0',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  discoverTextCol: {
+  exploreClubsTitle: {
     flex: 1,
     minWidth: 0,
-    gap: 4,
-  },
-  discoverTitle: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#102B2A',
+    lineHeight: 19,
   },
-  discoverDescription: {
-    fontSize: 12.5,
-    color: '#526662',
-    lineHeight: 17.5,
+
+  // Improve Your Game Row
+  improveGameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+    gap: 12,
   },
   maintenanceBanner: {
     flexDirection: 'row',

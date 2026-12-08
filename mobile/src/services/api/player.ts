@@ -95,6 +95,7 @@ export const playerApi = {
   getUpcomingActivities(params?: {
     activity_type?: string;
     club_id?: string;
+    include_public?: boolean;
     limit?: number;
     offset?: number;
   }): Promise<UpcomingActivitiesResponse> {
@@ -104,6 +105,9 @@ export const playerApi = {
     }
     if (params?.club_id) {
       query.append('club_id', params.club_id);
+    }
+    if (params?.include_public) {
+      query.append('include_public', 'true');
     }
     if (params?.limit !== undefined) {
       query.append('limit', String(params.limit));

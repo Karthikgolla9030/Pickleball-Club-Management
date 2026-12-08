@@ -72,8 +72,9 @@ type TabKey = 'overview' | 'players' | 'teams' | 'schedule' | 'standings' | 'pla
 export default function PlayerLeagueDetailsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { id, tab } = useLocalSearchParams<{ id: string; tab?: string }>();
+  const { id, tab, discover } = useLocalSearchParams<{ id: string; tab?: string; discover?: string }>();
   const leagueId = id ?? null;
+  const allowPublicDiscovery = discover === '1' || discover === 'true';
 
   const { user } = useAuth();
   const [selectedWeekId, setSelectedWeekId] = useState<string | undefined>(undefined);
@@ -89,7 +90,7 @@ export default function PlayerLeagueDetailsScreen() {
     error: leagueError,
     refetch: refetchLeague,
     isRefetching: isRefetchingLeague,
-  } = usePlayerLeagueDetails(leagueId);
+  } = usePlayerLeagueDetails(leagueId, allowPublicDiscovery);
 
   const {
     data: teamsData,

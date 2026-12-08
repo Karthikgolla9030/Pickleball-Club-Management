@@ -31,6 +31,8 @@ class UpcomingActivityItem(BaseModel):
     description: str | None = None
     club_id: UUID
     club_name: str
+    club_location: str | None = None
+    is_member: bool = False
     start_date: datetime
     end_date: datetime | None = None
     image_url: str | None = None

@@ -578,7 +578,10 @@ class TournamentService:
         )
 
     async def get_tournament_by_id(
-        self, tournament_id: UUID, current_user_id: UUID | None = None
+        self,
+        tournament_id: UUID,
+        current_user_id: UUID | None = None,
+        allow_public_discovery: bool = False,
     ) -> TournamentResponse:
         """Get single tournament by ID with visibility checks."""
         tournament = await self.tournament_repo.get_by_id(tournament_id=tournament_id)
@@ -601,10 +604,22 @@ class TournamentService:
                 or (tournament.created_by_user_id == current_user_id)
             )
             if not is_active_member:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Access restricted to active club members",
+                can_public_view = (
+                    allow_public_discovery
+                    and tournament.visibility == TournamentVisibility.PUBLIC
+                    and tournament.status in (
+                        TournamentStatus.REGISTRATION_OPEN,
+                        TournamentStatus.REGISTRATION_CLOSED,
+                        TournamentStatus.IN_PROGRESS,
+                        TournamentStatus.COMPLETED,
+                    )
+                    and bool(getattr(tournament, "club", None) and tournament.club.is_active)
                 )
+                if not can_public_view:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Access restricted to active club members",
+                    )
         elif tournament.visibility == TournamentVisibility.PRIVATE:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

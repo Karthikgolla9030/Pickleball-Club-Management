@@ -135,7 +135,11 @@ export default function PlayerLessonsScreen() {
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
   const { clubId, clubName } = useActiveClub();
-  const { clubId: paramClubId, id: paramLessonId } = useLocalSearchParams<{ clubId?: string; id?: string }>();
+  const {
+    clubId: paramClubId,
+    id: paramLessonId,
+    discover: paramDiscover,
+  } = useLocalSearchParams<{ clubId?: string; id?: string; discover?: string }>();
   const effectiveClubId = paramClubId || clubId || '';
   const { data: clubBranding } = useClubBranding(effectiveClubId);
   const { banners: platformBanners } = usePlatformBanners();
@@ -179,13 +183,13 @@ export default function PlayerLessonsScreen() {
 
   // Auto-open lesson detail modal if navigated with ?id=<lessonId>
   React.useEffect(() => {
-    if (!paramLessonId) return;
+    if (!paramLessonId || isLoadingDiscover) return;
     const found = discoverLessons.find((l) => l.id === paramLessonId);
     if (found) {
       setSelectedLesson(found);
     } else {
       lessonApi
-        .getPlayerLessonDetail(paramLessonId)
+        .getPlayerLessonDetail(paramLessonId, paramDiscover === '1' || Boolean(paramClubId))
         .then((detail) => {
           if (detail) {
             setSelectedLesson(detail);
@@ -193,7 +197,7 @@ export default function PlayerLessonsScreen() {
         })
         .catch(() => {});
     }
-  }, [paramLessonId, discoverLessons]);
+  }, [paramLessonId, paramDiscover, paramClubId, discoverLessons, isLoadingDiscover]);
 
   // Register mutation
   const registerMutation = usePlayerRegisterLesson(

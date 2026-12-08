@@ -434,6 +434,7 @@ class LeagueService:
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
         current_user: User | None = None,
+        allow_public_discovery: bool = False,
     ) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
         if current_user:
@@ -444,10 +445,24 @@ class LeagueService:
                 or (sm is not None and sm.is_active)
             )
             if not is_active_member:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Access restricted to active club members",
+                club_obj = getattr(league, "club", None)
+                club_active = bool(club_obj.is_active) if club_obj is not None else True
+                can_public_view = (
+                    allow_public_discovery
+                    and league.status in (
+                        LeagueStatus.REGISTRATION_OPEN,
+                        LeagueStatus.REGISTRATION_CLOSED,
+                        LeagueStatus.IN_PROGRESS,
+                        LeagueStatus.PLAYOFFS,
+                        LeagueStatus.COMPLETED,
+                    )
+                    and club_active
                 )
+                if not can_public_view:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Access restricted to active club members",
+                    )
 
         m_counts = await self.league_repo.get_match_counts(league_id)
         is_reg = False

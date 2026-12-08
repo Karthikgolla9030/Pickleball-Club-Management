@@ -202,6 +202,7 @@ class LessonRepository:
             select(Lesson)
             .where(Lesson.id == lesson_id)
             .options(
+                selectinload(Lesson.club),
                 selectinload(Lesson.coach),
                 selectinload(Lesson.lesson_type),
                 selectinload(Lesson.court),
@@ -220,6 +221,7 @@ class LessonRepository:
             .where(Lesson.id == lesson_id)
             .with_for_update()
             .options(
+                selectinload(Lesson.club),
                 selectinload(Lesson.coach),
                 selectinload(Lesson.lesson_type),
                 selectinload(Lesson.court),
@@ -287,6 +289,7 @@ class LessonRepository:
             select(Lesson)
             .where(Lesson.club_id == club_id)
             .options(
+                selectinload(Lesson.club),
                 selectinload(Lesson.coach),
                 selectinload(Lesson.lesson_type),
                 selectinload(Lesson.court),
@@ -330,6 +333,7 @@ class LessonRepository:
                 Lesson.status == LessonStatus.PUBLISHED,
             )
             .options(
+                selectinload(Lesson.club),
                 selectinload(Lesson.coach),
                 selectinload(Lesson.lesson_type),
                 selectinload(Lesson.court),

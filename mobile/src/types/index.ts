@@ -671,6 +671,8 @@ export interface UpcomingActivityItem {
   description?: string | null;
   club_id: string;
   club_name: string;
+  club_location?: string | null;
+  is_member?: boolean;
   start_date: string;
   end_date?: string | null;
   image_url?: string | null;

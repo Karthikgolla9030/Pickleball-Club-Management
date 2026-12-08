@@ -189,6 +189,7 @@ export default function PlayerUpcomingActivitiesScreen() {
     isFetching,
   } = useUpcomingActivities({
     activity_type: filterParam,
+    include_public: true,
     limit,
     offset: 0,
   });
@@ -215,13 +216,13 @@ export default function PlayerUpcomingActivitiesScreen() {
         case 'tournament':
           router.push({
             pathname: '/player/tournament-details',
-            params: { id: activity.id },
+            params: { id: activity.id, discover: '1' },
           } as any);
           break;
         case 'league':
           router.push({
             pathname: '/player/league-details',
-            params: { id: activity.id },
+            params: { id: activity.id, discover: '1' },
           } as any);
           break;
         case 'event':
@@ -233,7 +234,7 @@ export default function PlayerUpcomingActivitiesScreen() {
         case 'lesson':
           router.push({
             pathname: '/player/lessons',
-            params: { id: activity.id, clubId: activity.club_id },
+            params: { id: activity.id, clubId: activity.club_id, discover: '1' },
           } as any);
           break;
         default:

@@ -19,7 +19,7 @@ import uuid
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1303,6 +1303,7 @@ class LessonService:
         self,
         lesson_id: UUID,
         user_id: UUID,
+        allow_public_discovery: bool = False,
     ) -> PlayerLessonDetailResponse:
         lesson = await self.lesson_repo.get_by_id(lesson_id)
         if not lesson or lesson.status == LessonStatus.DRAFT:
@@ -1327,7 +1328,17 @@ class LessonService:
             staff_mem = await club_mem_repo.get_by_user_and_club(user_id, lesson.club_id)
             if staff_mem and staff_mem.is_active:
                 is_eligible = True
-        if not is_eligible and not my_reg:
+
+        # Public non-private published lessons from active clubs can be previewed when discovered
+        is_public_preview_allowed = False
+        if allow_public_discovery and not base_resp.is_private and lesson.status == LessonStatus.PUBLISHED:
+            club_obj = getattr(lesson, "club", None) if "club" not in sa_inspect(lesson).unloaded else None
+            if club_obj is None:
+                club_obj = await self.club_repo.get_by_id(lesson.club_id)
+            if club_obj and club_obj.is_active:
+                is_public_preview_allowed = True
+
+        if not is_eligible and not my_reg and not is_public_preview_allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Access restricted to active club members",
@@ -1405,15 +1416,25 @@ class LessonService:
         if is_open and start_at and now >= start_at:
             is_open = False
 
-        coach_name = lesson.coach.name if lesson.coach else None
-        lesson_type_name = lesson.lesson_type.name if lesson.lesson_type else None
-        court_name = lesson.court.name if lesson.court else None
-        is_private = lesson.lesson_type.is_private if lesson.lesson_type else False
-        duration_minutes = lesson.lesson_type.duration_minutes if lesson.lesson_type else 60
-        club = getattr(lesson, "club", None)
+        unloaded = sa_inspect(lesson).unloaded
+        coach_obj = getattr(lesson, "coach", None) if "coach" not in unloaded else None
+        lesson_type_obj = getattr(lesson, "lesson_type", None) if "lesson_type" not in unloaded else None
+        court_obj = getattr(lesson, "court", None) if "court" not in unloaded else None
+        club = getattr(lesson, "club", None) if "club" not in unloaded else None
+        if club is None:
+            try:
+                club = await self.club_repo.get_by_id(lesson.club_id)
+            except Exception:
+                club = None
+
+        coach_name = coach_obj.name if coach_obj else None
+        lesson_type_name = lesson_type_obj.name if lesson_type_obj else None
+        court_name = court_obj.name if court_obj else None
+        is_private = lesson_type_obj.is_private if lesson_type_obj else False
+        duration_minutes = lesson_type_obj.duration_minutes if lesson_type_obj else 60
         custom_img = lesson.image_url.strip() if (lesson.image_url and lesson.image_url.strip()) else None
-        if not custom_img and getattr(lesson, "lesson_type", None) and lesson.lesson_type.image_url:
-            custom_img = lesson.lesson_type.image_url.strip()
+        if not custom_img and lesson_type_obj and lesson_type_obj.image_url:
+            custom_img = lesson_type_obj.image_url.strip()
 
         resolved_img = custom_img
         # Priority 2: Club default

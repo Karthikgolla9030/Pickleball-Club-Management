@@ -284,17 +284,25 @@ export function useClubTournaments(clubId: string | null, status?: TournamentSta
 /**
  * Hook for managing a single tournament's details and lifecycle actions.
  */
-export function useTournamentDetails(clubId: string | null, tournamentId: string | null) {
+export function useTournamentDetails(
+  clubId: string | null,
+  tournamentId: string | null,
+  discover = false
+) {
   const queryClient = useQueryClient();
 
   const tournamentQuery = useQuery<Tournament, Error>({
-    queryKey: tournamentId ? QUERY_KEYS.TOURNAMENT_DETAIL(tournamentId) : ['tournaments', 'none'],
+    queryKey: tournamentId
+      ? discover
+        ? [...QUERY_KEYS.TOURNAMENT_DETAIL(tournamentId), 'discover']
+        : QUERY_KEYS.TOURNAMENT_DETAIL(tournamentId)
+      : ['tournaments', 'none'],
     queryFn: () => {
       if (!tournamentId) throw new Error('Tournament ID required');
       if (clubId) {
         return tournamentApi.getClubTournament(clubId, tournamentId);
       }
-      return tournamentApi.getTournament(tournamentId);
+      return tournamentApi.getTournament(tournamentId, discover);
     },
     enabled: Boolean(tournamentId),
     staleTime: 10 * 1000,
