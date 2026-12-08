@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import hash_password
 from app.models.club import Club
 from app.models.club_membership import ClubMembership, ClubRole
-from app.models.court import Court, CourtEnvironment
+from app.models.court import Court, CourtEnvironment, CourtStatus
 from app.models.event import Event, EventStatus, EventVisibility, EventType
 from app.models.league import League, LeagueStatus
 from app.models.lesson import Coach, Lesson, LessonStatus, LessonType
@@ -190,6 +190,15 @@ async def test_carousel_slides_crud_ordering_and_isolation(
 
     await create_membership(db_session, owner_a.id, club_a.id, ClubRole.CLUB_OWNER)
     await create_membership(db_session, owner_b.id, club_b.id, ClubRole.CLUB_OWNER)
+    club_a_court = Court(
+        club_id=club_a.id,
+        name="Center Court",
+        court_number=1,
+        indoor_outdoor=CourtEnvironment.OUTDOOR,
+        status=CourtStatus.ACTIVE,
+        is_active=True,
+    )
+    db_session.add(club_a_court)
     await db_session.commit()
 
     # Create 3 slides for Club A
@@ -201,8 +210,7 @@ async def test_carousel_slides_crud_ordering_and_isolation(
             "subtitle": "Best pickleball in town",
             "tag": "WELCOME",
             "image_url": "https://assets.local/slide1.jpg",
-            "cta_text": "Book Court",
-            "cta_route": "/(club)/bookings",
+            "destination_type": "court_booking",
             "display_order": 1,
             "is_active": True,
         },
@@ -218,8 +226,7 @@ async def test_carousel_slides_crud_ordering_and_isolation(
             "subtitle": "Register for the fall open",
             "tag": "TOURNAMENT",
             "image_url": "https://assets.local/slide2.jpg",
-            "cta_text": "Register",
-            "cta_route": "/(club)/tournaments",
+            "destination_type": "court_booking",
             "display_order": 2,
             "is_active": True,
         },
@@ -235,8 +242,7 @@ async def test_carousel_slides_crud_ordering_and_isolation(
             "subtitle": "Improve your dink game",
             "tag": "COACHING",
             "image_url": "https://assets.local/slide3.jpg",
-            "cta_text": "View Clinics",
-            "cta_route": "/(club)/lessons",
+            "destination_type": "court_booking",
             "display_order": 3,
             "is_active": True,
         },

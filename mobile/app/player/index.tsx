@@ -44,7 +44,7 @@ import {
   Trophy,
 } from 'lucide-react-native';
 
-import { AppText, HomePromoSection, HomePromoAdItem } from '@/components';
+import { AppText, HomePromoSection } from '@/components';
 import {
   useAuth,
   useDiscoverClubEvents,
@@ -266,18 +266,6 @@ export default function PlayerHomeScreen() {
     refetch: refetchUniversalAds,
   } = useUniversalPromotionalAds();
 
-  const handlePressPromoAd = (ad: HomePromoAdItem) => {
-    const normalized = normalizeAppRoute(ad.cta_route);
-    if (normalized) {
-      router.push(normalized as any);
-    } else if (ad.club_id) {
-      router.push({
-        pathname: '/player/club-details',
-        params: { id: ad.club_id },
-      } as any);
-    }
-  };
-
   // ─── Compute Next Upcoming Booking ─────────────────────────────────────────
   const nextBooking: Booking | null = useMemo(() => {
     if (!bookings || bookings.length === 0) return null;
@@ -433,7 +421,7 @@ export default function PlayerHomeScreen() {
         {/* ─── 2. UPDATE NOTIFICATION + PROMOTIONAL ADVERTISEMENT CAROUSEL ─── */}
         <HomePromoSection
           ads={universalAds}
-          onPressAd={handlePressPromoAd}
+          portal="player"
           showClubAttribution
         />
 

@@ -918,7 +918,11 @@ class PlayerService:
                     club_id=club_id,
                     user_id=target.user_id,
                 )
-            elif payload.status in (PlayerMembershipStatus.SUSPENDED, PlayerMembershipStatus.TERMINATED, PlayerMembershipStatus.INACTIVE):
+            elif payload.status in (
+                PlayerMembershipStatus.SUSPENDED,
+                PlayerMembershipStatus.EXPIRED,
+                PlayerMembershipStatus.INACTIVE,
+            ):
                 await dispatch_event(
                     event_type=EventType.MEMBERSHIP_REVOKED,
                     data=event_payload,

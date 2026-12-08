@@ -29,6 +29,12 @@ from app.schemas.platform_banner import (
     PlatformBannerUpdateRequest,
 )
 from app.services.platform_banner_service import PlatformBannerService
+from app.schemas.club_asset import (
+    PlatformPromotionalAdCreateRequest,
+    PlatformPromotionalAdResponse,
+    PlatformPromotionalAdUpdateRequest,
+)
+from app.services.club_asset_service import ClubAssetService
 from app.schemas.club_application import (
     ClubApplicationRejectRequest,
     ClubApplicationResponse,
@@ -2081,6 +2087,72 @@ async def platform_get_payment_audit_logs(
     _: User = Depends(get_current_platform_owner),
 ) -> None:
     raise _PLATFORM_PAYMENTS_RESTRICTED_ERROR
+
+
+# ─── Global Platform Promotional Ads Management ──────────────────────────────
+
+
+@router.get(
+    "/promotional-ads",
+    response_model=list[PlatformPromotionalAdResponse],
+    summary="List global platform promotional ads",
+    description="Returns all global promotional ads managed by Platform Owners.",
+)
+async def list_platform_promotional_ads(
+    _: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> list[PlatformPromotionalAdResponse]:
+    return await ClubAssetService(db).list_platform_promotional_ads()
+
+
+@router.post(
+    "/promotional-ads",
+    response_model=PlatformPromotionalAdResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create global platform promotional ad",
+    description="Creates a global promotional ad eligible for Player Home. Requires Platform Owner authorization.",
+)
+async def create_platform_promotional_ad(
+    payload: PlatformPromotionalAdCreateRequest,
+    current_platform_owner: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> PlatformPromotionalAdResponse:
+    return await ClubAssetService(db).create_platform_promotional_ad(
+        payload=payload,
+        admin_user_id=current_platform_owner.id,
+    )
+
+
+@router.put(
+    "/promotional-ads/{ad_id}",
+    response_model=PlatformPromotionalAdResponse,
+    summary="Update global platform promotional ad",
+    description="Updates an existing global promotional ad. Requires Platform Owner authorization.",
+)
+async def update_platform_promotional_ad(
+    ad_id: UUID,
+    payload: PlatformPromotionalAdUpdateRequest,
+    _: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> PlatformPromotionalAdResponse:
+    return await ClubAssetService(db).update_platform_promotional_ad(
+        ad_id=ad_id,
+        payload=payload,
+    )
+
+
+@router.delete(
+    "/promotional-ads/{ad_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete global platform promotional ad",
+    description="Deletes an existing global promotional ad. Requires Platform Owner authorization.",
+)
+async def delete_platform_promotional_ad(
+    ad_id: UUID,
+    _: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await ClubAssetService(db).delete_platform_promotional_ad(ad_id=ad_id)
 
 
 

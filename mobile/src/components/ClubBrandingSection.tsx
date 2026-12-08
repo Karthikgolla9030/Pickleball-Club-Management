@@ -53,13 +53,20 @@ import { ClubResponsiveContainer, ClubSectionCard } from './club-details/ClubDet
 import {
   useClubBranding,
   useClubCarouselSlides,
+  useClubAdDestinationOptions,
   useCarouselMutations,
   useUpdateClubBranding,
   usePlatformBanners,
 } from '@/hooks';
 import { clubAssetsApi } from '@/services/api';
 import { Radius, Shadows, Spacing } from '@/theme';
-import type { ClubCarouselSlide, UpdateClubBrandingPayload } from '@/types';
+import type {
+  AdDestinationOption,
+  ClubCarouselSlide,
+  PromoAdAudienceScope,
+  PromoAdDestinationType,
+  UpdateClubBrandingPayload,
+} from '@/types';
 import { resolveMediaUrl } from '@/utils';
 import {
   resolveTournamentFormatDefault,
@@ -67,6 +74,24 @@ import {
   resolveEventPicture,
   resolveLessonPicture,
 } from '@/utils/imageResolution';
+
+const AD_DESTINATION_CATEGORIES: { key: PromoAdDestinationType; label: string; singular: string }[] = [
+  { key: 'tournament', label: 'Tournament', singular: 'Tournament' },
+  { key: 'league', label: 'League', singular: 'League' },
+  { key: 'event', label: 'Event', singular: 'Event' },
+  { key: 'lesson', label: 'Lesson / Coaching', singular: 'Lesson' },
+  { key: 'membership', label: 'Membership', singular: 'Membership Plan' },
+  { key: 'court_booking', label: 'Court Booking', singular: 'Court Booking' },
+];
+
+const AD_DESTINATION_LABEL_MAP: Record<string, string> = {
+  tournament: 'Tournament',
+  league: 'League',
+  event: 'Event',
+  lesson: 'Lesson',
+  membership: 'Membership',
+  court_booking: 'Court Booking',
+};
 
 interface ClubBrandingSectionProps {
   clubId: string;
@@ -300,14 +325,22 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
   const [slideFormTitle, setSlideFormTitle] = useState('');
   const [slideFormSubtitle, setSlideFormSubtitle] = useState('');
   const [slideFormTag, setSlideFormTag] = useState('');
-  const [slideFormCtaText, setSlideFormCtaText] = useState('');
-  const [slideFormCtaRoute, setSlideFormCtaRoute] = useState('');
   const [slideFormImageUrl, setSlideFormImageUrl] = useState('');
+  const [slideFormDestType, setSlideFormDestType] = useState<PromoAdDestinationType>('tournament');
+  const [slideFormDestId, setSlideFormDestId] = useState<string | null>(null);
+  const [slideFormAudienceScope, setSlideFormAudienceScope] =
+    useState<PromoAdAudienceScope>('club_members');
   const [slideFormIsActive, setSlideFormIsActive] = useState(true);
   const [slideFormStartDate, setSlideFormStartDate] = useState('');
   const [slideFormEndDate, setSlideFormEndDate] = useState('');
   const [showPlayerPreview, setShowPlayerPreview] = useState(false);
   const [isUploadingSlideImage, setIsUploadingSlideImage] = useState(false);
+  const [slideFormError, setSlideFormError] = useState<string | null>(null);
+
+  const {
+    data: destinationOptions = [],
+    isLoading: isLoadingDestOptions,
+  } = useClubAdDestinationOptions(clubId, slideFormDestType, slideModalVisible);
 
   const showStatus = (type: 'success' | 'error', text: string) => {
     setStatusMessage({ type, text });
@@ -436,14 +469,23 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
   // ─── Club Promotional Ads Handlers ─────────────────────────────────────────
 
   const openSlideModal = (slide?: ClubCarouselSlide) => {
+    setSlideFormError(null);
     if (slide) {
       setEditingSlide(slide);
       setSlideFormTitle(slide.title || '');
       setSlideFormSubtitle(slide.subtitle || '');
       setSlideFormTag(slide.tag || '');
-      setSlideFormCtaText(slide.cta_text || '');
-      setSlideFormCtaRoute(slide.cta_route || '');
       setSlideFormImageUrl(slide.image_url || '');
+      const validType = AD_DESTINATION_CATEGORIES.some((c) => c.key === slide.destination_type)
+        ? (slide.destination_type as PromoAdDestinationType)
+        : 'tournament';
+      setSlideFormDestType(validType);
+      setSlideFormDestId(
+        slide.destination_type === validType ? slide.destination_id || null : null
+      );
+      setSlideFormAudienceScope(
+        slide.audience_scope === 'all_players' ? 'all_players' : 'club_members'
+      );
       setSlideFormIsActive(slide.is_active ?? true);
       setSlideFormStartDate(slide.start_date ? slide.start_date.split('T')[0] : '');
       setSlideFormEndDate(slide.end_date ? slide.end_date.split('T')[0] : '');
@@ -452,9 +494,10 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
       setSlideFormTitle('');
       setSlideFormSubtitle('');
       setSlideFormTag('SPECIAL OFFER');
-      setSlideFormCtaText('View Details');
-      setSlideFormCtaRoute('/player/tournaments');
       setSlideFormImageUrl('');
+      setSlideFormDestType('tournament');
+      setSlideFormDestId(null);
+      setSlideFormAudienceScope('club_members');
       setSlideFormIsActive(true);
       setSlideFormStartDate('');
       setSlideFormEndDate('');
@@ -484,8 +527,26 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
   };
 
   const handleSaveSlide = async () => {
+    setSlideFormError(null);
     if (!slideFormImageUrl.trim()) {
-      Alert.alert('Image Required', 'Please upload or select an image for this promotional ad.');
+      const msg = 'Please upload or select an image for this promotional ad.';
+      setSlideFormError(msg);
+      Alert.alert('Image Required', msg);
+      return;
+    }
+
+    if (slideFormDestType === 'court_booking') {
+      if (destinationOptions.length > 0 && destinationOptions[0].is_available === false) {
+        const msg = 'Court booking is unavailable because this club has no active courts.';
+        setSlideFormError(msg);
+        Alert.alert('Destination Unavailable', msg);
+        return;
+      }
+    } else if (!slideFormDestId) {
+      const catLabel = AD_DESTINATION_LABEL_MAP[slideFormDestType] || 'destination';
+      const msg = `Please select a specific ${catLabel.toLowerCase()} for this advertisement.`;
+      setSlideFormError(msg);
+      Alert.alert('Destination Required', msg);
       return;
     }
 
@@ -495,7 +556,9 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
     if (slideFormStartDate.trim()) {
       const d = new Date(slideFormStartDate.trim());
       if (isNaN(d.getTime())) {
-        Alert.alert('Invalid Date', 'Start Date must be a valid date format (e.g. YYYY-MM-DD).');
+        const msg = 'Start Date must be a valid date format (e.g. YYYY-MM-DD).';
+        setSlideFormError(msg);
+        Alert.alert('Invalid Date', msg);
         return;
       }
       parsedStartDate = d.toISOString();
@@ -504,11 +567,15 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
     if (slideFormEndDate.trim()) {
       const d = new Date(slideFormEndDate.trim());
       if (isNaN(d.getTime())) {
-        Alert.alert('Invalid Date', 'End Date must be a valid date format (e.g. YYYY-MM-DD).');
+        const msg = 'End Date must be a valid date format (e.g. YYYY-MM-DD).';
+        setSlideFormError(msg);
+        Alert.alert('Invalid Date', msg);
         return;
       }
       parsedEndDate = d.toISOString();
     }
+
+    const resolvedDestId = slideFormDestType === 'court_booking' ? null : slideFormDestId;
 
     try {
       if (editingSlide) {
@@ -519,8 +586,9 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
             subtitle: slideFormSubtitle.trim() || null,
             tag: slideFormTag.trim() || null,
             image_url: slideFormImageUrl.trim(),
-            cta_text: slideFormCtaText.trim() || null,
-            cta_route: slideFormCtaRoute.trim() || null,
+            destination_type: slideFormDestType,
+            destination_id: resolvedDestId,
+            audience_scope: slideFormAudienceScope,
             is_active: slideFormIsActive,
             start_date: parsedStartDate,
             end_date: parsedEndDate,
@@ -533,8 +601,9 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
           subtitle: slideFormSubtitle.trim() || null,
           tag: slideFormTag.trim() || null,
           image_url: slideFormImageUrl.trim(),
-          cta_text: slideFormCtaText.trim() || null,
-          cta_route: slideFormCtaRoute.trim() || null,
+          destination_type: slideFormDestType,
+          destination_id: resolvedDestId,
+          audience_scope: slideFormAudienceScope,
           is_active: slideFormIsActive,
           start_date: parsedStartDate,
           end_date: parsedEndDate,
@@ -544,9 +613,10 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
       }
       setSlideModalVisible(false);
       await refetchSlides();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save promotional ad';
-      Alert.alert('Save Error', msg);
+    } catch (err: any) {
+      const msg = err?.data?.detail || (err instanceof Error ? err.message : 'Failed to save promotional ad');
+      setSlideFormError(String(msg));
+      Alert.alert('Save Error', String(msg));
     }
   };
 
@@ -917,15 +987,31 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
                         </View>
                       ) : null}
 
-                      {slide.cta_text ? (
+                      {slide.destination_type && slide.destination_available !== false ? (
                         <View style={styles.slideMetaRow}>
-                          <View style={styles.slideCtaPill}>
-                            <AppText style={styles.slideCtaPillText}>
-                              CTA: "{slide.cta_text}"
+                          <View style={styles.slideDestPill}>
+                            <AppText style={styles.slideDestPillText} numberOfLines={1}>
+                              {AD_DESTINATION_LABEL_MAP[slide.destination_type] || slide.destination_type}
+                              {slide.destination_title && slide.destination_type !== 'court_booking'
+                                ? `: ${slide.destination_title}`
+                                : ''}
+                            </AppText>
+                          </View>
+                          <View style={styles.slideAudiencePill}>
+                            <AppText style={styles.slideAudiencePillText}>
+                              {slide.audience_scope === 'all_players' ? 'All Players' : 'Club Members'}
                             </AppText>
                           </View>
                         </View>
-                      ) : null}
+                      ) : (
+                        <View style={styles.slideMetaRow}>
+                          <View style={styles.slideWarningPill}>
+                            <AppText style={styles.slideWarningPillText}>
+                              Action needed: Select a valid destination
+                            </AppText>
+                          </View>
+                        </View>
+                      )}
                     </View>
                   </View>
 
@@ -1057,11 +1143,6 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
                         {slideFormSubtitle}
                       </AppText>
                     ) : null}
-                    {slideFormCtaText ? (
-                      <View style={styles.playerPreviewCtaBtn}>
-                        <AppText style={styles.playerPreviewCtaText}>{slideFormCtaText}</AppText>
-                      </View>
-                    ) : null}
                   </View>
                 </View>
               )}
@@ -1131,25 +1212,157 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
                 placeholderTextColor="#94A3B8"
               />
 
-              {/* CTA Text */}
-              <AppText style={styles.inputLabel}>CTA Button Label</AppText>
-              <TextInput
-                style={styles.textInput}
-                value={slideFormCtaText}
-                onChangeText={setSlideFormCtaText}
-                placeholder="e.g. Register Now, Book Court, View League"
-                placeholderTextColor="#94A3B8"
-              />
+              {/* Advertisement Destination */}
+              <AppText style={styles.inputLabel}>Advertisement Destination *</AppText>
+              {editingSlide && editingSlide.needs_destination_update && (
+                <View style={styles.legacyWarnBox}>
+                  <Info size={14} color="#B45309" />
+                  <AppText style={styles.legacyWarnText}>
+                    This ad previously used a manual route and must be linked to a valid club destination.
+                  </AppText>
+                </View>
+              )}
+              <View style={styles.destCategoryGrid}>
+                {AD_DESTINATION_CATEGORIES.map((cat) => {
+                  const selected = slideFormDestType === cat.key;
+                  return (
+                    <TouchableOpacity
+                      key={cat.key}
+                      style={[styles.destCategoryChip, selected && styles.destCategoryChipActive]}
+                      onPress={() => {
+                        setSlideFormDestType(cat.key);
+                        setSlideFormDestId(null);
+                        setSlideFormError(null);
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Destination type ${cat.label}`}
+                    >
+                      <AppText
+                        style={[
+                          styles.destCategoryChipText,
+                          selected && styles.destCategoryChipTextActive,
+                        ]}
+                      >
+                        {cat.label}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
 
-              {/* CTA Route */}
-              <AppText style={styles.inputLabel}>Destination Route</AppText>
-              <TextInput
-                style={styles.textInput}
-                value={slideFormCtaRoute}
-                onChangeText={setSlideFormCtaRoute}
-                placeholder="e.g. /player/tournaments or /player/bookings"
-                placeholderTextColor="#94A3B8"
-              />
+              {slideFormDestType === 'court_booking' ? (
+                <View style={styles.destPickerBox}>
+                  {isLoadingDestOptions ? (
+                    <View style={styles.destLoadingRow}>
+                      <ActivityIndicator size="small" color="#176B57" />
+                      <AppText style={styles.destHelperText}>Checking club courts...</AppText>
+                    </View>
+                  ) : (
+                    <View style={styles.destInfoRow}>
+                      <CheckCircle2
+                        size={16}
+                        color={destinationOptions[0]?.is_available === false ? '#B45309' : '#176B57'}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <AppText style={styles.destOptionTitle}>Club Court Booking Schedule</AppText>
+                        <AppText style={styles.destOptionSubtitle}>
+                          {destinationOptions[0]?.subtitle ||
+                            "Clicking this ad opens this club's court booking page."}
+                        </AppText>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              ) : (
+                <View style={styles.destPickerBox}>
+                  <AppText style={styles.destPickerHeading}>
+                    Select Club {AD_DESTINATION_LABEL_MAP[slideFormDestType] || 'Item'} *
+                  </AppText>
+                  {isLoadingDestOptions ? (
+                    <View style={styles.destLoadingRow}>
+                      <ActivityIndicator size="small" color="#176B57" />
+                      <AppText style={styles.destHelperText}>
+                        Loading active {AD_DESTINATION_LABEL_MAP[slideFormDestType]?.toLowerCase() || 'items'}...
+                      </AppText>
+                    </View>
+                  ) : destinationOptions.length === 0 ? (
+                    <AppText style={styles.destEmptyText}>
+                      No active or published {AD_DESTINATION_LABEL_MAP[slideFormDestType]?.toLowerCase() || 'records'} found for this club. Publish one first or choose another destination.
+                    </AppText>
+                  ) : (
+                    <View style={styles.destOptionsList}>
+                      {destinationOptions.map((opt: AdDestinationOption) => {
+                        const isSelected = Boolean(opt.id && slideFormDestId === opt.id);
+                        return (
+                          <TouchableOpacity
+                            key={opt.id || opt.title}
+                            style={[styles.destOptionRow, isSelected && styles.destOptionRowSelected]}
+                            onPress={() => {
+                              setSlideFormDestId(opt.id || null);
+                              setSlideFormError(null);
+                            }}
+                            activeOpacity={0.8}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Select destination ${opt.title}`}
+                          >
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <AppText style={styles.destOptionTitle} numberOfLines={1}>
+                                {opt.title}
+                              </AppText>
+                              {(opt.subtitle || opt.status_label) && (
+                                <AppText style={styles.destOptionSubtitle} numberOfLines={1}>
+                                  {[opt.status_label, opt.subtitle].filter(Boolean).join(' · ')}
+                                </AppText>
+                              )}
+                            </View>
+                            {isSelected && <CheckCircle2 size={18} color="#176B57" />}
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Visibility Audience */}
+              <AppText style={styles.inputLabel}>Target Audience</AppText>
+              <View style={styles.audienceRow}>
+                {(
+                  [
+                    { key: 'club_members', label: 'Active Club Members' },
+                    { key: 'all_players', label: 'All Players' },
+                  ] as const
+                ).map((aud) => {
+                  const selected = slideFormAudienceScope === aud.key;
+                  return (
+                    <TouchableOpacity
+                      key={aud.key}
+                      style={[styles.audiencePillBtn, selected && styles.audiencePillBtnActive]}
+                      onPress={() => setSlideFormAudienceScope(aud.key)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Audience ${aud.label}`}
+                    >
+                      <AppText
+                        style={[
+                          styles.audiencePillText,
+                          selected && styles.audiencePillTextActive,
+                        ]}
+                      >
+                        {aud.label}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              {slideFormError ? (
+                <View style={styles.formErrorBox}>
+                  <Info size={14} color="#B91C1C" />
+                  <AppText style={styles.formErrorText}>{slideFormError}</AppText>
+                </View>
+              ) : null}
 
               {/* Schedule Dates */}
               <AppText style={styles.inputLabel}>Scheduling (Optional)</AppText>
@@ -1637,25 +1850,47 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontWeight: '500',
   },
-  slideCtaPill: {
+  slideDestPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#E6F5EE',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 4,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    flexWrap: 'wrap',
+    borderColor: '#C5E6D5',
+    flexShrink: 1,
   },
-  slideCtaPillText: {
+  slideDestPillText: {
     fontSize: 11,
     fontWeight: '600',
     color: '#176B57',
   },
-  slideCtaRouteText: {
+  slideAudiencePill: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  slideAudiencePillText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  slideWarningPill: {
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  slideWarningPillText: {
     fontSize: 11,
-    color: '#64748B',
+    fontWeight: '600',
+    color: '#B45309',
   },
   slideCardFooter: {
     flexDirection: 'row',
@@ -1926,19 +2161,160 @@ const styles = StyleSheet.create({
   playerPreviewSubtitle: {
     fontSize: 12,
     color: '#475569',
-    marginBottom: 8,
+    marginBottom: 4,
   },
-  playerPreviewCtaBtn: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#176B57',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
+  destCategoryGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 10,
   },
-  playerPreviewCtaText: {
+  destCategoryChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  destCategoryChipActive: {
+    backgroundColor: '#E6F5EE',
+    borderColor: '#176B57',
+  },
+  destCategoryChipText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: '#475569',
+  },
+  destCategoryChipTextActive: {
+    color: '#176B57',
+    fontWeight: '700',
+  },
+  destPickerBox: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: '#F8FAFC',
+    marginBottom: 12,
+    gap: 8,
+  },
+  destPickerHeading: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  destLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  destInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  destHelperText: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  destEmptyText: {
+    fontSize: 12,
+    color: '#B45309',
+    lineHeight: 17,
+  },
+  destOptionsList: {
+    gap: 6,
+  },
+  destOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  destOptionRowSelected: {
+    borderColor: '#176B57',
+    backgroundColor: '#F0FDF4',
+  },
+  destOptionTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#0F172A',
+  },
+  destOptionSubtitle: {
+    fontSize: 11.5,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  audienceRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  audiencePillBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  audiencePillBtnActive: {
+    backgroundColor: '#E6F5EE',
+    borderColor: '#176B57',
+  },
+  audiencePillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  audiencePillTextActive: {
+    color: '#176B57',
+    fontWeight: '700',
+  },
+  legacyWarnBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    marginBottom: 8,
+  },
+  legacyWarnText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#92400E',
+    lineHeight: 16,
+  },
+  formErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  formErrorText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#991B1B',
+    fontWeight: '600',
   },
   adDateRangeText: {
     fontSize: 11,

@@ -16,23 +16,25 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   ImageBackground,
+  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
-  Platform,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { ArrowRight, MapPin, Sparkles } from 'lucide-react-native';
+import { AlertCircle, MapPin, Sparkles } from 'lucide-react-native';
 
 import { AppText } from './AppText';
 import { Radius, Shadows, Spacing } from '@/theme';
 import type { ClubCarouselSlide, UniversalPromotionalAd } from '@/types';
-import { normalizeAppRoute, resolveMediaUrl } from '@/utils';
+import { resolveAndNavigatePromoAd, resolveMediaUrl } from '@/utils';
 
 type AdItem = UniversalPromotionalAd | ClubCarouselSlide;
 
@@ -42,6 +44,7 @@ interface PromotionalAdsCarouselProps {
   subtitle?: string;
   isLoading?: boolean;
   hideIfEmpty?: boolean;
+  portal?: 'player' | 'club';
 }
 
 export function PromotionalAdsCarousel({
@@ -50,6 +53,7 @@ export function PromotionalAdsCarousel({
   subtitle = 'Exclusive tournaments, clinics, and specials from participating clubs',
   isLoading = false,
   hideIfEmpty = true,
+  portal = 'player',
 }: PromotionalAdsCarouselProps) {
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
@@ -57,6 +61,8 @@ export function PromotionalAdsCarousel({
   // Responsive card width: ~84vw on mobile, capped at 400px
   const cardWidth = Math.min(Math.max(windowWidth - 48, 280), 400);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [resolvingAdId, setResolvingAdId] = useState<string | null>(null);
+  const [unavailableMessage, setUnavailableMessage] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const isInteracting = useRef(false);
 
@@ -93,15 +99,20 @@ export function PromotionalAdsCarousel({
     }
   };
 
-  const handleCtaPress = (ad: AdItem) => {
-    const normalized = normalizeAppRoute(ad.cta_route);
-    if (normalized) {
-      router.push(normalized as any);
-    } else if ('club_id' in ad && ad.club_id) {
-      router.push({
-        pathname: '/player/club-details',
-        params: { clubId: ad.club_id },
-      } as any);
+  const handleCardPress = async (ad: AdItem) => {
+    if (resolvingAdId) return;
+    setResolvingAdId(ad.id);
+    try {
+      const outcome = await resolveAndNavigatePromoAd({
+        adId: ad.id,
+        portal,
+        router,
+      });
+      if (!outcome.navigated && outcome.unavailableReason) {
+        setUnavailableMessage(outcome.unavailableReason);
+      }
+    } finally {
+      setResolvingAdId(null);
     }
   };
 
@@ -157,8 +168,12 @@ export function PromotionalAdsCarousel({
             <TouchableOpacity
               key={ad.id || idx}
               style={[styles.cardWrapper, { width: cardWidth }]}
-              activeOpacity={0.92}
-              onPress={() => handleCtaPress(ad)}
+              activeOpacity={0.88}
+              disabled={resolvingAdId === ad.id}
+              onPress={() => handleCardPress(ad)}
+              accessibilityRole="button"
+              accessibilityLabel={displayTitle}
+              accessibilityHint="Opens promoted club content"
             >
               <ImageBackground
                 source={{ uri: imageUrl }}
@@ -168,6 +183,12 @@ export function PromotionalAdsCarousel({
               >
                 {/* Contrast overlay */}
                 <View style={styles.overlay} />
+
+                {resolvingAdId === ad.id && (
+                  <View style={styles.resolvingBadge}>
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  </View>
+                )}
 
                 <View style={styles.cardInner}>
                   {/* Top Row: Club Attribution and/or Tag */}
@@ -188,7 +209,7 @@ export function PromotionalAdsCarousel({
                     ) : null}
                   </View>
 
-                  {/* Middle / Bottom Content */}
+                  {/* Middle / Bottom Content (zero CTA button) */}
                   <View style={styles.bottomContent}>
                     <AppText style={styles.adTitle} numberOfLines={2}>
                       {displayTitle}
@@ -199,15 +220,6 @@ export function PromotionalAdsCarousel({
                         {ad.subtitle}
                       </AppText>
                     ) : null}
-
-                    <View style={styles.ctaRow}>
-                      <View style={styles.ctaButton}>
-                        <AppText style={styles.ctaText} numberOfLines={1}>
-                          {ad.cta_text || 'View Offer'}
-                        </AppText>
-                        <ArrowRight size={13} color="#102F2B" strokeWidth={2.4} />
-                      </View>
-                    </View>
                   </View>
                 </View>
               </ImageBackground>
@@ -238,6 +250,34 @@ export function PromotionalAdsCarousel({
           ))}
         </View>
       )}
+
+      <Modal
+        visible={Boolean(unavailableMessage)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setUnavailableMessage(null)}
+      >
+        <TouchableWithoutFeedback onPress={() => setUnavailableMessage(null)}>
+          <View style={styles.alertOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.alertCard}>
+                <View style={styles.alertIconBox}>
+                  <AlertCircle size={22} color="#B45309" />
+                </View>
+                <AppText style={styles.alertTitle}>Promotion Unavailable</AppText>
+                <AppText style={styles.alertBody}>{unavailableMessage}</AppText>
+                <TouchableOpacity
+                  style={styles.alertDismissBtn}
+                  onPress={() => setUnavailableMessage(null)}
+                  activeOpacity={0.85}
+                >
+                  <AppText style={styles.alertDismissText}>OK</AppText>
+                </TouchableOpacity>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </View>
   );
 }
@@ -347,24 +387,66 @@ const styles = StyleSheet.create({
     color: '#E2E8F0',
     lineHeight: 16,
   },
-  ctaRow: {
-    marginTop: 4,
-    flexDirection: 'row',
-  },
-  ctaButton: {
-    flexDirection: 'row',
+  resolvingBadge: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    zIndex: 5,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0, 0, 0, 0.35)',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radius.full,
-    ...Shadows.sm,
+    justifyContent: 'center',
   },
-  ctaText: {
-    fontSize: 11,
+  alertOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  alertCard: {
+    width: '100%',
+    maxWidth: 340,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 20,
+    alignItems: 'center',
+    gap: 10,
+  },
+  alertIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  alertTitle: {
+    fontSize: 16,
     fontWeight: '700',
     color: '#102F2B',
+    textAlign: 'center',
+  },
+  alertBody: {
+    fontSize: 13.5,
+    color: '#526660',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  alertDismissBtn: {
+    marginTop: 4,
+    width: '100%',
+    backgroundColor: '#176B57',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  alertDismissText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   dotsContainer: {
     flexDirection: 'row',

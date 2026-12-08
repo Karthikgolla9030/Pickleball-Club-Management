@@ -70,6 +70,8 @@ export function useJoinClub() {
       queryClient.invalidateQueries({ queryKey: ['public-club', clubId] });
       queryClient.invalidateQueries({ queryKey: ['public-club-policies', clubId] });
       queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances', clubId] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.UNIVERSAL_PROMOTIONAL_ADS });
+      queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
     },
   });
 }

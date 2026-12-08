@@ -46,6 +46,7 @@ from app.models.club_membership import ClubMembership
 from app.models.user import User
 from app.permissions import Permission, has_permission
 from app.schemas.club_asset import (
+    AdDestinationOptionResponse,
     ClubBrandingResponse,
     ClubBrandingUpdateRequest,
     ClubCarouselSlideCreateRequest,
@@ -54,6 +55,7 @@ from app.schemas.club_asset import (
     EntityImageUpdateRequest,
     MediaUploadResponse,
     ReorderSlidesRequest,
+    ResolvedAdDestinationResponse,
     UniversalPromotionalAdResponse,
 )
 from app.schemas.court import CourtResponse
@@ -182,10 +184,15 @@ async def upload_club_media(
 async def list_carousel_slides(
     club_id: UUID,
     active_only: bool = Query(True, description="Filter for active slides only (defaults True for players)"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ClubCarouselSlideResponse]:
-    """Retrieve carousel slides for current club."""
-    return await ClubAssetService(db).get_carousel_slides(club_id=club_id, active_only=active_only)
+    """Retrieve carousel slides for current club (requires active club membership or staff access)."""
+    return await ClubAssetService(db).get_carousel_slides(
+        club_id=club_id,
+        active_only=active_only,
+        current_user=current_user,
+    )
 
 
 @router.post(
@@ -257,6 +264,25 @@ async def reorder_carousel_slides(
 # ─── Club Promotional Ads Aliases ─────────────────────────────────────────────
 
 @router.get(
+    "/promotional-ads/destination-options",
+    response_model=list[AdDestinationOptionResponse],
+    summary="List eligible destination records for promotional ads",
+    description="Returns club-owned published/active records for the given destination_type. Requires MANAGE_CLUB.",
+)
+async def list_promotional_ad_destination_options(
+    club_id: UUID,
+    destination_type: str = Query(..., description="tournament | league | event | lesson | membership | court_booking"),
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_CLUB)),
+    db: AsyncSession = Depends(get_db),
+) -> list[AdDestinationOptionResponse]:
+    """Return valid club-owned records selectable when creating/editing an ad."""
+    return await ClubAssetService(db).get_club_destination_options(
+        club_id=club_id,
+        destination_type=destination_type,
+    )
+
+
+@router.get(
     "/promotional-ads",
     response_model=list[ClubCarouselSlideResponse],
     summary="List club promotional ads",
@@ -265,10 +291,15 @@ async def reorder_carousel_slides(
 async def list_club_promotional_ads(
     club_id: UUID,
     active_only: bool = Query(True, description="Filter for active, scheduled ads only"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[ClubCarouselSlideResponse]:
-    """Retrieve promotional ads for current club."""
-    return await ClubAssetService(db).get_carousel_slides(club_id=club_id, active_only=active_only)
+    """Retrieve promotional ads for current club (requires active club membership or staff access)."""
+    return await ClubAssetService(db).get_carousel_slides(
+        club_id=club_id,
+        active_only=active_only,
+        current_user=current_user,
+    )
 
 
 @router.post(
@@ -344,14 +375,35 @@ promotional_ads_router = APIRouter(prefix="/promotional-ads", tags=["Promotional
 @promotional_ads_router.get(
     "/universal",
     response_model=list[UniversalPromotionalAdResponse],
-    summary="Get universal aggregated promotional ads for Player App Home",
-    description="Aggregates active, scheduled promotional ads across all active participating clubs.",
+    summary="Get eligible promotional ads for authenticated Player App Home",
+    description="Returns eligible global platform ads and active scheduled promotional ads strictly from active clubs matching their configured audience targeting.",
 )
 async def get_universal_promotional_ads(
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[UniversalPromotionalAdResponse]:
-    """Retrieve universal player promotional ads."""
-    return await ClubAssetService(db).get_universal_promotional_ads()
+    """Retrieve membership-verified promotional ads for the authenticated player."""
+    return await ClubAssetService(db).get_universal_promotional_ads(current_user=current_user)
+
+
+@promotional_ads_router.get(
+    "/{ad_id}/resolve",
+    response_model=ResolvedAdDestinationResponse,
+    summary="Verify and resolve clickable promotional ad destination",
+    description="Revalidates membership, campaign schedule, club ownership, and destination record availability before navigation.",
+)
+async def resolve_promotional_ad_destination(
+    ad_id: UUID,
+    portal: str = Query("player", description="Target portal context: 'player' or 'club'"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ResolvedAdDestinationResponse:
+    """Resolve and verify destination route and parameters for a promotional ad click."""
+    return await ClubAssetService(db).resolve_promotional_ad_destination(
+        ad_id=ad_id,
+        current_user=current_user,
+        portal=portal,
+    )
 
 
 # ─── Entity Image Endpoints ───────────────────────────────────────────────────

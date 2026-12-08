@@ -59,13 +59,18 @@ import { formatCurrency, resolveClubMembershipDisplayState, safeGoBack } from '@
 import type { Club, MembershipPlan, PlayerCourt, UpcomingActivityItem } from '@/types';
 
 export default function PublicClubDetailScreen() {
-  const { id, clubId: paramClubId } = useLocalSearchParams<{ id?: string; clubId?: string }>();
+  const { id, clubId: paramClubId, planId } = useLocalSearchParams<{
+    id?: string;
+    clubId?: string;
+    planId?: string;
+  }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
 
   const rawId = Array.isArray(id) ? id[0] : id;
   const rawClubId = Array.isArray(paramClubId) ? paramClubId[0] : paramClubId;
+  const rawPlanId = Array.isArray(planId) ? planId[0] : planId;
   const clubId = rawId || rawClubId;
   const [refreshSignal, setRefreshSignal] = useState(0);
 
@@ -108,12 +113,22 @@ export default function PublicClubDetailScreen() {
   // 4. Check caller's enrolled club memberships
   const { clubs: myClubs, refetch: refetchMyClubs } = usePlayerClubs();
 
-  // 5. Fetch club-specific promotional ads (only ads belonging strictly to this club)
+  const isEnrolled = useMemo(() => {
+    const nowMs = Date.now();
+    return myClubs.some(
+      (c) =>
+        c.club_id === clubId &&
+        c.status === 'active' &&
+        (!c.expires_at || new Date(c.expires_at).getTime() >= nowMs),
+    );
+  }, [myClubs, clubId]);
+
+  // 5. Fetch club-specific promotional ads ONLY when caller holds active membership in this club
   const {
     slides: clubAds = [],
     isLoading: isLoadingAds,
     refetch: refetchAds,
-  } = useClubCarouselSlides(clubId, true);
+  } = useClubCarouselSlides(clubId, true, isEnrolled);
   // 6. Fetch club-specific upcoming activities (strictly scoped to this club_id)
   const {
     activities: upcomingActivities,
@@ -158,10 +173,6 @@ export default function PublicClubDetailScreen() {
     },
     [router],
   );
-
-  const isEnrolled = useMemo(() => {
-    return myClubs.some((c) => c.club_id === clubId && c.status === 'active');
-  }, [myClubs, clubId]);
 
   const { send: sendWs } = useWebSocket();
 
@@ -213,6 +224,14 @@ export default function PublicClubDetailScreen() {
   }));
 
   useEffect(() => {
+    if (!rawPlanId || !plans || plans.length === 0) return;
+    const matched = plans.find((p) => p.id === rawPlanId);
+    if (matched) {
+      setSelectedPlanForSubscribe(matched);
+    }
+  }, [rawPlanId, plans]);
+
+  useEffect(() => {
     setJoinPolicyState({
       isLoading: Boolean(clubId),
       canProceed: !clubId,
@@ -245,6 +264,7 @@ export default function PublicClubDetailScreen() {
         refetchClub(),
         refetchPlayerMembership(),
         refetchUpcomingActivities(),
+        refetchAds(),
       ]);
       setJoinChoiceModalVisible(false);
       Alert.alert(

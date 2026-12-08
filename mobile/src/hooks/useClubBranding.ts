@@ -9,7 +9,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clubAssetsApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
-import type { ClubBranding, ClubCarouselSlide } from '@/types';
+import { useAuth } from './useAuth';
+import type { AdDestinationOption, ClubBranding, ClubCarouselSlide } from '@/types';
 
 export function useClubBranding(clubId?: string | null) {
   const query = useQuery<ClubBranding | null>({
@@ -103,9 +104,16 @@ export function useUpdateClubBranding(clubIdParam?: string | null) {
   });
 }
 
-export function useClubCarouselSlides(clubId?: string | null, activeOnly: boolean = true) {
+export function useClubCarouselSlides(
+  clubId?: string | null,
+  activeOnly: boolean = true,
+  enabled: boolean = true
+) {
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const canFetch = !authLoading && isAuthenticated && Boolean(clubId) && enabled;
+
   const query = useQuery<ClubCarouselSlide[]>({
-    queryKey: ['club-carousel-slides', clubId, activeOnly],
+    queryKey: ['club-carousel-slides', user?.id ?? 'anonymous', clubId, activeOnly],
     queryFn: async () => {
       if (!clubId) return [];
       try {
@@ -114,14 +122,16 @@ export function useClubCarouselSlides(clubId?: string | null, activeOnly: boolea
         return [];
       }
     },
-    enabled: Boolean(clubId),
-    staleTime: 1000 * 60 * 3, // 3 minutes
+    enabled: canFetch,
+    staleTime: 1000 * 30,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     retry: 1,
   });
 
   return {
-    data: query.data ?? [],
-    slides: query.data ?? [],
+    data: canFetch ? (query.data ?? []) : [],
+    slides: canFetch ? (query.data ?? []) : [],
     isLoading: query.isLoading,
     isError: query.isError,
     error: query.error,
@@ -147,8 +157,9 @@ export function useCarouselMutations(clubId?: string | null) {
       subtitle?: string | null;
       tag?: string | null;
       image_url: string;
-      cta_text?: string | null;
-      cta_route?: string | null;
+      destination_type: string;
+      destination_id?: string | null;
+      audience_scope?: string;
       display_order?: number;
       is_active?: boolean;
       start_date?: string | null;
@@ -171,8 +182,9 @@ export function useCarouselMutations(clubId?: string | null) {
         subtitle?: string | null;
         tag?: string | null;
         image_url?: string | null;
-        cta_text?: string | null;
-        cta_route?: string | null;
+        destination_type?: string;
+        destination_id?: string | null;
+        audience_scope?: string;
         display_order?: number;
         is_active?: boolean;
         start_date?: string | null;
@@ -212,3 +224,28 @@ export function useCarouselMutations(clubId?: string | null) {
 // Aliases for clear promotional ads naming
 export const useClubPromotionalAds = useClubCarouselSlides;
 export const useClubPromotionalAdMutations = useCarouselMutations;
+
+export function useClubAdDestinationOptions(
+  clubId?: string | null,
+  destinationType?: string | null,
+  enabled: boolean = true
+) {
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const canFetch =
+    !authLoading &&
+    isAuthenticated &&
+    Boolean(clubId) &&
+    Boolean(destinationType) &&
+    enabled;
+
+  return useQuery<AdDestinationOption[]>({
+    queryKey: ['club-promo-ad-destinations', clubId, destinationType],
+    queryFn: async () => {
+      if (!clubId || !destinationType) return [];
+      return await clubAssetsApi.getDestinationOptions(clubId, destinationType);
+    },
+    enabled: canFetch,
+    staleTime: 1000 * 30,
+    refetchOnMount: 'always',
+  });
+}

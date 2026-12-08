@@ -17,21 +17,34 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models.club import Club
-from app.models.club_asset import ClubCarouselSlide
-from app.models.court import Court
-from app.models.event import Event
-from app.models.league import League
-from app.models.lesson import Lesson, LessonType
-from app.models.tournament import Tournament
+from app.models.club_asset import ClubCarouselSlide, PlatformPromotionalAd
+from app.models.club_membership import ClubMembership
+from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
+from app.models.court import Court, CourtStatus
+from app.models.event import Event, EventStatus, EventVisibility
+from app.models.league import League, LeagueStatus
+from app.models.lesson import Lesson, LessonStatus, LessonType
+from app.models.membership import MembershipPlan, PlanStatus
+from app.models.tournament import Tournament, TournamentStatus, TournamentVisibility
+from app.models.user import User
 from app.schemas.club_asset import (
+    AdDestinationOptionResponse,
     ClubBrandingResponse,
     ClubBrandingUpdateRequest,
     ClubCarouselSlideCreateRequest,
     ClubCarouselSlideResponse,
     ClubCarouselSlideUpdateRequest,
     MediaUploadResponse,
+    PlatformPromotionalAdCreateRequest,
+    PlatformPromotionalAdResponse,
+    PlatformPromotionalAdUpdateRequest,
+    ResolvedAdDestinationResponse,
     UniversalPromotionalAdResponse,
+    VALID_AD_DESTINATION_TYPES,
+    VALID_CLUB_AD_AUDIENCES,
+    VALID_GLOBAL_AD_AUDIENCES,
 )
 from app.services.media_storage_service import MediaStorageService
 
@@ -157,24 +170,517 @@ class ClubAssetService:
             has_custom_lesson_banner=bool(club.default_lesson_banner_url),
         )
 
+    # ─── Membership & Authorization Helpers ──────────────────────────────────
+
+    @staticmethod
+    def _to_utc(dt: datetime | None) -> datetime | None:
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+
+    @staticmethod
+    def _is_platform_owner(user: User | None) -> bool:
+        if not user or not user.email:
+            return False
+        allowed = {e.lower().strip() for e in (get_settings().PLATFORM_OWNER_EMAILS or []) if e}
+        return user.email.lower().strip() in allowed
+
+    def _is_within_schedule(
+        self,
+        is_active: bool,
+        start_date: datetime | None,
+        end_date: datetime | None,
+        now: datetime,
+    ) -> bool:
+        if not is_active:
+            return False
+        start_utc = self._to_utc(start_date)
+        end_utc = self._to_utc(end_date)
+        if start_utc is not None and start_utc > now:
+            return False
+        if end_utc is not None and end_utc < now:
+            return False
+        return True
+
+    async def _has_active_staff_membership(self, club_id: UUID, user_id: UUID) -> bool:
+        stmt = select(ClubMembership.id).where(
+            ClubMembership.club_id == club_id,
+            ClubMembership.user_id == user_id,
+            ClubMembership.is_active.is_(True),
+        )
+        return (await self.db.execute(stmt)).scalar_one_or_none() is not None
+
+    async def _has_active_player_membership(
+        self,
+        club_id: UUID,
+        user_id: UUID,
+        now: datetime,
+    ) -> bool:
+        stmt = select(ClubPlayerMembership).where(
+            ClubPlayerMembership.club_id == club_id,
+            ClubPlayerMembership.user_id == user_id,
+            ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+            or_(
+                ClubPlayerMembership.expires_at.is_(None),
+                ClubPlayerMembership.expires_at >= now,
+            ),
+        )
+        membership = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not membership or membership.status != PlayerMembershipStatus.ACTIVE:
+            return False
+        exp_utc = self._to_utc(membership.expires_at)
+        if exp_utc is not None and exp_utc < now:
+            return False
+        return True
+
+    # ─── Destination Validation, Options & Click Resolution ──────────────────
+
+    @staticmethod
+    def _build_portal_route(
+        destination_type: str,
+        destination_id: UUID | None,
+        club_id: UUID,
+        portal: str,
+    ) -> tuple[str, dict[str, str]]:
+        is_club = (portal or "").strip().lower() == "club"
+        if destination_type == "tournament" and destination_id:
+            if is_club:
+                return "/club-portal/tournament-details", {"tournamentId": str(destination_id)}
+            return "/player/tournament-details", {"id": str(destination_id)}
+        if destination_type == "league" and destination_id:
+            if is_club:
+                return "/club-portal/league-details", {"id": str(destination_id)}
+            return "/player/league-details", {"id": str(destination_id)}
+        if destination_type == "event" and destination_id:
+            if is_club:
+                return "/club-portal/event-details", {"id": str(destination_id), "clubId": str(club_id)}
+            return "/player/events", {"id": str(destination_id), "clubId": str(club_id)}
+        if destination_type == "lesson" and destination_id:
+            if is_club:
+                return "/club-portal/lesson-details", {"id": str(destination_id), "clubId": str(club_id)}
+            return "/player/lessons", {"id": str(destination_id), "clubId": str(club_id)}
+        if destination_type == "membership" and destination_id:
+            if is_club:
+                return "/club-portal/memberships", {"planId": str(destination_id)}
+            return "/player/club-details", {"id": str(club_id), "planId": str(destination_id)}
+        if destination_type == "court_booking":
+            if is_club:
+                return "/club-portal/bookings", {}
+            return "/player/courts", {"clubId": str(club_id)}
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported or incomplete promotional advertisement destination.",
+        )
+
+    async def _inspect_club_destination(
+        self,
+        club_id: UUID,
+        destination_type: str | None,
+        destination_id: UUID | None,
+    ) -> tuple[bool, str | None, str | None]:
+        """
+        Verify whether `(destination_type, destination_id)` belongs to `club_id` and
+        points to currently accessible/published club content.
+        Returns `(is_available, destination_title, failure_reason)`.
+        """
+        if not destination_type:
+            return False, None, "This promotion does not have a valid destination configured."
+
+        norm_type = destination_type.strip().lower()
+        if norm_type not in VALID_AD_DESTINATION_TYPES:
+            return False, None, "Unsupported promotion destination type."
+
+        if norm_type == "court_booking":
+            court_exists = (
+                await self.db.execute(
+                    select(Court.id).where(
+                        Court.club_id == club_id,
+                        Court.status == CourtStatus.ACTIVE,
+                    )
+                )
+            ).scalars().first()
+            if not court_exists:
+                return False, "Court Booking", "Court booking is not currently available at this club."
+            return True, "Court Booking", None
+
+        if not destination_id:
+            return False, None, f"Please select a specific {norm_type.replace('_', ' ')} for this promotion."
+
+        if norm_type == "tournament":
+            rec = (
+                await self.db.execute(
+                    select(Tournament).where(
+                        Tournament.id == destination_id,
+                        Tournament.club_id == club_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if not rec:
+                return False, None, "This promoted tournament was not found at this club."
+            if rec.status not in (
+                TournamentStatus.REGISTRATION_OPEN,
+                TournamentStatus.REGISTRATION_CLOSED,
+                TournamentStatus.IN_PROGRESS,
+            ):
+                return False, rec.name, "This promoted tournament is no longer active or open."
+            if getattr(rec, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE:
+                return False, rec.name, "This promoted tournament is private."
+            return True, rec.name, None
+
+        if norm_type == "league":
+            rec = (
+                await self.db.execute(
+                    select(League).where(
+                        League.id == destination_id,
+                        League.club_id == club_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if not rec:
+                return False, None, "This promoted league was not found at this club."
+            if rec.status not in (
+                LeagueStatus.REGISTRATION_OPEN,
+                LeagueStatus.REGISTRATION_CLOSED,
+                LeagueStatus.IN_PROGRESS,
+                LeagueStatus.PLAYOFFS,
+            ):
+                return False, rec.name, "This promoted league is no longer active."
+            return True, rec.name, None
+
+        if norm_type == "event":
+            rec = (
+                await self.db.execute(
+                    select(Event).where(
+                        Event.id == destination_id,
+                        Event.club_id == club_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if not rec:
+                return False, None, "This promoted event was not found at this club."
+            if rec.status != EventStatus.PUBLISHED:
+                return False, rec.title, "This promoted event is unpublished or has been cancelled."
+            if getattr(rec, "visibility", EventVisibility.PUBLIC) == EventVisibility.PRIVATE:
+                return False, rec.title, "This promoted event is private."
+            return True, rec.title, None
+
+        if norm_type == "lesson":
+            rec = (
+                await self.db.execute(
+                    select(Lesson).where(
+                        Lesson.id == destination_id,
+                        Lesson.club_id == club_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if not rec:
+                return False, None, "This promoted lesson was not found at this club."
+            if rec.status != LessonStatus.PUBLISHED:
+                return False, rec.title, "This promoted lesson is unpublished or has been cancelled."
+            return True, rec.title, None
+
+        if norm_type == "membership":
+            rec = (
+                await self.db.execute(
+                    select(MembershipPlan).where(
+                        MembershipPlan.id == destination_id,
+                        MembershipPlan.club_id == club_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if not rec:
+                return False, None, "This promoted membership plan was not found at this club."
+            if rec.status != PlanStatus.ACTIVE:
+                return False, rec.name, "This promoted membership plan is no longer active."
+            return True, rec.name, None
+
+        return False, None, "Unsupported promotion destination."
+
+    async def _require_valid_club_destination(
+        self,
+        club_id: UUID,
+        destination_type: str | None,
+        destination_id: UUID | None,
+    ) -> tuple[str, UUID | None, str]:
+        if not destination_type:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Advertisement destination type is required.",
+            )
+        norm_type = destination_type.strip().lower()
+        norm_id = None if norm_type == "court_booking" else destination_id
+        ok, title, reason = await self._inspect_club_destination(
+            club_id=club_id,
+            destination_type=norm_type,
+            destination_id=norm_id,
+        )
+        if not ok:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=reason or "Invalid or unavailable destination for this club.",
+            )
+        return norm_type, norm_id, title or norm_type.replace("_", " ").title()
+
+    async def _to_slide_response(self, slide: ClubCarouselSlide) -> ClubCarouselSlideResponse:
+        available, dest_title, _ = await self._inspect_club_destination(
+            club_id=slide.club_id,
+            destination_type=slide.destination_type,
+            destination_id=slide.destination_id,
+        )
+        needs_update = not bool(slide.destination_type) or not available
+        norm_audience = (
+            slide.audience_scope
+            if (slide.audience_scope or "").strip().lower() in VALID_CLUB_AD_AUDIENCES
+            else "club_members"
+        )
+        return ClubCarouselSlideResponse(
+            id=slide.id,
+            club_id=slide.club_id,
+            title=slide.title,
+            subtitle=slide.subtitle,
+            tag=slide.tag,
+            image_url=slide.image_url,
+            cta_text=None,
+            cta_route=slide.cta_route,
+            destination_type=slide.destination_type,
+            destination_id=slide.destination_id,
+            destination_title=dest_title,
+            audience_scope=norm_audience,
+            needs_destination_update=needs_update,
+            destination_available=available,
+            display_order=slide.display_order,
+            is_active=slide.is_active,
+            start_date=slide.start_date,
+            end_date=slide.end_date,
+            created_at=slide.created_at,
+            updated_at=slide.updated_at,
+        )
+
+    async def get_club_destination_options(
+        self,
+        club_id: UUID,
+        destination_type: str,
+    ) -> list[AdDestinationOptionResponse]:
+        """List eligible club-owned records selectable as an advertisement destination."""
+        club = (await self.db.execute(select(Club).where(Club.id == club_id))).scalar_one_or_none()
+        if not club:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Club not found")
+
+        norm_type = (destination_type or "").strip().lower()
+        if norm_type not in VALID_AD_DESTINATION_TYPES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported destination_type '{destination_type}'",
+            )
+
+        if norm_type == "tournament":
+            rows = (
+                await self.db.execute(
+                    select(Tournament)
+                    .where(
+                        Tournament.club_id == club_id,
+                        Tournament.status.in_([
+                            TournamentStatus.REGISTRATION_OPEN,
+                            TournamentStatus.REGISTRATION_CLOSED,
+                            TournamentStatus.IN_PROGRESS,
+                        ]),
+                    )
+                    .order_by(Tournament.start_date.asc())
+                )
+            ).scalars().all()
+            return [
+                AdDestinationOptionResponse(
+                    id=t.id,
+                    destination_type="tournament",
+                    title=t.name,
+                    subtitle=t.location_name or (t.start_date.strftime("%b %d, %Y") if t.start_date else None),
+                    status_label=t.status.display_label,
+                    is_available=True,
+                )
+                for t in rows
+                if getattr(t, "visibility", TournamentVisibility.PUBLIC) != TournamentVisibility.PRIVATE
+            ]
+
+        if norm_type == "league":
+            rows = (
+                await self.db.execute(
+                    select(League)
+                    .where(
+                        League.club_id == club_id,
+                        League.status.in_([
+                            LeagueStatus.REGISTRATION_OPEN,
+                            LeagueStatus.REGISTRATION_CLOSED,
+                            LeagueStatus.IN_PROGRESS,
+                            LeagueStatus.PLAYOFFS,
+                        ]),
+                    )
+                    .order_by(League.created_at.desc())
+                )
+            ).scalars().all()
+            return [
+                AdDestinationOptionResponse(
+                    id=lg.id,
+                    destination_type="league",
+                    title=lg.name,
+                    subtitle=f"{lg.number_of_weeks} Weeks League",
+                    status_label=lg.status.display_label,
+                    is_available=True,
+                )
+                for lg in rows
+            ]
+
+        if norm_type == "event":
+            rows = (
+                await self.db.execute(
+                    select(Event)
+                    .where(
+                        Event.club_id == club_id,
+                        Event.status == EventStatus.PUBLISHED,
+                    )
+                    .order_by(Event.start_at.asc())
+                )
+            ).scalars().all()
+            return [
+                AdDestinationOptionResponse(
+                    id=ev.id,
+                    destination_type="event",
+                    title=ev.title,
+                    subtitle=ev.location or (ev.start_at.strftime("%b %d, %Y") if ev.start_at else None),
+                    status_label="Published",
+                    is_available=True,
+                )
+                for ev in rows
+                if getattr(ev, "visibility", EventVisibility.PUBLIC) != EventVisibility.PRIVATE
+            ]
+
+        if norm_type == "lesson":
+            rows = (
+                await self.db.execute(
+                    select(Lesson, LessonType)
+                    .join(LessonType, Lesson.lesson_type_id == LessonType.id)
+                    .where(
+                        Lesson.club_id == club_id,
+                        Lesson.status == LessonStatus.PUBLISHED,
+                    )
+                    .order_by(Lesson.start_at.asc())
+                )
+            ).all()
+            return [
+                AdDestinationOptionResponse(
+                    id=ls.id,
+                    destination_type="lesson",
+                    title=ls.title,
+                    subtitle=lt.name if lt else None,
+                    status_label="Published",
+                    is_available=True,
+                )
+                for ls, lt in rows
+            ]
+
+        if norm_type == "membership":
+            rows = (
+                await self.db.execute(
+                    select(MembershipPlan)
+                    .where(
+                        MembershipPlan.club_id == club_id,
+                        MembershipPlan.status == PlanStatus.ACTIVE,
+                    )
+                    .order_by(MembershipPlan.price.asc())
+                )
+            ).scalars().all()
+            return [
+                AdDestinationOptionResponse(
+                    id=plan.id,
+                    destination_type="membership",
+                    title=plan.name,
+                    subtitle=f"{plan.duration_unit.display_label} · ${plan.price}",
+                    status_label="Active Plan",
+                    is_available=True,
+                )
+                for plan in rows
+            ]
+
+        # court_booking
+        active_courts_count = (
+            await self.db.execute(
+                select(func.count(Court.id)).where(
+                    Court.club_id == club_id,
+                    Court.status == CourtStatus.ACTIVE,
+                )
+            )
+        ).scalar_one()
+        return [
+            AdDestinationOptionResponse(
+                id=None,
+                destination_type="court_booking",
+                title="Club Court Booking",
+                subtitle=(
+                    f"{active_courts_count} active court(s) available"
+                    if active_courts_count
+                    else "No active courts currently available"
+                ),
+                status_label="Ready" if active_courts_count else "Unavailable",
+                is_available=bool(active_courts_count),
+            )
+        ]
+
     # ─── Hero Carousel Slides / Club Promotional Ads ──────────────────────────
 
     async def get_carousel_slides(
         self,
         club_id: UUID,
         active_only: bool = True,
+        current_user: User | None = None,
     ) -> list[ClubCarouselSlideResponse]:
         """
-        Fetch carousel slides / promotional ads for a club, ordered by display_order.
-        When active_only is True, verifies is_active and valid start/end scheduling dates.
+        Fetch promotional ads for a specific club, enforcing membership isolation:
+        - Platform owners and active club staff may read active or draft slides.
+        - Active non-expired player members of this club may read active scheduled slides only (when club is active).
+        - Non-members or unauthenticated callers are rejected with 401/403.
         """
+        if current_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+            )
+
+        club = (await self.db.execute(select(Club).where(Club.id == club_id))).scalar_one_or_none()
+        if not club:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Club not found")
+
+        now = datetime.now(timezone.utc)
+        is_staff_or_admin = self._is_platform_owner(current_user) or await self._has_active_staff_membership(
+            club_id=club_id,
+            user_id=current_user.id,
+        )
+
+        if not is_staff_or_admin:
+            is_member = await self._has_active_player_membership(
+                club_id=club_id,
+                user_id=current_user.id,
+                now=now,
+            )
+            if not active_only:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only club staff may view inactive or draft promotional advertisements",
+                )
+            if not club.is_active:
+                if not is_member:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Active club membership is required to view club promotional advertisements",
+                    )
+                return []
+
         query = (
             select(ClubCarouselSlide)
             .where(ClubCarouselSlide.club_id == club_id)
             .order_by(ClubCarouselSlide.display_order.asc(), ClubCarouselSlide.created_at.asc())
         )
         if active_only:
-            now = datetime.now(timezone.utc)
             query = query.where(
                 ClubCarouselSlide.is_active.is_(True),
                 or_(ClubCarouselSlide.start_date.is_(None), ClubCarouselSlide.start_date <= now),
@@ -183,18 +689,49 @@ class ClubAssetService:
 
         res = await self.db.execute(query)
         slides = res.scalars().all()
-        return [ClubCarouselSlideResponse.model_validate(s) for s in slides]
+        if active_only:
+            slides = [
+                s
+                for s in slides
+                if self._is_within_schedule(s.is_active, s.start_date, s.end_date, now)
+            ]
+
+        if not is_staff_or_admin:
+            is_member = await self._has_active_player_membership(
+                club_id=club_id,
+                user_id=current_user.id,
+                now=now,
+            )
+            if not is_member:
+                public_slides = [
+                    s
+                    for s in slides
+                    if (s.audience_scope or "").strip().lower() == "all_players"
+                ]
+                if not public_slides:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Active club membership is required to view club promotional advertisements",
+                    )
+                slides = public_slides
+
+        return [await self._to_slide_response(s) for s in slides]
 
     async def create_carousel_slide(
         self,
         club_id: UUID,
         payload: ClubCarouselSlideCreateRequest,
     ) -> ClubCarouselSlideResponse:
-        """Create a new promotional ad / carousel slide for a club."""
-        # Verify club exists
+        """Create a new promotional ad for a club, validating club-owned destination binding."""
         club_check = await self.db.execute(select(Club.id).where(Club.id == club_id))
         if not club_check.scalar_one_or_none():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Club not found")
+
+        dest_type, dest_id, _ = await self._require_valid_club_destination(
+            club_id=club_id,
+            destination_type=payload.destination_type,
+            destination_id=payload.destination_id,
+        )
 
         # Determine default display_order if 0
         display_order = payload.display_order
@@ -211,8 +748,11 @@ class ClubAssetService:
             subtitle=payload.subtitle,
             tag=payload.tag,
             image_url=payload.image_url,
-            cta_text=payload.cta_text,
-            cta_route=payload.cta_route,
+            cta_text=None,
+            cta_route=None,
+            destination_type=dest_type,
+            destination_id=dest_id,
+            audience_scope=payload.audience_scope,
             display_order=display_order,
             is_active=payload.is_active,
             start_date=payload.start_date,
@@ -222,26 +762,123 @@ class ClubAssetService:
         await self.db.commit()
         await self.db.refresh(slide)
         await self._broadcast_ad_update(club_id)
-        return ClubCarouselSlideResponse.model_validate(slide)
+        return await self._to_slide_response(slide)
 
-    async def _broadcast_ad_update(self, club_id: UUID) -> None:
+    async def _broadcast_ad_update(self, club_id: UUID | None = None, *, is_global: bool = False) -> None:
         try:
-            from app.services.websocket_manager import ws_manager
-            await ws_manager.broadcast_all({
+            from app.core.websocket_manager import ws_manager
+            payload = {
                 "type": "promotional_ad.updated",
-                "club_id": str(club_id),
+                "club_id": str(club_id) if club_id else None,
+                "is_global": is_global,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
-            })
+            }
+            if is_global or club_id is None:
+                await ws_manager.broadcast_all(payload)
+            else:
+                await ws_manager.broadcast_to_club(str(club_id), payload)
         except Exception:
             pass
 
-    async def get_universal_promotional_ads(self) -> list[UniversalPromotionalAdResponse]:
+    async def get_universal_promotional_ads(
+        self,
+        current_user: User | None = None,
+    ) -> list[UniversalPromotionalAdResponse]:
         """
-        Aggregate eligible promotional ads across all active clubs for Player App Home.
-        Only includes ads belonging to active clubs, marked active, and within scheduled dates.
+        Retrieve eligible promotional ads for the authenticated player's Home carousel:
+        1. Eligible global platform ads explicitly targeted to players (if any).
+        2. Club-specific promotional ads ONLY from active clubs where the authenticated
+           player holds an ACTIVE, non-expired ClubPlayerMembership.
+        Never exposes club-specific ads from non-member clubs, suspended clubs,
+        inactive/expired memberships, or unscheduled/expired campaigns.
         """
+        if current_user is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Not authenticated",
+            )
+
         now = datetime.now(timezone.utc)
-        stmt = (
+        seen_keys: set[tuple[str, UUID]] = set()
+        results: list[UniversalPromotionalAdResponse] = []
+
+        # 1. Global Platform Promotional Ads (explicitly scoped & allowlist-validated)
+        global_stmt = (
+            select(PlatformPromotionalAd)
+            .where(
+                PlatformPromotionalAd.is_active.is_(True),
+                PlatformPromotionalAd.target_audience.in_(VALID_GLOBAL_AD_AUDIENCES),
+                or_(PlatformPromotionalAd.start_date.is_(None), PlatformPromotionalAd.start_date <= now),
+                or_(PlatformPromotionalAd.end_date.is_(None), PlatformPromotionalAd.end_date >= now),
+            )
+            .order_by(PlatformPromotionalAd.display_order.asc(), PlatformPromotionalAd.created_at.desc())
+        )
+        global_ads = (await self.db.execute(global_stmt)).scalars().all()
+        for gad in global_ads:
+            norm_audience = (gad.target_audience or "").strip().lower()
+            if norm_audience not in VALID_GLOBAL_AD_AUDIENCES:
+                continue
+            if not self._is_within_schedule(gad.is_active, gad.start_date, gad.end_date, now):
+                continue
+            key = ("global", gad.id)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            results.append(
+                UniversalPromotionalAdResponse(
+                    id=gad.id,
+                    club_id=None,
+                    club_name=None,
+                    club_logo_url=None,
+                    is_global=True,
+                    title=gad.title,
+                    subtitle=gad.subtitle,
+                    tag=gad.tag,
+                    image_url=gad.image_url,
+                    cta_text=gad.cta_text,
+                    cta_route=gad.cta_route,
+                    display_order=gad.display_order,
+                    is_active=gad.is_active,
+                    start_date=gad.start_date,
+                    end_date=gad.end_date,
+                    created_at=gad.created_at,
+                )
+            )
+
+        # 2. Eligible Active Player Club Memberships (strict backend verification)
+        mem_stmt = (
+            select(ClubPlayerMembership)
+            .join(Club, Club.id == ClubPlayerMembership.club_id)
+            .where(
+                ClubPlayerMembership.user_id == current_user.id,
+                ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                Club.is_active.is_(True),
+                or_(
+                    ClubPlayerMembership.expires_at.is_(None),
+                    ClubPlayerMembership.expires_at >= now,
+                ),
+            )
+        )
+        memberships = (await self.db.execute(mem_stmt)).scalars().all()
+        eligible_club_ids: set[UUID] = set()
+        for mem in memberships:
+            if mem.status != PlayerMembershipStatus.ACTIVE:
+                continue
+            exp_utc = self._to_utc(mem.expires_at)
+            if exp_utc is not None and exp_utc < now:
+                continue
+            eligible_club_ids.add(mem.club_id)
+
+        if not eligible_club_ids:
+            # Still check for club ads explicitly targeting 'all_players' at active clubs
+            pass
+
+        # 3. Club-specific promotional ads scoped to configured audience_scope & active clubs
+        scope_filters = [ClubCarouselSlide.audience_scope == "all_players"]
+        if eligible_club_ids:
+            scope_filters.append(ClubCarouselSlide.club_id.in_(eligible_club_ids))
+
+        club_ads_stmt = (
             select(
                 ClubCarouselSlide,
                 Club.name.label("club_name"),
@@ -249,6 +886,7 @@ class ClubAssetService:
             )
             .join(Club, Club.id == ClubCarouselSlide.club_id)
             .where(
+                or_(*scope_filters),
                 Club.is_active.is_(True),
                 ClubCarouselSlide.is_active.is_(True),
                 or_(ClubCarouselSlide.start_date.is_(None), ClubCarouselSlide.start_date <= now),
@@ -256,23 +894,55 @@ class ClubAssetService:
             )
             .order_by(ClubCarouselSlide.display_order.asc(), ClubCarouselSlide.created_at.desc())
         )
-        res = await self.db.execute(stmt)
-        rows = res.all()
+        rows = (await self.db.execute(club_ads_stmt)).all()
 
-        results = []
+        # Group by club and interleave round-robin so multi-club members see rotated ads fairly
+        club_queues: dict[UUID, list[UniversalPromotionalAdResponse]] = {}
+        club_order: list[UUID] = []
         for slide, club_name, club_logo_url in rows:
-            results.append(
+            if not slide.club_id:
+                continue
+            aud = (slide.audience_scope or "club_members").strip().lower()
+            if aud not in VALID_CLUB_AD_AUDIENCES:
+                aud = "club_members"
+            if aud != "all_players" and slide.club_id not in eligible_club_ids:
+                continue
+            if not self._is_within_schedule(slide.is_active, slide.start_date, slide.end_date, now):
+                continue
+            key = ("club", slide.id)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+
+            dest_avail, dest_title, _ = await self._inspect_club_destination(
+                club_id=slide.club_id,
+                destination_type=slide.destination_type,
+                destination_id=slide.destination_id,
+            )
+            needs_update = not bool(slide.destination_type) or not dest_avail
+
+            if slide.club_id not in club_queues:
+                club_queues[slide.club_id] = []
+                club_order.append(slide.club_id)
+            club_queues[slide.club_id].append(
                 UniversalPromotionalAdResponse(
                     id=slide.id,
                     club_id=slide.club_id,
                     club_name=club_name,
                     club_logo_url=club_logo_url,
+                    is_global=False,
                     title=slide.title,
                     subtitle=slide.subtitle,
                     tag=slide.tag,
                     image_url=slide.image_url,
-                    cta_text=slide.cta_text,
+                    cta_text=None,
                     cta_route=slide.cta_route,
+                    destination_type=slide.destination_type,
+                    destination_id=slide.destination_id,
+                    destination_title=dest_title,
+                    audience_scope=aud,
+                    needs_destination_update=needs_update,
+                    destination_available=dest_avail,
                     display_order=slide.display_order,
                     is_active=slide.is_active,
                     start_date=slide.start_date,
@@ -280,7 +950,221 @@ class ClubAssetService:
                     created_at=slide.created_at,
                 )
             )
+
+        max_depth = max((len(q) for q in club_queues.values()), default=0)
+        for idx in range(max_depth):
+            for cid in club_order:
+                q = club_queues[cid]
+                if idx < len(q):
+                    results.append(q[idx])
+
         return results
+
+    async def resolve_promotional_ad_destination(
+        self,
+        ad_id: UUID,
+        current_user: User | None = None,
+        portal: str = "player",
+    ) -> ResolvedAdDestinationResponse:
+        """
+        Click-time backend verification for any promotional advertisement:
+        1. Re-verifies caller authentication, campaign active/schedule, club active status, and audience membership.
+        2. Re-verifies destination record still exists, belongs to the owning club, and is accessible.
+        3. Returns the canonical route + params, or valid=False with a clear user message.
+        """
+        if current_user is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
+        now = datetime.now(timezone.utc)
+        norm_portal = (portal or "player").strip().lower()
+
+        # Check club-specific promotional ad first
+        row = (
+            await self.db.execute(
+                select(ClubCarouselSlide, Club)
+                .join(Club, Club.id == ClubCarouselSlide.club_id)
+                .where(ClubCarouselSlide.id == ad_id)
+            )
+        ).first()
+
+        if row:
+            slide, club = row
+            is_staff = self._is_platform_owner(current_user) or await self._has_active_staff_membership(
+                club_id=slide.club_id,
+                user_id=current_user.id,
+            )
+
+            if norm_portal == "club":
+                if not is_staff:
+                    return ResolvedAdDestinationResponse(
+                        ad_id=ad_id,
+                        valid=False,
+                        club_id=slide.club_id,
+                        club_name=club.name,
+                        reason="You do not have staff access to open this club promotion.",
+                    )
+            else:
+                if not club.is_active:
+                    return ResolvedAdDestinationResponse(
+                        ad_id=ad_id,
+                        valid=False,
+                        club_id=slide.club_id,
+                        club_name=club.name,
+                        reason="This club is currently inactive or unavailable.",
+                    )
+                if not self._is_within_schedule(slide.is_active, slide.start_date, slide.end_date, now):
+                    return ResolvedAdDestinationResponse(
+                        ad_id=ad_id,
+                        valid=False,
+                        club_id=slide.club_id,
+                        club_name=club.name,
+                        reason="This promotion has ended or is no longer active.",
+                    )
+                aud = (slide.audience_scope or "club_members").strip().lower()
+                if aud not in VALID_CLUB_AD_AUDIENCES:
+                    aud = "club_members"
+                if aud != "all_players" and not is_staff:
+                    is_member = await self._has_active_player_membership(
+                        club_id=slide.club_id,
+                        user_id=current_user.id,
+                        now=now,
+                    )
+                    if not is_member:
+                        return ResolvedAdDestinationResponse(
+                            ad_id=ad_id,
+                            valid=False,
+                            club_id=slide.club_id,
+                            club_name=club.name,
+                            reason="Active membership in this club is required to open this promotion.",
+                        )
+
+            ok, dest_title, failure_reason = await self._inspect_club_destination(
+                club_id=slide.club_id,
+                destination_type=slide.destination_type,
+                destination_id=slide.destination_id,
+            )
+            if not ok or not slide.destination_type:
+                return ResolvedAdDestinationResponse(
+                    ad_id=ad_id,
+                    valid=False,
+                    club_id=slide.club_id,
+                    club_name=club.name,
+                    destination_type=slide.destination_type,
+                    destination_id=slide.destination_id,
+                    destination_title=dest_title,
+                    reason=failure_reason or "The promoted content is no longer available.",
+                )
+
+            target_route, target_params = self._build_portal_route(
+                destination_type=slide.destination_type,
+                destination_id=slide.destination_id,
+                club_id=slide.club_id,
+                portal=norm_portal,
+            )
+            return ResolvedAdDestinationResponse(
+                ad_id=ad_id,
+                valid=True,
+                club_id=slide.club_id,
+                club_name=club.name,
+                is_global=False,
+                destination_type=slide.destination_type,
+                destination_id=slide.destination_id,
+                destination_title=dest_title,
+                target_route=target_route,
+                target_params=target_params,
+            )
+
+        # Fallback: check global platform promotional ad
+        gad = (
+            await self.db.execute(
+                select(PlatformPromotionalAd).where(PlatformPromotionalAd.id == ad_id)
+            )
+        ).scalar_one_or_none()
+        if gad:
+            if (
+                (gad.target_audience or "").strip().lower() not in VALID_GLOBAL_AD_AUDIENCES
+                or not self._is_within_schedule(gad.is_active, gad.start_date, gad.end_date, now)
+            ):
+                return ResolvedAdDestinationResponse(
+                    ad_id=ad_id,
+                    valid=False,
+                    is_global=True,
+                    reason="This global promotion is no longer active.",
+                )
+            route = gad.cta_route or "/player/tournaments"
+            return ResolvedAdDestinationResponse(
+                ad_id=ad_id,
+                valid=True,
+                is_global=True,
+                target_route=route,
+                target_params={},
+            )
+
+        return ResolvedAdDestinationResponse(
+            ad_id=ad_id,
+            valid=False,
+            reason="This promotional advertisement could not be found or has been removed.",
+        )
+
+    # ─── Platform Admin Global Promotional Ads CRUD ───────────────────────────
+
+    async def list_platform_promotional_ads(self) -> list[PlatformPromotionalAdResponse]:
+        stmt = select(PlatformPromotionalAd).order_by(
+            PlatformPromotionalAd.display_order.asc(),
+            PlatformPromotionalAd.created_at.desc(),
+        )
+        ads = (await self.db.execute(stmt)).scalars().all()
+        return [PlatformPromotionalAdResponse.model_validate(a) for a in ads]
+
+    async def create_platform_promotional_ad(
+        self,
+        payload: PlatformPromotionalAdCreateRequest,
+        admin_user_id: UUID,
+    ) -> PlatformPromotionalAdResponse:
+        ad = PlatformPromotionalAd(
+            title=payload.title,
+            subtitle=payload.subtitle,
+            tag=payload.tag,
+            image_url=payload.image_url,
+            cta_text=payload.cta_text,
+            cta_route=payload.cta_route,
+            target_audience=payload.target_audience,
+            display_order=payload.display_order,
+            is_active=payload.is_active,
+            start_date=payload.start_date,
+            end_date=payload.end_date,
+            created_by_id=admin_user_id,
+        )
+        self.db.add(ad)
+        await self.db.commit()
+        await self.db.refresh(ad)
+        await self._broadcast_ad_update(None, is_global=True)
+        return PlatformPromotionalAdResponse.model_validate(ad)
+
+    async def update_platform_promotional_ad(
+        self,
+        ad_id: UUID,
+        payload: PlatformPromotionalAdUpdateRequest,
+    ) -> PlatformPromotionalAdResponse:
+        stmt = select(PlatformPromotionalAd).where(PlatformPromotionalAd.id == ad_id)
+        ad = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not ad:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Global promotional ad not found")
+        for k, v in payload.model_dump(exclude_unset=True).items():
+            setattr(ad, k, v)
+        await self.db.commit()
+        await self.db.refresh(ad)
+        await self._broadcast_ad_update(None, is_global=True)
+        return PlatformPromotionalAdResponse.model_validate(ad)
+
+    async def delete_platform_promotional_ad(self, ad_id: UUID) -> None:
+        stmt = select(PlatformPromotionalAd).where(PlatformPromotionalAd.id == ad_id)
+        ad = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not ad:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Global promotional ad not found")
+        await self.db.delete(ad)
+        await self.db.commit()
+        await self._broadcast_ad_update(None, is_global=True)
 
     async def update_carousel_slide(
         self,
@@ -288,7 +1172,7 @@ class ClubAssetService:
         slide_id: UUID,
         payload: ClubCarouselSlideUpdateRequest,
     ) -> ClubCarouselSlideResponse:
-        """Update an existing carousel slide."""
+        """Update an existing promotional ad, re-validating club destination ownership when modified."""
         stmt = select(ClubCarouselSlide).where(
             ClubCarouselSlide.id == slide_id,
             ClubCarouselSlide.club_id == club_id,
@@ -299,13 +1183,35 @@ class ClubAssetService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carousel slide not found")
 
         update_dict = payload.model_dump(exclude_unset=True)
+        # Disallow manual arbitrary routes/CTAs from update payloads
+        update_dict.pop("cta_text", None)
+        update_dict.pop("cta_route", None)
+
+        dest_changed = "destination_type" in update_dict or "destination_id" in update_dict
+        if dest_changed:
+            new_type = update_dict.get("destination_type", slide.destination_type)
+            new_id = (
+                None
+                if new_type == "court_booking"
+                else update_dict.get("destination_id", slide.destination_id)
+            )
+            dest_type, dest_id, _ = await self._require_valid_club_destination(
+                club_id=club_id,
+                destination_type=new_type,
+                destination_id=new_id,
+            )
+            update_dict["destination_type"] = dest_type
+            update_dict["destination_id"] = dest_id
+            update_dict["cta_route"] = None
+            update_dict["cta_text"] = None
+
         for k, v in update_dict.items():
             setattr(slide, k, v)
 
         await self.db.commit()
         await self.db.refresh(slide)
         await self._broadcast_ad_update(club_id)
-        return ClubCarouselSlideResponse.model_validate(slide)
+        return await self._to_slide_response(slide)
 
     async def delete_carousel_slide(
         self,
@@ -342,7 +1248,14 @@ class ClubAssetService:
 
         await self.db.commit()
         await self._broadcast_ad_update(club_id)
-        return await self.get_carousel_slides(club_id=club_id, active_only=False)
+        reordered = (
+            await self.db.execute(
+                select(ClubCarouselSlide)
+                .where(ClubCarouselSlide.club_id == club_id)
+                .order_by(ClubCarouselSlide.display_order.asc(), ClubCarouselSlide.created_at.asc())
+            )
+        ).scalars().all()
+        return [await self._to_slide_response(s) for s in reordered]
 
     # ─── Centralized Image Upload ─────────────────────────────────────────────
 

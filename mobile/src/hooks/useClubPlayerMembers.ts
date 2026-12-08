@@ -41,6 +41,8 @@ export function useClubPlayerMembers(clubId: string | null, enabled = true) {
         queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.UNIVERSAL_PROMOTIONAL_ADS });
+      queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
     },
   });
 

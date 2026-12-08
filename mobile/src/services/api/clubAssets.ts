@@ -13,11 +13,13 @@ import { API_ENDPOINTS } from '@/constants';
 import { prepareImageBlobForUpload } from '@/utils';
 import { apiClient } from './client';
 import type {
+  AdDestinationOption,
   ClubBranding,
   ClubCarouselSlide,
   ClubEvent,
   Court,
   LeagueSummary,
+  ResolvedAdDestination,
   Tournament,
   UniversalPromotionalAd,
   UpdateClubBrandingPayload,
@@ -41,7 +43,7 @@ export const clubAssetsApi = {
 
   getCarouselSlides(clubId: string, activeOnly: boolean = true): Promise<ClubCarouselSlide[]> {
     const url = `${API_ENDPOINTS.CLUB_CAROUSEL_SLIDES(clubId)}?active_only=${activeOnly}`;
-    return apiClient.get<ClubCarouselSlide[]>(url, false);
+    return apiClient.get<ClubCarouselSlide[]>(url);
   },
 
   getClubPromotionalAds(clubId: string, activeOnly: boolean = true): Promise<ClubCarouselSlide[]> {
@@ -49,7 +51,20 @@ export const clubAssetsApi = {
   },
 
   getUniversalPromotionalAds(): Promise<UniversalPromotionalAd[]> {
-    return apiClient.get<UniversalPromotionalAd[]>(API_ENDPOINTS.PROMOTIONAL_ADS_UNIVERSAL, false);
+    return apiClient.get<UniversalPromotionalAd[]>(API_ENDPOINTS.PROMOTIONAL_ADS_UNIVERSAL);
+  },
+
+  getDestinationOptions(clubId: string, destinationType: string): Promise<AdDestinationOption[]> {
+    return apiClient.get<AdDestinationOption[]>(
+      API_ENDPOINTS.CLUB_PROMO_AD_DESTINATION_OPTIONS(clubId, destinationType)
+    );
+  },
+
+  resolvePromotionalAd(
+    adId: string,
+    portal: 'player' | 'club' = 'player'
+  ): Promise<ResolvedAdDestination> {
+    return apiClient.get<ResolvedAdDestination>(API_ENDPOINTS.PROMOTIONAL_AD_RESOLVE(adId, portal));
   },
 
   createCarouselSlide(
@@ -59,8 +74,9 @@ export const clubAssetsApi = {
       subtitle?: string | null;
       tag?: string | null;
       image_url: string;
-      cta_text?: string | null;
-      cta_route?: string | null;
+      destination_type: string;
+      destination_id?: string | null;
+      audience_scope?: string;
       display_order?: number;
       is_active?: boolean;
       start_date?: string | null;
@@ -77,8 +93,9 @@ export const clubAssetsApi = {
       subtitle?: string | null;
       tag?: string | null;
       image_url: string;
-      cta_text?: string | null;
-      cta_route?: string | null;
+      destination_type: string;
+      destination_id?: string | null;
+      audience_scope?: string;
       display_order?: number;
       is_active?: boolean;
       start_date?: string | null;
@@ -96,8 +113,9 @@ export const clubAssetsApi = {
       subtitle?: string | null;
       tag?: string | null;
       image_url?: string | null;
-      cta_text?: string | null;
-      cta_route?: string | null;
+      destination_type?: string;
+      destination_id?: string | null;
+      audience_scope?: string;
       display_order?: number;
       is_active?: boolean;
       start_date?: string | null;
@@ -118,8 +136,9 @@ export const clubAssetsApi = {
       subtitle?: string | null;
       tag?: string | null;
       image_url?: string | null;
-      cta_text?: string | null;
-      cta_route?: string | null;
+      destination_type?: string;
+      destination_id?: string | null;
+      audience_scope?: string;
       display_order?: number;
       is_active?: boolean;
       start_date?: string | null;

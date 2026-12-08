@@ -116,6 +116,39 @@ export interface UpdateClubBrandingPayload {
   default_lesson_banner_url?: string | null;
 }
 
+export type PromoAdDestinationType =
+  | 'tournament'
+  | 'league'
+  | 'event'
+  | 'lesson'
+  | 'membership'
+  | 'court_booking';
+
+export type PromoAdAudienceScope = 'club_members' | 'all_players';
+
+export interface AdDestinationOption {
+  id?: string | null;
+  destination_type: PromoAdDestinationType | string;
+  title: string;
+  subtitle?: string | null;
+  status_label?: string | null;
+  is_available: boolean;
+}
+
+export interface ResolvedAdDestination {
+  ad_id: string;
+  valid: boolean;
+  reason?: string | null;
+  club_id?: string | null;
+  club_name?: string | null;
+  is_global?: boolean;
+  destination_type?: PromoAdDestinationType | string | null;
+  destination_id?: string | null;
+  destination_title?: string | null;
+  target_route?: string | null;
+  target_params?: Record<string, string>;
+}
+
 export interface ClubCarouselSlide {
   id: string;
   club_id: string;
@@ -123,6 +156,12 @@ export interface ClubCarouselSlide {
   subtitle?: string | null;
   tag?: string | null;
   image_url: string;
+  destination_type?: PromoAdDestinationType | string | null;
+  destination_id?: string | null;
+  destination_title?: string | null;
+  audience_scope?: PromoAdAudienceScope | string;
+  needs_destination_update?: boolean;
+  destination_available?: boolean;
   cta_text?: string | null;
   cta_route?: string | null;
   display_order: number;
@@ -167,13 +206,20 @@ export interface UpdatePlatformBannerPayload {
 
 export interface UniversalPromotionalAd {
   id: string;
-  club_id: string;
-  club_name: string;
+  club_id?: string | null;
+  club_name?: string | null;
   club_logo_url?: string | null;
+  is_global?: boolean;
   title?: string | null;
   subtitle?: string | null;
   tag?: string | null;
   image_url: string;
+  destination_type?: PromoAdDestinationType | string | null;
+  destination_id?: string | null;
+  destination_title?: string | null;
+  audience_scope?: PromoAdAudienceScope | string;
+  needs_destination_update?: boolean;
+  destination_available?: boolean;
   cta_text?: string | null;
   cta_route?: string | null;
   display_order: number;

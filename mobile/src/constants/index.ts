@@ -272,8 +272,12 @@ export const API_ENDPOINTS = {
   PLATFORM_BANNER_DETAIL: (bannerType: string) => `${API_BASE}/api/v1/platform/banners/${bannerType}`,
   PLATFORM_BANNER_UPLOAD: (bannerType: string) => `${API_BASE}/api/v1/platform/banners/${bannerType}/upload`,
   PROMOTIONAL_ADS_UNIVERSAL: `${API_BASE}/api/v1/promotional-ads/universal`,
+  PROMOTIONAL_AD_RESOLVE: (adId: string, portal: 'player' | 'club' = 'player') =>
+    `${API_BASE}/api/v1/promotional-ads/${adId}/resolve?portal=${portal}`,
   CLUB_PROMOTIONAL_ADS: (clubId: string) => `${API_BASE}/api/v1/clubs/${clubId}/promotional-ads`,
   CLUB_PROMOTIONAL_AD_DETAIL: (clubId: string, adId: string) => `${API_BASE}/api/v1/clubs/${clubId}/promotional-ads/${adId}`,
+  CLUB_PROMO_AD_DESTINATION_OPTIONS: (clubId: string, destinationType: string) =>
+    `${API_BASE}/api/v1/clubs/${clubId}/promotional-ads/destination-options?destination_type=${encodeURIComponent(destinationType)}`,
 } as const;
 
 export const SECURE_STORE_KEYS = {

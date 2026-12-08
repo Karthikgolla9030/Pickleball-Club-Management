@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { clubsApi } from '@/services/api';
+import { QUERY_KEYS } from '@/constants';
 import type { MembershipRequest } from '@/types';
 
 export function useMembershipRequests(clubId: string | null | undefined, statusFilter?: string) {
@@ -40,6 +41,8 @@ export function useMembershipRequests(clubId: string | null | undefined, statusF
       queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
       queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
       queryClient.invalidateQueries({ queryKey: ['player-club-membership-request', validClubId] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.UNIVERSAL_PROMOTIONAL_ADS });
+      queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
     },
   });
 
@@ -53,6 +56,8 @@ export function useMembershipRequests(clubId: string | null | undefined, statusF
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
       queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
       queryClient.invalidateQueries({ queryKey: ['player-club-membership-request', validClubId] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.UNIVERSAL_PROMOTIONAL_ADS });
+      queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
     },
   });
 

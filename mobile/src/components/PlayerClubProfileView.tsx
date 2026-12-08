@@ -500,6 +500,7 @@ export function PlayerClubProfileView({
           subtitle="Special offers, clinics, and specials at this club"
           isLoading={isLoadingAds}
           hideIfEmpty
+          portal={isPreview ? 'club' : 'player'}
         />
 
         {/* ─── D. Courts & Facilities ────────────────────────────────────── */}

@@ -232,6 +232,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['clubs'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+        queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
+        queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
         if (eventClubId) {
           const cidStr = String(eventClubId);
           queryClient.invalidateQueries({ queryKey: ['clubs', cidStr] });
@@ -272,6 +274,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['memberships'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+        queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
+        queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
         queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
         queryClient.invalidateQueries({ queryKey: ['platform', 'clubs'] });
         queryClient.invalidateQueries({ queryKey: ['platform', 'users'] });
@@ -374,6 +378,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['my-membership'] });
       queryClient.invalidateQueries({ queryKey: ['memberships'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
+      queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
+      queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
       queryClient.invalidateQueries({ queryKey: ['public-club-policies'] });
       queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances'] });
       queryClient.invalidateQueries({ queryKey: ['legal'] });
