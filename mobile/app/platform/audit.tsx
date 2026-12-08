@@ -1,15 +1,17 @@
 /**
  * Pickleball Multi-Club Platform — Platform Admin Audit Log
  *
- * Clean, mobile-first administrative audit trail following the shared
- * Platform Admin, Club Side, and Player Side design system:
- * - Standard PortalSectionHeader ("Audit Log") via PlatformShell + compact intro line
- * - Single compact summary container: Total Recorded Events + non-zero category breakdown
- * - One clean search bar + compact filter trigger button (no horizontal category tab strip)
- * - Clear "Recent Activity" section heading with result count + 3-tier audit cards
- * - Structured Filter Audit Log form sheet/modal using uniform select & searchable-select
- *   controls (Date range, Event category, Action type, Administrator, Execution outcome)
- * - Sticky Clear Filters / Apply Filters footer that never overlaps form content
+ * Implements the official Audit Log reference design within the shared
+ * Platform Admin / Club Side / Player Side design system:
+ * - Standardized PortalSectionHeader ("Audit Log") + compact subtitle
+ * - Two-section Audit Metrics Summary card:
+ *     Left: green clipboard icon container + "Total Events" + prominent count
+ *     Right: color-coded category rows (Applications, Club Roles, Club Status, Settings & Support)
+ * - Full-width search bar + green-accented filter button opening the structured Filter Audit Log form
+ * - "Recent Activity" section header + matching result count
+ * - Reference-matched activity cards with slim left accent bar, icon container, entity title,
+ *   category badge, status pill, readable description, metadata divider (calendar + actor + chevron)
+ * - Clean Details inspection modal (including copy Event ID / Admin Email + before/after diffs)
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,20 +33,20 @@ import {
   AlertTriangle,
   ArrowLeft,
   Building2,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Clock,
   Copy,
-  Eye,
   FileCheck,
   FileText,
-  History,
   LifeBuoy,
   Lock,
-  MoreVertical,
+  RefreshCw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -99,9 +101,9 @@ const DATE_PRESET_OPTIONS: { value: DateRangePreset; label: string }[] = [
 const CATEGORY_OPTIONS: { value: CategoryFilter; label: string }[] = [
   { value: 'all', label: 'All Categories' },
   { value: 'applications', label: 'Applications' },
+  { value: 'roles', label: 'Club Roles' },
   { value: 'club_status', label: 'Club Status' },
   { value: 'settings_support', label: 'Settings & Support' },
-  { value: 'roles', label: 'Club Roles' },
 ];
 
 const OUTCOME_OPTIONS: { value: OutcomeFilter; label: string }[] = [
@@ -142,10 +144,13 @@ function computeDateBounds(
   return { fromDate: start.toISOString(), toDate: now.toISOString() };
 }
 
-function formatAuditDate(isoString: string): { full: string; relative: string; combined: string } {
+/**
+ * Format ISO timestamp cleanly matching the reference: e.g. "Dec 7, 2026, 5:37 PM"
+ */
+function formatAuditDate(isoString: string): string {
   try {
     const d = new Date(isoString);
-    if (isNaN(d.getTime())) return { full: isoString, relative: '', combined: isoString };
+    if (isNaN(d.getTime())) return isoString;
 
     const datePart = d.toLocaleDateString('en-US', {
       month: 'short',
@@ -159,39 +164,25 @@ function formatAuditDate(isoString: string): { full: string; relative: string; c
       hour12: true,
     });
 
-    const full = `${datePart}, ${timePart}`;
-    const diffMs = Date.now() - d.getTime();
-    const diffMins = Math.floor(diffMs / 60000);
-    const diffHours = Math.floor(diffMins / 60);
-    const diffDays = Math.floor(diffHours / 24);
-
-    let relative = '';
-    if (diffMins < 1) relative = 'Just now';
-    else if (diffMins < 60) relative = `${diffMins}m ago`;
-    else if (diffHours < 24) relative = `${diffHours}h ago`;
-    else if (diffDays === 1) relative = 'Yesterday';
-    else if (diffDays < 30) relative = `${diffDays} days ago`;
-    else relative = `${Math.floor(diffDays / 30)} mo ago`;
-
-    return {
-      full,
-      relative,
-      combined: relative ? `${full} · ${relative}` : full,
-    };
+    return `${datePart}, ${timePart}`;
   } catch {
-    return { full: isoString, relative: '', combined: isoString };
+    return isoString;
   }
 }
 
 interface EventPresentation {
   entityTitle: string;
-  badgeLabel: string;
-  badgeTextColor: string;
-  badgeBgColor: string;
-  categoryName: string;
-  narrative: string;
+  categoryLabel: string;
+  categoryBgColor: string;
+  categoryTextColor: string;
+  statusLabel: string;
+  statusBgColor: string;
+  statusTextColor: string;
+  statusIcon: React.ReactNode;
+  accentColor: string;
+  iconBgColor: string;
   icon: React.ReactNode;
-  iconBg: string;
+  description: string;
 }
 
 function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
@@ -199,8 +190,73 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
   const entityType = (item.entity_type || '').toLowerCase();
   const entityName = item.entity_name?.trim() || '';
   const details = item.details || {};
+  const isFailure = item.outcome === 'failure' || item.outcome === 'failed';
 
   switch (action) {
+    case 'club_application.approved':
+      return {
+        entityTitle: entityName || 'Club Application',
+        categoryLabel: 'Applications',
+        categoryBgColor: '#F1F5F9',
+        categoryTextColor: '#334155',
+        statusLabel: 'Approved',
+        statusBgColor: '#E8F6EC',
+        statusTextColor: '#15803D',
+        statusIcon: <CheckCircle2 size={12} color="#15803D" strokeWidth={2.2} />,
+        accentColor: '#16A34A',
+        iconBgColor: '#E8F6EC',
+        icon: <FileCheck size={19} color="#15803D" strokeWidth={2} />,
+        description: 'Approved club application and provisioned club access.',
+      };
+
+    case 'club_application.rejected':
+      return {
+        entityTitle: entityName || 'Club Application',
+        categoryLabel: 'Applications',
+        categoryBgColor: '#F1F5F9',
+        categoryTextColor: '#334155',
+        statusLabel: 'Rejected',
+        statusBgColor: '#F1F5F9',
+        statusTextColor: '#475569',
+        statusIcon: <XCircle size={12} color="#64748B" strokeWidth={2.2} />,
+        accentColor: '#64748B',
+        iconBgColor: '#F1F5F9',
+        icon: <XCircle size={19} color="#64748B" strokeWidth={2} />,
+        description: `Rejected onboarding application for "${entityName || 'facility'}".`,
+      };
+
+    case 'club.suspended':
+      return {
+        entityTitle: entityName || 'Club Facility',
+        categoryLabel: 'Club Status',
+        categoryBgColor: '#FEF3C7',
+        categoryTextColor: '#92400E',
+        statusLabel: 'Suspended',
+        statusBgColor: '#FEE2E2',
+        statusTextColor: '#B91C1C',
+        statusIcon: <AlertTriangle size={12} color="#DC2626" strokeWidth={2.2} />,
+        accentColor: '#DC2626',
+        iconBgColor: '#FEE2E2',
+        icon: <AlertTriangle size={19} color="#DC2626" strokeWidth={2} />,
+        description: `Suspended facility access for "${entityName || 'club'}". Bookings and portal access paused.`,
+      };
+
+    case 'club.reactivated':
+      return {
+        entityTitle: entityName || 'Club Facility',
+        categoryLabel: 'Club Status',
+        categoryBgColor: '#FEF3C7',
+        categoryTextColor: '#92400E',
+        statusLabel: 'Reactivated',
+        statusBgColor: '#E8F6EC',
+        statusTextColor: '#15803D',
+        statusIcon: <CheckCircle2 size={12} color="#15803D" strokeWidth={2.2} />,
+        accentColor: '#D97706',
+        iconBgColor: '#E8F6EC',
+        icon: <Building2 size={19} color="#15803D" strokeWidth={2} />,
+        description: `Restored active operational access for "${entityName || 'club'}".`,
+      };
+
     case 'platform_settings.updated': {
       const changedKeys = Array.isArray(details.changed_keys) ? details.changed_keys : [];
       const friendlyKeys = changedKeys.map(
@@ -209,84 +265,54 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
       const keySummary = friendlyKeys.length > 0 ? friendlyKeys.join(', ') : 'runtime parameters';
       return {
         entityTitle: entityName || 'Global Platform Settings',
-        badgeLabel: 'Settings Updated',
-        badgeTextColor: '#92400E',
-        badgeBgColor: '#FEF3C7',
-        categoryName: 'Settings & Support',
-        narrative: `Modified platform configuration (${keySummary}).`,
-        icon: <SlidersHorizontal size={14} color="#D97706" />,
-        iconBg: '#FEF3C7',
+        categoryLabel: 'Settings & Support',
+        categoryBgColor: '#F3E8FF',
+        categoryTextColor: '#6B21A8',
+        statusLabel: isFailure ? 'Failed' : 'Updated',
+        statusBgColor: isFailure ? '#FEE2E2' : '#E0F2FE',
+        statusTextColor: isFailure ? '#B91C1C' : '#1D4ED8',
+        statusIcon: isFailure ? (
+          <AlertTriangle size={12} color="#B91C1C" strokeWidth={2.2} />
+        ) : (
+          <RefreshCw size={11.5} color="#1D4ED8" strokeWidth={2.2} />
+        ),
+        accentColor: '#9333EA',
+        iconBgColor: '#F3E8FF',
+        icon: <SlidersHorizontal size={19} color="#7C3AED" strokeWidth={2} />,
+        description: `Updated platform configuration (${keySummary}).`,
       };
     }
-
-    case 'club_application.approved':
-      return {
-        entityTitle: entityName || 'Club Application',
-        badgeLabel: 'Approved',
-        badgeTextColor: '#176F5B',
-        badgeBgColor: '#E4F4EC',
-        categoryName: 'Applications',
-        narrative: `Approved onboarding application for "${entityName || 'facility'}" and provisioned club access.`,
-        icon: <FileCheck size={14} color="#176F5B" />,
-        iconBg: '#E4F4EC',
-      };
-
-    case 'club_application.rejected':
-      return {
-        entityTitle: entityName || 'Club Application',
-        badgeLabel: 'Rejected',
-        badgeTextColor: '#475569',
-        badgeBgColor: '#F1F5F9',
-        categoryName: 'Applications',
-        narrative: `Rejected club onboarding application for "${entityName || 'facility'}".`,
-        icon: <XCircle size={14} color="#64748B" />,
-        iconBg: '#F1F5F9',
-      };
-
-    case 'club.suspended':
-      return {
-        entityTitle: entityName || 'Club Facility',
-        badgeLabel: 'Suspended',
-        badgeTextColor: '#B91C1C',
-        badgeBgColor: '#FEE2E2',
-        categoryName: 'Club Status',
-        narrative: `Suspended facility access for "${entityName || 'club'}". Bookings and member access paused.`,
-        icon: <AlertTriangle size={14} color="#DC2626" />,
-        iconBg: '#FEE2E2',
-      };
-
-    case 'club.reactivated':
-      return {
-        entityTitle: entityName || 'Club Facility',
-        badgeLabel: 'Reactivated',
-        badgeTextColor: '#176F5B',
-        badgeBgColor: '#E4F4EC',
-        categoryName: 'Club Status',
-        narrative: `Restored active facility access for "${entityName || 'club'}".`,
-        icon: <CheckCircle2 size={14} color="#176F5B" />,
-        iconBg: '#E4F4EC',
-      };
 
     case 'support_ticket.status_updated':
     case 'support_ticket.replied':
     case 'support_ticket.assigned': {
-      const labelMap: Record<string, string> = {
-        'support_ticket.status_updated': 'Status Updated',
-        'support_ticket.replied': 'Ticket Replied',
-        'support_ticket.assigned': 'Ticket Assigned',
-      };
+      const statusLabel = isFailure
+        ? 'Failed'
+        : action === 'support_ticket.replied'
+        ? 'Replied'
+        : action === 'support_ticket.assigned'
+        ? 'Assigned'
+        : 'Updated';
       return {
         entityTitle: entityName || 'Support Ticket',
-        badgeLabel: labelMap[action] || 'Ticket Updated',
-        badgeTextColor: '#6D28D9',
-        badgeBgColor: '#F3E8FF',
-        categoryName: 'Settings & Support',
-        narrative:
+        categoryLabel: 'Settings & Support',
+        categoryBgColor: '#F3E8FF',
+        categoryTextColor: '#6B21A8',
+        statusLabel,
+        statusBgColor: isFailure ? '#FEE2E2' : '#E0F2FE',
+        statusTextColor: isFailure ? '#B91C1C' : '#1D4ED8',
+        statusIcon: isFailure ? (
+          <AlertTriangle size={12} color="#B91C1C" strokeWidth={2.2} />
+        ) : (
+          <RefreshCw size={11.5} color="#1D4ED8" strokeWidth={2.2} />
+        ),
+        accentColor: '#9333EA',
+        iconBgColor: '#F3E8FF',
+        icon: <LifeBuoy size={19} color="#7C3AED" strokeWidth={2} />,
+        description:
           details.changes && Array.isArray(details.changes)
             ? `Updated ticket: ${details.changes.join('; ')}.`
-            : `Updated support ticket "${entityName || item.entity_id}".`,
-        icon: <LifeBuoy size={14} color="#7C3AED" />,
-        iconBg: '#F3E8FF',
+            : `Processed administrative update on ticket "${entityName || item.entity_id}".`,
       };
     }
 
@@ -294,17 +320,24 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
     case 'staff_role.reassigned': {
       const roleVal = details.role ? String(details.role).replace(/_/g, ' ') : 'staff role';
       return {
-        entityTitle: entityName || 'Staff Member',
-        badgeLabel: action === 'staff_role.assigned' ? 'Role Assigned' : 'Role Updated',
-        badgeTextColor: '#0E7490',
-        badgeBgColor: '#E0F2FE',
-        categoryName: 'Club Roles',
-        narrative:
+        entityTitle:
           action === 'staff_role.assigned'
-            ? `Assigned ${roleVal} membership to ${entityName || 'staff account'}.`
-            : `Updated staff role (${roleVal}) for ${entityName || 'staff account'}.`,
-        icon: <Users size={14} color="#0284C7" />,
-        iconBg: '#E0F2FE',
+            ? entityName || 'Staff Role Assigned'
+            : entityName || 'Staff Role Reassigned',
+        categoryLabel: 'Club Roles',
+        categoryBgColor: '#FEF3C7',
+        categoryTextColor: '#92400E',
+        statusLabel: 'Updated',
+        statusBgColor: '#E0F2FE',
+        statusTextColor: '#1D4ED8',
+        statusIcon: <RefreshCw size={11.5} color="#1D4ED8" strokeWidth={2.2} />,
+        accentColor: '#D97706',
+        iconBgColor: '#FEF6E6',
+        icon: <Users size={19} color="#D97706" strokeWidth={2} />,
+        description:
+          action === 'staff_role.assigned'
+            ? `Assigned a ${roleVal} role to ${entityName || 'a club member'}.`
+            : `Updated ${roleVal} assignment for ${entityName || 'a club member'}.`,
       };
     }
 
@@ -318,14 +351,23 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
           ? 'Deleted'
           : 'Updated';
       return {
-        entityTitle: entityName || 'Custom Club Role',
-        badgeLabel: `Role ${verb}`,
-        badgeTextColor: '#0E7490',
-        badgeBgColor: '#E0F2FE',
-        categoryName: 'Club Roles',
-        narrative: `${verb} custom club role "${entityName || 'role'}".`,
-        icon: <ShieldCheck size={14} color="#0284C7" />,
-        iconBg: '#E0F2FE',
+        entityTitle: entityName || `Custom Role ${verb}`,
+        categoryLabel: 'Club Roles',
+        categoryBgColor: '#FEF3C7',
+        categoryTextColor: '#92400E',
+        statusLabel: verb,
+        statusBgColor: verb === 'Deleted' ? '#FEE2E2' : '#E0F2FE',
+        statusTextColor: verb === 'Deleted' ? '#B91C1C' : '#1D4ED8',
+        statusIcon:
+          verb === 'Deleted' ? (
+            <XCircle size={12} color="#B91C1C" strokeWidth={2.2} />
+          ) : (
+            <RefreshCw size={11.5} color="#1D4ED8" strokeWidth={2.2} />
+          ),
+        accentColor: '#2563EB',
+        iconBgColor: '#E0F2FE',
+        icon: <ShieldCheck size={19} color="#2563EB" strokeWidth={2} />,
+        description: `${verb} custom club role "${entityName || 'role'}".`,
       };
     }
 
@@ -337,42 +379,58 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
           .replace(/_/g, ' ')
           .replace(/\b\w/g, (c) => c.toUpperCase());
 
-      let categoryName = 'System';
-      let iconColor = '#176F5B';
-      let iconBg = '#E4F4EC';
-      let iconNode: React.ReactNode = <Clock size={14} color={iconColor} />;
+      let categoryLabel = 'System';
+      let categoryBgColor = '#F1F5F9';
+      let categoryTextColor = '#334155';
+      let accentColor = '#16A34A';
+      let iconBgColor = '#E8F6EC';
+      let iconNode: React.ReactNode = <Clock size={19} color="#15803D" strokeWidth={2} />;
 
       if (entityType === 'club') {
-        categoryName = 'Club Status';
-        iconColor = '#D97706';
-        iconBg = '#FEF3C7';
-        iconNode = <Building2 size={14} color={iconColor} />;
+        categoryLabel = 'Club Status';
+        categoryBgColor = '#FEF3C7';
+        categoryTextColor = '#92400E';
+        accentColor = '#D97706';
+        iconBgColor = '#FEF3C7';
+        iconNode = <Building2 size={19} color="#D97706" strokeWidth={2} />;
       } else if (entityType === 'club_application') {
-        categoryName = 'Applications';
-        iconColor = '#176F5B';
-        iconBg = '#E4F4EC';
-        iconNode = <FileText size={14} color={iconColor} />;
+        categoryLabel = 'Applications';
+        accentColor = '#16A34A';
+        iconBgColor = '#E8F6EC';
+        iconNode = <FileText size={19} color="#15803D" strokeWidth={2} />;
       } else if (entityType === 'platform_settings' || entityType === 'support_ticket') {
-        categoryName = 'Settings & Support';
-        iconColor = '#7C3AED';
-        iconBg = '#F3E8FF';
-        iconNode = <LifeBuoy size={14} color={iconColor} />;
+        categoryLabel = 'Settings & Support';
+        categoryBgColor = '#F3E8FF';
+        categoryTextColor = '#6B21A8';
+        accentColor = '#9333EA';
+        iconBgColor = '#F3E8FF';
+        iconNode = <LifeBuoy size={19} color="#7C3AED" strokeWidth={2} />;
       } else if (entityType === 'club_membership' || entityType === 'club_custom_role') {
-        categoryName = 'Club Roles';
-        iconColor = '#0284C7';
-        iconBg = '#E0F2FE';
-        iconNode = <Users size={14} color={iconColor} />;
+        categoryLabel = 'Club Roles';
+        categoryBgColor = '#FEF3C7';
+        categoryTextColor = '#92400E';
+        accentColor = '#2563EB';
+        iconBgColor = '#E0F2FE';
+        iconNode = <Users size={19} color="#2563EB" strokeWidth={2} />;
       }
 
       return {
         entityTitle: entityName || fallbackLabel,
-        badgeLabel: fallbackLabel,
-        badgeTextColor: '#334155',
-        badgeBgColor: '#F1F5F9',
-        categoryName,
-        narrative: `Executed ${fallbackLabel.toLowerCase()} on "${entityName || item.entity_id}".`,
+        categoryLabel,
+        categoryBgColor,
+        categoryTextColor,
+        statusLabel: isFailure ? 'Failed' : fallbackLabel,
+        statusBgColor: isFailure ? '#FEE2E2' : '#E0F2FE',
+        statusTextColor: isFailure ? '#B91C1C' : '#1D4ED8',
+        statusIcon: isFailure ? (
+          <AlertTriangle size={12} color="#B91C1C" strokeWidth={2.2} />
+        ) : (
+          <CheckCircle2 size={12} color="#1D4ED8" strokeWidth={2.2} />
+        ),
+        accentColor,
+        iconBgColor,
         icon: iconNode,
-        iconBg,
+        description: `Executed ${fallbackLabel.toLowerCase()} on "${entityName || item.entity_id}".`,
       };
     }
   }
@@ -399,6 +457,8 @@ export default function PlatformAuditLogScreen() {
   const pageSize = 25;
 
   const isDesktopOrTablet = width >= 768;
+  const isUltraNarrow = width < 350;
+  const showInlineMetaDivider = width >= 380;
 
   const [logs, setLogs] = useState<PlatformAuditLogItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -410,7 +470,7 @@ export default function PlatformAuditLogScreen() {
   const [actorOptions, setActorOptions] = useState<PlatformAuditActorOption[]>([]);
   const [availableActions, setAvailableActions] = useState<PlatformAuditActionOption[]>([]);
 
-  // Applied filter state
+  // Applied filters
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [dateRange, setDateRange] = useState<DateRangePreset>('all');
   const [customFromDate, setCustomFromDate] = useState('');
@@ -421,7 +481,7 @@ export default function PlatformAuditLogScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  // Structured Filter Form Modal state
+  // Structured filter panel state
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
   const [activePicker, setActivePicker] = useState<ActivePickerKind>(null);
   const [pickerSearch, setPickerSearch] = useState('');
@@ -438,12 +498,8 @@ export default function PlatformAuditLogScreen() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Expanded long-text cards
-  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
-
-  // Detail inspection modal & 3-dots quick sheet
+  // Detail modal
   const [selectedLog, setSelectedLog] = useState<PlatformAuditLogItem | null>(null);
-  const [menuLog, setMenuLog] = useState<PlatformAuditLogItem | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -514,21 +570,27 @@ export default function PlatformAuditLogScreen() {
     fetchLogs(false, page);
   }, [fetchLogs, page]);
 
-  // Accurate scoped category counts
+  // Scoped category counts matching actual backend classifications
   const categoryCounts = useMemo(() => {
     if (serverCategoryCounts) {
       return {
         all: serverCategoryCounts.all ?? total,
         applications: serverCategoryCounts.applications ?? 0,
+        roles: serverCategoryCounts.roles ?? 0,
         club_status: serverCategoryCounts.club_status ?? 0,
         settings_support: serverCategoryCounts.settings_support ?? 0,
-        roles: serverCategoryCounts.roles ?? 0,
       };
     }
 
     const apps =
       (actionCounts['club_application.approved'] || 0) +
       (actionCounts['club_application.rejected'] || 0);
+    const roles =
+      (actionCounts['staff_role.assigned'] || 0) +
+      (actionCounts['staff_role.reassigned'] || 0) +
+      (actionCounts['custom_role.created'] || 0) +
+      (actionCounts['custom_role.updated'] || 0) +
+      (actionCounts['custom_role.deleted'] || 0);
     const clubs =
       (actionCounts['club.suspended'] || 0) + (actionCounts['club.reactivated'] || 0);
     const settingsSupport =
@@ -536,35 +598,33 @@ export default function PlatformAuditLogScreen() {
       (actionCounts['support_ticket.status_updated'] || 0) +
       (actionCounts['support_ticket.replied'] || 0) +
       (actionCounts['support_ticket.assigned'] || 0);
-    const roles =
-      (actionCounts['staff_role.assigned'] || 0) +
-      (actionCounts['staff_role.reassigned'] || 0) +
-      (actionCounts['custom_role.created'] || 0) +
-      (actionCounts['custom_role.updated'] || 0) +
-      (actionCounts['custom_role.deleted'] || 0);
     const sum = Object.values(actionCounts).reduce((a, b) => a + b, 0);
 
     return {
       all: sum || total,
       applications: apps,
+      roles,
       club_status: clubs,
       settings_support: settingsSupport,
-      roles,
     };
   }, [serverCategoryCounts, actionCounts, total]);
 
-  // Show only meaningful non-zero categories in the compact summary
-  const meaningfulSummaryBreakdown = useMemo(() => {
-    const items: { key: string; label: string; count: number }[] = [
-      { key: 'applications', label: 'Applications', count: categoryCounts.applications },
-      { key: 'club_status', label: 'Club Status', count: categoryCounts.club_status },
-      { key: 'settings_support', label: 'Settings & Support', count: categoryCounts.settings_support },
-      { key: 'roles', label: 'Club Roles', count: categoryCounts.roles },
-    ];
-    return items.filter((item) => item.count > 0);
-  }, [categoryCounts]);
+  const summaryCategoryRows = useMemo(
+    () => [
+      { key: 'applications', label: 'Applications', dotColor: '#16A34A', count: categoryCounts.applications },
+      { key: 'roles', label: 'Club Roles', dotColor: '#2563EB', count: categoryCounts.roles },
+      { key: 'club_status', label: 'Club Status', dotColor: '#D97706', count: categoryCounts.club_status },
+      {
+        key: 'settings_support',
+        label: 'Settings & Support',
+        dotColor: '#9333EA',
+        count: categoryCounts.settings_support,
+      },
+    ],
+    [categoryCounts]
+  );
 
-  // Dynamic action options from backend `available_actions` (with safe fallback from actionCounts)
+  // Action options dynamically populated from backend `available_actions`
   const resolvedActionOptions = useMemo(() => {
     const list: { value: string; label: string }[] = [{ value: 'all', label: 'All Actions' }];
     const seen = new Set<string>(['all']);
@@ -675,7 +735,7 @@ export default function PlatformAuditLogScreen() {
       navigator.clipboard.writeText(text);
     }
     setCopiedNotice(`Copied ${label}`);
-    setTimeout(() => setCopiedNotice(null), 2500);
+    setTimeout(() => setCopiedNotice(null), 2200);
   };
 
   const getDateSummaryLabel = (preset: DateRangePreset, fromStr: string, toStr: string) => {
@@ -706,10 +766,6 @@ export default function PlatformAuditLogScreen() {
   const startItem = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const endItem = Math.min(page * pageSize, total);
 
-  const toggleExpandCard = (id: string) => {
-    setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
-  };
-
   const maxFilterSheetHeight = Math.min(
     Math.round(height * 0.86),
     height - insets.top - 24
@@ -738,11 +794,7 @@ export default function PlatformAuditLogScreen() {
       for (const act of actorOptions) {
         const name = act.actor_name?.trim() || act.actor_email;
         const email = act.actor_email;
-        if (
-          !q ||
-          name.toLowerCase().includes(q) ||
-          email.toLowerCase().includes(q)
-        ) {
+        if (!q || name.toLowerCase().includes(q) || email.toLowerCase().includes(q)) {
           items.push({
             value: email,
             label: name,
@@ -786,58 +838,56 @@ export default function PlatformAuditLogScreen() {
         }
         ListHeaderComponent={
           <View style={styles.headerContainer}>
-            {/* Intro line */}
+            {/* Intro Subtitle */}
             <View style={styles.introSection}>
               <AppText style={styles.introText}>
                 Review administrative actions and platform changes
               </AppText>
             </View>
 
-            {/* B. Single Compact Activity Summary */}
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryPrimaryRow}>
-                <View style={styles.summaryPrimaryLeft}>
-                  <View style={styles.summaryIconBox}>
-                    <History size={16} color="#176F5B" strokeWidth={2.2} />
-                  </View>
-                  <View style={styles.summaryTitleCol}>
-                    <AppText style={styles.summaryPrimaryLabel}>
-                      Total Recorded Events
-                    </AppText>
-                    {hasAnyActiveFilter && (
-                      <AppText style={styles.summaryScopeHint}>Matching active filters</AppText>
-                    )}
-                  </View>
+            {/* Two-Section Spacious Audit Metrics Summary Card */}
+            <View style={[styles.summaryCard, isUltraNarrow && styles.summaryCardStacked]}>
+              {/* Left Section: Clipboard Icon + Total Events */}
+              <View style={[styles.summaryLeftSection, isUltraNarrow && styles.summaryLeftStacked]}>
+                <View style={styles.summaryIconBox}>
+                  <ClipboardList size={22} color="#16A34A" strokeWidth={2} />
                 </View>
-                <AppText style={styles.summaryPrimaryValue}>{categoryCounts.all}</AppText>
+                <View style={styles.summaryTotalCol}>
+                  <AppText style={styles.summaryTotalLabel}>Total Events</AppText>
+                  <AppText style={styles.summaryTotalValue}>{categoryCounts.all}</AppText>
+                </View>
               </View>
 
-              {meaningfulSummaryBreakdown.length > 0 && (
-                <>
-                  <View style={styles.summaryDivider} />
-                  <View style={styles.breakdownRow}>
-                    {meaningfulSummaryBreakdown.map((cat) => (
-                      <View key={cat.key} style={styles.breakdownItem}>
-                        <AppText style={styles.breakdownValue}>{cat.count}</AppText>
-                        <AppText style={styles.breakdownLabel}>{cat.label}</AppText>
-                      </View>
-                    ))}
+              {/* Subtle Vertical (or Horizontal when stacked) Divider */}
+              <View
+                style={isUltraNarrow ? styles.summaryHorizontalDivider : styles.summaryVerticalDivider}
+              />
+
+              {/* Right Section: Color-Coded Category Rows */}
+              <View style={styles.summaryRightSection}>
+                {summaryCategoryRows.map((row) => (
+                  <View key={row.key} style={styles.summaryCategoryRow}>
+                    <View style={styles.summaryCategoryLeft}>
+                      <View style={[styles.categoryDot, { backgroundColor: row.dotColor }]} />
+                      <AppText style={styles.summaryCategoryLabel}>{row.label}</AppText>
+                    </View>
+                    <AppText style={styles.summaryCategoryCount}>{row.count}</AppText>
                   </View>
-                </>
-              )}
+                ))}
+              </View>
             </View>
 
-            {/* C. Clean Search Row + Compact Filter Button (No category tabs here) */}
+            {/* Search Input & Separate Green-Accented Filter Button */}
             <View style={styles.searchRow}>
               <SearchInput
                 containerStyle={styles.searchBar}
                 inputStyle={styles.searchInput}
-                iconSize={16}
+                iconSize={17}
                 iconColor="#94A3B8"
                 iconStyle={styles.searchIcon}
                 clearIconSize={15}
                 clearIconColor="#94A3B8"
-                placeholder="Search club, admin, action, or reason"
+                placeholder="Search by club, admin, action, or reason"
                 placeholderTextColor="#94A3B8"
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -848,17 +898,14 @@ export default function PlatformAuditLogScreen() {
               <TouchableOpacity
                 style={[
                   styles.filterIconButton,
-                  activeFilterCount > 0 && styles.filterIconButtonHighlighted,
+                  activeFilterCount > 0 && styles.filterIconButtonActive,
                 ]}
                 onPress={openFilterModal}
                 activeOpacity={0.75}
                 accessibilityLabel="Filter Audit Log"
                 accessibilityRole="button"
               >
-                <SlidersHorizontal
-                  size={17}
-                  color={activeFilterCount > 0 ? '#176F5B' : '#475569'}
-                />
+                <SlidersHorizontal size={18} color="#15803D" strokeWidth={2} />
                 {activeFilterCount > 0 && (
                   <View style={styles.filterCountDot}>
                     <AppText style={styles.filterCountDotText}>{activeFilterCount}</AppText>
@@ -884,7 +931,7 @@ export default function PlatformAuditLogScreen() {
                       <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Date: {getDateSummaryLabel(dateRange, customFromDate, customToDate)}
                       </AppText>
-                      <X size={12} color="#176F5B" />
+                      <X size={12} color="#15803D" />
                     </TouchableOpacity>
                   )}
 
@@ -899,7 +946,7 @@ export default function PlatformAuditLogScreen() {
                       <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Category: {CATEGORY_OPTIONS.find((c) => c.value === categoryFilter)?.label}
                       </AppText>
-                      <X size={12} color="#176F5B" />
+                      <X size={12} color="#15803D" />
                     </TouchableOpacity>
                   )}
 
@@ -914,7 +961,7 @@ export default function PlatformAuditLogScreen() {
                       <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Action: {getActionLabel(actionFilter)}
                       </AppText>
-                      <X size={12} color="#176F5B" />
+                      <X size={12} color="#15803D" />
                     </TouchableOpacity>
                   )}
 
@@ -929,7 +976,7 @@ export default function PlatformAuditLogScreen() {
                       <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Admin: {actorFilter}
                       </AppText>
-                      <X size={12} color="#176F5B" />
+                      <X size={12} color="#15803D" />
                     </TouchableOpacity>
                   )}
 
@@ -944,7 +991,7 @@ export default function PlatformAuditLogScreen() {
                       <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Outcome: {outcomeFilter === 'success' ? 'Success' : 'Failure / Error'}
                       </AppText>
-                      <X size={12} color="#176F5B" />
+                      <X size={12} color="#15803D" />
                     </TouchableOpacity>
                   )}
 
@@ -956,7 +1003,7 @@ export default function PlatformAuditLogScreen() {
                       <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Search: &quot;{debouncedSearch}&quot;
                       </AppText>
-                      <X size={12} color="#176F5B" />
+                      <X size={12} color="#15803D" />
                     </TouchableOpacity>
                   )}
                 </View>
@@ -972,7 +1019,7 @@ export default function PlatformAuditLogScreen() {
               </View>
             )}
 
-            {/* D. Recent Activity Section Heading + Matching Results Count */}
+            {/* Recent Activity Section Heading + Matching Results Count */}
             <View style={styles.sectionHeaderRow}>
               <AppText style={styles.sectionHeading}>Recent Activity</AppText>
               <AppText style={styles.sectionCountText}>
@@ -1004,19 +1051,9 @@ export default function PlatformAuditLogScreen() {
         }
         renderItem={({ item }) => {
           const pres = getEventPresentation(item);
-          const dateInfo = formatAuditDate(item.created_at);
-          const cleanReason = cleanReasonText(item.reason);
-          const isExpanded = Boolean(expandedCardIds[item.id]);
-          const isLongNarrative = pres.narrative.length > 150;
-          const isLongReason = Boolean(cleanReason && cleanReason.length > 140);
-          const hasExpandableText = isLongNarrative || isLongReason;
-
-          const actorDisplay =
-            item.actor_name &&
-            item.actor_email &&
-            item.actor_name.trim().toLowerCase() !== item.actor_email.trim().toLowerCase()
-              ? `${item.actor_name.trim()} (${item.actor_email.trim()})`
-              : item.actor_name?.trim() || item.actor_email?.trim() || null;
+          const formattedDate = formatAuditDate(item.created_at);
+          const actorLabel =
+            item.actor_name?.trim() || item.actor_email?.trim() || 'Platform Administrator';
 
           return (
             <TouchableOpacity
@@ -1024,90 +1061,74 @@ export default function PlatformAuditLogScreen() {
               onPress={() => setSelectedLog(item)}
               activeOpacity={0.85}
               accessibilityRole="button"
-              accessibilityLabel={`${pres.badgeLabel}: ${pres.entityTitle}`}
+              accessibilityLabel={`${pres.entityTitle}: ${pres.statusLabel}`}
             >
-              {/* 1. Action status and category + more-actions menu */}
-              <View style={styles.cardTopRow}>
-                <View style={styles.cardTopLeft}>
-                  <View style={[styles.cardIconBox, { backgroundColor: pres.iconBg }]}>
-                    {pres.icon}
-                  </View>
+              {/* Slim Colored Vertical Left Accent Bar */}
+              <View style={[styles.cardAccentBar, { backgroundColor: pres.accentColor }]} />
 
-                  <View style={[styles.actionBadge, { backgroundColor: pres.badgeBgColor }]}>
-                    <AppText style={[styles.actionBadgeText, { color: pres.badgeTextColor }]}>
-                      {pres.badgeLabel}
-                    </AppText>
-                  </View>
-
-                  <AppText style={styles.cardCategoryText} numberOfLines={1}>
-                    · {pres.categoryName}
-                  </AppText>
+              {/* Main Content Area */}
+              <View style={styles.cardMainRow}>
+                {/* Left Icon in Light-Tinted Rounded Square */}
+                <View style={[styles.cardIconBox, { backgroundColor: pres.iconBgColor }]}>
+                  {pres.icon}
                 </View>
 
-                <TouchableOpacity
-                  style={styles.moreButton}
-                  onPress={(e) => {
-                    e?.stopPropagation?.();
-                    setMenuLog(item);
-                  }}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityLabel={`Actions for ${pres.entityTitle}`}
-                >
-                  <MoreVertical size={17} color="#64748B" />
-                </TouchableOpacity>
-              </View>
-
-              {/* 2 & 3. Affected entity name + short readable description */}
-              <View style={styles.cardMiddle}>
-                <AppText style={styles.eventTitle}>{pres.entityTitle}</AppText>
-                <AppText
-                  style={styles.narrativeText}
-                  numberOfLines={hasExpandableText && !isExpanded ? 3 : undefined}
-                >
-                  {pres.narrative}
-                </AppText>
-              </View>
-
-              {/* 4, 5, 6. Timestamp, Administrator (if available), Reason (if available) */}
-              <View style={styles.cardFooter}>
-                <View style={styles.metaLine}>
-                  <Clock size={12.5} color="#64748B" style={styles.metaIcon} />
-                  <AppText style={styles.metaText}>{dateInfo.combined}</AppText>
-                </View>
-
-                {actorDisplay && (
-                  <View style={styles.metaLine}>
-                    <User size={12.5} color="#64748B" style={styles.metaIcon} />
-                    <AppText style={styles.metaActorText}>{actorDisplay}</AppText>
-                  </View>
-                )}
-
-                {cleanReason && (
-                  <View style={styles.reasonInlineWrap}>
-                    <AppText
-                      style={styles.reasonInlineText}
-                      numberOfLines={hasExpandableText && !isExpanded ? 3 : undefined}
+                {/* Right Text & Badges Column */}
+                <View style={styles.cardBodyCol}>
+                  {/* Title & Category Badge Row (stacks gracefully on ultra-narrow widths) */}
+                  <View style={[styles.titleCategoryRow, isUltraNarrow && styles.titleCategoryStacked]}>
+                    <AppText style={styles.eventTitle}>{pres.entityTitle}</AppText>
+                    <View
+                      style={[
+                        styles.categoryBadge,
+                        { backgroundColor: pres.categoryBgColor },
+                        isUltraNarrow && styles.categoryBadgeSelfStart,
+                      ]}
                     >
-                      <AppText style={styles.reasonInlineLabel}>Reason: </AppText>
-                      {cleanReason}
+                      <AppText
+                        style={[styles.categoryBadgeText, { color: pres.categoryTextColor }]}
+                      >
+                        {pres.categoryLabel}
+                      </AppText>
+                    </View>
+                  </View>
+
+                  {/* Status Badge */}
+                  <View
+                    style={[
+                      styles.statusBadge,
+                      { backgroundColor: pres.statusBgColor },
+                    ]}
+                  >
+                    {pres.statusIcon}
+                    <AppText style={[styles.statusBadgeText, { color: pres.statusTextColor }]}>
+                      {pres.statusLabel}
                     </AppText>
                   </View>
-                )}
 
-                {hasExpandableText && (
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e?.stopPropagation?.();
-                      toggleExpandCard(item.id);
-                    }}
-                    hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                    style={styles.expandToggleBtn}
-                  >
-                    <AppText style={styles.expandToggleText}>
-                      {isExpanded ? 'Show less' : 'Show more'}
-                    </AppText>
-                  </TouchableOpacity>
-                )}
+                  {/* Readable Description */}
+                  <AppText style={styles.descriptionText}>{pres.description}</AppText>
+                </View>
+              </View>
+
+              {/* Metadata Area Divider & Row */}
+              <View style={styles.metaDivider} />
+              <View style={styles.metaFooterRow}>
+                <View style={styles.metaItemsWrap}>
+                  <View style={styles.metaItem}>
+                    <Calendar size={13.5} color="#64748B" strokeWidth={1.9} />
+                    <AppText style={styles.metaText}>{formattedDate}</AppText>
+                  </View>
+
+                  {showInlineMetaDivider && <View style={styles.metaVerticalSep} />}
+
+                  <View style={styles.metaItem}>
+                    <User size={13.5} color="#64748B" strokeWidth={1.9} />
+                    <AppText style={styles.metaText}>{actorLabel}</AppText>
+                  </View>
+                </View>
+
+                <ChevronRight size={16} color="#64748B" strokeWidth={2} style={styles.cardChevron} />
               </View>
             </TouchableOpacity>
           );
@@ -1167,116 +1188,6 @@ export default function PlatformAuditLogScreen() {
           ) : null
         }
       />
-
-      {/* ─── 3-Dots Quick Actions Bottom Sheet ──────────────────────────────── */}
-      <Modal
-        visible={!!menuLog}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setMenuLog(null)}
-      >
-        <TouchableOpacity
-          style={styles.sheetOverlay}
-          activeOpacity={1}
-          onPress={() => setMenuLog(null)}
-        >
-          <View
-            style={[styles.sheetContainer, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetHeaderTitleGroup}>
-                <AppText style={styles.sheetTitle} numberOfLines={1}>
-                  {menuLog ? getEventPresentation(menuLog).entityTitle : 'Audit Record'}
-                </AppText>
-                <AppText style={styles.sheetSubtitle} numberOfLines={1}>
-                  Record ID: {menuLog?.id}
-                </AppText>
-              </View>
-              <TouchableOpacity
-                onPress={() => setMenuLog(null)}
-                style={styles.sheetCloseBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={18} color="#475569" />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.sheetBody}>
-              <TouchableOpacity
-                style={styles.sheetActionItem}
-                onPress={() => {
-                  const target = menuLog;
-                  setMenuLog(null);
-                  if (target) setSelectedLog(target);
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.sheetActionIcon, { backgroundColor: '#E4F4EC' }]}>
-                  <Eye size={18} color="#176F5B" />
-                </View>
-                <View style={styles.sheetActionTextCol}>
-                  <AppText style={styles.sheetActionLabel}>Inspect Event Details</AppText>
-                  <AppText style={styles.sheetActionDesc}>
-                    View state diffs, full actor info, and network context
-                  </AppText>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.sheetActionItem}
-                onPress={() => {
-                  if (menuLog) copyToClipboard(menuLog.id, 'Event ID');
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.sheetActionIcon, { backgroundColor: '#E0F2FE' }]}>
-                  <Copy size={18} color="#0284C7" />
-                </View>
-                <View style={styles.sheetActionTextCol}>
-                  <AppText style={styles.sheetActionLabel}>Copy Event ID</AppText>
-                  <AppText style={styles.sheetActionDesc}>{menuLog?.id}</AppText>
-                </View>
-              </TouchableOpacity>
-
-              {menuLog?.actor_email && (
-                <TouchableOpacity
-                  style={styles.sheetActionItem}
-                  onPress={() => {
-                    if (menuLog?.actor_email) {
-                      copyToClipboard(menuLog.actor_email, 'Admin Email');
-                    }
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.sheetActionIcon, { backgroundColor: '#F1F5F9' }]}>
-                    <User size={18} color="#475569" />
-                  </View>
-                  <View style={styles.sheetActionTextCol}>
-                    <AppText style={styles.sheetActionLabel}>Copy Admin Email</AppText>
-                    <AppText style={styles.sheetActionDesc}>{menuLog.actor_email}</AppText>
-                  </View>
-                </TouchableOpacity>
-              )}
-
-              {copiedNotice && (
-                <View style={styles.copiedToast}>
-                  <Check size={14} color="#176F5B" />
-                  <AppText style={styles.copiedToastText}>{copiedNotice}</AppText>
-                </View>
-              )}
-            </View>
-
-            <TouchableOpacity
-              style={styles.sheetCancelBtn}
-              onPress={() => setMenuLog(null)}
-              activeOpacity={0.7}
-            >
-              <AppText style={styles.sheetCancelBtnText}>Close</AppText>
-            </TouchableOpacity>
-          </View>
-        </TouchableOpacity>
-      </Modal>
 
       {/* ─── Structured Filter Form Sheet (Mobile Bottom Sheet / Desktop Modal) ── */}
       <Modal
@@ -1353,7 +1264,7 @@ export default function PlatformAuditLogScreen() {
                   showsVerticalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                 >
-                  {/* 1. Date Range */}
+                  {/* 1. Date range */}
                   <View style={styles.fieldGroup}>
                     <AppText style={styles.fieldLabel}>Date range</AppText>
                     <TouchableOpacity
@@ -1410,7 +1321,7 @@ export default function PlatformAuditLogScreen() {
                     {dateError && <AppText style={styles.dateErrorText}>{dateError}</AppText>}
                   </View>
 
-                  {/* 2. Event Category */}
+                  {/* 2. Event category */}
                   <View style={styles.fieldGroup}>
                     <AppText style={styles.fieldLabel}>Event category</AppText>
                     <TouchableOpacity
@@ -1431,7 +1342,7 @@ export default function PlatformAuditLogScreen() {
                     </TouchableOpacity>
                   </View>
 
-                  {/* 3. Action Type (Searchable Select) */}
+                  {/* 3. Action type */}
                   <View style={styles.fieldGroup}>
                     <AppText style={styles.fieldLabel}>Action type</AppText>
                     <TouchableOpacity
@@ -1451,7 +1362,7 @@ export default function PlatformAuditLogScreen() {
                     </TouchableOpacity>
                   </View>
 
-                  {/* 4. Administrator (Searchable Select) */}
+                  {/* 4. Administrator */}
                   <View style={styles.fieldGroup}>
                     <AppText style={styles.fieldLabel}>Administrator</AppText>
                     <TouchableOpacity
@@ -1471,7 +1382,7 @@ export default function PlatformAuditLogScreen() {
                     </TouchableOpacity>
                   </View>
 
-                  {/* 5. Execution Outcome */}
+                  {/* 5. Execution outcome */}
                   <View style={styles.fieldGroup}>
                     <AppText style={styles.fieldLabel}>Execution outcome</AppText>
                     <TouchableOpacity
@@ -1573,7 +1484,7 @@ export default function PlatformAuditLogScreen() {
                                 <AppText style={styles.pickerOptionSub}>{opt.sub}</AppText>
                               )}
                             </View>
-                            {isSelected && <Check size={16} color="#176F5B" strokeWidth={2.4} />}
+                            {isSelected && <Check size={16} color="#15803D" strokeWidth={2.4} />}
                           </TouchableOpacity>
                         );
                       })
@@ -1582,7 +1493,7 @@ export default function PlatformAuditLogScreen() {
                 </View>
               )}
 
-              {/* Sticky Footer (Always accessible at bottom of filter sheet) */}
+              {/* Sticky Footer */}
               {activePicker === null && (
                 <View
                   style={[
@@ -1618,7 +1529,7 @@ export default function PlatformAuditLogScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ─── Detailed Inspection Modal ─────────────────────────────────────── */}
+      {/* ─── Audit Event Details Modal ─────────────────────────────────────── */}
       <Modal
         visible={selectedLog !== null}
         animationType="fade"
@@ -1630,7 +1541,7 @@ export default function PlatformAuditLogScreen() {
             {selectedLog &&
               (() => {
                 const pres = getEventPresentation(selectedLog);
-                const dateInfo = formatAuditDate(selectedLog.created_at);
+                const formattedDate = formatAuditDate(selectedLog.created_at);
                 const cleanReason = cleanReasonText(selectedLog.reason);
                 const details = selectedLog.details || {};
                 const extraDetailEntries = Object.entries(details).filter(
@@ -1642,13 +1553,13 @@ export default function PlatformAuditLogScreen() {
                     <View style={styles.modalHeader}>
                       <View style={styles.modalHeaderTitleGroup}>
                         <View style={styles.modalTitleRow}>
-                          <View style={[styles.cardIconBox, { backgroundColor: pres.iconBg }]}>
+                          <View style={[styles.modalIconBox, { backgroundColor: pres.iconBgColor }]}>
                             {pres.icon}
                           </View>
                           <AppText style={styles.modalHeaderTitle}>{pres.entityTitle}</AppText>
                         </View>
                         <AppText style={styles.modalEventId}>
-                          {pres.badgeLabel} · {pres.categoryName} · {dateInfo.full}
+                          {pres.categoryLabel} · {pres.statusLabel} · {formattedDate}
                         </AppText>
                       </View>
                       <TouchableOpacity
@@ -1664,7 +1575,7 @@ export default function PlatformAuditLogScreen() {
                     <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
                       <View style={styles.modalBody}>
                         <View style={styles.modalSummaryCard}>
-                          <AppText style={styles.modalSummaryText}>{pres.narrative}</AppText>
+                          <AppText style={styles.modalSummaryText}>{pres.description}</AppText>
                           <View style={styles.modalOutcomeRow}>
                             <AppText style={styles.modalOutcomeLabel}>Outcome:</AppText>
                             <View
@@ -1672,7 +1583,7 @@ export default function PlatformAuditLogScreen() {
                                 styles.outcomeBadge,
                                 {
                                   backgroundColor:
-                                    selectedLog.outcome === 'success' ? '#E4F4EC' : '#FEE2E2',
+                                    selectedLog.outcome === 'success' ? '#E8F6EC' : '#FEE2E2',
                                 },
                               ]}
                             >
@@ -1681,7 +1592,7 @@ export default function PlatformAuditLogScreen() {
                                   styles.outcomeBadgeText,
                                   {
                                     color:
-                                      selectedLog.outcome === 'success' ? '#176F5B' : '#B91C1C',
+                                      selectedLog.outcome === 'success' ? '#15803D' : '#B91C1C',
                                   },
                                 ]}
                               >
@@ -1810,6 +1721,35 @@ export default function PlatformAuditLogScreen() {
                               </AppText>
                             </View>
                           </View>
+
+                          {/* Quick Copy Utility Actions */}
+                          <View style={styles.modalCopyRow}>
+                            <TouchableOpacity
+                              style={styles.copyChipBtn}
+                              onPress={() => copyToClipboard(selectedLog.id, 'Event UUID')}
+                            >
+                              <Copy size={13} color="#176F5B" />
+                              <AppText style={styles.copyChipText}>Copy Event UUID</AppText>
+                            </TouchableOpacity>
+                            {selectedLog.actor_email && (
+                              <TouchableOpacity
+                                style={styles.copyChipBtn}
+                                onPress={() =>
+                                  copyToClipboard(selectedLog.actor_email!, 'Admin Email')
+                                }
+                              >
+                                <Copy size={13} color="#176F5B" />
+                                <AppText style={styles.copyChipText}>Copy Admin Email</AppText>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+
+                          {copiedNotice && (
+                            <View style={styles.copiedToast}>
+                              <Check size={13} color="#15803D" />
+                              <AppText style={styles.copiedToastText}>{copiedNotice}</AppText>
+                            </View>
+                          )}
                         </View>
 
                         <View style={styles.boundaryCard}>
@@ -1859,101 +1799,120 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  // ─── Compact Activity Summary ──────────────────────────────────────────────
+  // ─── Two-Section Spacious Audit Metrics Summary Card ───────────────────────
   summaryCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    marginBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
     ...Platform.select({
       web: {
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+        boxShadow: '0 2px 6px rgba(15, 46, 40, 0.04)',
       },
       default: {
         elevation: 1,
       },
     }),
   },
-  summaryPrimaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
+  summaryCardStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
-  summaryPrimaryLeft: {
+  summaryLeftSection: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    minWidth: 0,
+    gap: 12,
+    flexShrink: 0,
+  },
+  summaryLeftStacked: {
+    paddingBottom: 2,
   },
   summaryIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#EAF6F0',
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: '#E8F6EC',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  summaryTitleCol: {
-    flex: 1,
-    minWidth: 0,
+  summaryTotalCol: {
+    gap: 2,
   },
-  summaryPrimaryLabel: {
-    fontSize: 14,
-    fontWeight: '700',
+  summaryTotalLabel: {
+    fontSize: 13,
+    fontWeight: '600',
     color: '#0F2E28',
-    lineHeight: 18,
+    lineHeight: 17,
   },
-  summaryScopeHint: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 1,
-  },
-  summaryPrimaryValue: {
-    fontSize: 22,
+  summaryTotalValue: {
+    fontSize: 28,
     fontWeight: '800',
     color: '#0F2E28',
-    letterSpacing: -0.3,
-    flexShrink: 0,
+    lineHeight: 32,
+    letterSpacing: -0.5,
   },
-  summaryDivider: {
+  summaryVerticalDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+    backgroundColor: '#EEF2F6',
+    marginHorizontal: 16,
+  },
+  summaryHorizontalDivider: {
     height: 1,
-    backgroundColor: '#F1F5F9',
-    marginVertical: 9,
+    backgroundColor: '#EEF2F6',
+    marginVertical: 12,
   },
-  breakdownRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    rowGap: 6,
-    columnGap: 14,
+  summaryRightSection: {
+    flex: 1,
+    minWidth: 0,
+    gap: 8,
   },
-  breakdownItem: {
+  summaryCategoryRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  breakdownValue: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F2E28',
-  },
-  breakdownLabel: {
-    fontSize: 12.5,
-    color: '#5E736E',
-    fontWeight: '500',
-  },
-
-  // ─── Search Row & Filter Trigger ───────────────────────────────────────────
-  searchRow: {
+  summaryCategoryLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 12,
+    flex: 1,
+    minWidth: 0,
+  },
+  categoryDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    flexShrink: 0,
+  },
+  summaryCategoryLabel: {
+    fontSize: 13,
+    color: '#475569',
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  summaryCategoryCount: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0F2E28',
+    flexShrink: 0,
+  },
+
+  // ─── Search Row & Green Filter Button ──────────────────────────────────────
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 16,
     width: '100%',
   },
   searchBar: {
@@ -1962,14 +1921,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: 10,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     height: 44,
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 1px 2px rgba(15, 46, 40, 0.03)',
+      },
+      default: {
+        elevation: 1,
+      },
+    }),
   },
   searchIcon: {
-    marginRight: 7,
+    marginRight: 8,
     flexShrink: 0,
   },
   searchInput: {
@@ -1988,18 +1955,18 @@ const styles = StyleSheet.create({
   filterIconButton: {
     width: 44,
     height: 44,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 10,
+    backgroundColor: '#E8F6EC',
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#CBEBD4',
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
     flexShrink: 0,
   },
-  filterIconButtonHighlighted: {
-    borderColor: '#176F5B',
-    backgroundColor: '#EAF6F0',
+  filterIconButtonActive: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#16A34A',
   },
   filterCountDot: {
     position: 'absolute',
@@ -2008,7 +1975,7 @@ const styles = StyleSheet.create({
     minWidth: 17,
     height: 17,
     borderRadius: 9,
-    backgroundColor: '#176F5B',
+    backgroundColor: '#15803D',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
@@ -2020,13 +1987,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
   },
+
   activeFiltersWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 12,
+    marginBottom: 14,
     width: '100%',
   },
   activeFilterPillsRow: {
@@ -2040,7 +2008,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#E4F4EC',
+    backgroundColor: '#E8F6EC',
     borderRadius: 14,
     paddingHorizontal: 9,
     paddingVertical: 5,
@@ -2049,13 +2017,13 @@ const styles = StyleSheet.create({
   activeFilterPillText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#176F5B',
+    color: '#15803D',
     flexShrink: 1,
   },
   clearAllText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#176F5B',
+    color: '#15803D',
     textDecorationLine: 'underline',
   },
 
@@ -2064,89 +2032,83 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   sectionHeading: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 17,
+    fontWeight: '800',
     color: '#0F2E28',
     letterSpacing: -0.2,
   },
   sectionCountText: {
-    fontSize: 12.5,
-    fontWeight: '600',
+    fontSize: 13,
+    fontWeight: '500',
     color: '#64748B',
   },
 
-  // ─── Audit Activity Cards ──────────────────────────────────────────────────
+  // ─── Reference-Matched Activity Cards ──────────────────────────────────────
   logCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    padding: 14,
-    marginBottom: 10,
+    paddingTop: 14,
+    paddingBottom: 12,
+    paddingRight: 14,
+    paddingLeft: 16,
+    marginBottom: 12,
     width: '100%',
+    position: 'relative',
+    overflow: 'hidden',
     ...Platform.select({
       web: {
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+        boxShadow: '0 2px 6px rgba(15, 46, 40, 0.04)',
       },
       default: {
         elevation: 1,
       },
     }),
   },
-  cardTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-    gap: 6,
+  cardAccentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 10,
+    bottom: 10,
+    width: 3.5,
+    borderTopRightRadius: 4,
+    borderBottomRightRadius: 4,
   },
-  cardTopLeft: {
+  cardMainRow: {
     flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  cardIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 7,
+    justifyContent: 'center',
+    flexShrink: 0,
+    marginTop: 2,
+  },
+  cardBodyCol: {
     flex: 1,
     minWidth: 0,
   },
-  cardIconBox: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
+  titleCategoryRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  actionBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  actionBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  cardCategoryText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#64748B',
-    flexShrink: 1,
-  },
-  moreButton: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    marginRight: -4,
-  },
-  cardMiddle: {
-    marginTop: 10,
-    gap: 3,
+  titleCategoryStacked: {
+    flexDirection: 'column',
+    gap: 4,
   },
   eventTitle: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 15.5,
     fontWeight: '700',
     color: '#0F2E28',
@@ -2159,10 +2121,38 @@ const styles = StyleSheet.create({
       },
     }),
   },
-  narrativeText: {
+  categoryBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 3.5,
+    borderRadius: 12,
+    flexShrink: 0,
+  },
+  categoryBadgeSelfStart: {
+    alignSelf: 'flex-start',
+  },
+  categoryBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 12,
+    marginTop: 6,
+  },
+  statusBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  descriptionText: {
     fontSize: 13.5,
     color: '#334155',
-    lineHeight: 19,
+    lineHeight: 19.5,
+    marginTop: 8,
     flexWrap: 'wrap',
     ...Platform.select({
       web: {
@@ -2171,36 +2161,45 @@ const styles = StyleSheet.create({
       },
     }),
   },
-  cardFooter: {
-    marginTop: 10,
-    paddingTop: 9,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    gap: 4,
+  metaDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
+    marginTop: 12,
+    marginBottom: 10,
   },
-  metaLine: {
+  metaFooterRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  metaIcon: {
-    marginTop: 2,
-    flexShrink: 0,
+  metaItemsWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    rowGap: 6,
+    columnGap: 10,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  metaVerticalSep: {
+    width: 1,
+    height: 13,
+    backgroundColor: '#CBD5E1',
   },
   metaText: {
     fontSize: 12,
-    color: '#64748B',
-    lineHeight: 17,
-    flex: 1,
-    minWidth: 0,
-  },
-  metaActorText: {
-    fontSize: 12,
     color: '#475569',
     fontWeight: '500',
-    lineHeight: 17,
-    flex: 1,
-    minWidth: 0,
+    lineHeight: 16,
+    flexShrink: 1,
     ...Platform.select({
       web: {
         overflowWrap: 'anywhere',
@@ -2208,34 +2207,8 @@ const styles = StyleSheet.create({
       },
     }),
   },
-  reasonInlineWrap: {
-    marginTop: 2,
-  },
-  reasonInlineLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  reasonInlineText: {
-    fontSize: 12.5,
-    color: '#475569',
-    lineHeight: 18,
-    flexWrap: 'wrap',
-    ...Platform.select({
-      web: {
-        overflowWrap: 'anywhere',
-        wordBreak: 'break-word',
-      },
-    }),
-  },
-  expandToggleBtn: {
-    alignSelf: 'flex-start',
-    marginTop: 2,
-  },
-  expandToggleText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#176F5B',
+  cardChevron: {
+    flexShrink: 0,
   },
 
   emptyCard: {
@@ -2297,48 +2270,11 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
 
-  // ─── Quick Actions Bottom Sheet ────────────────────────────────────────────
-  sheetOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    justifyContent: 'flex-end',
-    ...Platform.select({
-      web: {
-        alignItems: 'center',
-      },
-    }),
-  },
-  sheetContainer: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 20,
-    paddingTop: 18,
-    width: '100%',
-    maxWidth: 520,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
+  // ─── Structured Filter Form Sheet ──────────────────────────────────────────
   sheetHeaderTitleGroup: {
     flex: 1,
     minWidth: 0,
     marginRight: 10,
-  },
-  sheetTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F2E28',
-  },
-  sheetSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 2,
   },
   sheetCloseBtn: {
     width: 34,
@@ -2349,71 +2285,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexShrink: 0,
   },
-  sheetBody: {
-    paddingVertical: 12,
-    gap: 8,
-  },
-  sheetActionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-  },
-  sheetActionIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  sheetActionTextCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  sheetActionLabel: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: '#0F2E28',
-  },
-  sheetActionDesc: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  copiedToast: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#E4F4EC',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    alignSelf: 'center',
-    marginTop: 4,
-  },
-  copiedToastText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#176F5B',
-  },
-  sheetCancelBtn: {
-    marginTop: 4,
-    backgroundColor: '#F1F5F9',
-    borderRadius: 10,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetCancelBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#475569',
-  },
-
-  // ─── Structured Filter Form Modal / Sheet ──────────────────────────────────
   filterBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 46, 40, 0.45)',
@@ -2547,8 +2418,6 @@ const styles = StyleSheet.create({
     color: '#DC2626',
     marginTop: 2,
   },
-
-  // Searchable Drill-Down Picker inside Filter Modal
   pickerContainer: {
     flexShrink: 1,
     paddingHorizontal: 18,
@@ -2603,7 +2472,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   pickerOptionRowSelected: {
-    backgroundColor: '#EAF6F0',
+    backgroundColor: '#E8F6EC',
   },
   pickerOptionTextCol: {
     flex: 1,
@@ -2617,7 +2486,7 @@ const styles = StyleSheet.create({
   },
   pickerOptionLabelSelected: {
     fontWeight: '700',
-    color: '#176F5B',
+    color: '#15803D',
   },
   pickerOptionSub: {
     fontSize: 12,
@@ -2629,7 +2498,6 @@ const styles = StyleSheet.create({
       },
     }),
   },
-
   filterModalFooter: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2667,7 +2535,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
 
-  // ─── Detail Inspection Modal ───────────────────────────────────────────────
+  // ─── Audit Details Inspection Modal ────────────────────────────────────────
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -2709,7 +2577,15 @@ const styles = StyleSheet.create({
   modalTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  modalIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   modalHeaderTitle: {
     fontSize: 16,
@@ -2721,7 +2597,7 @@ const styles = StyleSheet.create({
   modalEventId: {
     fontSize: 12,
     color: '#64748B',
-    marginTop: 3,
+    marginTop: 4,
   },
   modalCloseBtn: {
     padding: 6,
@@ -2739,7 +2615,7 @@ const styles = StyleSheet.create({
   modalSummaryCard: {
     backgroundColor: '#F4F8F6',
     borderLeftWidth: 3,
-    borderLeftColor: '#176F5B',
+    borderLeftColor: '#16A34A',
     borderRadius: 8,
     padding: 12,
     gap: 8,
@@ -2775,7 +2651,7 @@ const styles = StyleSheet.create({
   sectionHeaderLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#176F5B',
+    color: '#15803D',
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
     paddingBottom: 4,
@@ -2828,7 +2704,7 @@ const styles = StyleSheet.create({
   diffValAfter: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#176F5B',
+    color: '#15803D',
   },
   detailGrid: {
     gap: 7,
@@ -2860,6 +2736,44 @@ const styles = StyleSheet.create({
   monoText: {
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 11,
+  },
+  modalCopyRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 6,
+  },
+  copyChipBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F4F8F6',
+    borderWidth: 1,
+    borderColor: '#D0EADB',
+  },
+  copyChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#176F5B',
+  },
+  copiedToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#E8F6EC',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+    marginTop: 4,
+  },
+  copiedToastText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#15803D',
   },
   boundaryCard: {
     flexDirection: 'row',
