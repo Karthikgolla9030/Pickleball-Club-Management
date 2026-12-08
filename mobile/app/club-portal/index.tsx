@@ -119,8 +119,19 @@ export default function ClubHomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      refetchDashboard();
       refetchPlatformBanners();
-    }, [refetchPlatformBanners])
+      if (isTournamentDirector) {
+        refetchTdTournaments();
+        refetchTdLeagues();
+      }
+    }, [
+      isTournamentDirector,
+      refetchDashboard,
+      refetchPlatformBanners,
+      refetchTdLeagues,
+      refetchTdTournaments,
+    ])
   );
 
   const [refreshing, setRefreshing] = useState(false);
@@ -542,7 +553,9 @@ export default function ClubHomeScreen() {
                 </View>
                 <AppText style={styles.statNumber}>{upcomingTournaments}</AppText>
                 <AppText style={styles.statLabel} numberOfLines={2}>
-                  {tdLiveTournamentsCount > 0 ? `${tdLiveTournamentsCount} Live Now` : `${tdTournaments.length} Total`}
+                  {tdLiveTournamentsCount > 0
+                    ? `${tdLiveTournamentsCount} Live Now`
+                    : `${tdTournaments.length} Total`}
                 </AppText>
               </TouchableOpacity>
 
@@ -557,7 +570,9 @@ export default function ClubHomeScreen() {
                 </View>
                 <AppText style={styles.statNumber}>{upcomingLeagues}</AppText>
                 <AppText style={styles.statLabel} numberOfLines={2}>
-                  {tdLiveLeaguesCount > 0 ? `${tdLiveLeaguesCount} Live Leagues` : `${tdLeagues.length} Total`}
+                  {tdLiveLeaguesCount > 0
+                    ? `${tdLiveLeaguesCount} ${tdLiveLeaguesCount === 1 ? 'Live League' : 'Live Leagues'}`
+                    : `${tdLeagues.length} Total`}
                 </AppText>
               </TouchableOpacity>
 
@@ -820,29 +835,31 @@ export default function ClubHomeScreen() {
         </View>
 
         {/* Primary Operational Stat Cards */}
-        <View style={styles.statsRow}>
-          {/* Members */}
+        <View style={styles.statsRow} testID="club-overview-grid">
+          {/* 1. Players */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => router.push('/club-portal/members' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Club Members"
+            testID="club-overview-card-players"
           >
             <View style={[styles.statIconSlot, { backgroundColor: '#E8F5EE' }]}>
               <Users size={15} color="#18794E" strokeWidth={2.2} />
             </View>
             <AppText style={styles.statNumber}>{totalPlayers}</AppText>
             <AppText style={styles.statLabel} numberOfLines={2}>
-              {activePlayers} Active Players
+              {activePlayers} {activePlayers === 1 ? 'Active Player' : 'Active Players'}
             </AppText>
           </TouchableOpacity>
 
-          {/* Bookings */}
+          {/* 2. Bookings */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => router.push('/club-portal/bookings' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Court Bookings"
+            testID="club-overview-card-bookings"
           >
             <View style={[styles.statIconSlot, { backgroundColor: '#E7F0FB' }]}>
               <Calendar size={15} color="#1E40AF" strokeWidth={2.2} />
@@ -853,28 +870,30 @@ export default function ClubHomeScreen() {
             </AppText>
           </TouchableOpacity>
 
-          {/* Competitions */}
+          {/* 3. Leagues */}
           <TouchableOpacity
             style={styles.statCard}
-            onPress={() => router.push('/club-portal/tournaments' as any)}
+            onPress={() => router.push('/club-portal/leagues' as any)}
             activeOpacity={0.8}
-            accessibilityLabel="Competitions"
+            accessibilityLabel="Leagues"
+            testID="club-overview-card-leagues"
           >
             <View style={[styles.statIconSlot, { backgroundColor: '#FEF3EB' }]}>
               <Trophy size={15} color="#D97706" strokeWidth={2.2} />
             </View>
-            <AppText style={styles.statNumber}>{upcomingTournaments}</AppText>
+            <AppText style={styles.statNumber}>{upcomingLeagues}</AppText>
             <AppText style={styles.statLabel} numberOfLines={2}>
-              {upcomingLeagues} Leagues
+              {upcomingLeagues} {upcomingLeagues === 1 ? 'League' : 'Leagues'}
             </AppText>
           </TouchableOpacity>
 
-          {/* Staff Members */}
+          {/* 4. Staff Members */}
           <TouchableOpacity
             style={styles.statCard}
             onPress={() => router.push('/club-portal/members' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Staff Members"
+            testID="club-overview-card-staff"
           >
             <View style={[styles.statIconSlot, { backgroundColor: '#F3EFFB' }]}>
               <ShieldCheck size={15} color="#7C3AED" strokeWidth={2.2} />
@@ -889,12 +908,13 @@ export default function ClubHomeScreen() {
         {/* Secondary Row for Payments & Community (if caller has payment permissions) */}
         {canManagePayments && dashboard?.payments && (
           <View style={[styles.statsRow, { marginTop: 10 }]}>
-            {/* Payments */}
+            {/* 5. Payments */}
             <TouchableOpacity
               style={[styles.statCard, { flex: 2 }]}
               onPress={() => router.push('/club-portal/payments' as any)}
               activeOpacity={0.8}
               accessibilityLabel="Payments"
+              testID="club-overview-card-payments"
             >
               <View style={[styles.statIconSlot, { backgroundColor: '#FEF2F2' }]}>
                 <CreditCard size={15} color="#DC2626" strokeWidth={2.2} />
@@ -906,24 +926,32 @@ export default function ClubHomeScreen() {
               </AppText>
               <AppText style={styles.statLabel} numberOfLines={2}>
                 {dashboard.payments.pending_count > 0
-                  ? `${dashboard.payments.pending_count} Pending Payments`
-                  : `${dashboard.payments.succeeded_count} Succeeded Payments`}
+                  ? `${dashboard.payments.pending_count} ${
+                      dashboard.payments.pending_count === 1 ? 'Pending Payment' : 'Pending Payments'
+                    }`
+                  : `${dashboard.payments.succeeded_count} ${
+                      dashboard.payments.succeeded_count === 1
+                        ? 'Succeeded Payment'
+                        : 'Succeeded Payments'
+                    }`}
               </AppText>
             </TouchableOpacity>
 
-            {/* Events & Lessons */}
+            {/* 6. Events & Lessons */}
             <TouchableOpacity
               style={[styles.statCard, { flex: 2 }]}
               onPress={() => router.push('/club-portal/events' as any)}
               activeOpacity={0.8}
               accessibilityLabel="Events & Lessons"
+              testID="club-overview-card-events"
             >
               <View style={[styles.statIconSlot, { backgroundColor: '#FCE7F3' }]}>
                 <Star size={15} color="#DB2777" strokeWidth={2.2} />
               </View>
               <AppText style={styles.statNumber}>{upcomingEvents}</AppText>
               <AppText style={styles.statLabel} numberOfLines={2}>
-                Events ({upcomingLessons} Lessons)
+                {upcomingEvents === 1 ? 'Event' : 'Events'} ({upcomingLessons}{' '}
+                {upcomingLessons === 1 ? 'Lesson' : 'Lessons'})
               </AppText>
             </TouchableOpacity>
           </View>

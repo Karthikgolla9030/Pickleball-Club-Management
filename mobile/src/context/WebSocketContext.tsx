@@ -167,6 +167,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
       // ─── Leagues ────────────────────────────────────────────────────────────
       else if (eventType.startsWith('league.')) {
+        const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
         queryClient.invalidateQueries({ queryKey: ['leagues'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
@@ -176,14 +177,17 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
         queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
         queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'leagues'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+        if (eventClubId) {
+          const cidStr = String(eventClubId);
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'leagues'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'analytics'] });
         }
       }
 
       // ─── Events ────────────────────────────────────────────────────────────
       else if (eventType.startsWith('event.')) {
+        const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
         queryClient.invalidateQueries({ queryKey: ['events'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
         queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
@@ -193,9 +197,11 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
         queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
         queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
-        if (clubId) {
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'events'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
+        if (eventClubId) {
+          const cidStr = String(eventClubId);
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'events'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'analytics'] });
         }
       }
 
@@ -215,6 +221,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         if (eventClubId) {
           const cId = String(eventClubId);
           queryClient.invalidateQueries({ queryKey: ['clubs', cId, 'lessons'] });
+          queryClient.invalidateQueries({ queryKey: ['clubs', cId, 'dashboard'] });
           queryClient.invalidateQueries({ queryKey: ['clubs', cId, 'analytics'] });
           if (targetLessonId) {
             const lId = String(targetLessonId);

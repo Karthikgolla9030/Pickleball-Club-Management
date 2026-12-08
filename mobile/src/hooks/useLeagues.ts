@@ -45,6 +45,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
     onSuccess: () => {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },
@@ -65,6 +66,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, variables.leagueId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },
@@ -79,6 +81,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },
@@ -93,6 +96,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },
@@ -109,6 +113,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_WEEKS(clubId, leagueId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_MATCHES(clubId, leagueId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },
@@ -125,6 +130,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_WEEKS(clubId, leagueId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_STANDINGS(clubId, leagueId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },
@@ -139,6 +145,7 @@ export function useClubLeagues(clubId: string | null, status?: LeagueStatus) {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
     },

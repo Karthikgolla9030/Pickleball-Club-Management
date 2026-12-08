@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Menu } from 'lucide-react-native';
+import { Check, Clock, Zap } from 'lucide-react-native';
 
 import {
   AppText,
@@ -35,6 +35,7 @@ import {
   LeagueOptionsMenuModal,
   LoadingState,
   PortalSectionHeader,
+  SECTION_HEADER_CONTENT_GAP,
   Screen,
 } from '@/components';
 import { useActiveClub, useClubBranding, useClubLeagues, usePermission } from '@/hooks';
@@ -285,91 +286,111 @@ export default function ClubLeaguesScreen() {
     );
   };
 
-  // Header Component for FlatList matching Screen 1 of reference mockup
+  // Horizontal status filter tabs matching Club Tournaments reference styling
   const renderHeader = () => (
-    <View style={styles.filterSectionContainer}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterScroll}
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={styles.statusTabsScrollView}
+      contentContainerStyle={styles.statusTabsRow}
+      testID="league-filter-row"
+    >
+      {/* Tab: All */}
+      <TouchableOpacity
+        style={[
+          styles.statusTab,
+          activeTab === 'all' && styles.statusTabActive,
+        ]}
+        onPress={() => setActiveTab('all')}
+        activeOpacity={0.75}
+        testID="league-filter-all"
       >
-        {/* Tab: All */}
-        <TouchableOpacity
+        <AppText
           style={[
-            styles.filterPill,
-            activeTab === 'all' && styles.filterPillActive,
+            styles.statusTabText,
+            activeTab === 'all' && styles.statusTabTextActive,
           ]}
-          onPress={() => setActiveTab('all')}
-          activeOpacity={0.8}
+          numberOfLines={1}
         >
-          <AppText
-            style={[
-              styles.filterPillText,
-              activeTab === 'all' && styles.filterPillTextActive,
-            ]}
-          >
-            All ({counts.all})
-          </AppText>
-        </TouchableOpacity>
+          All ({counts.all})
+        </AppText>
+      </TouchableOpacity>
 
-        {/* Tab: Registration Open */}
-        <TouchableOpacity
+      {/* Tab: Registration Open */}
+      <TouchableOpacity
+        style={[
+          styles.statusTab,
+          activeTab === 'registration_open' && styles.statusTabActive,
+        ]}
+        onPress={() => setActiveTab('registration_open')}
+        activeOpacity={0.75}
+        testID="league-filter-registration_open"
+      >
+        <Clock
+          size={14}
+          color={activeTab === 'registration_open' ? '#FFFFFF' : '#3D544F'}
+        />
+        <AppText
           style={[
-            styles.filterPill,
-            activeTab === 'registration_open' && styles.filterPillActive,
+            styles.statusTabText,
+            activeTab === 'registration_open' && styles.statusTabTextActive,
           ]}
-          onPress={() => setActiveTab('registration_open')}
-          activeOpacity={0.8}
+          numberOfLines={1}
         >
-          <AppText
-            style={[
-              styles.filterPillText,
-              activeTab === 'registration_open' && styles.filterPillTextActive,
-            ]}
-          >
-            Registration Open ({counts.regOpen})
-          </AppText>
-        </TouchableOpacity>
+          Registration Open ({counts.regOpen})
+        </AppText>
+      </TouchableOpacity>
 
-        {/* Tab: Live */}
-        <TouchableOpacity
+      {/* Tab: Live */}
+      <TouchableOpacity
+        style={[
+          styles.statusTab,
+          activeTab === 'live' && styles.statusTabActive,
+        ]}
+        onPress={() => setActiveTab('live')}
+        activeOpacity={0.75}
+        testID="league-filter-live"
+      >
+        <Zap
+          size={14}
+          color={activeTab === 'live' ? '#FFFFFF' : '#3D544F'}
+        />
+        <AppText
           style={[
-            styles.filterPill,
-            activeTab === 'live' && styles.filterPillActive,
+            styles.statusTabText,
+            activeTab === 'live' && styles.statusTabTextActive,
           ]}
-          onPress={() => setActiveTab('live')}
-          activeOpacity={0.8}
+          numberOfLines={1}
         >
-          <AppText
-            style={[
-              styles.filterPillText,
-              activeTab === 'live' && styles.filterPillTextActive,
-            ]}
-          >
-            Live ({counts.live})
-          </AppText>
-        </TouchableOpacity>
+          Live ({counts.live})
+        </AppText>
+      </TouchableOpacity>
 
-        {/* Tab: Completed */}
-        <TouchableOpacity
+      {/* Tab: Completed */}
+      <TouchableOpacity
+        style={[
+          styles.statusTab,
+          activeTab === 'completed' && styles.statusTabActive,
+        ]}
+        onPress={() => setActiveTab('completed')}
+        activeOpacity={0.75}
+        testID="league-filter-completed"
+      >
+        <Check
+          size={14}
+          color={activeTab === 'completed' ? '#FFFFFF' : '#3D544F'}
+        />
+        <AppText
           style={[
-            styles.filterPill,
-            activeTab === 'completed' && styles.filterPillActive,
+            styles.statusTabText,
+            activeTab === 'completed' && styles.statusTabTextActive,
           ]}
-          onPress={() => setActiveTab('completed')}
-          activeOpacity={0.8}
+          numberOfLines={1}
         >
-          <AppText
-            style={[
-              styles.filterPillText,
-              activeTab === 'completed' && styles.filterPillTextActive,
-            ]}
-          >
-            Completed ({counts.completed})
-          </AppText>
-        </TouchableOpacity>
-      </ScrollView>
-    </View>
+          Completed ({counts.completed})
+        </AppText>
+      </TouchableOpacity>
+    </ScrollView>
   );
 
   return (
@@ -522,64 +543,62 @@ export default function ClubLeaguesScreen() {
 const styles = StyleSheet.create({
   screenContainer: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-  topHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-    gap: 12,
+    backgroundColor: '#F4F8F5',
   },
   headerCreateBtn: {
     backgroundColor: '#176B57',
-    paddingHorizontal: 13,
-    height: 34,
-    borderRadius: 17,
+    paddingHorizontal: 14,
+    height: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerCreateBtnText: {
     color: '#FFFFFF',
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '700',
   },
-  filterSectionContainer: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF2F0',
-    marginBottom: 10,
+  statusTabsScrollView: {
+    marginHorizontal: -16,
+    marginBottom: 12,
   },
-  filterScroll: {
-    paddingHorizontal: 16,
+  statusTabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
+    paddingHorizontal: 16,
   },
-  filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: '#F3F6F5',
+  statusTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2EAE6',
+    borderRadius: 17,
+    height: 34,
+    minHeight: 34,
+    paddingHorizontal: 14,
+    flexShrink: 0,
   },
-  filterPillActive: {
+  statusTabActive: {
     backgroundColor: '#176B57',
     borderColor: '#176B57',
   },
-  filterPillText: {
+  statusTabText: {
     fontSize: 12.5,
-    fontWeight: '600',
-    color: '#475569',
+    fontWeight: '500',
+    color: '#3D544F',
+    letterSpacing: 0.1,
   },
-  filterPillTextActive: {
+  statusTabTextActive: {
     color: '#FFFFFF',
+    fontWeight: '600',
   },
   listContentContainer: {
     paddingHorizontal: 16,
-    paddingBottom: 24,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
+    paddingBottom: 110,
   },
 });

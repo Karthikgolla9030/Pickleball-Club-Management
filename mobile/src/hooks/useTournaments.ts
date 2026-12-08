@@ -202,6 +202,7 @@ export function useClubTournaments(clubId: string | null, status?: TournamentSta
     onSuccess: () => {
       if (clubId) {
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_TOURNAMENTS(clubId) });
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_DASHBOARD(clubId) });
       }
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_TOURNAMENTS });
     },
@@ -261,11 +262,7 @@ export function useClubTournaments(clubId: string | null, status?: TournamentSta
       return tournamentApi.cancelTournament(clubId, tournamentId);
     },
     onSuccess: (_data, tournamentId) => {
-      if (clubId) {
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_TOURNAMENTS(clubId) });
-      }
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.TOURNAMENT_DETAIL(tournamentId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_TOURNAMENTS });
+      invalidateAllTournamentQueries(queryClient, tournamentId, clubId);
     },
   });
 
