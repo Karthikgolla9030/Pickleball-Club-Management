@@ -701,6 +701,18 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
     """
     admin_a = await _create_platform_owner(db_session)
     admin_b = await _create_user(db_session, email="audit_admin_b@platform.local", full_name="Admin Beta")
+    admin_b.registration_source = "platform_admin"
+    club_for_role = await _create_club(db_session, name="Alexo Club")
+    club_owner = await _create_user(db_session, email="alexo@club.local", full_name="Alexo Owner")
+    club_owner.registration_source = "club_application"
+    db_session.add(
+        ClubMembership(
+            user_id=club_owner.id,
+            club_id=club_for_role.id,
+            role=ClubRole.CLUB_OWNER,
+            is_active=True,
+        )
+    )
     now = datetime.now(timezone.utc)
 
     seed_entries = [
@@ -753,9 +765,9 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
             created_at=now - timedelta(days=10),
         ),
         PlatformAuditLog(
-            actor_id=admin_a.id,
-            actor_email=admin_a.email,
-            actor_name="Admin Alpha",
+            actor_id=club_owner.id,
+            actor_email=club_owner.email,
+            actor_name=None,
             action="staff_role.assigned",
             entity_type="club_membership",
             entity_id=str(uuid.uuid4()),
@@ -781,7 +793,12 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
     assert counts["club_status"] == 1
     assert counts["settings_support"] == 2
     assert counts["roles"] == 1
-    assert len(data_all["actors"]) >= 2
+    actor_emails_returned = {a["actor_email"] for a in data_all["actors"]}
+    assert admin_a.email in actor_emails_returned
+    assert admin_b.email in actor_emails_returned
+    assert club_owner.email not in actor_emails_returned, (
+        f"Club owner {club_owner.email} must NEVER appear in Platform Administrator filter options!"
+    )
     assert any(a["action"] == "club_application.approved" for a in data_all["available_actions"])
 
     # 2. Combined settings_support category includes both settings and support ticket

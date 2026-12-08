@@ -1054,12 +1054,17 @@ async def list_platform_audit_logs(
             scoped_query = scoped_query.where(PlatformAuditLog.outcome == norm_outcome)
     if actor and actor.strip():
         actor_term = actor.strip()
-        scoped_query = scoped_query.where(
-            or_(
-                PlatformAuditLog.actor_email.ilike(f"%{actor_term}%"),
-                PlatformAuditLog.actor_name.ilike(f"%{actor_term}%"),
+        if "@" in actor_term:
+            scoped_query = scoped_query.where(
+                func.lower(func.trim(PlatformAuditLog.actor_email)) == actor_term.lower()
             )
-        )
+        else:
+            scoped_query = scoped_query.where(
+                or_(
+                    PlatformAuditLog.actor_email.ilike(f"%{actor_term}%"),
+                    PlatformAuditLog.actor_name.ilike(f"%{actor_term}%"),
+                )
+            )
     if from_date:
         scoped_query = scoped_query.where(PlatformAuditLog.created_at >= from_date)
     if to_date:
@@ -1147,26 +1152,61 @@ async def list_platform_audit_logs(
     result = await db.execute(paginated_query)
     logs = result.scalars().all()
 
-    # Distinct actors from non-payment logs for the administrator filter list
-    actors_query = (
-        select(
-            PlatformAuditLog.actor_email,
-            func.max(PlatformAuditLog.actor_name).label("actor_name"),
+    # Administrator filter options: strictly verified Platform Administrators ONLY.
+    # Club owners / club staff who trigger club-scoped audit records (e.g. staff_role.assigned)
+    # must NEVER appear as Platform Administrators.
+    from sqlalchemy import and_, exists, not_
+    from app.models.club_membership import ClubMembership
+
+    owner_emails = _get_platform_owner_emails()
+    has_staff_cond = exists(select(ClubMembership.id).where(ClubMembership.user_id == User.id))
+    if owner_emails:
+        is_verified_admin = or_(
+            func.lower(func.trim(func.coalesce(User.email, ""))).in_(owner_emails),
+            and_(
+                func.coalesce(User.registration_source, "") == "platform_admin",
+                not_(has_staff_cond),
+            ),
         )
-        .where(
-            PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
-            ~PlatformAuditLog.action.like("payment.%"),
-            PlatformAuditLog.actor_email.isnot(None),
+    else:
+        is_verified_admin = and_(
+            func.coalesce(User.registration_source, "") == "platform_admin",
+            not_(has_staff_cond),
         )
-        .group_by(PlatformAuditLog.actor_email)
-        .order_by(PlatformAuditLog.actor_email.asc())
+
+    admin_users_res = await db.execute(
+        select(User.email, User.full_name)
+        .where(is_verified_admin)
+        .order_by(User.email.asc())
         .limit(30)
     )
-    actor_rows = (await db.execute(actors_query)).all()
+    admin_map: dict[str, str | None] = {}
+    for u_email, u_name in admin_users_res.all():
+        if u_email and u_email.strip():
+            norm_email = u_email.strip().lower()
+            admin_map[norm_email] = u_name.strip() if u_name and u_name.strip() else None
+
+    if owner_emails:
+        hist_admin_res = await db.execute(
+            select(
+                func.lower(func.trim(PlatformAuditLog.actor_email)),
+                func.max(PlatformAuditLog.actor_name),
+            )
+            .where(
+                PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
+                ~PlatformAuditLog.action.like("payment.%"),
+                PlatformAuditLog.actor_email.isnot(None),
+                func.lower(func.trim(PlatformAuditLog.actor_email)).in_(owner_emails),
+            )
+            .group_by(func.lower(func.trim(PlatformAuditLog.actor_email)))
+        )
+        for h_email, h_name in hist_admin_res.all():
+            if h_email and h_email not in admin_map:
+                admin_map[h_email] = h_name.strip() if h_name and h_name.strip() else None
+
     actors = [
-        PlatformAuditActorOption(actor_email=row[0], actor_name=row[1])
-        for row in actor_rows
-        if row[0]
+        PlatformAuditActorOption(actor_email=email, actor_name=admin_map[email])
+        for email in sorted(admin_map.keys())
     ]
 
     items = [

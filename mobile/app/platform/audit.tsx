@@ -1052,8 +1052,12 @@ export default function PlatformAuditLogScreen() {
         renderItem={({ item }) => {
           const pres = getEventPresentation(item);
           const formattedDate = formatAuditDate(item.created_at);
+          const isClubRoleEntity =
+            item.entity_type === 'club_membership' || item.entity_type === 'club_custom_role';
           const actorLabel =
-            item.actor_name?.trim() || item.actor_email?.trim() || 'Platform Administrator';
+            item.actor_name?.trim() ||
+            item.actor_email?.trim() ||
+            (isClubRoleEntity ? 'Club Owner' : 'Platform Administrator');
 
           return (
             <TouchableOpacity
@@ -1548,6 +1552,17 @@ export default function PlatformAuditLogScreen() {
                   ([k]) => k !== 'before' && k !== 'after' && k !== 'changed_keys'
                 );
 
+                const isPlatformActor = Boolean(
+                  selectedLog.actor_email &&
+                    actorOptions.some(
+                      (a) =>
+                        a.actor_email.trim().toLowerCase() ===
+                        selectedLog.actor_email!.trim().toLowerCase()
+                    )
+                );
+                const actorRoleNoun = isPlatformActor ? 'Administrator' : 'Performed By';
+                const actorEmailNoun = isPlatformActor ? 'Admin Email' : 'Actor Email';
+
                 return (
                   <>
                     <View style={styles.modalHeader}>
@@ -1639,7 +1654,18 @@ export default function PlatformAuditLogScreen() {
                                       : 'Disabled'
                                     : String(details.after[key] ?? 'None');
 
-                                return (
+                                const isPlatformActor = Boolean(
+                  selectedLog.actor_email &&
+                    actorOptions.some(
+                      (a) =>
+                        a.actor_email.trim().toLowerCase() ===
+                        selectedLog.actor_email!.trim().toLowerCase()
+                    )
+                );
+                const actorRoleNoun = isPlatformActor ? 'Administrator' : 'Performed By';
+                const actorEmailNoun = isPlatformActor ? 'Admin Email' : 'Actor Email';
+
+                return (
                                   <View key={key} style={styles.diffRow}>
                                     <AppText style={styles.diffKey}>{label}</AppText>
                                     <View style={styles.diffValuesCol}>
@@ -1698,13 +1724,13 @@ export default function PlatformAuditLogScreen() {
                             </View>
                             {selectedLog.actor_name && (
                               <View style={styles.gridRow}>
-                                <AppText style={styles.gridKey}>Administrator</AppText>
+                                <AppText style={styles.gridKey}>{actorRoleNoun}</AppText>
                                 <AppText style={styles.gridVal}>{selectedLog.actor_name}</AppText>
                               </View>
                             )}
                             {selectedLog.actor_email && (
                               <View style={styles.gridRow}>
-                                <AppText style={styles.gridKey}>Admin Email</AppText>
+                                <AppText style={styles.gridKey}>{actorEmailNoun}</AppText>
                                 <AppText style={styles.gridVal}>{selectedLog.actor_email}</AppText>
                               </View>
                             )}
@@ -1735,11 +1761,11 @@ export default function PlatformAuditLogScreen() {
                               <TouchableOpacity
                                 style={styles.copyChipBtn}
                                 onPress={() =>
-                                  copyToClipboard(selectedLog.actor_email!, 'Admin Email')
+                                  copyToClipboard(selectedLog.actor_email!, actorEmailNoun)
                                 }
                               >
                                 <Copy size={13} color="#176F5B" />
-                                <AppText style={styles.copyChipText}>Copy Admin Email</AppText>
+                                <AppText style={styles.copyChipText}>Copy {actorEmailNoun}</AppText>
                               </TouchableOpacity>
                             )}
                           </View>
