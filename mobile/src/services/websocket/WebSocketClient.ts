@@ -53,6 +53,26 @@ export class WebSocketClient {
   }
 
   /**
+   * Forces closing any existing socket and opening a fresh connection using the current access token.
+   * Ensures account switches or portal transitions never reuse an older user's server WebSocket.
+   */
+  public forceReconnect(): void {
+    this.isExplicitlyClosed = false;
+    this.isPaused = false;
+    this.clearTimers();
+    if (this.socket) {
+      try {
+        const sock = this.socket;
+        this.socket = null;
+        sock.close(1000, 'Session changed reconnect');
+      } catch {}
+    }
+    this.isConnected = false;
+    this.reconnectAttempts = 0;
+    this.initiateConnection();
+  }
+
+  /**
    * Pauses WebSocket connection when the page enters Back-Forward Cache (bfcache),
    * freezes, or when the mobile app transitions to background.
    * Closes with standard normal closure code (1000) so browsers do not raise an error.

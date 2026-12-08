@@ -328,8 +328,6 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
   const [slideFormImageUrl, setSlideFormImageUrl] = useState('');
   const [slideFormDestType, setSlideFormDestType] = useState<PromoAdDestinationType>('tournament');
   const [slideFormDestId, setSlideFormDestId] = useState<string | null>(null);
-  const [slideFormAudienceScope, setSlideFormAudienceScope] =
-    useState<PromoAdAudienceScope>('club_members');
   const [slideFormIsActive, setSlideFormIsActive] = useState(true);
   const [slideFormStartDate, setSlideFormStartDate] = useState('');
   const [slideFormEndDate, setSlideFormEndDate] = useState('');
@@ -483,9 +481,6 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
       setSlideFormDestId(
         slide.destination_type === validType ? slide.destination_id || null : null
       );
-      setSlideFormAudienceScope(
-        slide.audience_scope === 'all_players' ? 'all_players' : 'club_members'
-      );
       setSlideFormIsActive(slide.is_active ?? true);
       setSlideFormStartDate(slide.start_date ? slide.start_date.split('T')[0] : '');
       setSlideFormEndDate(slide.end_date ? slide.end_date.split('T')[0] : '');
@@ -497,7 +492,6 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
       setSlideFormImageUrl('');
       setSlideFormDestType('tournament');
       setSlideFormDestId(null);
-      setSlideFormAudienceScope('club_members');
       setSlideFormIsActive(true);
       setSlideFormStartDate('');
       setSlideFormEndDate('');
@@ -588,7 +582,7 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
             image_url: slideFormImageUrl.trim(),
             destination_type: slideFormDestType,
             destination_id: resolvedDestId,
-            audience_scope: slideFormAudienceScope,
+            audience_scope: 'club_members',
             is_active: slideFormIsActive,
             start_date: parsedStartDate,
             end_date: parsedEndDate,
@@ -603,7 +597,7 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
           image_url: slideFormImageUrl.trim(),
           destination_type: slideFormDestType,
           destination_id: resolvedDestId,
-          audience_scope: slideFormAudienceScope,
+          audience_scope: 'club_members',
           is_active: slideFormIsActive,
           start_date: parsedStartDate,
           end_date: parsedEndDate,
@@ -999,7 +993,7 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
                           </View>
                           <View style={styles.slideAudiencePill}>
                             <AppText style={styles.slideAudiencePillText}>
-                              {slide.audience_scope === 'all_players' ? 'All Players' : 'Club Members'}
+                              Club Members
                             </AppText>
                           </View>
                         </View>
@@ -1325,36 +1319,13 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
                 </View>
               )}
 
-              {/* Visibility Audience */}
+              {/* Visibility Audience — Club promotional ads are always scoped to active club members */}
               <AppText style={styles.inputLabel}>Target Audience</AppText>
-              <View style={styles.audienceRow}>
-                {(
-                  [
-                    { key: 'club_members', label: 'Active Club Members' },
-                    { key: 'all_players', label: 'All Players' },
-                  ] as const
-                ).map((aud) => {
-                  const selected = slideFormAudienceScope === aud.key;
-                  return (
-                    <TouchableOpacity
-                      key={aud.key}
-                      style={[styles.audiencePillBtn, selected && styles.audiencePillBtnActive]}
-                      onPress={() => setSlideFormAudienceScope(aud.key)}
-                      activeOpacity={0.8}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Audience ${aud.label}`}
-                    >
-                      <AppText
-                        style={[
-                          styles.audiencePillText,
-                          selected && styles.audiencePillTextActive,
-                        ]}
-                      >
-                        {aud.label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={styles.legacyWarnBox}>
+                <CheckCircle2 size={14} color="#176B57" />
+                <AppText style={[styles.legacyWarnText, { color: '#14532D' }]}>
+                  Active Club Members Only — visible exclusively to players actively enrolled in this club.
+                </AppText>
               </View>
 
               {slideFormError ? (

@@ -5,7 +5,7 @@ import { useAuth } from './useAuth';
 import type { PlayerClub, PlayerClubDetail } from '@/types';
 
 export function usePlayerClubs(options?: { enabled?: boolean }) {
-  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const canFetch =
     !authLoading &&
     isAuthenticated &&
@@ -13,29 +13,35 @@ export function usePlayerClubs(options?: { enabled?: boolean }) {
     (options?.enabled ?? true);
 
   const clubsQuery = useQuery<PlayerClub[], Error>({
-    queryKey: QUERY_KEYS.PLAYER_CLUBS,
+    queryKey: [...QUERY_KEYS.PLAYER_CLUBS, user?.id ?? 'anonymous'],
     queryFn: () => playerApi.getClubs(),
     enabled: canFetch,
-    staleTime: 60 * 1000,
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 
   return {
     ...clubsQuery,
-    clubs: clubsQuery.data ?? [],
+    clubs: canFetch ? (clubsQuery.data ?? []) : [],
   };
 }
 
 export function usePlayerClubDetail(clubId: string | null) {
-  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
 
   const detailQuery = useQuery<PlayerClubDetail, Error>({
-    queryKey: clubId ? QUERY_KEYS.PLAYER_CLUB_DETAIL(clubId) : ['player', 'clubs', 'none'],
+    queryKey: clubId
+      ? [...QUERY_KEYS.PLAYER_CLUB_DETAIL(clubId), user?.id ?? 'anonymous']
+      : ['player', 'clubs', 'none'],
     queryFn: () => {
       if (!clubId) throw new Error('Club ID required');
       return playerApi.getClubDetail(clubId);
     },
     enabled: !authLoading && isAuthenticated && !isPlatformAdmin && Boolean(clubId),
-    staleTime: 60 * 1000,
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 
   return {

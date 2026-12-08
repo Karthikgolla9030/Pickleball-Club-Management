@@ -230,7 +230,7 @@ export function useClubAdDestinationOptions(
   destinationType?: string | null,
   enabled: boolean = true
 ) {
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const canFetch =
     !authLoading &&
     isAuthenticated &&
@@ -239,7 +239,7 @@ export function useClubAdDestinationOptions(
     enabled;
 
   return useQuery<AdDestinationOption[]>({
-    queryKey: ['club-promo-ad-destinations', clubId, destinationType],
+    queryKey: ['club-promo-ad-destinations', user?.id ?? 'anonymous', clubId, destinationType],
     queryFn: async () => {
       if (!clubId || !destinationType) return [];
       return await clubAssetsApi.getDestinationOptions(clubId, destinationType);

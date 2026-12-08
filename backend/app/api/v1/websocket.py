@@ -4,19 +4,21 @@ Provides authenticated WebSocket connectivity for Player and Club management int
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from starlette.websockets import WebSocketState
 
 from app.core.database import AsyncSessionLocal
 from app.core.security import decode_access_token
 from app.core.websocket_manager import ws_manager
+from app.models.club import Club
 from app.models.club_membership import ClubMembership
-from app.models.club_player_membership import ClubPlayerMembership
+from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -38,11 +40,19 @@ async def _get_user_authorized_clubs(user_id: UUID) -> list[str]:
         for row in staff_res.scalars().all():
             club_ids.add(str(row))
 
-        # 2. Player memberships
+        # 2. Player memberships (strictly active, non-expired, on active clubs)
+        now = datetime.now(timezone.utc)
         player_res = await session.execute(
-            select(ClubPlayerMembership.club_id).where(
+            select(ClubPlayerMembership.club_id)
+            .join(Club, Club.id == ClubPlayerMembership.club_id)
+            .where(
                 ClubPlayerMembership.user_id == user_id,
-                ClubPlayerMembership.status == "active",
+                ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                Club.is_active.is_(True),
+                or_(
+                    ClubPlayerMembership.expires_at.is_(None),
+                    ClubPlayerMembership.expires_at >= now,
+                ),
             )
         )
         for row in player_res.scalars().all():
@@ -184,6 +194,21 @@ async def websocket_endpoint(
                                 }
                             )
                         )
+
+            elif action == "unsubscribe_club":
+                req_club_id = msg.get("club_id")
+                if req_club_id:
+                    cid_str = str(req_club_id)
+                    await ws_manager.unsubscribe_club(websocket, cid_str)
+                    await websocket.send_text(
+                        json.dumps(
+                            {
+                                "type": "club.unsubscribed",
+                                "club_id": cid_str,
+                                "status": "ok",
+                            }
+                        )
+                    )
 
     except WebSocketDisconnect:
         await ws_manager.disconnect(websocket)

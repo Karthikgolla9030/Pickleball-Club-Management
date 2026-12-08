@@ -1215,7 +1215,7 @@ class ClubService:
                 from app.core.events import EventType, dispatch_event_background
                 dispatch_event_background(
                     event_type=EventType.CLUB_STAFF_UPDATED,
-                    data={"club_id": club_id, "user_id": user.id, "role": role.value},
+                    data={"club_id": club_id, "user_id": user.id, "role": role.value, "is_active": True},
                     club_id=club_id,
                     user_id=user.id,
                 )
@@ -1276,7 +1276,7 @@ class ClubService:
             from app.core.events import EventType, dispatch_event_background
             dispatch_event_background(
                 event_type=EventType.CLUB_STAFF_UPDATED,
-                data={"club_id": club_id, "user_id": user.id, "role": role.value},
+                data={"club_id": club_id, "user_id": user.id, "role": role.value, "is_active": True},
                 club_id=club_id,
                 user_id=user.id,
             )
@@ -1452,6 +1452,21 @@ class ClubService:
 
         deactivated = await self.membership_repo.deactivate(target)
         await self.db.commit()
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.CLUB_STAFF_UPDATED,
+                data={
+                    "club_id": club_id,
+                    "user_id": target.user_id,
+                    "role": deactivated.role.value,
+                    "is_active": False,
+                },
+                club_id=club_id,
+                user_id=target.user_id,
+            )
+        except Exception:
+            pass
         return _build_member_response(deactivated)
 
     async def list_custom_roles(self, club_id: UUID) -> list[CustomRoleResponse]:

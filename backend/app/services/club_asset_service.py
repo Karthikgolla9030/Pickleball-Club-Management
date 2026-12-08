@@ -443,7 +443,7 @@ class ClubAssetService:
             tag=slide.tag,
             image_url=slide.image_url,
             cta_text=None,
-            cta_route=slide.cta_route,
+            cta_route=None,
             destination_type=slide.destination_type,
             destination_id=slide.destination_id,
             destination_title=dest_title,
@@ -703,17 +703,10 @@ class ClubAssetService:
                 now=now,
             )
             if not is_member:
-                public_slides = [
-                    s
-                    for s in slides
-                    if (s.audience_scope or "").strip().lower() == "all_players"
-                ]
-                if not public_slides:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Active club membership is required to view club promotional advertisements",
-                    )
-                slides = public_slides
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Active club membership is required to view club promotional advertisements",
+                )
 
         return [await self._to_slide_response(s) for s in slides]
 
@@ -752,7 +745,7 @@ class ClubAssetService:
             cta_route=None,
             destination_type=dest_type,
             destination_id=dest_id,
-            audience_scope=payload.audience_scope,
+            audience_scope="club_members",
             display_order=display_order,
             is_active=payload.is_active,
             start_date=payload.start_date,
@@ -777,6 +770,7 @@ class ClubAssetService:
                 await ws_manager.broadcast_all(payload)
             else:
                 await ws_manager.broadcast_to_club(str(club_id), payload)
+                await ws_manager.broadcast_to_club("platform", payload)
         except Exception:
             pass
 
@@ -869,14 +863,9 @@ class ClubAssetService:
                 continue
             eligible_club_ids.add(mem.club_id)
 
+        # 3. Club-specific promotional ads strictly scoped to clubs where this player is an active member
         if not eligible_club_ids:
-            # Still check for club ads explicitly targeting 'all_players' at active clubs
-            pass
-
-        # 3. Club-specific promotional ads scoped to configured audience_scope & active clubs
-        scope_filters = [ClubCarouselSlide.audience_scope == "all_players"]
-        if eligible_club_ids:
-            scope_filters.append(ClubCarouselSlide.club_id.in_(eligible_club_ids))
+            return results
 
         club_ads_stmt = (
             select(
@@ -886,7 +875,7 @@ class ClubAssetService:
             )
             .join(Club, Club.id == ClubCarouselSlide.club_id)
             .where(
-                or_(*scope_filters),
+                ClubCarouselSlide.club_id.in_(eligible_club_ids),
                 Club.is_active.is_(True),
                 ClubCarouselSlide.is_active.is_(True),
                 or_(ClubCarouselSlide.start_date.is_(None), ClubCarouselSlide.start_date <= now),
@@ -900,12 +889,7 @@ class ClubAssetService:
         club_queues: dict[UUID, list[UniversalPromotionalAdResponse]] = {}
         club_order: list[UUID] = []
         for slide, club_name, club_logo_url in rows:
-            if not slide.club_id:
-                continue
-            aud = (slide.audience_scope or "club_members").strip().lower()
-            if aud not in VALID_CLUB_AD_AUDIENCES:
-                aud = "club_members"
-            if aud != "all_players" and slide.club_id not in eligible_club_ids:
+            if not slide.club_id or slide.club_id not in eligible_club_ids:
                 continue
             if not self._is_within_schedule(slide.is_active, slide.start_date, slide.end_date, now):
                 continue
@@ -936,11 +920,11 @@ class ClubAssetService:
                     tag=slide.tag,
                     image_url=slide.image_url,
                     cta_text=None,
-                    cta_route=slide.cta_route,
+                    cta_route=None,
                     destination_type=slide.destination_type,
                     destination_id=slide.destination_id,
                     destination_title=dest_title,
-                    audience_scope=aud,
+                    audience_scope="club_members",
                     needs_destination_update=needs_update,
                     destination_available=dest_avail,
                     display_order=slide.display_order,
@@ -1020,10 +1004,7 @@ class ClubAssetService:
                         club_name=club.name,
                         reason="This promotion has ended or is no longer active.",
                     )
-                aud = (slide.audience_scope or "club_members").strip().lower()
-                if aud not in VALID_CLUB_AD_AUDIENCES:
-                    aud = "club_members"
-                if aud != "all_players" and not is_staff:
+                if not is_staff:
                     is_member = await self._has_active_player_membership(
                         club_id=slide.club_id,
                         user_id=current_user.id,
@@ -1183,9 +1164,11 @@ class ClubAssetService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Carousel slide not found")
 
         update_dict = payload.model_dump(exclude_unset=True)
-        # Disallow manual arbitrary routes/CTAs from update payloads
+        # Disallow manual arbitrary routes/CTAs and non-member visibility from update payloads
         update_dict.pop("cta_text", None)
         update_dict.pop("cta_route", None)
+        if "audience_scope" in update_dict:
+            update_dict["audience_scope"] = "club_members"
 
         dest_changed = "destination_type" in update_dict or "destination_id" in update_dict
         if dest_changed:

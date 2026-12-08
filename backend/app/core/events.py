@@ -160,9 +160,14 @@ async def dispatch_event(
             if event_name in (
                 EventType.CLUB_POLICY_PUBLISHED.value,
                 EventType.CLUB_POLICY_ARCHIVED.value,
+                EventType.CLUB_UPDATED.value,
             ):
-                # Public club policy lifecycle changes affect non-member browsing players too
+                # Public club policy lifecycle & club status/profile updates affect browsing players too
                 await ws_manager.broadcast_all(payload)
+                if is_platform_relevant:
+                    await ws_manager.broadcast_to_club(
+                        "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
+                    )
             else:
                 # Broadcast to club members / staff
                 await ws_manager.broadcast_to_club(club_id, payload, exclude_user_id=exclude_user_id)
@@ -174,6 +179,24 @@ async def dispatch_event(
                     await ws_manager.broadcast_to_club(
                         "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
                     )
+                # Keep server-side WebSocket club channel subscriptions synchronized in real time
+                if user_id:
+                    if event_name == EventType.MEMBERSHIP_APPROVED.value or (
+                        event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
+                        and str(cleaned_data.get("status") or "").lower() == "active"
+                    ) or (
+                        event_name == EventType.CLUB_STAFF_UPDATED.value
+                        and cleaned_data.get("is_active") is True
+                    ):
+                        await ws_manager.subscribe_user_to_club(user_id, club_id)
+                    elif event_name == EventType.MEMBERSHIP_REVOKED.value or (
+                        event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
+                        and str(cleaned_data.get("status") or "").lower() in ("suspended", "expired", "inactive")
+                    ) or (
+                        event_name == EventType.CLUB_STAFF_UPDATED.value
+                        and cleaned_data.get("is_active") is False
+                    ):
+                        await ws_manager.unsubscribe_user_from_club(user_id, club_id)
         elif is_platform_relevant:
             await ws_manager.broadcast_to_club(
                 "platform", _build_platform_payload(), exclude_user_id=exclude_user_id

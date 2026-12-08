@@ -123,18 +123,18 @@ function detectWebUrlContext(): {
 }
 
 function resolveWebTargetPortal(): AuthPortal | null {
-  if (_memoryActivePortal) return _memoryActivePortal;
-
   const sess = getWebSessionStorage();
   const tabPortalRaw = sess?.getItem(TAB_KEYS.PORTAL);
   const tabPortal = isValidPortal(tabPortalRaw) ? tabPortalRaw : null;
 
   const { urlPortal, isExplicitPortalLogin } = detectWebUrlContext();
 
-  // If explicitly opening a login page for a portal different from this tab's previous portal, target that portal
+  // If explicitly opening a login page for a portal, prefer that portal immediately
   if (isExplicitPortalLogin && urlPortal) {
     return urlPortal;
   }
+
+  if (_memoryActivePortal) return _memoryActivePortal;
 
   // Same-tab reload preserves the tab's own portal (prevents multi-tab localStorage session collision)
   if (tabPortal) {
@@ -241,14 +241,15 @@ export async function clearTokens(portalOverride?: AuthPortal | null): Promise<v
   } catch {}
 }
 
-let _memoryUserCache: { user: any; memberships: any[] } | null = null;
+let _memoryUserCache: Partial<Record<AuthPortal | 'default', { user: any; memberships: any[] }>> = {};
 
 export async function saveUserCache(
   user: any,
   memberships: any[],
   portalOverride?: AuthPortal | null
 ): Promise<void> {
-  _memoryUserCache = { user, memberships };
+  const cacheKey: AuthPortal | 'default' = portalOverride || (Platform.OS === 'web' ? resolveWebTargetPortal() || 'default' : 'default');
+  _memoryUserCache[cacheKey] = { user, memberships };
   const str = JSON.stringify({ user, memberships });
   if (Platform.OS === 'web') {
     const targetPortal = portalOverride || resolveWebTargetPortal() || 'player';
@@ -275,7 +276,8 @@ export async function saveUserCache(
 export async function getStoredUserCache(
   portalOverride?: AuthPortal | null
 ): Promise<{ user: any; memberships: any[] } | null> {
-  if (_memoryUserCache) return _memoryUserCache;
+  const cacheKey: AuthPortal | 'default' = portalOverride || (Platform.OS === 'web' ? resolveWebTargetPortal() || 'default' : 'default');
+  if (_memoryUserCache[cacheKey]) return _memoryUserCache[cacheKey]!;
   let str: string | null = null;
   if (Platform.OS === 'web') {
     const targetPortal = portalOverride || resolveWebTargetPortal();
@@ -303,7 +305,7 @@ export async function getStoredUserCache(
   try {
     const parsed = JSON.parse(str);
     if (parsed?.user) {
-      _memoryUserCache = parsed;
+      _memoryUserCache[cacheKey] = parsed;
       return parsed;
     }
   } catch {}
@@ -311,7 +313,11 @@ export async function getStoredUserCache(
 }
 
 export async function clearUserCache(portalOverride?: AuthPortal | null): Promise<void> {
-  _memoryUserCache = null;
+  if (portalOverride) {
+    delete _memoryUserCache[portalOverride];
+  } else {
+    _memoryUserCache = {};
+  }
   if (Platform.OS === 'web') {
     const targetPortal = portalOverride || resolveWebTargetPortal();
     const sess = getWebSessionStorage();

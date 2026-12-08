@@ -63,7 +63,7 @@ VALID_AD_DESTINATION_TYPES = {
     "membership",
     "court_booking",
 }
-VALID_CLUB_AD_AUDIENCES = {"club_members", "all_players"}
+VALID_CLUB_AD_AUDIENCES = {"club_members"}
 
 
 class ClubCarouselSlideResponse(BaseModel):

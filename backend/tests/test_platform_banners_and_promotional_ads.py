@@ -839,7 +839,7 @@ async def test_structured_ad_destinations_security_and_resolution(
         assert rc["target_route"] == c_route
         assert rc["target_params"] == c_params
 
-    # 5. Outsider player cannot resolve a club_members-scoped ad, but CAN see & resolve an all_players club ad
+    # 5. Outsider player NEVER sees club-specific ads (even if a legacy DB row has audience_scope='all_players')
     outsider_blocked = await async_client.get(
         f"/api/v1/promotional-ads/{created_ads['tournament']['id']}/resolve?portal=player",
         headers=make_auth_header(outsider_player),
@@ -847,28 +847,43 @@ async def test_structured_ad_destinations_security_and_resolution(
     assert outsider_blocked.status_code == 200
     assert outsider_blocked.json()["valid"] is False
 
-    # Update event ad to all_players audience_scope
-    upd_scope = await async_client.put(
+    # API rejects setting audience_scope='all_players' on club-owned ads
+    reject_all_players = await async_client.put(
         f"/api/v1/clubs/{dink_club.id}/promotional-ads/{created_ads['event']['id']}",
         json={"audience_scope": "all_players"},
         headers=make_auth_header(owner_dink),
     )
-    assert upd_scope.status_code == 200
-    assert upd_scope.json()["audience_scope"] == "all_players"
+    assert reject_all_players.status_code == 422
+
+    # Even if an older DB row directly carries audience_scope='all_players', backend refuses to leak it to non-members
+    from sqlalchemy import update as sa_update
+    from app.models.club_asset import ClubCarouselSlide
+    await db_session.execute(
+        sa_update(ClubCarouselSlide)
+        .where(ClubCarouselSlide.id == uuid.UUID(created_ads["event"]["id"]))
+        .values(audience_scope="all_players")
+    )
+    await db_session.commit()
 
     outsider_feed = await async_client.get(
         "/api/v1/promotional-ads/universal",
         headers=make_auth_header(outsider_player),
     )
     assert outsider_feed.status_code == 200
-    assert [a["id"] for a in outsider_feed.json()] == [created_ads["event"]["id"]]
+    assert outsider_feed.json() == []
 
     outsider_resolve = await async_client.get(
         f"/api/v1/promotional-ads/{created_ads['event']['id']}/resolve?portal=player",
         headers=make_auth_header(outsider_player),
     )
     assert outsider_resolve.status_code == 200
-    assert outsider_resolve.json()["valid"] is True
+    assert outsider_resolve.json()["valid"] is False
+
+    outsider_club_list = await async_client.get(
+        f"/api/v1/clubs/{dink_club.id}/promotional-ads?active_only=true",
+        headers=make_auth_header(outsider_player),
+    )
+    assert outsider_club_list.status_code == 403
 
     # 6. Cancelling the underlying tournament makes click resolution safely report unavailability
     dink_entities["tournament"].status = TournamentStatus.CANCELLED
@@ -892,3 +907,91 @@ async def test_structured_ad_destinations_security_and_resolution(
     )
     assert revoked_res.status_code == 200
     assert revoked_res.json()["valid"] is False
+
+
+@pytest.mark.asyncio
+async def test_realtime_websocket_club_room_synchronization():
+    """
+    Validates real-time server WebSocket channel synchronization across membership/staff lifecycle:
+    - Player subscribed to Club A only receives Club A events (never unjoined Club B).
+    - Membership approval / active join automatically subscribes user sockets to Club B.
+    - Membership revocation / suspension delivers the revocation event first, then unsubscribes Club B.
+    - Staff deactivation unsubscribes the staff user from Club B immediately.
+    """
+    import json
+    from app.core.events import EventType, dispatch_event
+    from app.core.websocket_manager import WebSocketManager, ws_manager as global_ws_manager
+    import app.core.events as events_mod
+
+    class DummyWS:
+        def __init__(self):
+            self.sent: list[dict] = []
+
+        async def accept(self):
+            pass
+
+        async def send_text(self, text: str):
+            self.sent.append(json.loads(text))
+
+    mgr = WebSocketManager()
+    orig_mgr = events_mod.ws_manager
+    events_mod.ws_manager = mgr
+    try:
+        player_id = uuid.uuid4()
+        staff_id = uuid.uuid4()
+        club_a = uuid.uuid4()
+        club_b = uuid.uuid4()
+
+        ws_player = DummyWS()
+        ws_staff = DummyWS()
+        await mgr.connect(ws_player, user_id=str(player_id), club_ids=[str(club_a)])
+        await mgr.connect(ws_staff, user_id=str(staff_id), club_ids=[str(club_b)])
+
+        # Club B ad update must NOT reach player who only joined Club A
+        await mgr.broadcast_to_club(str(club_b), {"type": "promotional_ad.updated", "club_id": str(club_b)})
+        assert len(ws_player.sent) == 0
+        assert len(ws_staff.sent) == 1
+
+        # Player membership approved in Club B -> delivers event AND subscribes socket to Club B
+        await dispatch_event(
+            event_type=EventType.MEMBERSHIP_APPROVED,
+            data={"user_id": str(player_id), "club_id": str(club_b), "status": "active"},
+            club_id=club_b,
+            user_id=player_id,
+        )
+        assert any(m["type"] == "membership.approved" for m in ws_player.sent)
+
+        ws_player.sent.clear()
+        await mgr.broadcast_to_club(str(club_b), {"type": "promotional_ad.updated", "club_id": str(club_b)})
+        assert len(ws_player.sent) == 1
+
+        # Player membership revoked in Club B -> receives revocation notice, then unsubscribed from Club B
+        ws_player.sent.clear()
+        await dispatch_event(
+            event_type=EventType.MEMBERSHIP_REVOKED,
+            data={"user_id": str(player_id), "club_id": str(club_b), "status": "suspended"},
+            club_id=club_b,
+            user_id=player_id,
+        )
+        assert any(m["type"] == "membership.revoked" for m in ws_player.sent)
+
+        ws_player.sent.clear()
+        await mgr.broadcast_to_club(str(club_b), {"type": "promotional_ad.updated", "club_id": str(club_b)})
+        assert len(ws_player.sent) == 0
+
+        # Staff deactivation unsubscribes staff socket from Club B
+        ws_staff.sent.clear()
+        await dispatch_event(
+            event_type=EventType.CLUB_STAFF_UPDATED,
+            data={"user_id": str(staff_id), "club_id": str(club_b), "is_active": False},
+            club_id=club_b,
+            user_id=staff_id,
+        )
+        assert any(m["type"] == "club.staff.updated" for m in ws_staff.sent)
+
+        ws_staff.sent.clear()
+        await mgr.broadcast_to_club(str(club_b), {"type": "promotional_ad.updated", "club_id": str(club_b)})
+        assert len(ws_staff.sent) == 0
+    finally:
+        events_mod.ws_manager = orig_mgr
+        _ = global_ws_manager

@@ -98,6 +98,51 @@ class WebSocketManager:
 
         logger.debug("Socket subscribed to club channel: %s", cid_str)
 
+    async def unsubscribe_club(self, websocket: WebSocket, club_id: str) -> None:
+        """Unsubscribe an existing connection from a club channel."""
+        cid_str = str(club_id)
+        async with self._lock:
+            if cid_str in self._club_connections:
+                self._club_connections[cid_str].discard(websocket)
+                if not self._club_connections[cid_str]:
+                    del self._club_connections[cid_str]
+
+            if websocket in self._socket_clubs:
+                self._socket_clubs[websocket].discard(cid_str)
+
+        logger.debug("Socket unsubscribed from club channel: %s", cid_str)
+
+    async def subscribe_user_to_club(self, user_id: str | UUID, club_id: str | UUID) -> None:
+        """Subscribe all active WebSocket connections of user_id to club_id channel."""
+        uid_str = str(user_id)
+        cid_str = str(club_id)
+        async with self._lock:
+            sockets = set(self._user_connections.get(uid_str, set()))
+            if not sockets:
+                return
+            if cid_str not in self._club_connections:
+                self._club_connections[cid_str] = set()
+            for ws in sockets:
+                self._club_connections[cid_str].add(ws)
+                if ws in self._socket_clubs:
+                    self._socket_clubs[ws].add(cid_str)
+
+    async def unsubscribe_user_from_club(self, user_id: str | UUID, club_id: str | UUID) -> None:
+        """Unsubscribe all active WebSocket connections of user_id from club_id channel."""
+        uid_str = str(user_id)
+        cid_str = str(club_id)
+        async with self._lock:
+            sockets = set(self._user_connections.get(uid_str, set()))
+            if not sockets:
+                return
+            for ws in sockets:
+                if cid_str in self._club_connections:
+                    self._club_connections[cid_str].discard(ws)
+                if ws in self._socket_clubs:
+                    self._socket_clubs[ws].discard(cid_str)
+            if cid_str in self._club_connections and not self._club_connections[cid_str]:
+                del self._club_connections[cid_str]
+
     async def broadcast_to_user(
         self,
         user_id: str | UUID,
