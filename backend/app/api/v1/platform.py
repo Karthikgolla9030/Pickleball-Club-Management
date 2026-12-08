@@ -34,6 +34,7 @@ from app.schemas.club_application import (
     ClubApplicationResponse,
 )
 from app.schemas.platform import (
+    PlatformAuditActorOption,
     PlatformAuditLogItem,
     PlatformAuditLogsListResponse,
     PlatformClubStatusUpdateRequest,
@@ -1020,35 +1021,51 @@ async def list_platform_audit_logs(
     page: int = Query(default=1, ge=1, description="Page number"),
     page_size: int = Query(default=50, ge=1, le=100, description="Items per page"),
     action: str | None = Query(default=None, description="Filter by exact action type"),
-    entity_type: str | None = Query(default=None, description="Filter by entity type (club, club_application)"),
+    entity_type: str | None = Query(default=None, description="Filter by entity type (club, club_application, or comma-separated)"),
+    category: str | None = Query(default=None, description="Logical audit category: all, applications, club_status, settings_support, roles"),
+    outcome: str | None = Query(default=None, description="Filter by execution outcome: success or failure"),
+    actor: str | None = Query(default=None, description="Filter by administrator email or name"),
     entity_id: str | None = Query(default=None, description="Filter by affected entity ID"),
-    search: str | None = Query(default=None, description="Search by entity name, actor email, or reason"),
+    search: str | None = Query(default=None, description="Search by entity name, actor, action, or reason"),
     from_date: datetime | None = Query(default=None, description="Filter from timestamp (ISO8601)"),
     to_date: datetime | None = Query(default=None, description="Filter to timestamp (ISO8601)"),
     current_platform_owner: User = Depends(get_current_platform_owner),
     db: AsyncSession = Depends(get_db),
 ) -> PlatformAuditLogsListResponse:
-    """Retrieve platform-wide audit logs with server-side filtering."""
+    """Retrieve platform-wide audit logs with server-side filtering and consistent scoped counts."""
     from sqlalchemy import func, or_, select
 
-    base_query = select(PlatformAuditLog).where(
+    base_non_payment = select(PlatformAuditLog).where(
         PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
         ~PlatformAuditLog.action.like("payment.%"),
     )
 
+    scoped_query = base_non_payment
     if action:
-        base_query = base_query.where(PlatformAuditLog.action == action.strip().lower())
-    if entity_type:
-        base_query = base_query.where(PlatformAuditLog.entity_type == entity_type.strip().lower())
+        scoped_query = scoped_query.where(PlatformAuditLog.action == action.strip().lower())
     if entity_id:
-        base_query = base_query.where(PlatformAuditLog.entity_id == entity_id.strip())
+        scoped_query = scoped_query.where(PlatformAuditLog.entity_id == entity_id.strip())
+    if outcome:
+        norm_outcome = outcome.strip().lower()
+        if norm_outcome in ("failure", "failed"):
+            scoped_query = scoped_query.where(PlatformAuditLog.outcome.in_(["failure", "failed"]))
+        else:
+            scoped_query = scoped_query.where(PlatformAuditLog.outcome == norm_outcome)
+    if actor and actor.strip():
+        actor_term = actor.strip()
+        scoped_query = scoped_query.where(
+            or_(
+                PlatformAuditLog.actor_email.ilike(f"%{actor_term}%"),
+                PlatformAuditLog.actor_name.ilike(f"%{actor_term}%"),
+            )
+        )
     if from_date:
-        base_query = base_query.where(PlatformAuditLog.created_at >= from_date)
+        scoped_query = scoped_query.where(PlatformAuditLog.created_at >= from_date)
     if to_date:
-        base_query = base_query.where(PlatformAuditLog.created_at <= to_date)
+        scoped_query = scoped_query.where(PlatformAuditLog.created_at <= to_date)
     if search and search.strip():
         term = search.strip()
-        base_query = base_query.where(
+        scoped_query = scoped_query.where(
             or_(
                 PlatformAuditLog.entity_name.ilike(f"%{term}%"),
                 PlatformAuditLog.actor_email.ilike(f"%{term}%"),
@@ -1059,32 +1076,97 @@ async def list_platform_audit_logs(
             )
         )
 
+    # Scoped category and action counts BEFORE applying category/entity_type filter
+    # so category counts always match the exact results returned by each category filter
+    # within the current search / date / outcome / actor / action scope.
+    scoped_subq = scoped_query.subquery()
+    grouped_counts_query = select(
+        scoped_subq.c.entity_type,
+        scoped_subq.c.action,
+        func.count(scoped_subq.c.id),
+    ).group_by(scoped_subq.c.entity_type, scoped_subq.c.action)
+    grouped_rows = (await db.execute(grouped_counts_query)).all()
+
+    action_counts: dict[str, int] = {}
+    category_counts: dict[str, int] = {
+        "all": 0,
+        "applications": 0,
+        "club_status": 0,
+        "settings_support": 0,
+        "roles": 0,
+    }
+    for row_entity_type, row_action, row_count in grouped_rows:
+        cnt = int(row_count or 0)
+        action_counts[row_action] = action_counts.get(row_action, 0) + cnt
+        category_counts["all"] += cnt
+        et = (row_entity_type or "").lower()
+        if et == "club_application":
+            category_counts["applications"] += cnt
+        elif et == "club":
+            category_counts["club_status"] += cnt
+        elif et in ("platform_settings", "support_ticket"):
+            category_counts["settings_support"] += cnt
+        elif et in ("club_membership", "club_custom_role"):
+            category_counts["roles"] += cnt
+
+    filtered_query = scoped_query
+    if category and category.strip().lower() != "all":
+        norm_cat = category.strip().lower()
+        if norm_cat == "applications":
+            filtered_query = filtered_query.where(PlatformAuditLog.entity_type == "club_application")
+        elif norm_cat == "club_status":
+            filtered_query = filtered_query.where(PlatformAuditLog.entity_type == "club")
+        elif norm_cat == "settings_support":
+            filtered_query = filtered_query.where(
+                PlatformAuditLog.entity_type.in_(["platform_settings", "support_ticket"])
+            )
+        elif norm_cat == "roles":
+            filtered_query = filtered_query.where(
+                PlatformAuditLog.entity_type.in_(["club_membership", "club_custom_role"])
+            )
+    elif entity_type and entity_type.strip().lower() != "all":
+        parts = [p.strip().lower() for p in entity_type.split(",") if p.strip()]
+        if len(parts) == 1:
+            filtered_query = filtered_query.where(PlatformAuditLog.entity_type == parts[0])
+        elif len(parts) > 1:
+            filtered_query = filtered_query.where(PlatformAuditLog.entity_type.in_(parts))
+
     # Total count for filtered query
-    count_query = select(func.count()).select_from(base_query.subquery())
+    count_query = select(func.count()).select_from(filtered_query.subquery())
     total_result = await db.execute(count_query)
     total = total_result.scalar_one()
 
     # Paginated logs
     paginated_query = (
-        base_query
-        .order_by(PlatformAuditLog.created_at.desc())
+        filtered_query
+        .order_by(PlatformAuditLog.created_at.desc(), PlatformAuditLog.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
     result = await db.execute(paginated_query)
     logs = result.scalars().all()
 
-    # Global breakdown counts for filter pills (excluding restricted payment records)
-    counts_query = (
-        select(PlatformAuditLog.action, func.count(PlatformAuditLog.id))
+    # Distinct actors from non-payment logs for the administrator filter list
+    actors_query = (
+        select(
+            PlatformAuditLog.actor_email,
+            func.max(PlatformAuditLog.actor_name).label("actor_name"),
+        )
         .where(
             PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
             ~PlatformAuditLog.action.like("payment.%"),
+            PlatformAuditLog.actor_email.isnot(None),
         )
-        .group_by(PlatformAuditLog.action)
+        .group_by(PlatformAuditLog.actor_email)
+        .order_by(PlatformAuditLog.actor_email.asc())
+        .limit(30)
     )
-    counts_result = await db.execute(counts_query)
-    action_counts = dict(counts_result.all())
+    actor_rows = (await db.execute(actors_query)).all()
+    actors = [
+        PlatformAuditActorOption(actor_email=row[0], actor_name=row[1])
+        for row in actor_rows
+        if row[0]
+    ]
 
     items = [
         PlatformAuditLogItem(
@@ -1112,6 +1194,8 @@ async def list_platform_audit_logs(
         page=page,
         page_size=page_size,
         action_counts=action_counts,
+        category_counts=category_counts,
+        actors=actors,
     )
 
 

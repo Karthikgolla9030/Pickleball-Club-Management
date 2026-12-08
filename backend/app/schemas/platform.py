@@ -134,13 +134,21 @@ class PlatformAuditLogItem(BaseModel):
     ip_address: str | None = None
 
 
+class PlatformAuditActorOption(BaseModel):
+    """Distinct administrator/actor option present in platform audit logs."""
+    actor_email: str
+    actor_name: str | None = None
+
+
 class PlatformAuditLogsListResponse(BaseModel):
-    """Paginated list of platform audit log records with action breakdown."""
+    """Paginated list of platform audit log records with scoped category & action breakdown."""
     items: list[PlatformAuditLogItem]
     total: int
     page: int
     page_size: int
     action_counts: dict[str, int] = Field(default_factory=dict)
+    category_counts: dict[str, int] = Field(default_factory=dict)
+    actors: list[PlatformAuditActorOption] = Field(default_factory=list)
 
 
 class PlatformOverviewApplications(BaseModel):

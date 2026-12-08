@@ -15,7 +15,7 @@ Exercises and verifies all Platform Admin Portal modules in real end-to-end flow
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -686,3 +686,142 @@ async def test_exhaustive_platform_endpoint_authorization_matrix(async_client: A
         # 4. Player -> 403
         res_player = await async_client.request(method, path, headers=make_auth_header(player))
         assert res_player.status_code == 403, f"{method} {path} expected 403 for player, got {res_player.status_code}"
+
+
+@pytest.mark.asyncio
+async def test_platform_audit_log_scoped_counts_filters_and_pagination(
+    async_client: AsyncClient, db_session: AsyncSession
+):
+    """
+    Verify backend audit logs:
+    - Scoped category_counts equal actual returned event totals across filters
+    - Combined settings_support category includes both platform_settings & support_ticket
+    - Date range, search, outcome, and actor filters update items & counts consistently
+    - Deterministic pagination returns zero duplicates and zero omissions
+    """
+    admin_a = await _create_platform_owner(db_session)
+    admin_b = await _create_user(db_session, email="audit_admin_b@platform.local", full_name="Admin Beta")
+    now = datetime.now(timezone.utc)
+
+    seed_entries = [
+        PlatformAuditLog(
+            actor_id=admin_a.id,
+            actor_email=admin_a.email,
+            actor_name="Admin Alpha",
+            action="club_application.approved",
+            entity_type="club_application",
+            entity_id=str(uuid.uuid4()),
+            entity_name="Alpha Reserve",
+            outcome="success",
+            reason="Verified documents",
+            created_at=now - timedelta(hours=2),
+        ),
+        PlatformAuditLog(
+            actor_id=admin_b.id,
+            actor_email=admin_b.email,
+            actor_name="Admin Beta",
+            action="club.suspended",
+            entity_type="club",
+            entity_id=str(uuid.uuid4()),
+            entity_name="Beta Facility",
+            outcome="success",
+            reason="Compliance pause",
+            created_at=now - timedelta(hours=4),
+        ),
+        PlatformAuditLog(
+            actor_id=admin_a.id,
+            actor_email=admin_a.email,
+            actor_name="Admin Alpha",
+            action="platform_settings.updated",
+            entity_type="platform_settings",
+            entity_id="global",
+            entity_name="Global Platform Settings",
+            outcome="success",
+            reason="Updated platform name",
+            created_at=now - timedelta(days=2),
+        ),
+        PlatformAuditLog(
+            actor_id=admin_b.id,
+            actor_email=admin_b.email,
+            actor_name="Admin Beta",
+            action="support_ticket.replied",
+            entity_type="support_ticket",
+            entity_id=str(uuid.uuid4()),
+            entity_name="Ticket #TKT-102",
+            outcome="failure",
+            reason="Notification relay failed",
+            created_at=now - timedelta(days=10),
+        ),
+        PlatformAuditLog(
+            actor_id=admin_a.id,
+            actor_email=admin_a.email,
+            actor_name="Admin Alpha",
+            action="staff_role.assigned",
+            entity_type="club_membership",
+            entity_id=str(uuid.uuid4()),
+            entity_name="staff@alpha.local",
+            outcome="success",
+            reason="Assigned manager role",
+            created_at=now - timedelta(days=15),
+        ),
+    ]
+    for entry in seed_entries:
+        db_session.add(entry)
+    await db_session.commit()
+
+    headers = make_auth_header(admin_a)
+
+    # 1. All Activity & category_counts parity
+    res_all = await async_client.get("/api/v1/platform/audit-logs?page=1&page_size=20", headers=headers)
+    assert res_all.status_code == 200
+    data_all = res_all.json()
+    counts = data_all["category_counts"]
+    assert data_all["total"] == counts["all"] == 5
+    assert counts["applications"] == 1
+    assert counts["club_status"] == 1
+    assert counts["settings_support"] == 2
+    assert counts["roles"] == 1
+    assert len(data_all["actors"]) >= 2
+
+    # 2. Combined settings_support category includes both settings and support ticket
+    res_ss = await async_client.get(
+        "/api/v1/platform/audit-logs?category=settings_support", headers=headers
+    )
+    assert res_ss.status_code == 200
+    ss_json = res_ss.json()
+    assert ss_json["total"] == counts["settings_support"] == 2
+    assert {item["entity_type"] for item in ss_json["items"]} == {
+        "platform_settings",
+        "support_ticket",
+    }
+
+    # 3. Date filter updates both results and category_counts consistently
+    from_iso = (now - timedelta(days=5)).isoformat()
+    res_recent = await async_client.get(
+        "/api/v1/platform/audit-logs",
+        params={"from_date": from_iso},
+        headers=headers,
+    )
+    assert res_recent.status_code == 200
+    recent = res_recent.json()
+    assert recent["total"] == recent["category_counts"]["all"] == 3
+    assert recent["category_counts"]["settings_support"] == 1
+
+    # 4. Actor & outcome filter verification
+    res_fail = await async_client.get(
+        "/api/v1/platform/audit-logs",
+        params={"outcome": "failure", "actor": admin_b.email},
+        headers=headers,
+    )
+    assert res_fail.status_code == 200
+    fail_json = res_fail.json()
+    assert fail_json["total"] == 1
+    assert fail_json["items"][0]["action"] == "support_ticket.replied"
+
+    # 5. Deterministic pagination across pages without duplicates/omissions
+    p1 = (await async_client.get("/api/v1/platform/audit-logs?page=1&page_size=2", headers=headers)).json()
+    p2 = (await async_client.get("/api/v1/platform/audit-logs?page=2&page_size=2", headers=headers)).json()
+    p3 = (await async_client.get("/api/v1/platform/audit-logs?page=3&page_size=2", headers=headers)).json()
+    collected_ids = [i["id"] for i in (p1["items"] + p2["items"] + p3["items"])]
+    assert len(collected_ids) == 5
+    assert len(set(collected_ids)) == 5

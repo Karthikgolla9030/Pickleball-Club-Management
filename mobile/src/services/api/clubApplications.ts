@@ -246,12 +246,19 @@ export interface PlatformAuditLogItem {
   ip_address?: string | null;
 }
 
+export interface PlatformAuditActorOption {
+  actor_email: string;
+  actor_name?: string | null;
+}
+
 export interface PlatformAuditLogsListResponse {
   items: PlatformAuditLogItem[];
   total: number;
   page: number;
   page_size: number;
   action_counts: Record<string, number>;
+  category_counts?: Record<string, number>;
+  actors?: PlatformAuditActorOption[];
 }
 
 export interface PlatformSupportTicketMessageItem {
@@ -506,12 +513,15 @@ export const platformApplicationsApi = {
     );
   },
 
-  /** List platform audit logs with pagination, search, action, and date filters */
+  /** List platform audit logs with pagination, search, category, action, actor, outcome, and date filters */
   listAuditLogs: (params?: {
     page?: number;
     pageSize?: number;
     action?: string;
     entityType?: string;
+    category?: string;
+    outcome?: string;
+    actor?: string;
     entityId?: string;
     search?: string;
     fromDate?: string;
@@ -522,6 +532,15 @@ export const platformApplicationsApi = {
     if (params?.pageSize) query.append('page_size', String(params.pageSize));
     if (params?.action && params.action.trim()) query.append('action', params.action.trim());
     if (params?.entityType && params.entityType.trim()) query.append('entity_type', params.entityType.trim());
+    if (params?.category && params.category.trim() && params.category !== 'all') {
+      query.append('category', params.category.trim());
+    }
+    if (params?.outcome && params.outcome.trim() && params.outcome !== 'all') {
+      query.append('outcome', params.outcome.trim());
+    }
+    if (params?.actor && params.actor.trim()) {
+      query.append('actor', params.actor.trim());
+    }
     if (params?.entityId && params.entityId.trim()) query.append('entity_id', params.entityId.trim());
     if (params?.search && params.search.trim()) query.append('search', params.search.trim());
     if (params?.fromDate) query.append('from_date', params.fromDate);

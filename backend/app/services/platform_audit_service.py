@@ -25,6 +25,11 @@ ACTION_LABELS = {
     "support_ticket.replied": "Ticket Replied",
     "support_ticket.assigned": "Ticket Assigned",
     "platform_settings.updated": "Platform Settings Updated",
+    "staff_role.assigned": "Staff Role Assigned",
+    "staff_role.reassigned": "Staff Role Reassigned",
+    "custom_role.created": "Custom Role Created",
+    "custom_role.updated": "Custom Role Updated",
+    "custom_role.deleted": "Custom Role Deleted",
 }
 
 
