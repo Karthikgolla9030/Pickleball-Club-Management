@@ -35,6 +35,7 @@ from app.schemas.support_ticket import (
     SupportTicketUpdateRequest,
     SupportTicketsListResponse,
 )
+from app.core.websocket_manager import ws_manager
 from app.services.notification_service import NotificationService
 from app.services.platform_audit_service import record_platform_audit_event
 
@@ -121,6 +122,24 @@ def _format_ticket_detail(
 class SupportTicketService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
+
+    async def _broadcast_support_event(self, event_type: str, ticket: SupportTicket) -> None:
+        """Broadcast post-commit support ticket event to connected WebSocket clients."""
+        try:
+            await ws_manager.broadcast_all(
+                {
+                    "type": event_type,
+                    "data": {
+                        "ticket_id": str(ticket.id),
+                        "reference_number": ticket.reference_number,
+                        "status": ticket.status,
+                        "priority": ticket.priority,
+                        "source_portal": ticket.source_portal,
+                    },
+                }
+            )
+        except Exception as exc:
+            logger.warning("Failed to broadcast support ticket event %s: %s", event_type, exc)
 
     async def _is_club_staff(self, user_id: UUID, club_id: UUID) -> bool:
         """Check if user has an active club staff role (owner, manager, tournament director, or staff member)."""
@@ -228,6 +247,7 @@ class SupportTicketService:
         self.db.add(init_message)
 
         await self.db.commit()
+        await self._broadcast_support_event("support.ticket.created", ticket)
 
         return await self._fetch_ticket_and_messages(ticket.id)
 
@@ -411,6 +431,7 @@ class SupportTicketService:
             self.db.add(ticket)
 
         await self.db.commit()
+        await self._broadcast_support_event("support.ticket.replied", ticket)
 
         # In-app notification to assigned admin if assigned
         if ticket.assigned_admin_id:
@@ -445,33 +466,43 @@ class SupportTicketService:
         source_filter: str | None = None,
     ) -> SupportTicketsListResponse:
         """Platform-owner queue listing with search, category, priority, status, and source filters."""
-        base_query = (
-            select(SupportTicket)
-            .options(selectinload(SupportTicket.club), selectinload(SupportTicket.messages))
-        )
+        scope_conditions = []
 
         if source_filter and source_filter.strip().lower() != "all":
             sf = source_filter.strip().lower()
             if sf in ("player", "player_support", "players"):
-                base_query = base_query.where(SupportTicket.club_id.is_(None))
+                scope_conditions.append(
+                    or_(
+                        SupportTicket.source_portal == "player",
+                        and_(
+                            or_(SupportTicket.source_portal.is_(None), SupportTicket.source_portal == ""),
+                            SupportTicket.club_id.is_(None),
+                        ),
+                    )
+                )
             elif sf in ("club", "club_support", "clubs"):
-                base_query = base_query.where(SupportTicket.club_id.is_not(None))
-
-        if status_filter and status_filter.strip().lower() != "all":
-            base_query = base_query.where(SupportTicket.status == status_filter.strip().lower())
+                scope_conditions.append(
+                    or_(
+                        SupportTicket.source_portal == "club",
+                        and_(
+                            or_(SupportTicket.source_portal.is_(None), SupportTicket.source_portal == ""),
+                            SupportTicket.club_id.is_not(None),
+                        ),
+                    )
+                )
 
         if category_filter and category_filter.strip().lower() != "all":
-            base_query = base_query.where(SupportTicket.category == category_filter.strip().lower())
+            scope_conditions.append(SupportTicket.category == category_filter.strip().lower())
 
         if priority_filter and priority_filter.strip().lower() != "all":
-            base_query = base_query.where(SupportTicket.priority == priority_filter.strip().lower())
+            scope_conditions.append(SupportTicket.priority == priority_filter.strip().lower())
 
         if club_id is not None:
-            base_query = base_query.where(SupportTicket.club_id == club_id)
+            scope_conditions.append(SupportTicket.club_id == club_id)
 
         if search and search.strip():
             term = search.strip()
-            base_query = base_query.where(
+            scope_conditions.append(
                 or_(
                     SupportTicket.reference_number.ilike(f"%{term}%"),
                     SupportTicket.subject.ilike(f"%{term}%"),
@@ -481,27 +512,42 @@ class SupportTicketService:
                 )
             )
 
-        count_query = select(func.count()).select_from(base_query.subquery())
+        list_conditions = list(scope_conditions)
+        if status_filter and status_filter.strip().lower() != "all":
+            list_conditions.append(SupportTicket.status == status_filter.strip().lower())
+
+        base_query = (
+            select(SupportTicket)
+            .options(selectinload(SupportTicket.club), selectinload(SupportTicket.messages))
+        )
+        if list_conditions:
+            base_query = base_query.where(*list_conditions)
+
+        count_query = select(func.count(SupportTicket.id))
+        if list_conditions:
+            count_query = count_query.where(*list_conditions)
         total = (await self.db.execute(count_query)).scalar_one()
 
         paginated = (
             base_query
-            .order_by(SupportTicket.created_at.desc())
+            .order_by(SupportTicket.updated_at.desc(), SupportTicket.created_at.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
         result = await self.db.execute(paginated)
         tickets = result.scalars().all()
 
-        # Database-wide metrics for queue tabs
-        status_counts_res = await self.db.execute(
-            select(SupportTicket.status, func.count(SupportTicket.id)).group_by(SupportTicket.status)
-        )
+        # Scoped metrics aligned with active ticket type (All/Player/Club) & non-status filters
+        status_counts_stmt = select(SupportTicket.status, func.count(SupportTicket.id))
+        if scope_conditions:
+            status_counts_stmt = status_counts_stmt.where(*scope_conditions)
+        status_counts_res = await self.db.execute(status_counts_stmt.group_by(SupportTicket.status))
         status_counts = dict(status_counts_res.all())
 
-        priority_counts_res = await self.db.execute(
-            select(SupportTicket.priority, func.count(SupportTicket.id)).group_by(SupportTicket.priority)
-        )
+        priority_counts_stmt = select(SupportTicket.priority, func.count(SupportTicket.id))
+        if scope_conditions:
+            priority_counts_stmt = priority_counts_stmt.where(*scope_conditions)
+        priority_counts_res = await self.db.execute(priority_counts_stmt.group_by(SupportTicket.priority))
         priority_counts = dict(priority_counts_res.all())
 
         items = [_format_ticket_item(t) for t in tickets]
@@ -600,6 +646,7 @@ class SupportTicketService:
             )
 
         await self.db.commit()
+        await self._broadcast_support_event("support.ticket.updated", ticket)
 
         # Send in-app notification to requester
         if changes:
@@ -682,6 +729,7 @@ class SupportTicketService:
         )
 
         await self.db.commit()
+        await self._broadcast_support_event("support.ticket.replied", ticket)
 
         # Send in-app notification to requester
         try:

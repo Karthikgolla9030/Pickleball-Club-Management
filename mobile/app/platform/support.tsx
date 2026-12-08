@@ -1,20 +1,18 @@
 /**
  * Pickleball Multi-Club Platform — Platform Admin Support Tickets
  *
- * Compact mobile-first design matching visual reference screenshot:
- * - Top header with official Pickleball product logo, "Platform Admin" label, notification bell & avatar
- * - Page heading "Support Tickets" and subtitle "Monitor and manage all support requests"
- * - Compact 4-column summary metrics tile (Total, Open, Awaiting, Resolved) in a single card
- * - Neatly aligned horizontal status filter pills with counts (All Tickets, Open, In Progress, Awaiting User, Resolved, Closed)
- * - Concise search bar with placeholder "Search by ticket #, subject, requester, or keywords..."
- * - Collapsible "Filters" accordion toggle and "Clear All" action
- * - Compact ticket card rows with reference number, priority, status, subject, requester, and "Inspect & Reply" action
- * - Pixel-matched empty state card with mint circular ticket icon
- * - Full chronological conversation thread, status/priority transition toolbar, and administrative reply posting
- * - Fixed bottom navigation with "More" active and proper clearance
+ * Clean, mobile-first Support Tickets interface aligned with the Platform Admin
+ * design system (Audit Log / Club Side / Player Side visual language):
+ * - Shared PlatformShell header & bottom navigation
+ * - 4 scoped metric cards: Total, Open, In Progress, Resolved
+ * - Ticket type selector: All Tickets | Player Support | Club Support
+ * - Full-width search bar + structured collapsible Filters panel (Status, Category, Priority)
+ * - Structured, uncrowded ticket cards with distinct canonical status badges
+ * - Full ticket inspection, status/priority transition controls, and admin reply modal
+ * - Real-time WebSocket synchronization via usePlatformRealtimeSync
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -28,9 +26,9 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import {
+  Activity,
   AlertCircle,
   Building2,
   Calendar,
@@ -41,10 +39,8 @@ import {
   ChevronUp,
   Clock,
   Eye,
-  LifeBuoy,
   MessageCircle,
   MessageSquare,
-  Search,
   Send,
   SlidersHorizontal,
   Ticket,
@@ -55,44 +51,128 @@ import {
 import {
   AppText,
   Badge,
-  Card,
   ErrorState,
   LoadingState,
   PlatformButton,
   PlatformShell,
   SearchInput,
 } from '@/components';
+import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import {
   platformApplicationsApi,
   PlatformSupportTicketDetailResponse,
   PlatformSupportTicketItem,
 } from '@/services/api/clubApplications';
-import { Radius, Spacing } from '@/theme';
+import { Radius } from '@/theme';
 
 type StatusFilter = 'all' | 'open' | 'in_progress' | 'waiting_for_requester' | 'resolved' | 'closed';
 type OriginFilter = 'all' | 'player' | 'club';
 
-function formatDate(dateStr?: string | null): string {
-  if (!dateStr) return '';
+const TICKET_TYPE_OPTIONS: { key: OriginFilter; label: string; icon: typeof Ticket }[] = [
+  { key: 'all', label: 'All Tickets', icon: Ticket },
+  { key: 'player', label: 'Player Support', icon: User },
+  { key: 'club', label: 'Club Support', icon: Building2 },
+];
+
+const STATUS_FILTER_OPTIONS: { key: StatusFilter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'open', label: 'Open' },
+  { key: 'in_progress', label: 'In Progress' },
+  { key: 'waiting_for_requester', label: 'Awaiting User' },
+  { key: 'resolved', label: 'Resolved' },
+  { key: 'closed', label: 'Closed' },
+];
+
+const CATEGORY_FILTER_OPTIONS: { key: string; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'booking', label: 'Booking' },
+  { key: 'membership', label: 'Membership' },
+  { key: 'billing', label: 'Billing' },
+  { key: 'tournament', label: 'Tournament' },
+  { key: 'account', label: 'Account' },
+  { key: 'facility', label: 'Club Facility' },
+  { key: 'technical', label: 'Technical' },
+  { key: 'general', label: 'General' },
+  { key: 'other', label: 'Other' },
+];
+
+const PRIORITY_FILTER_OPTIONS: { key: string; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'urgent', label: 'Urgent' },
+  { key: 'high', label: 'High' },
+  { key: 'medium', label: 'Medium' },
+  { key: 'low', label: 'Low' },
+];
+
+function formatDateTime(dateStr?: string | null): string {
+  if (!dateStr) return '—';
   const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return '';
-  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
-function getStatusBadgeVariant(status: string): 'success' | 'warning' | 'error' | 'info' | 'default' {
+function getStatusVisual(status: string): {
+  label: string;
+  bgColor: string;
+  textColor: string;
+  borderColor: string;
+  accentColor: string;
+} {
   switch (status) {
     case 'open':
-      return 'warning';
+      return {
+        label: 'Open',
+        bgColor: '#E0F2FE',
+        textColor: '#0369A1',
+        borderColor: '#BAE6FD',
+        accentColor: '#0284C7',
+      };
     case 'in_progress':
-      return 'info';
+      return {
+        label: 'In Progress',
+        bgColor: '#FEF3C7',
+        textColor: '#B45309',
+        borderColor: '#FDE68A',
+        accentColor: '#D97706',
+      };
     case 'waiting_for_requester':
-      return 'default';
+      return {
+        label: 'Awaiting User',
+        bgColor: '#F3E8FF',
+        textColor: '#6B21A8',
+        borderColor: '#E9D5FF',
+        accentColor: '#7C3AED',
+      };
     case 'resolved':
-      return 'success';
+      return {
+        label: 'Resolved',
+        bgColor: '#E6F4EA',
+        textColor: '#15803D',
+        borderColor: '#BBF7D0',
+        accentColor: '#16A34A',
+      };
     case 'closed':
-      return 'default';
+      return {
+        label: 'Closed',
+        bgColor: '#F1F5F9',
+        textColor: '#475569',
+        borderColor: '#CBD5E1',
+        accentColor: '#94A3B8',
+      };
     default:
-      return 'default';
+      return {
+        label: status.replace(/_/g, ' '),
+        bgColor: '#F1F5F9',
+        textColor: '#475569',
+        borderColor: '#E2E8F0',
+        accentColor: '#94A3B8',
+      };
   }
 }
 
@@ -105,26 +185,26 @@ function getPriorityBadgeVariant(priority: string): 'success' | 'warning' | 'err
     case 'medium':
       return 'info';
     case 'low':
-      return 'default';
     default:
       return 'default';
   }
 }
 
 export default function PlatformSupportScreen() {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const listRef = useRef<FlatList<PlatformSupportTicketItem>>(null);
+
+  const isDesktop = width >= 840;
+  const isUltraNarrow = width <= 360;
 
   const [tickets, setTickets] = useState<PlatformSupportTicketItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const pageSize = 20;
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({});
-  const [priorityCounts, setPriorityCounts] = useState<Record<string, number>>({});
 
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [originFilter, setOriginFilter] = useState<OriginFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -146,8 +226,13 @@ export default function PlatformSupportScreen() {
   const [isUpdatingTicket, setIsUpdatingTicket] = useState(false);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
 
-  // Debounce search
+  // Debounce search input without causing extra initial load
+  const searchMountedRef = useRef(false);
   useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery.trim());
       setPage(1);
@@ -178,7 +263,6 @@ export default function PlatformSupportScreen() {
         setTickets(res.items || []);
         setTotal(res.total || 0);
         setStatusCounts(res.status_counts || {});
-        setPriorityCounts(res.priority_counts || {});
         setPage(res.page || targetPage);
       } catch (err: any) {
         const msg = err.response?.data?.detail || err.message || 'Failed to load support tickets.';
@@ -194,8 +278,8 @@ export default function PlatformSupportScreen() {
   const didMountRef = useRef(false);
   useEffect(() => {
     didMountRef.current = true;
-    fetchTickets(false, 1);
-  }, [statusFilter, categoryFilter, priorityFilter, originFilter, debouncedSearch]);
+    fetchTickets(false, page);
+  }, [page, statusFilter, categoryFilter, priorityFilter, originFilter, debouncedSearch, fetchTickets]);
 
   useFocusEffect(
     useCallback(() => {
@@ -203,6 +287,22 @@ export default function PlatformSupportScreen() {
       fetchTickets(true, page);
     }, [fetchTickets, page])
   );
+
+  const selectedTicketIdRef = useRef<string | null>(null);
+  selectedTicketIdRef.current = selectedTicket?.id || null;
+
+  usePlatformRealtimeSync(() => {
+    fetchTickets(true, page);
+    const activeTicketId = selectedTicketIdRef.current;
+    if (activeTicketId) {
+      platformApplicationsApi
+        .getSupportTicket(activeTicketId)
+        .then((detail) => setSelectedTicket(detail))
+        .catch(() => {
+          // Non-blocking background modal refresh
+        });
+    }
+  }, true);
 
   const handleOpenTicket = async (ticketId: string) => {
     setIsLoadingDetail(true);
@@ -223,6 +323,7 @@ export default function PlatformSupportScreen() {
     if (!selectedTicket || !replyMessage.trim()) return;
     setIsSubmittingReply(true);
     setReplyError(null);
+    setActionSuccessMessage(null);
     try {
       const updated = await platformApplicationsApi.replySupportTicket(
         selectedTicket.id,
@@ -231,7 +332,7 @@ export default function PlatformSupportScreen() {
       setSelectedTicket(updated);
       setReplyMessage('');
       setActionSuccessMessage('Reply sent successfully.');
-      fetchTickets(true);
+      await fetchTickets(true, page);
     } catch (err: any) {
       setReplyError(err.response?.data?.detail || err.message || 'Failed to submit administrative reply.');
     } finally {
@@ -245,11 +346,11 @@ export default function PlatformSupportScreen() {
     setActionSuccessMessage(null);
     try {
       const updated = await platformApplicationsApi.updateSupportTicket(selectedTicket.id, {
-        status: newStatus as any,
+        status: newStatus,
       });
       setSelectedTicket(updated);
       setActionSuccessMessage(`Ticket status updated to ${updated.status_label}.`);
-      fetchTickets(true);
+      await fetchTickets(true, page);
     } catch (err: any) {
       alert(err.response?.data?.detail || err.message || 'Failed to update ticket status.');
     } finally {
@@ -263,11 +364,11 @@ export default function PlatformSupportScreen() {
     setActionSuccessMessage(null);
     try {
       const updated = await platformApplicationsApi.updateSupportTicket(selectedTicket.id, {
-        priority: newPriority as any,
+        priority: newPriority,
       });
       setSelectedTicket(updated);
       setActionSuccessMessage(`Priority updated to ${updated.priority_label}.`);
-      fetchTickets(true);
+      await fetchTickets(true, page);
     } catch (err: any) {
       alert(err.response?.data?.detail || err.message || 'Failed to update ticket priority.');
     } finally {
@@ -277,6 +378,7 @@ export default function PlatformSupportScreen() {
 
   const handleClearAllFilters = () => {
     setSearchQuery('');
+    setDebouncedSearch('');
     setStatusFilter('all');
     setCategoryFilter('all');
     setPriorityFilter('all');
@@ -284,40 +386,127 @@ export default function PlatformSupportScreen() {
     setPage(1);
   };
 
-  // Metrics numbers
-  const totalCount = total;
+  // Canonical backend-scoped metric counts (never merge waiting_for_requester into in_progress)
+  const scopedTotalCount = useMemo(
+    () => Object.values(statusCounts).reduce((sum, cnt) => sum + (Number(cnt) || 0), 0),
+    [statusCounts]
+  );
   const openCount = statusCounts['open'] || 0;
   const inProgressCount = statusCounts['in_progress'] || 0;
-  const awaitingCount = statusCounts['waiting_for_requester'] || 0;
   const resolvedCount = statusCounts['resolved'] || 0;
 
-  const statusTabItems: { key: StatusFilter; label: string; count: number }[] = [
-    { key: 'all', label: 'All Tickets', count: totalCount },
-    { key: 'open', label: 'Open', count: openCount },
-    { key: 'in_progress', label: 'In Progress', count: inProgressCount },
-    { key: 'waiting_for_requester', label: 'Awaiting User', count: awaitingCount },
-    { key: 'resolved', label: 'Resolved', count: resolvedCount },
-    { key: 'closed', label: 'Closed', count: statusCounts['closed'] || 0 },
+  const activeFilterCount =
+    (statusFilter !== 'all' ? 1 : 0) +
+    (categoryFilter !== 'all' ? 1 : 0) +
+    (priorityFilter !== 'all' ? 1 : 0);
+
+  const isFiltered =
+    activeFilterCount > 0 ||
+    originFilter !== 'all' ||
+    debouncedSearch.length > 0;
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const startItem = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const endItem = Math.min(page * pageSize, total);
+
+  const metricCards = [
+    {
+      key: 'all' as StatusFilter,
+      label: 'Total',
+      value: scopedTotalCount,
+      iconBg: '#E6F4EA',
+      icon: <Ticket size={isUltraNarrow ? 18 : 20} color="#15803D" strokeWidth={2} />,
+      active: false,
+      onPress: () => {
+        setStatusFilter('all');
+        setPage(1);
+      },
+      accessibilityLabel: `Total support tickets: ${scopedTotalCount}`,
+    },
+    {
+      key: 'open' as StatusFilter,
+      label: 'Open',
+      value: openCount,
+      iconBg: '#E0F2FE',
+      icon: <Clock size={isUltraNarrow ? 18 : 20} color="#0284C7" strokeWidth={2} />,
+      active: statusFilter === 'open',
+      onPress: () => {
+        setStatusFilter((prev) => (prev === 'open' ? 'all' : 'open'));
+        setPage(1);
+      },
+      accessibilityLabel: `Open support tickets: ${openCount}`,
+    },
+    {
+      key: 'in_progress' as StatusFilter,
+      label: 'In Progress',
+      value: inProgressCount,
+      iconBg: '#FEF3C7',
+      icon: <Activity size={isUltraNarrow ? 18 : 20} color="#D97706" strokeWidth={2} />,
+      active: statusFilter === 'in_progress',
+      onPress: () => {
+        setStatusFilter((prev) => (prev === 'in_progress' ? 'all' : 'in_progress'));
+        setPage(1);
+      },
+      accessibilityLabel: `In Progress support tickets: ${inProgressCount}`,
+    },
+    {
+      key: 'resolved' as StatusFilter,
+      label: 'Resolved',
+      value: resolvedCount,
+      iconBg: '#E6F4EA',
+      icon: <CheckCircle2 size={isUltraNarrow ? 18 : 20} color="#15803D" strokeWidth={2} />,
+      active: statusFilter === 'resolved',
+      onPress: () => {
+        setStatusFilter((prev) => (prev === 'resolved' ? 'all' : 'resolved'));
+        setPage(1);
+      },
+      accessibilityLabel: `Resolved support tickets: ${resolvedCount}`,
+    },
   ];
 
-  const totalPages = Math.ceil(total / pageSize);
-  const isDesktop = width >= 800;
-  const isFiltered =
-    statusFilter !== 'all' ||
-    originFilter !== 'all' ||
-    categoryFilter !== 'all' ||
-    priorityFilter !== 'all' ||
-    debouncedSearch.length > 0;
+  const renderMetricCard = (card: (typeof metricCards)[number]) => (
+    <TouchableOpacity
+      key={card.key}
+      style={[
+        styles.summaryCard,
+        isUltraNarrow && styles.summaryCardCompact,
+        card.active && styles.summaryCardActive,
+      ]}
+      onPress={card.onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+      accessibilityLabel={card.accessibilityLabel}
+    >
+      <View
+        style={[
+          styles.summaryIconCircle,
+          isUltraNarrow && styles.summaryIconCircleCompact,
+          { backgroundColor: card.iconBg },
+        ]}
+      >
+        {card.icon}
+      </View>
+      <View style={styles.summaryTextGroup}>
+        <AppText style={styles.summaryLabel} numberOfLines={1}>
+          {card.label}
+        </AppText>
+        <AppText style={[styles.summaryValue, isUltraNarrow && styles.summaryValueCompact]}>
+          {card.value}
+        </AppText>
+      </View>
+    </TouchableOpacity>
+  );
 
   return (
     <PlatformShell
       activeTab="support"
       title="Support Tickets"
-      onRefresh={() => fetchTickets(true, 1)}
+      onRefresh={() => fetchTickets(true, page)}
       isRefreshing={isRefreshing}
       scrollable={false}
     >
       <FlatList
+        ref={listRef}
         data={tickets}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
@@ -325,195 +514,67 @@ export default function PlatformSupportScreen() {
         refreshControl={
           <RefreshControl
             refreshing={isRefreshing}
-            onRefresh={() => fetchTickets(true, 1)}
-            tintColor="#15803D"
+            onRefresh={() => fetchTickets(true, page)}
+            tintColor="#176F5B"
           />
         }
         ListHeaderComponent={
           <View style={styles.headerContainer}>
-            {/* 1. Intro Subtitle */}
+            {/* Intro Subtitle */}
             <View style={styles.introSection}>
-              <AppText style={styles.introText}>
-                Manage support requests
-              </AppText>
+              <AppText style={styles.introText}>Manage support requests</AppText>
             </View>
 
-            {/* 2. Ticket Summary Cards (2-column x 2-row grid on mobile, 4-column on desktop) */}
+            {/* 4 Scoped Metric Cards (2x2 grid on mobile/tablet, 4-across on desktop) */}
             <View style={styles.metricsContainer}>
               {isDesktop ? (
                 <View style={styles.metricsRowDesktop}>
-                  {/* Card 1: Total */}
-                  <TouchableOpacity
-                    style={styles.summaryCard}
-                    onPress={() => {
-                      setStatusFilter('all');
-                      setPage(1);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.summaryIconCircle, { backgroundColor: '#E6F4EA' }]}>
-                      <Ticket size={22} color="#15803D" strokeWidth={2} />
-                    </View>
-                    <View style={styles.summaryTextGroup}>
-                      <AppText style={styles.summaryLabel}>Total</AppText>
-                      <AppText style={styles.summaryValue}>{totalCount}</AppText>
-                    </View>
-                  </TouchableOpacity>
-
-                  {/* Card 2: Open */}
-                  <TouchableOpacity
-                    style={styles.summaryCard}
-                    onPress={() => {
-                      setStatusFilter('open');
-                      setPage(1);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.summaryIconCircle, { backgroundColor: '#E0F2FE' }]}>
-                      <Clock size={22} color="#0284C7" strokeWidth={2} />
-                    </View>
-                    <View style={styles.summaryTextGroup}>
-                      <AppText style={styles.summaryLabel}>Open</AppText>
-                      <AppText style={styles.summaryValue}>{openCount}</AppText>
-                    </View>
-                  </TouchableOpacity>
-
-                  {/* Card 3: Awaiting */}
-                  <TouchableOpacity
-                    style={styles.summaryCard}
-                    onPress={() => {
-                      setStatusFilter('waiting_for_requester');
-                      setPage(1);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.summaryIconCircle, { backgroundColor: '#FEF3C7' }]}>
-                      <MessageSquare size={20} color="#D97706" strokeWidth={2} />
-                    </View>
-                    <View style={styles.summaryTextGroup}>
-                      <AppText style={styles.summaryLabel}>Awaiting</AppText>
-                      <AppText style={styles.summaryValue}>{awaitingCount}</AppText>
-                    </View>
-                  </TouchableOpacity>
-
-                  {/* Card 4: Resolved */}
-                  <TouchableOpacity
-                    style={styles.summaryCard}
-                    onPress={() => {
-                      setStatusFilter('resolved');
-                      setPage(1);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <View style={[styles.summaryIconCircle, { backgroundColor: '#E6F4EA' }]}>
-                      <CheckCircle2 size={22} color="#15803D" strokeWidth={2} />
-                    </View>
-                    <View style={styles.summaryTextGroup}>
-                      <AppText style={styles.summaryLabel}>Resolved</AppText>
-                      <AppText style={styles.summaryValue}>{resolvedCount}</AppText>
-                    </View>
-                  </TouchableOpacity>
+                  {metricCards.map(renderMetricCard)}
                 </View>
               ) : (
                 <View style={styles.metricsGridMobile}>
-                  {/* Row 1: Total & Open */}
                   <View style={styles.metricsGridRow}>
-                    <TouchableOpacity
-                      style={styles.summaryCard}
-                      onPress={() => {
-                        setStatusFilter('all');
-                        setPage(1);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.summaryIconCircle, { backgroundColor: '#E6F4EA' }]}>
-                        <Ticket size={22} color="#15803D" strokeWidth={2} />
-                      </View>
-                      <View style={styles.summaryTextGroup}>
-                        <AppText style={styles.summaryLabel}>Total</AppText>
-                        <AppText style={styles.summaryValue}>{totalCount}</AppText>
-                      </View>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.summaryCard}
-                      onPress={() => {
-                        setStatusFilter('open');
-                        setPage(1);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.summaryIconCircle, { backgroundColor: '#E0F2FE' }]}>
-                        <Clock size={22} color="#0284C7" strokeWidth={2} />
-                      </View>
-                      <View style={styles.summaryTextGroup}>
-                        <AppText style={styles.summaryLabel}>Open</AppText>
-                        <AppText style={styles.summaryValue}>{openCount}</AppText>
-                      </View>
-                    </TouchableOpacity>
+                    {renderMetricCard(metricCards[0])}
+                    {renderMetricCard(metricCards[1])}
                   </View>
-
-                  {/* Row 2: Awaiting & Resolved */}
                   <View style={styles.metricsGridRow}>
-                    <TouchableOpacity
-                      style={styles.summaryCard}
-                      onPress={() => {
-                        setStatusFilter('waiting_for_requester');
-                        setPage(1);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.summaryIconCircle, { backgroundColor: '#FEF3C7' }]}>
-                        <MessageSquare size={20} color="#D97706" strokeWidth={2} />
-                      </View>
-                      <View style={styles.summaryTextGroup}>
-                        <AppText style={styles.summaryLabel}>Awaiting</AppText>
-                        <AppText style={styles.summaryValue}>{awaitingCount}</AppText>
-                      </View>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.summaryCard}
-                      onPress={() => {
-                        setStatusFilter('resolved');
-                        setPage(1);
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <View style={[styles.summaryIconCircle, { backgroundColor: '#E6F4EA' }]}>
-                        <CheckCircle2 size={22} color="#15803D" strokeWidth={2} />
-                      </View>
-                      <View style={styles.summaryTextGroup}>
-                        <AppText style={styles.summaryLabel}>Resolved</AppText>
-                        <AppText style={styles.summaryValue}>{resolvedCount}</AppText>
-                      </View>
-                    </TouchableOpacity>
+                    {renderMetricCard(metricCards[2])}
+                    {renderMetricCard(metricCards[3])}
                   </View>
                 </View>
               )}
             </View>
 
-            {/* 2.5 Origin Filter Tabs (All Tickets | Player Support | Club Support) */}
-            <View style={styles.originTabsContainer}>
-              {[
-                { key: 'all', label: 'All Tickets', icon: Ticket },
-                { key: 'player', label: 'Player Support', icon: User },
-                { key: 'club', label: 'Club Support', icon: Building2 },
-              ].map((orig) => {
+            {/* Ticket Type Selector: All Tickets | Player Support | Club Support */}
+            <View style={[styles.originTabsContainer, isUltraNarrow && styles.originTabsContainerCompact]}>
+              {TICKET_TYPE_OPTIONS.map((orig) => {
                 const isActive = originFilter === orig.key;
                 const IconCmp = orig.icon;
                 return (
                   <TouchableOpacity
                     key={orig.key}
-                    style={[styles.originTab, isActive && styles.originTabActive]}
+                    style={[
+                      styles.originTab,
+                      isUltraNarrow && styles.originTabCompact,
+                      isActive && styles.originTabActive,
+                    ]}
                     onPress={() => {
-                      setOriginFilter(orig.key as OriginFilter);
+                      setOriginFilter(orig.key);
                       setPage(1);
                     }}
-                    activeOpacity={0.7}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityLabel={orig.label}
+                    accessibilityState={{ selected: isActive }}
                   >
-                    <IconCmp size={13} color={isActive ? '#FFFFFF' : '#475569'} />
-                    <AppText style={[styles.originTabText, isActive && styles.originTabTextActive]}>
+                    <IconCmp size={13} color={isActive ? '#FFFFFF' : '#475569'} strokeWidth={2} />
+                    <AppText
+                      style={[
+                        styles.originTabText,
+                        isUltraNarrow && styles.originTabTextCompact,
+                        isActive && styles.originTabTextActive,
+                      ]}
+                    >
                       {orig.label}
                     </AppText>
                   </TouchableOpacity>
@@ -521,51 +582,12 @@ export default function PlatformSupportScreen() {
               })}
             </View>
 
-            {/* 3. Ticket Status Tabs (All Tickets | Open | In Progress | Resolved) */}
-            <View style={styles.tabsContainer}>
-              <View style={styles.filterPillsRow}>
-                {statusTabItems.map((tab) => {
-                  const isActive = statusFilter === tab.key;
-                  return (
-                    <TouchableOpacity
-                      key={tab.key}
-                      style={[styles.pill, isActive && styles.pillActive]}
-                      onPress={() => {
-                        setStatusFilter(tab.key);
-                        setPage(1);
-                      }}
-                      activeOpacity={0.7}
-                    >
-                      <AppText style={[styles.pillText, isActive && styles.pillTextActive]}>
-                        {tab.label}
-                      </AppText>
-                      <View
-                        style={[
-                          styles.pillBadge,
-                          isActive ? styles.pillBadgeActive : styles.pillBadgeInactive,
-                        ]}
-                      >
-                        <AppText
-                          style={[
-                            styles.pillBadgeText,
-                            isActive ? styles.pillBadgeTextActive : styles.pillBadgeTextInactive,
-                          ]}
-                        >
-                          {tab.count}
-                        </AppText>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* 4. Full-width Rounded Search Bar */}
+            {/* Full-width Search Bar */}
             <View style={styles.searchRow}>
               <SearchInput
                 containerStyle={styles.searchBar}
-                inputStyle={styles.searchInput}
-                iconSize={18}
+                inputStyle={[styles.searchInput, isUltraNarrow && styles.searchInputCompact]}
+                iconSize={16}
                 iconColor="#94A3B8"
                 iconStyle={styles.searchIcon}
                 clearIconSize={16}
@@ -575,54 +597,84 @@ export default function PlatformSupportScreen() {
                 placeholderTextColor="#94A3B8"
                 value={searchQuery}
                 onChangeText={setSearchQuery}
+                accessibilityLabel="Search support tickets"
                 clearAccessibilityLabel="Clear support search"
               />
             </View>
 
-            {/* 5. Filters Toggle & Clear All Controls */}
+            {/* Filters Toggle & Clear All Controls */}
             <View style={styles.filterControlsRow}>
               <TouchableOpacity
-                style={styles.filterToggleBtn}
+                style={[styles.filterToggleBtn, isFilterExpanded && styles.filterToggleBtnOpen]}
                 onPress={() => setIsFilterExpanded((prev) => !prev)}
-                activeOpacity={0.7}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Toggle support ticket filters"
               >
-                <SlidersHorizontal size={18} color="#0F172A" />
+                <SlidersHorizontal size={16} color="#15803D" strokeWidth={2} />
                 <AppText style={styles.filterToggleText}>Filters</AppText>
+                {activeFilterCount > 0 && (
+                  <View style={styles.filterCountBadge}>
+                    <AppText style={styles.filterCountBadgeText}>{activeFilterCount}</AppText>
+                  </View>
+                )}
                 {isFilterExpanded ? (
-                  <ChevronUp size={16} color="#0F172A" />
+                  <ChevronUp size={16} color="#0F2E28" />
                 ) : (
-                  <ChevronDown size={16} color="#0F172A" />
+                  <ChevronDown size={16} color="#0F2E28" />
                 )}
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.clearAllBtn}
+                style={[styles.clearAllBtn, isFiltered && styles.clearAllBtnActive]}
                 onPress={handleClearAllFilters}
-                activeOpacity={0.7}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Clear All filters"
               >
-                <AppText style={styles.clearAllBtnText}>Clear All</AppText>
+                <AppText style={[styles.clearAllBtnText, isFiltered && styles.clearAllBtnTextActive]}>
+                  Clear All
+                </AppText>
               </TouchableOpacity>
             </View>
 
-            {/* Collapsible Filter Panel */}
+            {/* Collapsible Organized Filter Panel (Wrapping chips — never horizontal overflow) */}
             {isFilterExpanded && (
               <View style={styles.expandedFilterPanel}>
-                {/* Category Chips */}
+                {/* Status Filter Group */}
                 <View style={styles.filterSubGroup}>
-                  <AppText style={styles.filterSubGroupLabel}>Category:</AppText>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-                    {[
-                      { key: 'all', label: 'All' },
-                      { key: 'booking', label: 'Booking' },
-                      { key: 'membership', label: 'Membership' },
-                      { key: 'billing', label: 'Billing' },
-                      { key: 'tournament', label: 'Tournament' },
-                      { key: 'account', label: 'Account' },
-                      { key: 'facility', label: 'Club Facility' },
-                      { key: 'technical', label: 'Technical' },
-                      { key: 'general', label: 'General' },
-                      { key: 'other', label: 'Other' },
-                    ].map((cat) => {
+                  <AppText style={styles.filterSubGroupLabel}>Status</AppText>
+                  <View style={styles.filterChipsWrap}>
+                    {STATUS_FILTER_OPTIONS.map((st) => {
+                      const isActive = statusFilter === st.key;
+                      return (
+                        <TouchableOpacity
+                          key={st.key}
+                          style={[styles.chip, isActive && styles.chipActive]}
+                          onPress={() => {
+                            setStatusFilter(st.key);
+                            setPage(1);
+                          }}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isActive }}
+                        >
+                          <AppText style={[styles.chipText, isActive && styles.chipTextActive]}>
+                            {st.label}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.filterGroupDivider} />
+
+                {/* Category Filter Group */}
+                <View style={styles.filterSubGroup}>
+                  <AppText style={styles.filterSubGroupLabel}>Category</AppText>
+                  <View style={styles.filterChipsWrap}>
+                    {CATEGORY_FILTER_OPTIONS.map((cat) => {
                       const isCatActive = categoryFilter === cat.key;
                       return (
                         <TouchableOpacity
@@ -632,7 +684,9 @@ export default function PlatformSupportScreen() {
                             setCategoryFilter(cat.key);
                             setPage(1);
                           }}
-                          activeOpacity={0.7}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isCatActive }}
                         >
                           <AppText style={[styles.chipText, isCatActive && styles.chipTextActive]}>
                             {cat.label}
@@ -640,20 +694,16 @@ export default function PlatformSupportScreen() {
                         </TouchableOpacity>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                 </View>
 
-                {/* Priority Chips */}
+                <View style={styles.filterGroupDivider} />
+
+                {/* Priority Filter Group */}
                 <View style={styles.filterSubGroup}>
-                  <AppText style={styles.filterSubGroupLabel}>Priority:</AppText>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsScroll}>
-                    {[
-                      { key: 'all', label: 'All' },
-                      { key: 'urgent', label: 'Urgent' },
-                      { key: 'high', label: 'High' },
-                      { key: 'medium', label: 'Medium' },
-                      { key: 'low', label: 'Low' },
-                    ].map((pri) => {
+                  <AppText style={styles.filterSubGroupLabel}>Priority</AppText>
+                  <View style={styles.filterChipsWrap}>
+                    {PRIORITY_FILTER_OPTIONS.map((pri) => {
                       const isPriActive = priorityFilter === pri.key;
                       return (
                         <TouchableOpacity
@@ -663,7 +713,9 @@ export default function PlatformSupportScreen() {
                             setPriorityFilter(pri.key);
                             setPage(1);
                           }}
-                          activeOpacity={0.7}
+                          activeOpacity={0.75}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isPriActive }}
                         >
                           <AppText style={[styles.chipText, isPriActive && styles.chipTextActive]}>
                             {pri.label}
@@ -671,40 +723,113 @@ export default function PlatformSupportScreen() {
                         </TouchableOpacity>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                 </View>
               </View>
             )}
+
+            {/* Active Filter Summary Pills when panel collapsed or filters applied */}
+            {(activeFilterCount > 0 || debouncedSearch.length > 0) && (
+              <View style={styles.activeFiltersRow}>
+                {statusFilter !== 'all' && (
+                  <TouchableOpacity
+                    style={styles.activeFilterPill}
+                    onPress={() => {
+                      setStatusFilter('all');
+                      setPage(1);
+                    }}
+                  >
+                    <AppText style={styles.activeFilterPillText}>
+                      Status: {STATUS_FILTER_OPTIONS.find((s) => s.key === statusFilter)?.label}
+                    </AppText>
+                    <X size={12} color="#15803D" />
+                  </TouchableOpacity>
+                )}
+
+                {categoryFilter !== 'all' && (
+                  <TouchableOpacity
+                    style={styles.activeFilterPill}
+                    onPress={() => {
+                      setCategoryFilter('all');
+                      setPage(1);
+                    }}
+                  >
+                    <AppText style={styles.activeFilterPillText}>
+                      Category: {CATEGORY_FILTER_OPTIONS.find((c) => c.key === categoryFilter)?.label}
+                    </AppText>
+                    <X size={12} color="#15803D" />
+                  </TouchableOpacity>
+                )}
+
+                {priorityFilter !== 'all' && (
+                  <TouchableOpacity
+                    style={styles.activeFilterPill}
+                    onPress={() => {
+                      setPriorityFilter('all');
+                      setPage(1);
+                    }}
+                  >
+                    <AppText style={styles.activeFilterPillText}>
+                      Priority: {PRIORITY_FILTER_OPTIONS.find((p) => p.key === priorityFilter)?.label}
+                    </AppText>
+                    <X size={12} color="#15803D" />
+                  </TouchableOpacity>
+                )}
+
+                {debouncedSearch !== '' && (
+                  <TouchableOpacity
+                    style={styles.activeFilterPill}
+                    onPress={() => {
+                      setSearchQuery('');
+                      setDebouncedSearch('');
+                      setPage(1);
+                    }}
+                  >
+                    <AppText style={styles.activeFilterPillText}>
+                      Search: &quot;{debouncedSearch}&quot;
+                    </AppText>
+                    <X size={12} color="#15803D" />
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
+
+            {/* Section Header Row */}
+            <View style={styles.sectionHeaderRow}>
+              <AppText style={styles.sectionHeading}>Support Queue</AppText>
+              <AppText style={styles.sectionCountText}>
+                {total} {total === 1 ? 'result' : 'results'}
+              </AppText>
+            </View>
           </View>
         }
         ListEmptyComponent={
           isLoading && !isRefreshing ? (
-            <LoadingState message="Loading support tickets queue..." />
+            <LoadingState message="Loading support tickets..." />
           ) : error ? (
             <ErrorState
               title="Failed to Load Tickets"
               message={error}
-              onRetry={() => fetchTickets(false, 1)}
+              onRetry={() => fetchTickets(false, page)}
             />
           ) : (
-            /* Pixel-accurate Empty State matching reference image */
             <View style={styles.emptyCard}>
               <View style={styles.emptyIconCircle}>
-                <Ticket size={38} color="#15803D" strokeWidth={1.9} />
+                <Ticket size={36} color="#15803D" strokeWidth={1.9} />
               </View>
               <AppText style={styles.emptyTitle}>
                 {isFiltered ? 'No support tickets found' : 'No support tickets yet'}
               </AppText>
               <AppText style={styles.emptySubtitle}>
                 {isFiltered
-                  ? 'No support requests match your search or active filters.'
-                  : 'New support requests will appear here.'}
+                  ? 'No support requests match your selected type, search, or active filters.'
+                  : 'New player and club support requests will appear here.'}
               </AppText>
               {isFiltered && (
                 <TouchableOpacity
                   style={styles.emptyResetBtn}
                   onPress={handleClearAllFilters}
-                  activeOpacity={0.7}
+                  activeOpacity={0.75}
                 >
                   <AppText style={styles.emptyResetBtnText}>Reset Filters</AppText>
                 </TouchableOpacity>
@@ -712,108 +837,212 @@ export default function PlatformSupportScreen() {
             </View>
           )
         }
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            style={styles.ticketCard}
-            onPress={() => handleOpenTicket(item.id)}
-            activeOpacity={0.85}
-          >
-            {/* Header row: Reference #, Origin, and badges */}
-            <View style={styles.ticketCardHeader}>
-              <View style={styles.ticketRefRow}>
-                <View style={styles.refBadge}>
-                  <AppText style={styles.refText}>{item.reference_number}</AppText>
+        renderItem={({ item }) => {
+          const isClubOrigin =
+            (item.origin || item.source_portal || (item.club_id ? 'club' : 'player')) === 'club';
+          const statusVis = getStatusVisual(item.status);
+          const originContextLabel = isClubOrigin
+            ? item.club_name
+              ? `Club Support · ${item.club_name}`
+              : 'Club Support'
+            : item.club_name
+              ? `Player Support · ${item.club_name}`
+              : 'Player Support';
+
+          return (
+            <TouchableOpacity
+              style={styles.ticketCard}
+              onPress={() => handleOpenTicket(item.id)}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.reference_number}: ${item.subject}`}
+            >
+              {/* Left Status Accent Bar */}
+              <View style={[styles.cardAccentBar, { backgroundColor: statusVis.accentColor }]} />
+
+              <View style={styles.cardBody}>
+                {/* Group 1: Ticket # + Status Badge */}
+                <View style={styles.ticketTopRow}>
+                  <View style={styles.refBadge}>
+                    <AppText style={styles.refText}>{item.reference_number}</AppText>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.statusPill,
+                      {
+                        backgroundColor: statusVis.bgColor,
+                        borderColor: statusVis.borderColor,
+                      },
+                    ]}
+                  >
+                    <AppText style={[styles.statusPillText, { color: statusVis.textColor }]}>
+                      {statusVis.label}
+                    </AppText>
+                  </View>
                 </View>
+
+                {/* Group 2: Subject + Snippet */}
+                <View style={styles.ticketContentGroup}>
+                  <AppText style={styles.ticketSubject} numberOfLines={2}>
+                    {item.subject}
+                  </AppText>
+                  {!!item.description && (
+                    <AppText numberOfLines={2} style={styles.ticketDescriptionSnippet}>
+                      {item.description}
+                    </AppText>
+                  )}
+                </View>
+
+                {/* Group 3: Category, Priority & Context */}
+                <View style={styles.ticketTagsRow}>
+                  <View style={styles.categoryPill}>
+                    <AppText style={styles.categoryPillText}>{item.category_label}</AppText>
+                  </View>
+
+                  <Badge
+                    label={item.priority_label}
+                    variant={getPriorityBadgeVariant(item.priority)}
+                    size="sm"
+                  />
+
+                  <View
+                    style={[
+                      styles.originBadge,
+                      isClubOrigin ? styles.originBadgeClub : styles.originBadgePlayer,
+                    ]}
+                  >
+                    {isClubOrigin ? (
+                      <Building2 size={11} color="#065F46" />
+                    ) : (
+                      <User size={11} color="#1E40AF" />
+                    )}
+                    <AppText
+                      style={[
+                        styles.originBadgeText,
+                        isClubOrigin ? styles.originBadgeTextClub : styles.originBadgeTextPlayer,
+                      ]}
+                    >
+                      {originContextLabel}
+                    </AppText>
+                  </View>
+                </View>
+
+                {/* Divider */}
+                <View style={styles.cardDivider} />
+
+                {/* Group 4: Requester, Last Updated Date/Time, Messages & Action */}
                 <View
                   style={[
-                    styles.originBadge,
-                    item.origin === 'club' || item.source_portal === 'club' || !!item.club_id
-                      ? styles.originBadgeClub
-                      : styles.originBadgePlayer,
+                    styles.ticketCardFooter,
+                    width < 560 && styles.ticketCardFooterStacked,
                   ]}
                 >
-                  {item.origin === 'club' || item.source_portal === 'club' || !!item.club_id ? (
-                    <Building2 size={11} color="#065F46" />
-                  ) : (
-                    <User size={11} color="#1E40AF" />
-                  )}
-                  <AppText
-                    style={[
-                      styles.originBadgeText,
-                      item.origin === 'club' || item.source_portal === 'club' || !!item.club_id
-                        ? styles.originBadgeTextClub
-                        : styles.originBadgeTextPlayer,
-                    ]}
-                    numberOfLines={1}
+                  <View style={styles.ticketMetaColumn}>
+                    <View style={styles.metaItem}>
+                      <User size={12.5} color="#64748B" />
+                      <AppText style={styles.metaTextPrimary}>
+                        {item.requester_name?.trim()
+                          ? `${item.requester_name.trim()} (${item.requester_email})`
+                          : item.requester_email}
+                      </AppText>
+                    </View>
+
+                    <View style={styles.metaSubRow}>
+                      <View style={styles.metaItem}>
+                        <Calendar size={12} color="#64748B" />
+                        <AppText style={styles.metaText}>{formatDateTime(item.updated_at)}</AppText>
+                      </View>
+                      <View style={styles.metaDot} />
+                      <View style={styles.metaItem}>
+                        <MessageSquare size={12} color="#64748B" />
+                        <AppText style={styles.metaText}>
+                          {item.messages_count} {item.messages_count === 1 ? 'reply' : 'replies'}
+                        </AppText>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={width < 560 ? styles.footerActionRowMobile : undefined}>
+                    <PlatformButton
+                      size="sm"
+                      label="Inspect & Reply"
+                      leftIcon={<Eye size={13} color="#FFFFFF" />}
+                      onPress={() => handleOpenTicket(item.id)}
+                    />
+                  </View>
+                </View>
+              </View>
+            </TouchableOpacity>
+          );
+        }}
+        ListFooterComponent={
+          !isLoading && !error && total > 0 ? (
+            <View style={styles.paginationFooter}>
+              <AppText style={styles.paginationRangeText}>
+                Showing {startItem}–{endItem} of {total} {total === 1 ? 'ticket' : 'tickets'}
+              </AppText>
+
+              {totalPages > 1 && (
+                <View style={styles.paginationControlsRow}>
+                  <TouchableOpacity
+                    style={[styles.pageBtn, page <= 1 && styles.pageBtnDisabled]}
+                    disabled={page <= 1}
+                    onPress={() => {
+                      setPage((p) => Math.max(1, p - 1));
+                      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Previous support tickets page"
                   >
-                    {item.origin === 'club' || item.source_portal === 'club' || !!item.club_id
-                      ? (item.club_name ? `Club: ${item.club_name}` : 'Club Support')
-                      : 'Player Support'}
+                    <ChevronLeft size={16} color={page <= 1 ? '#CBD5E1' : '#0F2E28'} />
+                    <AppText style={[styles.pageBtnText, page <= 1 && styles.pageBtnTextDisabled]}>
+                      Previous
+                    </AppText>
+                  </TouchableOpacity>
+
+                  <AppText style={styles.pageNumberLabel}>
+                    Page {page} of {totalPages}
                   </AppText>
+
+                  <TouchableOpacity
+                    style={[styles.pageBtn, page >= totalPages && styles.pageBtnDisabled]}
+                    disabled={page >= totalPages}
+                    onPress={() => {
+                      setPage((p) => Math.min(totalPages, p + 1));
+                      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Next support tickets page"
+                  >
+                    <AppText
+                      style={[
+                        styles.pageBtnText,
+                        page >= totalPages && styles.pageBtnTextDisabled,
+                      ]}
+                    >
+                      Next
+                    </AppText>
+                    <ChevronRight size={16} color={page >= totalPages ? '#CBD5E1' : '#0F2E28'} />
+                  </TouchableOpacity>
                 </View>
-                <Badge
-                  label={item.status_label}
-                  variant={getStatusBadgeVariant(item.status)}
-                  size="sm"
-                />
-                <Badge
-                  label={item.priority_label}
-                  variant={getPriorityBadgeVariant(item.priority)}
-                  size="sm"
-                />
-                <View style={styles.categoryPill}>
-                  <AppText style={styles.categoryPillText}>{item.category_label}</AppText>
-                </View>
-              </View>
+              )}
             </View>
-
-            {/* Subject */}
-            <AppText style={styles.ticketSubject} numberOfLines={1}>
-              {item.subject}
-            </AppText>
-
-            {/* Snippet */}
-            <AppText numberOfLines={2} style={styles.ticketDescriptionSnippet}>
-              {item.description}
-            </AppText>
-
-            {/* Subtle Divider */}
-            <View style={styles.cardDivider} />
-
-            {/* Footer row: Requester info, date & inspect button */}
-            <View style={styles.ticketCardFooter}>
-              <View style={styles.ticketMetaGroup}>
-                <View style={styles.metaItem}>
-                  <User size={12} color="#64748B" />
-                  <AppText style={styles.metaText} numberOfLines={1}>
-                    {item.requester_name || item.requester_email}
-                  </AppText>
-                </View>
-                <View style={styles.metaItem}>
-                  <Calendar size={12} color="#64748B" />
-                  <AppText style={styles.metaText}>{formatDate(item.updated_at)}</AppText>
-                </View>
-                <View style={styles.metaItem}>
-                  <MessageSquare size={12} color="#64748B" />
-                  <AppText style={styles.metaText}>{item.messages_count}</AppText>
-                </View>
-              </View>
-
-              <PlatformButton
-                size="sm"
-                label="Inspect & Reply"
-                leftIcon={<Eye size={13} color="#FFFFFF" />}
-                onPress={() => handleOpenTicket(item.id)}
-              />
-            </View>
-          </TouchableOpacity>
-        )}
+          ) : null
+        }
       />
+
+      {/* Loading overlay while fetching single ticket details */}
+      {isLoadingDetail && !selectedTicket && (
+        <View style={styles.detailLoadingOverlay}>
+          <ActivityIndicator size="large" color="#15803D" />
+        </View>
+      )}
 
       {/* ─── Ticket Inspection and Reply Modal ───────────────────────────────── */}
       <Modal
         visible={!!selectedTicket}
-        animationType="slide"
+        animationType="fade"
         transparent
         onRequestClose={() => setSelectedTicket(null)}
       >
@@ -828,18 +1057,35 @@ export default function PlatformSupportScreen() {
                       <View style={styles.refBadge}>
                         <AppText style={styles.refText}>{selectedTicket.reference_number}</AppText>
                       </View>
-                      <Badge
-                        label={selectedTicket.status_label}
-                        variant={getStatusBadgeVariant(selectedTicket.status)}
-                        size="sm"
-                      />
+                      {(() => {
+                        const modalStatusVis = getStatusVisual(selectedTicket.status);
+                        return (
+                          <View
+                            style={[
+                              styles.statusPill,
+                              {
+                                backgroundColor: modalStatusVis.bgColor,
+                                borderColor: modalStatusVis.borderColor,
+                              },
+                            ]}
+                          >
+                            <AppText
+                              style={[styles.statusPillText, { color: modalStatusVis.textColor }]}
+                            >
+                              {modalStatusVis.label}
+                            </AppText>
+                          </View>
+                        );
+                      })()}
                       <Badge
                         label={selectedTicket.priority_label}
                         variant={getPriorityBadgeVariant(selectedTicket.priority)}
                         size="sm"
                       />
                       <View style={styles.categoryPill}>
-                        <AppText style={styles.categoryPillText}>{selectedTicket.category_label}</AppText>
+                        <AppText style={styles.categoryPillText}>
+                          {selectedTicket.category_label}
+                        </AppText>
                       </View>
                     </View>
                     <AppText variant="heading2" style={styles.modalSubject}>
@@ -851,6 +1097,8 @@ export default function PlatformSupportScreen() {
                     onPress={() => setSelectedTicket(null)}
                     style={styles.modalCloseBtn}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close ticket details"
                   >
                     <X size={20} color="#64748B" />
                   </TouchableOpacity>
@@ -872,7 +1120,9 @@ export default function PlatformSupportScreen() {
                         ORIGIN
                       </AppText>
                       <AppText style={styles.modalMetaValue}>
-                        {selectedTicket.origin === 'club' || selectedTicket.source_portal === 'club' || !!selectedTicket.club_id
+                        {(selectedTicket.origin ||
+                          selectedTicket.source_portal ||
+                          (selectedTicket.club_id ? 'club' : 'player')) === 'club'
                           ? 'Club Support'
                           : 'Player Support'}
                       </AppText>
@@ -902,7 +1152,7 @@ export default function PlatformSupportScreen() {
                         CREATED
                       </AppText>
                       <AppText style={styles.modalMetaValue}>
-                        {formatDate(selectedTicket.created_at)}
+                        {formatDateTime(selectedTicket.created_at)}
                       </AppText>
                     </View>
 
@@ -911,7 +1161,7 @@ export default function PlatformSupportScreen() {
                         LAST UPDATED
                       </AppText>
                       <AppText style={styles.modalMetaValue}>
-                        {formatDate(selectedTicket.updated_at)}
+                        {formatDateTime(selectedTicket.updated_at)}
                       </AppText>
                     </View>
                   </View>
@@ -926,7 +1176,7 @@ export default function PlatformSupportScreen() {
                         {[
                           { key: 'open', label: 'Open' },
                           { key: 'in_progress', label: 'In Progress' },
-                          { key: 'waiting_for_requester', label: 'Waiting for User' },
+                          { key: 'waiting_for_requester', label: 'Awaiting User' },
                           { key: 'resolved', label: 'Resolved' },
                           { key: 'closed', label: 'Closed' },
                         ].map((st) => (
@@ -938,6 +1188,8 @@ export default function PlatformSupportScreen() {
                               selectedTicket.status === st.key && styles.toolbarPillActive,
                             ]}
                             onPress={() => handleUpdateStatus(st.key)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Set status ${st.label}`}
                           >
                             <AppText
                               style={[
@@ -952,7 +1204,7 @@ export default function PlatformSupportScreen() {
                       </View>
                     </View>
 
-                    <View style={[styles.toolbarSection, { marginTop: 10 }]}>
+                    <View style={[styles.toolbarSection, { marginTop: 12 }]}>
                       <AppText variant="caption" style={styles.toolbarLabel}>
                         SET PRIORITY:
                       </AppText>
@@ -971,6 +1223,8 @@ export default function PlatformSupportScreen() {
                               selectedTicket.priority === pr.key && styles.toolbarPillActive,
                             ]}
                             onPress={() => handleUpdatePriority(pr.key)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Set priority ${pr.label}`}
                           >
                             <AppText
                               style={[
@@ -1028,7 +1282,7 @@ export default function PlatformSupportScreen() {
                                 </AppText>
                               </View>
                               <AppText style={styles.messageTimestamp}>
-                                {formatDate(msg.created_at)}
+                                {formatDateTime(msg.created_at)}
                               </AppText>
                             </View>
 
@@ -1044,7 +1298,7 @@ export default function PlatformSupportScreen() {
                     <View style={styles.replyComposerCard}>
                       <AppText style={styles.replyComposerTitle}>Post Administrative Reply</AppText>
                       <AppText variant="caption" color="secondary" style={styles.replyComposerSubtitle}>
-                        Posting a reply will be sent to the requester and transition ticket status to "Waiting for Requester".
+                        Posting a reply will notify the requester and transition status to &quot;Awaiting User&quot;.
                       </AppText>
 
                       {replyError && (
@@ -1080,7 +1334,7 @@ export default function PlatformSupportScreen() {
                     <View style={styles.closedNoticeCard}>
                       <CheckCircle2 size={18} color="#64748B" />
                       <AppText style={styles.closedNoticeText}>
-                        This support ticket is closed. Re-open or change status to "Open" to post further replies.
+                        This support ticket is closed. Change status to &quot;Open&quot; or &quot;In Progress&quot; to post further replies.
                       </AppText>
                     </View>
                   )}
@@ -1096,107 +1350,136 @@ export default function PlatformSupportScreen() {
 
 const styles = StyleSheet.create({
   listContent: {
-    paddingBottom: 28,
+    paddingBottom: 32,
   },
 
-  // ─── Header Section ────────────────────────────────────────────────────────
+  // ─── Intro Header ──────────────────────────────────────────────────────────
   headerContainer: {
-    marginBottom: 0,
+    marginBottom: 4,
   },
   introSection: {
-    paddingBottom: 10,
+    paddingBottom: 12,
   },
   introText: {
-    fontSize: 13,
+    fontSize: 13.5,
     color: '#4B6358',
-    lineHeight: 18,
+    lineHeight: 19,
     fontWeight: '400',
-    flexWrap: 'wrap',
   },
 
-  // ─── 2-Column × 2-Row Ticket Summary Cards ─────────────────────────────────
+  // ─── 4 Metric Cards ────────────────────────────────────────────────────────
   metricsContainer: {
     marginBottom: 14,
   },
   metricsGridMobile: {
-    gap: 12,
+    gap: 10,
   },
   metricsGridRow: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   metricsRowDesktop: {
     flexDirection: 'row',
-    gap: 16,
+    gap: 14,
   },
   summaryCard: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 13,
     gap: 12,
-    minHeight: 68,
+    minHeight: 72,
     ...Platform.select({
       web: {
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+        boxShadow: '0 2px 6px rgba(15, 46, 40, 0.04)',
       },
       default: {
         elevation: 1,
-        shadowColor: '#0F172A',
+        shadowColor: '#0F2E28',
         shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.03,
-        shadowRadius: 2,
+        shadowOpacity: 0.04,
+        shadowRadius: 4,
       },
     }),
   },
+  summaryCardCompact: {
+    paddingHorizontal: 10,
+    paddingVertical: 11,
+    gap: 9,
+    minHeight: 64,
+  },
+  summaryCardActive: {
+    borderColor: '#16A34A',
+    backgroundColor: '#F7FCF9',
+  },
   summaryIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  summaryIconCircleCompact: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
   summaryTextGroup: {
     justifyContent: 'center',
     flex: 1,
+    minWidth: 0,
   },
   summaryLabel: {
     fontSize: 12.5,
     color: '#64748B',
-    fontWeight: '500',
+    fontWeight: '600',
     marginBottom: 2,
   },
   summaryValue: {
     fontSize: 22,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#0F2E28',
     letterSpacing: -0.4,
   },
+  summaryValueCompact: {
+    fontSize: 19,
+  },
 
-  // ─── Origin Filter Tabs ───────────────────────────────────────────────────
+  // ─── Ticket Type Selector ──────────────────────────────────────────────────
   originTabsContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
-    marginBottom: 10,
+    gap: 6,
+    marginBottom: 14,
     width: '100%',
+  },
+  originTabsContainerCompact: {
+    gap: 6,
   },
   originTab: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 10.5,
+    paddingVertical: 7.5,
     borderRadius: Radius.full,
-    backgroundColor: '#F8FAF9',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  originTabCompact: {
+    paddingHorizontal: 9.5,
+    paddingVertical: 7,
+    gap: 4,
   },
   originTabActive: {
     backgroundColor: '#15803D',
@@ -1205,70 +1488,17 @@ const styles = StyleSheet.create({
   originTabText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#475569',
+    color: '#334155',
+  },
+  originTabTextCompact: {
+    fontSize: 11.5,
   },
   originTabTextActive: {
     color: '#FFFFFF',
     fontWeight: '700',
   },
 
-  // ─── Ticket Status Tabs ───────────────────────────────────────────────────
-  tabsContainer: {
-    marginBottom: 12,
-    width: '100%',
-  },
-  filterPillsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 7,
-  },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 18,
-  },
-  pillActive: {
-    backgroundColor: '#15803D',
-  },
-  pillText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#334155',
-  },
-  pillTextActive: {
-    color: '#FFFFFF',
-  },
-  pillBadge: {
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
-    minWidth: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pillBadgeActive: {
-    backgroundColor: '#166534',
-  },
-  pillBadgeInactive: {
-    backgroundColor: '#E2E8F0',
-  },
-  pillBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  pillBadgeTextActive: {
-    color: '#FFFFFF',
-  },
-  pillBadgeTextInactive: {
-    color: '#475569',
-  },
-
-  // ─── Full-width Rounded Search Bar ─────────────────────────────────────────
+  // ─── Search Bar ────────────────────────────────────────────────────────────
   searchRow: {
     marginBottom: 12,
   },
@@ -1283,7 +1513,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     ...Platform.select({
       web: {
-        boxShadow: '0 1px 2px rgba(0,0,0,0.02)',
+        boxShadow: '0 1px 3px rgba(15, 46, 40, 0.03)',
       },
       default: {
         elevation: 1,
@@ -1291,19 +1521,22 @@ const styles = StyleSheet.create({
     }),
   },
   searchIcon: {
-    marginRight: 10,
+    marginRight: 8,
   },
   searchInput: {
     flex: 1,
     fontSize: 13,
-    color: '#0F172A',
+    color: '#0F2E28',
     height: '100%',
+  },
+  searchInputCompact: {
+    fontSize: 11.5,
   },
   searchClearBtn: {
     padding: 4,
   },
 
-  // ─── Filters Row ──────────────────────────────────────────────────────────
+  // ─── Filter Toggle & Clear All Controls ────────────────────────────────────
   filterControlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1313,116 +1546,198 @@ const styles = StyleSheet.create({
   filterToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 4,
+    gap: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  filterToggleBtnOpen: {
+    borderColor: '#15803D',
+    backgroundColor: '#F0FDF4',
   },
   filterToggleText: {
-    fontSize: 14.5,
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
+  },
+  filterCountBadge: {
+    minWidth: 19,
+    height: 19,
+    borderRadius: 10,
+    backgroundColor: '#15803D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 5,
+  },
+  filterCountBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   clearAllBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: Radius.full,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
+  clearAllBtnActive: {
+    borderColor: '#BBF7D0',
+    backgroundColor: '#F0FDF4',
+  },
   clearAllBtnText: {
     fontSize: 12.5,
-    color: '#475569',
+    color: '#64748B',
     fontWeight: '600',
+  },
+  clearAllBtnTextActive: {
+    color: '#15803D',
+    fontWeight: '700',
   },
 
   // ─── Collapsible Filter Panel ──────────────────────────────────────────────
   expandedFilterPanel: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    marginBottom: 12,
-    padding: 12,
-    gap: 10,
+    marginBottom: 14,
+    padding: 14,
+    gap: 12,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 2px 6px rgba(15, 46, 40, 0.04)',
+      },
+      default: {
+        elevation: 1,
+      },
+    }),
   },
   filterSubGroup: {
-    gap: 6,
+    gap: 8,
   },
   filterSubGroupLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#475569',
   },
-  chipsScroll: {
-    gap: 6,
+  filterChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  filterGroupDivider: {
+    height: 1,
+    backgroundColor: '#F1F5F9',
   },
   chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   chipActive: {
     backgroundColor: '#15803D',
+    borderColor: '#15803D',
   },
   chipText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     color: '#475569',
   },
   chipTextActive: {
     color: '#FFFFFF',
+    fontWeight: '700',
+  },
+
+  // ─── Active Filter Pills ───────────────────────────────────────────────────
+  activeFiltersRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 12,
+  },
+  activeFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    borderRadius: Radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    maxWidth: '100%',
+  },
+  activeFilterPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#15803D',
+  },
+
+  // ─── Section Header Row ────────────────────────────────────────────────────
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+    marginBottom: 10,
+  },
+  sectionHeading: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#0F2E28',
+    letterSpacing: -0.2,
+  },
+  sectionCountText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#64748B',
   },
 
   // ─── Empty State ───────────────────────────────────────────────────────────
   emptyCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     paddingVertical: 34,
     paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    ...Platform.select({
-      web: {
-        boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
-      },
-      default: {
-        elevation: 1,
-        shadowColor: '#0F172A',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.03,
-        shadowRadius: 4,
-      },
-    }),
   },
   emptyIconCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     backgroundColor: '#E6F4EA',
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyTitle: {
-    fontSize: 17.5,
+    fontSize: 17,
     fontWeight: '800',
-    color: '#0F172A',
+    color: '#0F2E28',
     marginTop: 14,
     textAlign: 'center',
   },
   emptySubtitle: {
     fontSize: 13,
     color: '#64748B',
-    marginTop: 4,
+    marginTop: 5,
     textAlign: 'center',
-    lineHeight: 18,
+    lineHeight: 19,
   },
   emptyResetBtn: {
     marginTop: 14,
     paddingHorizontal: 16,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     backgroundColor: '#E6F4EA',
   },
@@ -1434,45 +1749,108 @@ const styles = StyleSheet.create({
 
   // ─── Ticket Cards ──────────────────────────────────────────────────────────
   ticketCard: {
+    flexDirection: 'row',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
-    padding: 16,
+    borderColor: '#E2E8F0',
     marginBottom: 12,
+    overflow: 'hidden',
     ...Platform.select({
       web: {
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
+        boxShadow: '0 2px 6px rgba(15, 46, 40, 0.04)',
       },
       default: {
         elevation: 1,
-        shadowColor: '#0F172A',
+        shadowColor: '#0F2E28',
         shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.03,
-        shadowRadius: 2,
+        shadowOpacity: 0.04,
+        shadowRadius: 4,
       },
     }),
   },
-  ticketCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
+  cardAccentBar: {
+    width: 4,
+    alignSelf: 'stretch',
   },
-  ticketRefRow: {
+  cardBody: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  ticketTopRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  refBadge: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 6,
+  },
+  refText: {
+    fontSize: 11.5,
+    fontFamily: Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }),
+    fontWeight: '700',
+    color: '#0F2E28',
+  },
+  statusPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+  },
+  statusPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  ticketContentGroup: {
+    gap: 4,
+  },
+  ticketSubject: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F2E28',
+    lineHeight: 20,
+  },
+  ticketDescriptionSnippet: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 18,
+  },
+  ticketTagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
-    flexWrap: 'wrap',
+  },
+  categoryPill: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  categoryPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#475569',
   },
   originBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
+    maxWidth: '100%',
   },
   originBadgeClub: {
     backgroundColor: '#ECFDF5',
@@ -1483,8 +1861,9 @@ const styles = StyleSheet.create({
     borderColor: '#BFDBFE',
   },
   originBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   originBadgeTextClub: {
     color: '#065F46',
@@ -1492,92 +1871,132 @@ const styles = StyleSheet.create({
   originBadgeTextPlayer: {
     color: '#1E40AF',
   },
-  refBadge: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  refText: {
-    fontSize: 11.5,
-    fontFamily: Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }),
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  categoryPill: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  categoryPillText: {
-    fontSize: 10.5,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  ticketSubject: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 4,
-  },
-  ticketDescriptionSnippet: {
-    fontSize: 13,
-    color: '#64748B',
-    lineHeight: 18,
-  },
   cardDivider: {
     height: 1,
     backgroundColor: '#F1F5F9',
-    marginVertical: 12,
   },
   ticketCardFooter: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
-  ticketMetaGroup: {
+  ticketCardFooterStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: 10,
+  },
+  footerActionRowMobile: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  ticketMetaColumn: {
+    flex: 1,
+    minWidth: 165,
+    gap: 4,
+  },
+  metaSubRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    minWidth: 0,
-    marginRight: 8,
+    gap: 6,
   },
   metaItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     minWidth: 0,
     flexShrink: 1,
-    maxWidth: '100%',
+  },
+  metaTextPrimary: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#334155',
+    flexShrink: 1,
   },
   metaText: {
     fontSize: 12,
     color: '#64748B',
-    minWidth: 0,
     flexShrink: 1,
+  },
+  metaDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: '#CBD5E1',
+  },
+
+  // ─── Pagination Footer ─────────────────────────────────────────────────────
+  paginationFooter: {
+    marginTop: 4,
+    paddingVertical: 12,
+    alignItems: 'center',
+    gap: 10,
+  },
+  paginationRangeText: {
+    fontSize: 12.5,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  paginationControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  pageBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  pageBtnDisabled: {
+    backgroundColor: '#F8FAFC',
+    borderColor: '#F1F5F9',
+  },
+  pageBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0F2E28',
+  },
+  pageBtnTextDisabled: {
+    color: '#CBD5E1',
+  },
+  pageNumberLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#334155',
   },
 
   // ─── Modal Styles ──────────────────────────────────────────────────────────
+  detailLoadingOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   modalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 16,
+    padding: 14,
   },
   modalContainer: {
     width: '100%',
     maxWidth: 720,
     maxHeight: '90%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 18,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
@@ -1603,16 +2022,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 6,
+    marginBottom: 8,
     flexWrap: 'wrap',
   },
   modalSubject: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   modalCloseBtn: {
-    padding: 4,
+    padding: 6,
     borderRadius: Radius.full,
     backgroundColor: '#E2E8F0',
   },
@@ -1628,6 +2047,7 @@ const styles = StyleSheet.create({
     color: '#15803D',
     fontSize: 12.5,
     fontWeight: '600',
+    flex: 1,
   },
   modalScroll: {
     padding: 16,
@@ -1638,12 +2058,13 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: '#F8FAF9',
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 12,
     marginBottom: 16,
   },
   modalMetaCol: {
-    flexBasis: '47%',
+    flexBasis: '46%',
     flexGrow: 1,
+    minWidth: 120,
   },
   modalMetaHeader: {
     fontSize: 10.5,
@@ -1654,7 +2075,7 @@ const styles = StyleSheet.create({
   modalMetaValue: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   modalMetaSub: {
     fontSize: 11.5,
@@ -1664,7 +2085,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 10,
+    borderRadius: 12,
     padding: 12,
     marginBottom: 16,
   },
@@ -1683,8 +2104,8 @@ const styles = StyleSheet.create({
   },
   toolbarPill: {
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
+    paddingVertical: 6,
+    borderRadius: 7,
     backgroundColor: '#F1F5F9',
   },
   toolbarPillActive: {
@@ -1697,6 +2118,7 @@ const styles = StyleSheet.create({
   },
   toolbarPillTextActive: {
     color: '#FFFFFF',
+    fontWeight: '700',
   },
   threadSection: {
     marginBottom: 16,
@@ -1710,7 +2132,7 @@ const styles = StyleSheet.create({
   threadTitle: {
     fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   messagesTimeline: {
     gap: 10,
@@ -1736,12 +2158,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
     marginBottom: 6,
   },
   senderInfo: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexWrap: 'wrap',
   },
   roleTag: {
     paddingHorizontal: 6,
@@ -1767,7 +2192,7 @@ const styles = StyleSheet.create({
   senderNameText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   messageTimestamp: {
     fontSize: 11,
@@ -1789,7 +2214,7 @@ const styles = StyleSheet.create({
   replyComposerTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   replyComposerSubtitle: {
     fontSize: 12,
@@ -1817,7 +2242,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     padding: 10,
     fontSize: 13,
-    color: '#0F172A',
+    color: '#0F2E28',
     minHeight: 80,
     textAlignVertical: 'top',
   },

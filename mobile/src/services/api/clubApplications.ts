@@ -573,9 +573,9 @@ export const platformApplicationsApi = {
     const query = new URLSearchParams();
     if (params?.page) query.append('page', String(params.page));
     if (params?.pageSize) query.append('page_size', String(params.pageSize));
-    if (params?.status && params.status !== 'all') query.append('status_filter', params.status);
-    if (params?.category && params.category !== 'all') query.append('category_filter', params.category);
-    if (params?.priority && params.priority !== 'all') query.append('priority_filter', params.priority);
+    if (params?.status && params.status !== 'all') query.append('status', params.status);
+    if (params?.category && params.category !== 'all') query.append('category', params.category);
+    if (params?.priority && params.priority !== 'all') query.append('priority', params.priority);
     if (params?.clubId) query.append('club_id', params.clubId);
     if (params?.source && params.source !== 'all') query.append('source', params.source);
     if (params?.search && params.search.trim()) query.append('search', params.search.trim());
