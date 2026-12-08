@@ -145,7 +145,7 @@ async def test_platform_admin_changes_product_name_sync(
     assert branding_resp.json()["platform_name"] == new_product_name
 
     # Check platform banners endpoint reflects new platform_name
-    banner_resp = await async_client.get("/api/v1/platform/banners/player_home")
+    banner_resp = await async_client.get("/api/v1/platform/banners/player_home_tournament")
     assert banner_resp.status_code == 200
     banner_data = banner_resp.json()
     assert banner_data["platform_name"] == new_product_name

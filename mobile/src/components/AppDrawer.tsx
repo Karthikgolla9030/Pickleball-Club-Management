@@ -254,7 +254,7 @@ export function AppDrawer({
       route: '/platform/support',
       badgeCount: platformBadgeCounts?.openTickets,
     },
-    { key: 'platform_banners', label: 'Home Page Banners', icon: ImagePlus, route: '/platform/banners' },
+    { key: 'platform_banners', label: 'Home Navigation Banners', icon: ImagePlus, route: '/platform/banners' },
     { key: 'platform_settings', label: 'Platform Settings', icon: Settings, route: '/platform/settings' },
   ];
 

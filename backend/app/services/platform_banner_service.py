@@ -2,8 +2,12 @@
 Aught2 Pickleball — Global Platform Banner Service
 
 Provides management for:
-- 'owner_home': Platform Admin welcome/hero banner on Club Owner Dashboard
-- 'player_home': Platform Admin welcome/hero banner on Player App Home
+- Home Navigation Banners:
+  - 'player_home_tournament': Tournament navigation banner on Player Side Home
+  - 'player_home_league': League navigation banner on Player Side Home
+  - 'club_home_tournament': Tournament navigation banner on Club Side Home
+  - 'club_home_league': League navigation banner on Club Side Home
+- Centralized default banners for tournaments and activities.
 
 Security:
 - All mutations strictly require Platform Owner authorization.
@@ -20,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.branding import PRODUCT_NAME
+from app.core.websocket_manager import ws_manager
 from app.models.platform_banner import PlatformBanner
 from app.schemas.platform_banner import (
     PlatformBannerResponse,
@@ -30,8 +35,10 @@ from app.services.media_storage_service import MediaStorageService
 logger = logging.getLogger(__name__)
 
 SUPPORTED_BANNER_TYPES = {
-    "owner_home",
-    "player_home",
+    "player_home_tournament",
+    "player_home_league",
+    "club_home_tournament",
+    "club_home_league",
     "default_tournament_banner",
     "default_tournament_round_robin",
     "default_tournament_scramble",
@@ -43,17 +50,29 @@ SUPPORTED_BANNER_TYPES = {
 }
 
 DEFAULT_BANNER_CONFIGS = {
-    "owner_home": {
-        "title": "Welcome to Pickleball",
-        "subtitle": "Great courts. Active members. A healthier, happier community.",
-        "cta_text": "Book a Court",
-        "cta_destination": "/(club)/bookings",
+    "player_home_tournament": {
+        "title": "Tournaments",
+        "subtitle": "Explore brackets, pools & upcoming competitions",
+        "cta_text": None,
+        "cta_destination": "/player/tournaments",
     },
-    "player_home": {
-        "title": "Welcome to Pickleball",
-        "subtitle": "Ready to play, compete and make the most of your game?",
-        "cta_text": "Find a Court",
-        "cta_destination": "/(player)/book-court-club",
+    "player_home_league": {
+        "title": "Leagues",
+        "subtitle": "Join weekly seasons, ladders & playoffs",
+        "cta_text": None,
+        "cta_destination": "/player/leagues",
+    },
+    "club_home_tournament": {
+        "title": "Tournaments",
+        "subtitle": "Manage brackets, pools & tournament schedules",
+        "cta_text": None,
+        "cta_destination": "/club-portal/tournaments",
+    },
+    "club_home_league": {
+        "title": "Leagues",
+        "subtitle": "Manage seasons, teams & league standings",
+        "cta_text": None,
+        "cta_destination": "/club-portal/leagues",
     },
     "default_tournament_banner": {
         "title": "Tournaments",
@@ -106,6 +125,10 @@ DEFAULT_BANNER_CONFIGS = {
 }
 
 BUILTIN_BANNER_URLS: dict[str, str] = {
+    "player_home_tournament": "/uploads/defaults/tournaments/hero_discover_banner.jpg",
+    "player_home_league": "/uploads/defaults/tournaments/card_round_robin.jpg",
+    "club_home_tournament": "/uploads/defaults/tournaments/card_bracket.jpg",
+    "club_home_league": "/uploads/defaults/events/hero_events_photo.jpg",
     "default_tournament_banner": "/uploads/defaults/tournaments/hero_discover_banner.jpg",
     "default_tournament_round_robin": "/uploads/defaults/tournaments/card_round_robin.jpg",
     "default_tournament_scramble": "/uploads/defaults/tournaments/banner2.jpg",
@@ -165,21 +188,16 @@ class PlatformBannerService:
 
         if not banner:
             defaults = DEFAULT_BANNER_CONFIGS.get(clean_type, {})
-            title = f"Welcome to {p_name}" if clean_type in ("owner_home", "player_home") else defaults.get("title")
             banner = PlatformBanner(
                 banner_type=clean_type,
                 image_url=None,
-                title=title,
+                title=defaults.get("title"),
                 subtitle=defaults.get("subtitle"),
                 cta_text=defaults.get("cta_text"),
                 cta_destination=defaults.get("cta_destination"),
                 is_active=True,
             )
             self.db.add(banner)
-            await self.db.commit()
-            await self.db.refresh(banner)
-        elif clean_type in ("owner_home", "player_home") and banner.title and "Aught2" in banner.title:
-            banner.title = f"Welcome to {p_name}"
             await self.db.commit()
             await self.db.refresh(banner)
         return banner
@@ -196,10 +214,16 @@ class PlatformBannerService:
         builtin_url = BUILTIN_BANNER_URLS.get(banner.banner_type)
         resp.default_image_url = builtin_url
         resp.resolved_image_url = banner.image_url.strip() if (banner.image_url and banner.image_url.strip()) else builtin_url
-        if banner.banner_type in ("owner_home", "player_home"):
-            if not resp.title or "Aught2" in resp.title or resp.title.startswith("Welcome to "):
-                resp.title = f"Welcome to {p_name}"
         return resp
+
+    async def _broadcast_banner_update(self, banner_type: str) -> None:
+        try:
+            await ws_manager.broadcast_all({
+                "type": "platform.banner_updated",
+                "data": {"banner_type": banner_type},
+            })
+        except Exception as exc:
+            logger.debug("WebSocket banner broadcast skipped: %s", exc)
 
     async def get_all_banners(self) -> dict[str, PlatformBannerResponse]:
         """Fetch all platform banners keyed by banner_type."""
@@ -248,6 +272,7 @@ class PlatformBannerService:
         await self.db.refresh(banner)
         resp = await self._to_banner_response(banner)
         update_cached_platform_default(banner_type, resp.resolved_image_url)
+        await self._broadcast_banner_update(banner.banner_type)
         return resp
 
     async def upload_banner_image(
@@ -258,6 +283,7 @@ class PlatformBannerService:
     ) -> PlatformBannerResponse:
         """Upload and process image via MediaStorageService, updating banner image_url."""
         banner = await self.get_or_create_banner(banner_type)
+        old_image_url = banner.image_url
 
         content = await file.read()
         public_url, _ = await self.storage.store_image(
@@ -275,8 +301,14 @@ class PlatformBannerService:
 
         await self.db.commit()
         await self.db.refresh(banner)
+        if old_image_url and old_image_url != public_url and "platform_banners" in old_image_url:
+            try:
+                await self.storage.delete_file_by_url(old_image_url)
+            except Exception:
+                pass
         resp = await self._to_banner_response(banner)
         update_cached_platform_default(banner_type, resp.resolved_image_url)
+        await self._broadcast_banner_update(banner.banner_type)
         return resp
 
     async def reset_banner(
@@ -287,19 +319,10 @@ class PlatformBannerService:
         """Reset banner back to platform default (null image, restoring builtin fallback)."""
         banner = await self.get_or_create_banner(banner_type)
         defaults = DEFAULT_BANNER_CONFIGS.get(banner.banner_type, {})
+        old_image_url = banner.image_url
 
         banner.image_url = None
-        from app.services.platform_settings_service import PlatformSettingsService
-        try:
-            setting = await PlatformSettingsService(self.db).get_or_create_settings()
-            p_name = setting.platform_name
-        except Exception:
-            p_name = PRODUCT_NAME
-
-        if banner.banner_type in ("owner_home", "player_home"):
-            banner.title = f"Welcome to {p_name}"
-        else:
-            banner.title = defaults.get("title")
+        banner.title = defaults.get("title")
         banner.subtitle = defaults.get("subtitle")
         banner.cta_text = defaults.get("cta_text")
         banner.cta_destination = defaults.get("cta_destination")
@@ -309,6 +332,12 @@ class PlatformBannerService:
 
         await self.db.commit()
         await self.db.refresh(banner)
+        if old_image_url and "platform_banners" in old_image_url:
+            try:
+                await self.storage.delete_file_by_url(old_image_url)
+            except Exception:
+                pass
         resp = await self._to_banner_response(banner)
         update_cached_platform_default(banner_type, None)
+        await self._broadcast_banner_update(banner.banner_type)
         return resp

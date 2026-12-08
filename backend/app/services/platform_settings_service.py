@@ -145,26 +145,6 @@ class PlatformSettingsService:
         setting.updated_by_email = admin_actor.email
         self.db.add(setting)
 
-        # Synchronize default home banners if platform_name changed
-        if "platform_name" in changed_keys:
-            try:
-                from app.models.platform_banner import PlatformBanner
-                stmt = select(PlatformBanner).where(
-                    PlatformBanner.banner_type.in_(["owner_home", "player_home"])
-                )
-                b_res = await self.db.execute(stmt)
-                for banner in b_res.scalars().all():
-                    if (
-                        not banner.title
-                        or "Welcome to" in banner.title
-                        or "Aught2" in banner.title
-                    ):
-                        banner.title = f"Welcome to {setting.platform_name}"
-                        banner.updated_by_id = admin_actor.id
-                        self.db.add(banner)
-            except Exception as e:
-                logger.warning("Could not cascade platform_name update to platform_banners: %s", e)
-
         # Audit log event
         audit_reason = payload.reason or f"Updated platform settings: {', '.join(changed_keys)}"
         await record_platform_audit_event(

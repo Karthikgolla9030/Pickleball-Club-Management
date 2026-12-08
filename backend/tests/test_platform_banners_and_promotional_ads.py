@@ -224,12 +224,16 @@ async def test_platform_banner_admin_crud_and_security(
     get_all_resp = await async_client.get("/api/v1/platform/banners")
     assert get_all_resp.status_code == 200
     all_banners = get_all_resp.json()
-    assert "owner_home" in all_banners
-    assert "player_home" in all_banners
+    assert "player_home_tournament" in all_banners
+    assert "player_home_league" in all_banners
+    assert "club_home_tournament" in all_banners
+    assert "club_home_league" in all_banners
+    assert "owner_home" not in all_banners
+    assert "player_home" not in all_banners
 
     # 2. Non-admin (club owner) cannot update platform banner -> 403 Forbidden
     unauthorized_update = await async_client.put(
-        "/api/v1/platform/banners/owner_home",
+        "/api/v1/platform/banners/club_home_tournament",
         json={"title": "Hacked Banner", "subtitle": "Should Fail"},
         headers=make_auth_header(club_owner),
     )
@@ -238,16 +242,16 @@ async def test_platform_banner_admin_crud_and_security(
     # 3. Non-admin cannot upload platform banner image -> 403 Forbidden
     img_bytes = make_test_image(color="blue")
     unauthorized_upload = await async_client.post(
-        "/api/v1/platform/banners/owner_home/upload",
+        "/api/v1/platform/banners/club_home_tournament/upload",
         files={"file": ("test.jpg", img_bytes, "image/jpeg")},
         headers=make_auth_header(club_owner),
     )
     assert unauthorized_upload.status_code == 403
 
-    # 4. Authorized Platform Admin can upload banner image for owner_home
+    # 4. Authorized Platform Admin can upload banner image for each of the 4 home navigation banners independently
     upload_resp = await async_client.post(
-        "/api/v1/platform/banners/owner_home/upload",
-        files={"file": ("owner_hero.jpg", img_bytes, "image/jpeg")},
+        "/api/v1/platform/banners/club_home_tournament/upload",
+        files={"file": ("club_tourney.jpg", img_bytes, "image/jpeg")},
         headers=make_auth_header(platform_admin),
     )
     assert upload_resp.status_code == 200
@@ -255,50 +259,36 @@ async def test_platform_banner_admin_crud_and_security(
     assert uploaded_data["image_url"] is not None
     assert "/uploads/platform_banners/" in uploaded_data["image_url"]
 
-    # 5. Platform Admin updates title, subtitle, CTA for owner_home
-    update_owner_resp = await async_client.put(
-        "/api/v1/platform/banners/owner_home",
-        json={
-            "title": "Welcome Owner Dashboard",
-            "subtitle": "Global centralized owner welcome hero",
-            "cta_text": "View Courts",
-            "cta_destination": "/(club)/courts",
-        },
+    # 5. Player Side & other Club Side banners remain unaffected
+    for other_type in ("player_home_tournament", "player_home_league", "club_home_league"):
+        other_resp = await async_client.get(f"/api/v1/platform/banners/{other_type}")
+        assert other_resp.status_code == 200
+        assert other_resp.json()["image_url"] is None
+
+    # 6. Platform Admin uploads custom image for player_home_tournament
+    img_bytes_2 = make_test_image(color="red")
+    upload_pt_resp = await async_client.post(
+        "/api/v1/platform/banners/player_home_tournament/upload",
+        files={"file": ("player_tourney.jpg", img_bytes_2, "image/jpeg")},
         headers=make_auth_header(platform_admin),
     )
-    assert update_owner_resp.status_code == 200
-    owner_data = update_owner_resp.json()
-    assert owner_data["title"] == "Welcome Owner Dashboard"
-    assert owner_data["cta_text"] == "View Courts"
+    assert upload_pt_resp.status_code == 200
+    pt_url = upload_pt_resp.json()["image_url"]
+    assert pt_url != uploaded_data["image_url"]
 
-    # 6. Player banner remains independent
-    get_player_resp = await async_client.get("/api/v1/platform/banners/player_home")
-    assert get_player_resp.status_code == 200
-    player_data = get_player_resp.json()
-    assert player_data["title"] != "Welcome Owner Dashboard"
-
-    # 7. Platform Admin can update player_home banner
-    update_player_resp = await async_client.put(
-        "/api/v1/platform/banners/player_home",
-        json={
-            "title": "Hello Champions",
-            "subtitle": "Discover tournaments & open play",
-            "cta_text": "Join League",
-            "cta_destination": "/(player)/leagues",
-        },
-        headers=make_auth_header(platform_admin),
-    )
-    assert update_player_resp.status_code == 200
-    assert update_player_resp.json()["title"] == "Hello Champions"
-
-    # 8. Platform Admin can reset banner back to platform default
+    # 7. Platform Admin can reset club_home_tournament back to default without affecting player_home_tournament
     reset_resp = await async_client.delete(
-        "/api/v1/platform/banners/owner_home",
+        "/api/v1/platform/banners/club_home_tournament",
         headers=make_auth_header(platform_admin),
     )
     assert reset_resp.status_code == 200
     reset_data = reset_resp.json()
     assert reset_data["image_url"] is None  # Reverts to built-in fallback
+    assert reset_data["resolved_image_url"] == reset_data["default_image_url"]
+
+    pt_check = await async_client.get("/api/v1/platform/banners/player_home_tournament")
+    assert pt_check.status_code == 200
+    assert pt_check.json()["image_url"] == pt_url
 
 
 # ─────────────────────────────────────────────────────────────────────────────

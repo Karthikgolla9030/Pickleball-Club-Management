@@ -43,23 +43,22 @@ export function runPlatformBrandingTests(): void {
     'Email must match'
   );
 
-  // Test 2: Platform Banner Cache Storage & Retrieval
+  // Test 2: Platform Banner Cache Storage & Retrieval (Home Navigation Banner)
   const testBanner: PlatformBanner = {
-    id: 'owner-home-banner',
-    banner_type: 'owner_home',
-    title: 'Welcome to Picklora',
-    subtitle: 'Great courts. Active members.',
-    cta_text: 'Book a Court',
-    cta_destination: '/club-portal/bookings',
+    id: 'club-home-tournament-banner',
+    banner_type: 'club_home_tournament',
+    title: 'Tournaments',
+    subtitle: 'Manage brackets, pools & tournament schedules',
+    cta_destination: '/club-portal/tournaments',
     is_active: true,
   };
 
-  setCachedPlatformBanner('owner_home', testBanner);
-  const retrievedBanner = getCachedPlatformBanner('owner_home');
+  setCachedPlatformBanner('club_home_tournament', testBanner);
+  const retrievedBanner = getCachedPlatformBanner('club_home_tournament');
   assert(retrievedBanner !== null, 'Cached banner must not be null');
   assert(
-    retrievedBanner?.title === 'Welcome to Picklora',
-    `Expected banner title "Welcome to Picklora", got "${retrievedBanner?.title}"`
+    retrievedBanner?.title === 'Tournaments',
+    `Expected banner title "Tournaments", got "${retrievedBanner?.title}"`
   );
 
   // Test 3: ClubHeroCarousel Resolution Logic with Hydrated Branding

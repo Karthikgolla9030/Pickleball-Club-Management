@@ -2,10 +2,10 @@
  * Aught2 Pickleball — usePlatformBanners Hook
  *
  * Provides query and mutation hooks for Platform Administrators and Client Apps:
- * - usePlatformBanners(): Fetches all platform banners ('owner_home', 'player_home')
+ * - usePlatformBanners(): Fetches all platform banners (Home Navigation Banners + centralized defaults)
  * - usePlatformBanner(type): Fetches a single platform banner
- * - useUpdatePlatformBanner(): Admin mutation to update title, subtitle, CTA text/destination
- * - useUploadPlatformBannerImage(): Admin mutation to upload custom hero banner image
+ * - useUpdatePlatformBanner(): Admin mutation to update banner configuration
+ * - useUploadPlatformBannerImage(): Admin mutation to upload custom banner image
  * - useResetPlatformBanner(): Admin mutation to reset back to built-in fallback
  */
 
@@ -19,8 +19,10 @@ import {
 import type { PlatformBanner, UpdatePlatformBannerPayload } from '@/types';
 
 export type PlatformBannerType =
-  | 'owner_home'
-  | 'player_home'
+  | 'player_home_tournament'
+  | 'player_home_league'
+  | 'club_home_tournament'
+  | 'club_home_league'
   | 'default_tournament_banner'
   | 'default_tournament_round_robin'
   | 'default_tournament_scramble'
@@ -45,7 +47,9 @@ export function usePlatformBanners() {
       }
       return data;
     },
-    staleTime: 1000 * 60 * 5, // 5 minutes
+    staleTime: 1000 * 15, // 15 seconds — ensures prompt synchronization without re-login
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     retry: 1,
   });
 
@@ -75,7 +79,9 @@ export function usePlatformBanner(bannerType: PlatformBannerType) {
       }
     },
     initialData: cached ?? undefined,
-    staleTime: 1000 * 60 * 5,
+    staleTime: 1000 * 15,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
     retry: 1,
   });
 

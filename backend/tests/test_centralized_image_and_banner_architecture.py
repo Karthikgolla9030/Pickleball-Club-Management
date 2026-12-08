@@ -382,7 +382,7 @@ async def test_c_activity_default_banners_events_lessons_leagues(
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# TEST D: Platform Home Banners ('owner_home' vs 'player_home')
+# TEST D: Platform Home Navigation Banners (4 Independent Banners)
 # ═════════════════════════════════════════════════════════════════════════════
 
 @pytest.mark.asyncio
@@ -392,66 +392,65 @@ async def test_d_platform_home_banners_independence(
     platform_owner: User,
 ):
     """
-    Test D: Platform Home Banners:
-    - 'owner_home' (Club Side) and 'player_home' (Player Side) are completely independent.
-    - Updating one does not alter the other.
-    - Resetting one restores platform defaults without affecting the other.
+    Test D: Platform Home Navigation Banners:
+    - 'player_home_tournament', 'player_home_league', 'club_home_tournament', and 'club_home_league'
+      are completely independent.
+    - Updating one does not alter the other three.
+    - Resetting one restores built-in fallback without affecting the other three.
     """
     po_headers = make_auth_header(platform_owner)
 
-    # 1. Update owner_home banner
-    owner_img = "https://cdn.example.com/owner_welcome.jpg"
-    owner_res = await async_client.put(
-        "/api/v1/platform/banners/owner_home",
+    # 1. Update all 4 banners with distinct images
+    custom_urls = {
+        "player_home_tournament": "https://cdn.example.com/player_tourney.jpg",
+        "player_home_league": "https://cdn.example.com/player_league.jpg",
+        "club_home_tournament": "https://cdn.example.com/club_tourney.jpg",
+        "club_home_league": "https://cdn.example.com/club_league.jpg",
+    }
+    for b_type, img_url in custom_urls.items():
+        res = await async_client.put(
+            f"/api/v1/platform/banners/{b_type}",
+            headers=po_headers,
+            json={"image_url": img_url},
+        )
+        assert res.status_code == 200
+        assert res.json()["image_url"] == img_url
+        assert res.json()["resolved_image_url"] == img_url
+
+    # 2. Verify updating player_home_tournament to a new URL does not alter the other 3
+    new_pt_url = "https://cdn.example.com/player_tourney_v2.jpg"
+    upd_res = await async_client.put(
+        "/api/v1/platform/banners/player_home_tournament",
         headers=po_headers,
-        json={
-            "title": "Club Owner Hub",
-            "subtitle": "Manage your facilities",
-            "image_url": owner_img,
-            "cta_text": "Open Courts",
-        },
+        json={"image_url": new_pt_url},
     )
-    assert owner_res.status_code == 200
-    assert owner_res.json()["title"] == "Club Owner Hub"
-    assert owner_res.json()["image_url"] == owner_img
+    assert upd_res.status_code == 200
+    assert upd_res.json()["image_url"] == new_pt_url
 
-    # 2. Update player_home banner
-    player_img = "https://cdn.example.com/player_welcome.jpg"
-    player_res = await async_client.put(
-        "/api/v1/platform/banners/player_home",
-        headers=po_headers,
-        json={
-            "title": "Welcome Player",
-            "subtitle": "Book courts and play",
-            "image_url": player_img,
-            "cta_text": "Find Game",
-        },
-    )
-    assert player_res.status_code == 200
-    assert player_res.json()["title"] == "Welcome Player"
-    assert player_res.json()["image_url"] == player_img
+    for b_type in ("player_home_league", "club_home_tournament", "club_home_league"):
+        get_res = await async_client.get(f"/api/v1/platform/banners/{b_type}")
+        assert get_res.status_code == 200
+        assert get_res.json()["image_url"] == custom_urls[b_type]
 
-    # 3. Verify owner_home was unaffected by player_home update
-    get_owner = await async_client.get("/api/v1/platform/banners/owner_home")
-    assert get_owner.status_code == 200
-    assert get_owner.json()["title"] == "Club Owner Hub"
-    assert get_owner.json()["image_url"] == owner_img
-
-    # 4. Reset player_home to built-in default
+    # 3. Reset ONLY player_home_league to built-in default
     reset_res = await async_client.delete(
-        "/api/v1/platform/banners/player_home",
+        "/api/v1/platform/banners/player_home_league",
         headers=po_headers,
     )
     assert reset_res.status_code == 200
     player_reset = reset_res.json()
     assert player_reset["image_url"] is None, "Resetting must clear custom image"
-    assert player_reset["title"] == DEFAULT_BANNER_CONFIGS["player_home"]["title"]
+    assert player_reset["default_image_url"] is not None
+    assert player_reset["resolved_image_url"] == player_reset["default_image_url"]
 
-    # 5. Verify owner_home still retains its custom image and title
-    get_owner_after = await async_client.get("/api/v1/platform/banners/owner_home")
-    assert get_owner_after.status_code == 200
-    assert get_owner_after.json()["image_url"] == owner_img
-    assert get_owner_after.json()["title"] == "Club Owner Hub"
+    # 4. Verify the other 3 banners still retain their custom images
+    assert (await async_client.get("/api/v1/platform/banners/player_home_tournament")).json()["image_url"] == new_pt_url
+    assert (await async_client.get("/api/v1/platform/banners/club_home_tournament")).json()["image_url"] == custom_urls["club_home_tournament"]
+    assert (await async_client.get("/api/v1/platform/banners/club_home_league")).json()["image_url"] == custom_urls["club_home_league"]
+
+    # 5. Verify obsolete welcome banner types are no longer supported
+    obsolete_res = await async_client.get("/api/v1/platform/banners/owner_home")
+    assert obsolete_res.status_code == 400
 
 
 # ═════════════════════════════════════════════════════════════════════════════

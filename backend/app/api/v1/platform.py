@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_platform_owner
@@ -1513,13 +1513,17 @@ async def get_platform_branding(
 @router.get(
     "/banners",
     response_model=dict[str, PlatformBannerResponse],
-    summary="Get all global platform home banners",
-    description="Returns global hero banners for Owner Home and Player Home. Accessible to all client apps.",
+    summary="Get all global platform banners",
+    description="Returns Home Navigation Banners (Player & Club Tournament/League) and platform category defaults. Accessible to all client apps.",
 )
 async def get_all_platform_banners(
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, PlatformBannerResponse]:
-    """Retrieve all global home page banners."""
+    """Retrieve all global platform banners."""
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
     return await PlatformBannerService(db).get_all_banners()
 
 
@@ -1527,13 +1531,17 @@ async def get_all_platform_banners(
     "/banners/{banner_type}",
     response_model=PlatformBannerResponse,
     summary="Get a global platform banner by type",
-    description="Returns global hero banner config for specified type ('owner_home' or 'player_home').",
+    description="Returns global platform banner config for specified banner_type.",
 )
 async def get_platform_banner(
     banner_type: str,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> PlatformBannerResponse:
-    """Retrieve a single global home page banner."""
+    """Retrieve a single global platform banner."""
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
     return await PlatformBannerService(db).get_banner(banner_type=banner_type)
 
 

@@ -29,7 +29,7 @@
  *   - Bottom navigation integration with safe area insets
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Image,
   Platform,
@@ -40,7 +40,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
@@ -67,7 +67,7 @@ import {
   Users,
 } from 'lucide-react-native';
 
-import { AppText, ClubHeroCarousel } from '@/components';
+import { AppText, ClubHeroCarousel, HomeNavigationBanners } from '@/components';
 import {
   useActiveClub,
   useClubCourts,
@@ -75,6 +75,7 @@ import {
   useClubLeagues,
   useClubTournaments,
   usePermission,
+  usePlatformBanners,
   usePlatformBranding,
   useUnreadNotificationCount,
 } from '@/hooks';
@@ -101,6 +102,7 @@ export default function ClubHomeScreen() {
       !permissions.canManageClub &&
       (permissions.canManageTournaments || permissions.canManageLeagues));
   const { data: unreadNotifsCount } = useUnreadNotificationCount();
+  const { refetch: refetchPlatformBanners } = usePlatformBanners();
 
   // Real server-aggregated dashboard query
   const { dashboard, refetch: refetchDashboard } = useClubDashboard(clubId);
@@ -115,11 +117,17 @@ export default function ClubHomeScreen() {
     'active'
   );
 
+  useFocusEffect(
+    useCallback(() => {
+      refetchPlatformBanners();
+    }, [refetchPlatformBanners])
+  );
+
   const [refreshing, setRefreshing] = useState(false);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    const tasks: Promise<unknown>[] = [refetchDashboard()];
+    const tasks: Promise<unknown>[] = [refetchDashboard(), refetchPlatformBanners()];
     if (isTournamentDirector) {
       tasks.push(refetchTdTournaments(), refetchTdLeagues(), refetchTdCourts());
     }
@@ -322,8 +330,11 @@ export default function ClubHomeScreen() {
           </View>
         </View>
 
-        {/* 3. HERO BANNER CAROUSEL (3 Banners, Touch Swiping, Interactive Dots) */}
-        <ClubHeroCarousel />
+        {/* 3. PROMOTIONAL ADS (IF ANY) + PERMANENT NAVIGATION BANNERS */}
+        <View style={styles.bannerStack}>
+          <ClubHeroCarousel />
+          <HomeNavigationBanners portal="club" />
+        </View>
 
         {isTournamentDirector ? (
           <>
@@ -1043,6 +1054,12 @@ const styles = StyleSheet.create({
     lineHeight: 12,
   },
 
+
+  // 3. Banner Stack
+  bannerStack: {
+    width: '100%',
+    gap: 13,
+  },
 
   // 4. Section Header Row
   sectionHeaderRow: {

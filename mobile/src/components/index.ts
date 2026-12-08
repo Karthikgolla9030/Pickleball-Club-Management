@@ -55,6 +55,8 @@ export { ClubHeroCarousel } from './ClubHeroCarousel';
 export { AppUpdateBanner } from './AppUpdateBanner';
 export { HomePromoAdsCarousel, HomePromoSection } from './HomePromoAdsCarousel';
 export type { HomePromoAdItem } from './HomePromoAdsCarousel';
+export { HomeNavigationBanners, HomeNavigationBannerCard } from './HomeNavigationBanners';
+export type { HomeNavigationBannersProps, HomeNavigationBannerCardProps } from './HomeNavigationBanners';
 export { ClubBrandingSection } from './ClubBrandingSection';
 export { ClubTournamentConfigTab } from './club-details/ClubTournamentConfigTab';
 export {

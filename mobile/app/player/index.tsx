@@ -2,16 +2,15 @@
  * Aught2 Pickleball — Player Home Dashboard
  *
  * Implements the Player Home Dashboard redesign matching the reference design:
- *   1. Header: Aught2 Pickleball logo on left, Hamburger Menu + Notification bell with unread badge on right (naturally scrolling).
- *   2. Welcome Hero Banner: Soft mint card with pickleball court image, "WELCOME BACK", "Hello, [Player Name]", "Find a Court ->".
- *   3. Your Next Booking: Conditional (only if valid upcoming booking exists), date panel, court & club details, confirmed badge.
- *   4. Upcoming Events: Conditional (only if real upcoming events/tournaments exist), thumbnail, venue, skill level & status badges.
- *   5. Recent Activity: Conditional (only if real recent activity exists), chronological activity list with colored icon pills.
- *   6. Discover More: Always visible, "Improve Your Game" with lessons/coaching link.
- *   7. Fixed Bottom Navigation: Home, Bookings, Central Book (+), Events, Profile.
+ *   1. Header: Pickleball logo on left, Hamburger Menu + Notification bell with unread badge on right.
+ *   2. Promotional Ads (if any eligible) + Permanent Tournament & League Navigation Banners.
+ *   3. Upcoming Activities: Multi-club discovery preview.
+ *   4. Your Next Booking: Conditional (only if valid upcoming booking exists).
+ *   5. Discover More: Always visible, "Improve Your Game" with lessons/coaching link.
+ *   6. Fixed Bottom Navigation: Home, Bookings, Central Book (+), Events, Profile.
  */
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -21,7 +20,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
@@ -29,9 +28,7 @@ import {
   Bell,
   Building2,
   Calendar,
-  CalendarCheck,
   CalendarHeart,
-  CalendarX,
   ChevronRight,
   Clock,
   Compass,
@@ -44,12 +41,11 @@ import {
   Trophy,
 } from 'lucide-react-native';
 
-import { AppText, HomePromoSection } from '@/components';
+import { AppText, HomeNavigationBanners, HomePromoSection } from '@/components';
 import {
   useAuth,
   useDiscoverClubEvents,
   usePlatformBranding,
-  usePlayerActivity,
   usePlayerBookings,
   usePlayerProfile,
   usePlayerTournaments,
@@ -62,31 +58,9 @@ import { useDrawerStore } from '@/navigation';
 import { Colors } from '@/theme';
 import { BUILTIN_FALLBACKS, formatCurrency, normalizeAppRoute, resolveMediaUrl } from '@/utils';
 import { resolveEventCover, resolveTournamentBanner } from '@/utils/imageResolution';
-import type { Booking, PlayerActivityItem, TournamentDiscoveryItem, UpcomingActivityItem } from '@/types';
+import type { Booking, TournamentDiscoveryItem, UpcomingActivityItem } from '@/types';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function formatRelativeTime(dateString: string): string {
-  try {
-    const now = new Date();
-    const date = new Date(dateString);
-    const diffMs = now.getTime() - date.getTime();
-    if (diffMs < 0) return 'Just now';
-    const diffSec = Math.floor(diffMs / 1000);
-    const diffMin = Math.floor(diffSec / 60);
-    const diffHours = Math.floor(diffMin / 60);
-    const diffDays = Math.floor(diffHours / 24);
-
-    if (diffMin < 1) return 'Just now';
-    if (diffMin < 60) return `${diffMin}m ago`;
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays < 7) return `${diffDays}d ago`;
-    const diffWeeks = Math.floor(diffDays / 7);
-    return `${diffWeeks}w ago`;
-  } catch {
-    return 'Recent';
-  }
-}
 
 function formatBookingDate(dateString: string) {
   try {
@@ -234,7 +208,7 @@ export default function PlayerHomeScreen() {
   const { user } = useAuth();
   const { profile } = usePlayerProfile();
   const { platformName, maintenanceMode } = usePlatformBranding();
-  const { banners: platformBanners } = usePlatformBanners();
+  const { refetch: refetchPlatformBanners } = usePlatformBanners();
 
   // 1. Next Booking (real authenticated player bookings)
   const {
@@ -250,21 +224,20 @@ export default function PlayerHomeScreen() {
     refetch: refetchUpcomingActivities,
   } = useUpcomingActivities({ limit: 3 });
 
-  // 3. Recent Activity
-  const {
-    activities,
-    hasActivity,
-    refetch: refetchActivity,
-  } = usePlayerActivity();
-
-  // 4. Real-time Unread Notifications
+  // 3. Real-time Unread Notifications
   const { data: unreadNotifsCount } = useUnreadNotificationCount();
 
-  // 5. Universal Promotional Ads Carousel (aggregating eligible ads from all active clubs)
+  // 4. Universal Promotional Ads Carousel (aggregating eligible ads from all active clubs)
   const {
     ads: universalAds,
     refetch: refetchUniversalAds,
   } = useUniversalPromotionalAds();
+
+  useFocusEffect(
+    useCallback(() => {
+      refetchPlatformBanners();
+    }, [refetchPlatformBanners])
+  );
 
   // ─── Compute Next Upcoming Booking ─────────────────────────────────────────
   const nextBooking: Booking | null = useMemo(() => {
@@ -317,8 +290,8 @@ export default function PlayerHomeScreen() {
     await Promise.all([
       refetchBookings(),
       refetchUpcomingActivities(),
-      refetchActivity(),
       refetchUniversalAds(),
+      refetchPlatformBanners(),
     ]);
   };
 
@@ -418,12 +391,15 @@ export default function PlayerHomeScreen() {
           </View>
         </View>
 
-        {/* ─── 2. UPDATE NOTIFICATION + PROMOTIONAL ADVERTISEMENT CAROUSEL ─── */}
-        <HomePromoSection
-          ads={universalAds}
-          portal="player"
-          showClubAttribution
-        />
+        {/* ─── 2. PROMOTIONAL ADS (IF ANY) + PERMANENT NAVIGATION BANNERS ────── */}
+        <View style={styles.bannerStack}>
+          <HomePromoSection
+            ads={universalAds}
+            portal="player"
+            showClubAttribution
+          />
+          <HomeNavigationBanners portal="player" />
+        </View>
 
         {/* ─── 3. UPCOMING ACTIVITIES (Multi-Club Discovery Preview) ────────────────── */}
         <View style={styles.sectionContainer}>
@@ -660,95 +636,7 @@ export default function PlayerHomeScreen() {
           </View>
         )}
 
-        {/* ─── 5. RECENT ACTIVITY (Conditional) ──────────────────────────────── */}
-        {hasActivity && activities.length > 0 && (
-          <View style={styles.sectionContainer}>
-            <View style={styles.sectionHeaderRow}>
-              <AppText style={styles.sectionTitle}>Recent Activity</AppText>
-              <Pressable
-                onPress={() => router.push('/player/bookings' as any)}
-                hitSlop={8}
-                style={styles.viewAllRow}
-              >
-                <AppText style={styles.viewAllText}>View All</AppText>
-                <ChevronRight size={15} color="#176B57" strokeWidth={2.2} />
-              </Pressable>
-            </View>
-
-            <View style={styles.activityCard}>
-              {activities.slice(0, 5).map((act: PlayerActivityItem, index: number) => {
-                const isLast = index === Math.min(activities.length, 5) - 1;
-                const isBooking = act.activity_type.startsWith('booking');
-                const isCancelled = act.activity_type.includes('cancelled');
-                const isTournament = act.activity_type.includes('tournament');
-
-                return (
-                  <Pressable
-                    key={act.id}
-                    style={({ pressed }) => [
-                      styles.activityRow,
-                      !isLast && styles.activityRowBorder,
-                      pressed && styles.activityRowPressed,
-                    ]}
-                    onPress={() => {
-                      if (isTournament) {
-                        router.push('/player/tournaments' as any);
-                      } else if (isBooking) {
-                        router.push('/player/bookings' as any);
-                      } else {
-                        router.push('/player/events' as any);
-                      }
-                    }}
-                  >
-                    {/* Icon Pill */}
-                    <View
-                      style={[
-                        styles.activityIconPill,
-                        isCancelled
-                          ? styles.activityPillRed
-                          : isTournament
-                          ? styles.activityPillPurple
-                          : isBooking
-                          ? styles.activityPillGreen
-                          : styles.activityPillBlue,
-                      ]}
-                    >
-                      {isCancelled ? (
-                        <CalendarX size={19} color="#DC2626" strokeWidth={2} />
-                      ) : isTournament ? (
-                        <Trophy size={18} color="#7E22CE" strokeWidth={2} />
-                      ) : isBooking ? (
-                        <CalendarCheck size={19} color="#167B48" strokeWidth={2} />
-                      ) : (
-                        <Sparkles size={18} color="#0284C7" strokeWidth={2} />
-                      )}
-                    </View>
-
-                    {/* Middle Text Details */}
-                    <View style={styles.activityTextCol}>
-                      <AppText style={styles.activityTitle} numberOfLines={1}>
-                        {act.title}
-                      </AppText>
-                      <AppText style={styles.activityDesc} numberOfLines={1}>
-                        {act.description}
-                      </AppText>
-                    </View>
-
-                    {/* Timestamp & Chevron */}
-                    <View style={styles.activityMetaCol}>
-                      <AppText style={styles.activityTimeText}>
-                        {formatRelativeTime(act.timestamp)}
-                      </AppText>
-                      <ChevronRight size={15} color="#94A3B8" strokeWidth={2} />
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {/* ─── 6. DISCOVER MORE (Always Visible) ─────────────────────────────── */}
+        {/* ─── 5. DISCOVER MORE (Always Visible) ─────────────────────────────── */}
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <AppText style={styles.sectionTitle}>Discover More</AppText>
@@ -1323,76 +1211,9 @@ const styles = StyleSheet.create({
     color: '#0284C7',
   },
 
-  // Recent Activity Card
-  activityCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#E2ECE6',
-    shadowColor: '#102B2A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
-    overflow: 'hidden',
-  },
-  activityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 15,
+  bannerStack: {
+    width: '100%',
     gap: 14,
-  },
-  activityRowBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: '#F0F5F2',
-  },
-  activityRowPressed: {
-    backgroundColor: '#F8FAF9',
-  },
-  activityIconPill: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  activityPillGreen: {
-    backgroundColor: '#E6F7ED',
-  },
-  activityPillRed: {
-    backgroundColor: '#FEE2E2',
-  },
-  activityPillPurple: {
-    backgroundColor: '#F3E8FF',
-  },
-  activityPillBlue: {
-    backgroundColor: '#E0F2FE',
-  },
-  activityTextCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: 3,
-  },
-  activityTitle: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#102B2A',
-  },
-  activityDesc: {
-    fontSize: 12,
-    color: '#64748B',
-  },
-  activityMetaCol: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  activityTimeText: {
-    fontSize: 11,
-    color: '#8A9996',
-    fontWeight: '500',
   },
 
   // Discover More Card

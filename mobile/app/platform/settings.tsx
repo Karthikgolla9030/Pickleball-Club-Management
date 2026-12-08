@@ -30,11 +30,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  setCachedPlatformBranding,
-  getCachedPlatformBanner,
-  setCachedPlatformBanner,
-} from '@/services/platformBrandingStorage';
+import { setCachedPlatformBranding } from '@/services/platformBrandingStorage';
 import { PLATFORM_BRANDING_QUERY_KEY } from '@/hooks/usePlatformBranding';
 import { QUERY_KEYS } from '@/constants';
 import {
@@ -270,23 +266,7 @@ export default function PlatformSettingsScreen() {
         maintenance_mode: updated.runtime_settings.maintenance_mode,
       });
 
-      // 2. Cascade banner title update in cache
-      const cachedOwnerBanner = getCachedPlatformBanner('owner_home');
-      if (cachedOwnerBanner) {
-        setCachedPlatformBanner('owner_home', {
-          ...cachedOwnerBanner,
-          title: `Welcome to ${updated.runtime_settings.platform_name}`,
-        });
-      }
-      const cachedPlayerBanner = getCachedPlatformBanner('player_home');
-      if (cachedPlayerBanner) {
-        setCachedPlatformBanner('player_home', {
-          ...cachedPlayerBanner,
-          title: `Welcome to ${updated.runtime_settings.platform_name}`,
-        });
-      }
-
-      // 3. Immediately set in-memory React Query data
+      // 2. Immediately set in-memory React Query data
       queryClient.setQueryData(PLATFORM_BRANDING_QUERY_KEY, {
         platform_name: updated.runtime_settings.platform_name,
         platform_support_email: updated.runtime_settings.platform_support_email,

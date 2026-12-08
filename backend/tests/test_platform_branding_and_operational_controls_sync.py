@@ -86,12 +86,14 @@ async def test_platform_display_name_persistence_and_sync(
     pub_data = pub_res.json()
     assert pub_data["platform_name"] == "Pickleball World"
 
-    # 3. Check platform home banners: owner_home & player_home
+    # 3. Check platform banners endpoint includes the 4 home navigation banners
     banners_res = await async_client.get("/api/v1/platform/banners")
     assert banners_res.status_code == 200
     b_data = banners_res.json()
-    assert b_data["owner_home"]["title"] == "Welcome to Pickleball World"
-    assert b_data["player_home"]["title"] == "Welcome to Pickleball World"
+    assert "player_home_tournament" in b_data
+    assert "player_home_league" in b_data
+    assert "club_home_tournament" in b_data
+    assert "club_home_league" in b_data
 
     # Reset back to "Pickleball"
     reset_res = await async_client.patch(

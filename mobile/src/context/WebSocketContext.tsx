@@ -393,6 +393,15 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
       }
 
+      // ─── Platform Banners ───────────────────────────────────────────────────
+      else if (eventType === 'platform.banner_updated') {
+        const bannerType = (event.data as any)?.banner_type;
+        queryClient.invalidateQueries({ queryKey: ['platform', 'banners'] });
+        if (bannerType) {
+          queryClient.invalidateQueries({ queryKey: ['platform', 'banners', String(bannerType)] });
+        }
+      }
+
       // ─── Promotional Ads & Carousel Slides ──────────────────────────────────
       else if (
         eventType.startsWith('promotional_ad.') ||
@@ -432,6 +441,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
       queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
       queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'banners'] });
       queryClient.invalidateQueries({ queryKey: ['public-club-policies'] });
       queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances'] });
       queryClient.invalidateQueries({ queryKey: ['legal'] });
@@ -508,6 +518,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
           queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
           queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
+          queryClient.invalidateQueries({ queryKey: ['platform', 'banners'] });
           queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
           queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
           queryClient.invalidateQueries({ queryKey: ['bookings'] });

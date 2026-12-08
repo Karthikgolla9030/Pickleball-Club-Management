@@ -1,9 +1,12 @@
 """
 Aught2 Pickleball — Global Platform Banners Model
 
-Stores centralized, Platform-Admin-controlled hero banners:
-- 'owner_home': Banner on Club Owner Dashboard
-- 'player_home': Banner on Player App Home Screen
+Stores centralized, Platform-Admin-controlled banners:
+- 'player_home_tournament': Tournament navigation banner on Player Side Home
+- 'player_home_league': League navigation banner on Player Side Home
+- 'club_home_tournament': Tournament navigation banner on Club Side Home
+- 'club_home_league': League navigation banner on Club Side Home
+- Category & format defaults for Tournaments, Events, Lessons, and Leagues
 """
 from __future__ import annotations
 
@@ -32,7 +35,7 @@ class PlatformBanner(Base):
         unique=True,
         nullable=False,
         index=True,
-    )  # e.g., 'owner_home', 'player_home'
+    )  # e.g., 'player_home_tournament', 'player_home_league', 'club_home_tournament', 'club_home_league'
 
     image_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)

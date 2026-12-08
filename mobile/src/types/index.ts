@@ -180,7 +180,12 @@ export interface PlatformPublicBranding {
 
 export interface PlatformBanner {
   id: string;
-  banner_type: 'owner_home' | 'player_home' | string;
+  banner_type:
+    | 'player_home_tournament'
+    | 'player_home_league'
+    | 'club_home_tournament'
+    | 'club_home_league'
+    | string;
   image_url?: string | null;
   resolved_image_url?: string | null;
   default_image_url?: string | null;

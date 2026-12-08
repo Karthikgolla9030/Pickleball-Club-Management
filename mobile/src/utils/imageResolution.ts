@@ -46,8 +46,10 @@ export interface ImageResolutionOptions {
 // Deliberate built-in fallback assets for content categories where defaults are mandated.
 // Club identity (logo, cover) and courts strictly have NO fallback (null).
 export const BUILTIN_FALLBACKS: Record<string, ImageSourcePropType | null> = {
-  ownerBanner: null,
-  playerBanner: null,
+  playerHomeTournament: require('../../assets/tournaments/hero_discover_banner.jpg'),
+  playerHomeLeague: require('../../assets/tournaments/card_round_robin.jpg'),
+  clubHomeTournament: require('../../assets/tournaments/card_bracket.jpg'),
+  clubHomeLeague: require('../../assets/events/hero_events_photo.jpg'),
   tournamentRoundRobin: require('../../assets/tournaments/card_round_robin.jpg'),
   tournamentScramble: require('../../assets/tournaments/banner2.jpg'),
   tournamentPoolPlay: require('../../assets/tournaments/card_pool_play.jpg'),
@@ -672,34 +674,67 @@ export function resolveCourtPicture(
   return null;
 }
 
-/**
- * Resolves the owner home dashboard welcome card banner:
- * 1. platformBanner.image_url or resolved_image_url (Platform Admin configured banner)
- * 2. null (no fake stock photo)
- */
-export function resolveOwnerBanner(
-  platformBannerOrBranding?: { image_url?: string | null; resolved_image_url?: string | null; owner_banner_url?: string | null } | null
-): ImageSourcePropType | null {
-  const url = platformBannerOrBranding?.image_url || platformBannerOrBranding?.resolved_image_url || platformBannerOrBranding?.owner_banner_url;
-  if (url && url.trim()) {
-    return { uri: resolveMediaUrl(url.trim()) };
+export type HomeNavigationBannerType =
+  | 'player_home_tournament'
+  | 'player_home_league'
+  | 'club_home_tournament'
+  | 'club_home_league';
+
+export function getHomeNavigationBannerBuiltinFallback(
+  bannerType: HomeNavigationBannerType
+): ImageSourcePropType {
+  switch (bannerType) {
+    case 'player_home_tournament':
+      return BUILTIN_FALLBACKS.playerHomeTournament!;
+    case 'player_home_league':
+      return BUILTIN_FALLBACKS.playerHomeLeague!;
+    case 'club_home_tournament':
+      return BUILTIN_FALLBACKS.clubHomeTournament!;
+    case 'club_home_league':
+      return BUILTIN_FALLBACKS.clubHomeLeague!;
   }
-  return null;
 }
 
 /**
- * Resolves the player home page hero banner:
- * 1. platformBanner.image_url or resolved_image_url (Platform Admin configured banner)
- * 2. null (no fake stock photo)
+ * Resolves a permanent Home Navigation Banner (Player/Club Tournament/League):
+ * 1. Custom image uploaded by Platform Admin (`banner.image_url`)
+ * 2. Built-in high-resolution pickleball fallback asset (never broken or null)
  */
-export function resolvePlayerBanner(
-  platformBanner?: { image_url?: string | null; resolved_image_url?: string | null } | null
-): ImageSourcePropType | null {
-  const url = platformBanner?.image_url || platformBanner?.resolved_image_url;
-  if (url && url.trim()) {
-    return { uri: resolveMediaUrl(url.trim()) };
+export function resolveHomeNavigationBanner(
+  bannerType: HomeNavigationBannerType,
+  platformBanners?: Record<string, PlatformBanner> | null
+): {
+  source: ImageSourcePropType;
+  fallbackSource: ImageSourcePropType;
+  isCustom: boolean;
+  customUrl: string | null;
+} {
+  const activePlatformBanners = platformBanners ?? getCachedPlatformBanners();
+  const banner = activePlatformBanners?.[bannerType];
+  const fallbackSource = getHomeNavigationBannerBuiltinFallback(bannerType);
+  const customUrl = getPlatformCustomImageUrl(banner);
+
+  if (customUrl) {
+    const baseUrl = resolveMediaUrl(customUrl);
+    const cacheTag = banner?.updated_at ? `v=${encodeURIComponent(banner.updated_at)}` : '';
+    const versionedUri =
+      cacheTag && !baseUrl.startsWith('data:') && !baseUrl.startsWith('blob:')
+        ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}${cacheTag}`
+        : baseUrl;
+    return {
+      source: { uri: versionedUri },
+      fallbackSource,
+      isCustom: true,
+      customUrl,
+    };
   }
-  return null;
+
+  return {
+    source: fallbackSource,
+    fallbackSource,
+    isCustom: false,
+    customUrl: null,
+  };
 }
 
 /**

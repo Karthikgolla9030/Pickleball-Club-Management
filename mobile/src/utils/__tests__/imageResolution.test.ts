@@ -23,6 +23,7 @@ import {
   resolveCourtPicture,
   resolveClubLogo,
   resolveClubCover,
+  resolveHomeNavigationBanner,
   BUILTIN_FALLBACKS,
 } from '../imageResolution';
 import type { ClubBranding, PlatformBanner } from '@/types';
@@ -379,6 +380,50 @@ export function runImageResolutionTests(): void {
 
   const dBuiltin = resolveTournamentBannerDetails({ banner_image_url: null, format: 'round_robin' }, emptyClubBranding, null);
   assert(dBuiltin.level === 'platform_default' && dBuiltin.source === BUILTIN_FALLBACKS.tournamentRoundRobin, 'Details platform built-in failed');
+
+  // ─── 8. HOME NAVIGATION BANNERS (4 INDEPENDENT BANNERS) ────────────────────
+  const homeNavBanners: Record<string, PlatformBanner> = {
+    player_home_tournament: {
+      id: 'hnb-1',
+      banner_type: 'player_home_tournament',
+      image_url: 'https://cdn.example.com/player-tourney.jpg',
+      is_active: true,
+      updated_at: '2026-12-08T00:00:00Z',
+    },
+    player_home_league: {
+      id: 'hnb-2',
+      banner_type: 'player_home_league',
+      image_url: null,
+      is_active: true,
+    },
+    club_home_tournament: {
+      id: 'hnb-3',
+      banner_type: 'club_home_tournament',
+      image_url: 'https://cdn.example.com/club-tourney.jpg',
+      is_active: true,
+      updated_at: '2026-12-08T00:00:00Z',
+    },
+    club_home_league: {
+      id: 'hnb-4',
+      banner_type: 'club_home_league',
+      image_url: null,
+      is_active: true,
+    },
+  };
+
+  const navPT = resolveHomeNavigationBanner('player_home_tournament', homeNavBanners);
+  assert(navPT.isCustom === true, 'player_home_tournament should be custom');
+  assert((navPT.source as any)?.uri?.startsWith('https://cdn.example.com/player-tourney.jpg'), 'player_home_tournament custom URL mismatch');
+
+  const navPL = resolveHomeNavigationBanner('player_home_league', homeNavBanners);
+  assert(navPL.isCustom === false && navPL.source === BUILTIN_FALLBACKS.playerHomeLeague, 'player_home_league should use built-in fallback');
+
+  const navCT = resolveHomeNavigationBanner('club_home_tournament', homeNavBanners);
+  assert(navCT.isCustom === true, 'club_home_tournament should be custom');
+  assert((navCT.source as any)?.uri?.startsWith('https://cdn.example.com/club-tourney.jpg'), 'club_home_tournament custom URL mismatch');
+
+  const navCL = resolveHomeNavigationBanner('club_home_league', homeNavBanners);
+  assert(navCL.isCustom === false && navCL.source === BUILTIN_FALLBACKS.clubHomeLeague, 'club_home_league should use built-in fallback');
 
   console.log('✅ ALL IMAGE RESOLUTION HIERARCHY TESTS PASSED SUCCESSFULLY!');
 }
