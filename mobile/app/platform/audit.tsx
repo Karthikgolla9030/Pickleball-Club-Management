@@ -1,34 +1,39 @@
 /**
  * Pickleball Multi-Club Platform — Platform Admin Audit Log
  *
- * Clean, mobile-first administrative audit trail aligned with Platform Admin,
- * Club Side, and Player Side design tokens:
- * - Standard PortalSectionHeader ("Audit Log") via PlatformShell + compact intro subtitle
- * - Single compact summary card: primary Total Recorded Events + concise category breakdown
- * - Horizontally scrollable category filters backed by server-side classification
- * - Balanced search bar + bottom-sheet advanced filters (date range, category, action, actor, outcome)
- * - Clean 3-tier audit activity cards (top: action & category; middle: entity & readable narrative;
- *   bottom: timestamp, actor, and reason when present — zero empty placeholders or redundant boxes)
- * - Full event inspection modal + deterministic pagination footer
+ * Clean, mobile-first administrative audit trail following the shared
+ * Platform Admin, Club Side, and Player Side design system:
+ * - Standard PortalSectionHeader ("Audit Log") via PlatformShell + compact intro line
+ * - Single compact summary container: Total Recorded Events + non-zero category breakdown
+ * - One clean search bar + compact filter trigger button (no horizontal category tab strip)
+ * - Clear "Recent Activity" section heading with result count + 3-tier audit cards
+ * - Structured Filter Audit Log form sheet/modal using uniform select & searchable-select
+ *   controls (Date range, Event category, Action type, Administrator, Execution outcome)
+ * - Sticky Clear Filters / Apply Filters footer that never overlaps form content
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
+  ArrowLeft,
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -40,6 +45,7 @@ import {
   LifeBuoy,
   Lock,
   MoreVertical,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   User,
@@ -58,6 +64,7 @@ import {
   SearchInput,
 } from '@/components';
 import {
+  PlatformAuditActionOption,
   PlatformAuditActorOption,
   PlatformAuditLogItem,
   platformApplicationsApi,
@@ -66,9 +73,9 @@ import { Radius, Spacing } from '@/theme';
 
 type CategoryFilter = 'all' | 'applications' | 'club_status' | 'settings_support' | 'roles';
 type OutcomeFilter = 'all' | 'success' | 'failure';
-type DateRangePreset = 'all' | 'today' | '7d' | '30d';
+type DateRangePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
+type ActivePickerKind = null | 'date' | 'category' | 'action' | 'actor' | 'outcome';
 
-/** Human-friendly mapping for runtime platform setting keys */
 const SETTING_FIELD_LABELS: Record<string, string> = {
   platform_name: 'Platform Name',
   platform_support_email: 'Support Email',
@@ -81,36 +88,50 @@ const SETTING_FIELD_LABELS: Record<string, string> = {
   max_upload_size_mb: 'Max File Upload Size',
 };
 
-const DATE_PRESET_LABELS: Record<DateRangePreset, string> = {
-  all: 'All Time',
-  today: 'Today',
-  '7d': 'Last 7 Days',
-  '30d': 'Last 30 Days',
-};
-
-const CATEGORY_LABELS: Record<CategoryFilter, string> = {
-  all: 'All Activity',
-  applications: 'Applications',
-  club_status: 'Club Status',
-  settings_support: 'Settings & Support',
-  roles: 'Club Roles',
-};
-
-const ACTION_OPTIONS: { value: string; label: string }[] = [
-  { value: 'all', label: 'All Actions' },
-  { value: 'club_application.approved', label: 'Application Approved' },
-  { value: 'club_application.rejected', label: 'Application Rejected' },
-  { value: 'club.suspended', label: 'Facility Suspended' },
-  { value: 'club.reactivated', label: 'Facility Reactivated' },
-  { value: 'platform_settings.updated', label: 'Settings Updated' },
-  { value: 'support_ticket.status_updated', label: 'Ticket Status Updated' },
-  { value: 'support_ticket.replied', label: 'Ticket Replied' },
-  { value: 'staff_role.assigned', label: 'Staff Role Assigned' },
-  { value: 'staff_role.reassigned', label: 'Staff Role Reassigned' },
+const DATE_PRESET_OPTIONS: { value: DateRangePreset; label: string }[] = [
+  { value: 'all', label: 'All Time' },
+  { value: 'today', label: 'Today' },
+  { value: '7d', label: 'Last 7 Days' },
+  { value: '30d', label: 'Last 30 Days' },
+  { value: 'custom', label: 'Custom Range' },
 ];
 
-function computeDateBounds(preset: DateRangePreset): { fromDate?: string; toDate?: string } {
+const CATEGORY_OPTIONS: { value: CategoryFilter; label: string }[] = [
+  { value: 'all', label: 'All Categories' },
+  { value: 'applications', label: 'Applications' },
+  { value: 'club_status', label: 'Club Status' },
+  { value: 'settings_support', label: 'Settings & Support' },
+  { value: 'roles', label: 'Club Roles' },
+];
+
+const OUTCOME_OPTIONS: { value: OutcomeFilter; label: string }[] = [
+  { value: 'all', label: 'All Outcomes' },
+  { value: 'success', label: 'Success' },
+  { value: 'failure', label: 'Failure / Error' },
+];
+
+function isValidIsoDateInput(val: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(val.trim())) return false;
+  const d = new Date(`${val.trim()}T00:00:00Z`);
+  return !isNaN(d.getTime());
+}
+
+function computeDateBounds(
+  preset: DateRangePreset,
+  customFrom: string,
+  customTo: string
+): { fromDate?: string; toDate?: string } {
   if (preset === 'all') return {};
+  if (preset === 'custom') {
+    const out: { fromDate?: string; toDate?: string } = {};
+    if (isValidIsoDateInput(customFrom)) {
+      out.fromDate = new Date(`${customFrom.trim()}T00:00:00.000Z`).toISOString();
+    }
+    if (isValidIsoDateInput(customTo)) {
+      out.toDate = new Date(`${customTo.trim()}T23:59:59.999Z`).toISOString();
+    }
+    return out;
+  }
   const now = new Date();
   if (preset === 'today') {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
@@ -121,10 +142,6 @@ function computeDateBounds(preset: DateRangePreset): { fromDate?: string; toDate
   return { fromDate: start.toISOString(), toDate: now.toISOString() };
 }
 
-/**
- * Format ISO timestamp into local date/time + relative indicator
- * e.g., "Dec 7, 2026, 5:37 PM · 16h ago"
- */
 function formatAuditDate(isoString: string): { full: string; relative: string; combined: string } {
   try {
     const d = new Date(isoString);
@@ -209,7 +226,7 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
         badgeTextColor: '#176F5B',
         badgeBgColor: '#E4F4EC',
         categoryName: 'Applications',
-        narrative: `Approved club application for "${entityName || 'facility'}" and provisioned club access.`,
+        narrative: `Approved onboarding application for "${entityName || 'facility'}" and provisioned club access.`,
         icon: <FileCheck size={14} color="#176F5B" />,
         iconBg: '#E4F4EC',
       };
@@ -233,7 +250,7 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
         badgeTextColor: '#B91C1C',
         badgeBgColor: '#FEE2E2',
         categoryName: 'Club Status',
-        narrative: `Suspended facility access for "${entityName || 'club'}". Bookings and portal actions paused.`,
+        narrative: `Suspended facility access for "${entityName || 'club'}". Bookings and member access paused.`,
         icon: <AlertTriangle size={14} color="#DC2626" />,
         iconBg: '#FEE2E2',
       };
@@ -285,7 +302,7 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
         narrative:
           action === 'staff_role.assigned'
             ? `Assigned ${roleVal} membership to ${entityName || 'staff account'}.`
-            : `Updated staff role assignment (${roleVal}) for ${entityName || 'staff account'}.`,
+            : `Updated staff role (${roleVal}) for ${entityName || 'staff account'}.`,
         icon: <Users size={14} color="#0284C7" />,
         iconBg: '#E0F2FE',
       };
@@ -320,7 +337,7 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
           .replace(/_/g, ' ')
           .replace(/\b\w/g, (c) => c.toUpperCase());
 
-      let categoryName = 'System Record';
+      let categoryName = 'System';
       let iconColor = '#176F5B';
       let iconBg = '#E4F4EC';
       let iconNode: React.ReactNode = <Clock size={14} color={iconColor} />;
@@ -376,9 +393,12 @@ function cleanReasonText(reason: string | null | undefined): string | null {
 }
 
 export default function PlatformAuditLogScreen() {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<PlatformAuditLogItem>>(null);
   const pageSize = 25;
+
+  const isDesktopOrTablet = width >= 768;
 
   const [logs, setLogs] = useState<PlatformAuditLogItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -388,23 +408,31 @@ export default function PlatformAuditLogScreen() {
     null
   );
   const [actorOptions, setActorOptions] = useState<PlatformAuditActorOption[]>([]);
+  const [availableActions, setAvailableActions] = useState<PlatformAuditActionOption[]>([]);
 
-  // Active filters
+  // Applied filter state
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [dateRange, setDateRange] = useState<DateRangePreset>('all');
+  const [customFromDate, setCustomFromDate] = useState('');
+  const [customToDate, setCustomToDate] = useState('');
   const [actionFilter, setActionFilter] = useState<string>('all');
   const [actorFilter, setActorFilter] = useState<string>('');
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  // Draft state for advanced filter sheet
+  // Structured Filter Form Modal state
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+  const [activePicker, setActivePicker] = useState<ActivePickerKind>(null);
+  const [pickerSearch, setPickerSearch] = useState('');
   const [draftDateRange, setDraftDateRange] = useState<DateRangePreset>('all');
+  const [draftCustomFrom, setDraftCustomFrom] = useState('');
+  const [draftCustomTo, setDraftCustomTo] = useState('');
   const [draftCategory, setDraftCategory] = useState<CategoryFilter>('all');
   const [draftAction, setDraftAction] = useState<string>('all');
   const [draftActor, setDraftActor] = useState<string>('');
   const [draftOutcome, setDraftOutcome] = useState<OutcomeFilter>('all');
+  const [dateError, setDateError] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -418,7 +446,6 @@ export default function PlatformAuditLogScreen() {
   const [menuLog, setMenuLog] = useState<PlatformAuditLogItem | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
 
-  // Debounce search input cleanly
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery.trim());
@@ -437,7 +464,7 @@ export default function PlatformAuditLogScreen() {
       setError(null);
 
       try {
-        const bounds = computeDateBounds(dateRange);
+        const bounds = computeDateBounds(dateRange, customFromDate, customToDate);
         const res = await platformApplicationsApi.listAuditLogs({
           page: targetPage,
           pageSize,
@@ -457,6 +484,9 @@ export default function PlatformAuditLogScreen() {
         if (Array.isArray(res.actors)) {
           setActorOptions(res.actors);
         }
+        if (Array.isArray(res.available_actions)) {
+          setAvailableActions(res.available_actions);
+        }
       } catch (err: any) {
         const msg =
           err?.response?.data?.detail || err?.message || 'Failed to fetch platform audit logs';
@@ -466,14 +496,25 @@ export default function PlatformAuditLogScreen() {
         setIsRefreshing(false);
       }
     },
-    [page, pageSize, categoryFilter, dateRange, actionFilter, outcomeFilter, actorFilter, debouncedSearch]
+    [
+      page,
+      pageSize,
+      categoryFilter,
+      dateRange,
+      customFromDate,
+      customToDate,
+      actionFilter,
+      outcomeFilter,
+      actorFilter,
+      debouncedSearch,
+    ]
   );
 
   useEffect(() => {
     fetchLogs(false, page);
   }, [fetchLogs, page]);
 
-  // Derive accurate scoped category counts (preferring server-computed category_counts)
+  // Accurate scoped category counts
   const categoryCounts = useMemo(() => {
     if (serverCategoryCounts) {
       return {
@@ -512,60 +553,119 @@ export default function PlatformAuditLogScreen() {
     };
   }, [serverCategoryCounts, actionCounts, total]);
 
-  const categoryTabs = useMemo(() => {
-    const base: { key: CategoryFilter; label: string; count: number }[] = [
-      { key: 'all', label: 'All Activity', count: categoryCounts.all },
+  // Show only meaningful non-zero categories in the compact summary
+  const meaningfulSummaryBreakdown = useMemo(() => {
+    const items: { key: string; label: string; count: number }[] = [
       { key: 'applications', label: 'Applications', count: categoryCounts.applications },
       { key: 'club_status', label: 'Club Status', count: categoryCounts.club_status },
       { key: 'settings_support', label: 'Settings & Support', count: categoryCounts.settings_support },
+      { key: 'roles', label: 'Club Roles', count: categoryCounts.roles },
     ];
-    if (categoryCounts.roles > 0 || categoryFilter === 'roles') {
-      base.push({ key: 'roles', label: 'Club Roles', count: categoryCounts.roles });
-    }
-    return base;
-  }, [categoryCounts, categoryFilter]);
+    return items.filter((item) => item.count > 0);
+  }, [categoryCounts]);
 
-  const activeAdvancedCount =
+  // Dynamic action options from backend `available_actions` (with safe fallback from actionCounts)
+  const resolvedActionOptions = useMemo(() => {
+    const list: { value: string; label: string }[] = [{ value: 'all', label: 'All Actions' }];
+    const seen = new Set<string>(['all']);
+
+    for (const act of availableActions) {
+      if (act?.action && !seen.has(act.action)) {
+        seen.add(act.action);
+        list.push({ value: act.action, label: act.label || act.action });
+      }
+    }
+
+    for (const key of Object.keys(actionCounts)) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        const friendly = key
+          .replace(/\./g, ' ')
+          .replace(/_/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+        list.push({ value: key, label: friendly });
+      }
+    }
+    return list;
+  }, [availableActions, actionCounts]);
+
+  const activeFilterCount =
     (dateRange !== 'all' ? 1 : 0) +
+    (categoryFilter !== 'all' ? 1 : 0) +
     (actionFilter !== 'all' ? 1 : 0) +
     (actorFilter ? 1 : 0) +
     (outcomeFilter !== 'all' ? 1 : 0);
 
-  const hasAnyActiveFilter =
-    activeAdvancedCount > 0 || categoryFilter !== 'all' || debouncedSearch.length > 0;
+  const hasAnyActiveFilter = activeFilterCount > 0 || debouncedSearch.length > 0;
 
-  const openAdvancedModal = () => {
+  const openFilterModal = () => {
     setDraftDateRange(dateRange);
+    setDraftCustomFrom(customFromDate);
+    setDraftCustomTo(customToDate);
     setDraftCategory(categoryFilter);
     setDraftAction(actionFilter);
     setDraftActor(actorFilter);
     setDraftOutcome(outcomeFilter);
+    setActivePicker(null);
+    setPickerSearch('');
+    setDateError(null);
     setIsFilterModalOpen(true);
   };
 
-  const applyAdvancedFilters = () => {
+  const closeFilterModalWithoutApply = () => {
+    setActivePicker(null);
+    setPickerSearch('');
+    setDateError(null);
+    setIsFilterModalOpen(false);
+  };
+
+  const handleApplyFilters = () => {
+    if (draftDateRange === 'custom') {
+      const hasFrom = draftCustomFrom.trim().length > 0;
+      const hasTo = draftCustomTo.trim().length > 0;
+      if (!hasFrom && !hasTo) {
+        setDateError('Enter a start or end date (YYYY-MM-DD) for custom range.');
+        return;
+      }
+      if ((hasFrom && !isValidIsoDateInput(draftCustomFrom)) || (hasTo && !isValidIsoDateInput(draftCustomTo))) {
+        setDateError('Use valid YYYY-MM-DD dates.');
+        return;
+      }
+    }
     setDateRange(draftDateRange);
+    setCustomFromDate(draftCustomFrom.trim());
+    setCustomToDate(draftCustomTo.trim());
     setCategoryFilter(draftCategory);
     setActionFilter(draftAction);
     setActorFilter(draftActor);
     setOutcomeFilter(draftOutcome);
     setPage(1);
+    setActivePicker(null);
+    setDateError(null);
     setIsFilterModalOpen(false);
   };
 
-  const resetAllFilters = () => {
+  const handleClearFilters = () => {
     setSearchQuery('');
     setDebouncedSearch('');
     setDateRange('all');
+    setCustomFromDate('');
+    setCustomToDate('');
     setCategoryFilter('all');
     setActionFilter('all');
     setActorFilter('');
     setOutcomeFilter('all');
+
     setDraftDateRange('all');
+    setDraftCustomFrom('');
+    setDraftCustomTo('');
     setDraftCategory('all');
     setDraftAction('all');
     setDraftActor('');
     setDraftOutcome('all');
+    setDateError(null);
+    setActivePicker(null);
+    setPickerSearch('');
     setPage(1);
     setIsFilterModalOpen(false);
   };
@@ -578,13 +678,89 @@ export default function PlatformAuditLogScreen() {
     setTimeout(() => setCopiedNotice(null), 2500);
   };
 
+  const getDateSummaryLabel = (preset: DateRangePreset, fromStr: string, toStr: string) => {
+    if (preset === 'custom') {
+      if (fromStr && toStr) return `${fromStr} → ${toStr}`;
+      if (fromStr) return `From ${fromStr}`;
+      if (toStr) return `Until ${toStr}`;
+      return 'Custom Range';
+    }
+    return DATE_PRESET_OPTIONS.find((d) => d.value === preset)?.label || 'All Time';
+  };
+
+  const getActionLabel = (actionKey: string) => {
+    if (actionKey === 'all') return 'All Actions';
+    return resolvedActionOptions.find((a) => a.value === actionKey)?.label || actionKey;
+  };
+
+  const getActorDisplay = (actorEmail: string) => {
+    if (!actorEmail) return 'All Administrators';
+    const match = actorOptions.find((a) => a.actor_email === actorEmail);
+    if (match?.actor_name?.trim()) {
+      return `${match.actor_name.trim()} (${match.actor_email})`;
+    }
+    return actorEmail;
+  };
+
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const startItem = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const endItem = Math.min(page * pageSize, total);
-  const isCompactPhone = width < 380;
 
   const toggleExpandCard = (id: string) => {
     setExpandedCardIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const maxFilterSheetHeight = Math.min(
+    Math.round(height * 0.86),
+    height - insets.top - 24
+  );
+
+  const filteredPickerOptions = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (activePicker === 'date') {
+      return DATE_PRESET_OPTIONS.map((o) => ({ value: o.value, label: o.label, sub: '' }));
+    }
+    if (activePicker === 'category') {
+      return CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: o.label, sub: '' }));
+    }
+    if (activePicker === 'outcome') {
+      return OUTCOME_OPTIONS.map((o) => ({ value: o.value, label: o.label, sub: '' }));
+    }
+    if (activePicker === 'action') {
+      return resolvedActionOptions
+        .filter((o) => !q || o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q))
+        .map((o) => ({ value: o.value, label: o.label, sub: o.value === 'all' ? '' : o.value }));
+    }
+    if (activePicker === 'actor') {
+      const items: { value: string; label: string; sub: string }[] = [
+        { value: '', label: 'All Administrators', sub: '' },
+      ];
+      for (const act of actorOptions) {
+        const name = act.actor_name?.trim() || act.actor_email;
+        const email = act.actor_email;
+        if (
+          !q ||
+          name.toLowerCase().includes(q) ||
+          email.toLowerCase().includes(q)
+        ) {
+          items.push({
+            value: email,
+            label: name,
+            sub: name !== email ? email : '',
+          });
+        }
+      }
+      return items;
+    }
+    return [];
+  }, [activePicker, pickerSearch, resolvedActionOptions, actorOptions]);
+
+  const pickerTitleMap: Record<Exclude<ActivePickerKind, null>, string> = {
+    date: 'Select Date Range',
+    category: 'Select Event Category',
+    action: 'Select Action Type',
+    actor: 'Select Administrator',
+    outcome: 'Select Execution Outcome',
   };
 
   return (
@@ -610,7 +786,7 @@ export default function PlatformAuditLogScreen() {
         }
         ListHeaderComponent={
           <View style={styles.headerContainer}>
-            {/* A. Subtitle */}
+            {/* Intro line */}
             <View style={styles.introSection}>
               <AppText style={styles.introText}>
                 Review administrative actions and platform changes
@@ -625,7 +801,9 @@ export default function PlatformAuditLogScreen() {
                     <History size={16} color="#176F5B" strokeWidth={2.2} />
                   </View>
                   <View style={styles.summaryTitleCol}>
-                    <AppText style={styles.summaryPrimaryLabel}>Total Recorded Events</AppText>
+                    <AppText style={styles.summaryPrimaryLabel}>
+                      Total Recorded Events
+                    </AppText>
                     {hasAnyActiveFilter && (
                       <AppText style={styles.summaryScopeHint}>Matching active filters</AppText>
                     )}
@@ -634,89 +812,22 @@ export default function PlatformAuditLogScreen() {
                 <AppText style={styles.summaryPrimaryValue}>{categoryCounts.all}</AppText>
               </View>
 
-              <View style={styles.summaryDivider} />
-
-              <View style={styles.breakdownRow}>
-                <View style={[styles.breakdownItem, isCompactPhone && styles.breakdownItemHalf]}>
-                  <AppText style={styles.breakdownLabel}>Applications</AppText>
-                  <AppText style={styles.breakdownValue}>{categoryCounts.applications}</AppText>
-                </View>
-                <View style={[styles.breakdownItem, isCompactPhone && styles.breakdownItemHalf]}>
-                  <AppText style={styles.breakdownLabel}>Club Status</AppText>
-                  <AppText style={styles.breakdownValue}>{categoryCounts.club_status}</AppText>
-                </View>
-                <View style={[styles.breakdownItem, isCompactPhone && styles.breakdownItemHalf]}>
-                  <AppText style={styles.breakdownLabel}>Settings & Support</AppText>
-                  <AppText style={styles.breakdownValue}>{categoryCounts.settings_support}</AppText>
-                </View>
-                {categoryCounts.roles > 0 && (
-                  <View style={[styles.breakdownItem, isCompactPhone && styles.breakdownItemHalf]}>
-                    <AppText style={styles.breakdownLabel}>Club Roles</AppText>
-                    <AppText style={styles.breakdownValue}>{categoryCounts.roles}</AppText>
+              {meaningfulSummaryBreakdown.length > 0 && (
+                <>
+                  <View style={styles.summaryDivider} />
+                  <View style={styles.breakdownRow}>
+                    {meaningfulSummaryBreakdown.map((cat) => (
+                      <View key={cat.key} style={styles.breakdownItem}>
+                        <AppText style={styles.breakdownValue}>{cat.count}</AppText>
+                        <AppText style={styles.breakdownLabel}>{cat.label}</AppText>
+                      </View>
+                    ))}
                   </View>
-                )}
-              </View>
+                </>
+              )}
             </View>
 
-            {/* C. Horizontally Scrollable Event Category Filter Strip */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.chipsScroll}
-              contentContainerStyle={styles.chipsRow}
-            >
-              {categoryTabs.map((tab) => {
-                const isSelected = categoryFilter === tab.key;
-                return (
-                  <TouchableOpacity
-                    key={tab.key}
-                    style={[
-                      styles.filterChip,
-                      isSelected ? styles.filterChipActive : styles.filterChipInactive,
-                    ]}
-                    onPress={() => {
-                      if (categoryFilter !== tab.key) {
-                        setCategoryFilter(tab.key);
-                        setPage(1);
-                      }
-                    }}
-                    activeOpacity={0.75}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: isSelected }}
-                    accessibilityLabel={`${tab.label} (${tab.count})`}
-                  >
-                    <AppText
-                      style={[
-                        styles.filterChipText,
-                        isSelected ? styles.filterChipTextActive : styles.filterChipTextInactive,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {tab.label}
-                    </AppText>
-                    <View
-                      style={[
-                        styles.filterChipBadge,
-                        isSelected ? styles.filterChipBadgeActive : styles.filterChipBadgeInactive,
-                      ]}
-                    >
-                      <AppText
-                        style={[
-                          styles.filterChipBadgeText,
-                          isSelected
-                            ? styles.filterChipBadgeTextActive
-                            : styles.filterChipBadgeTextInactive,
-                        ]}
-                      >
-                        {tab.count}
-                      </AppText>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-
-            {/* D. Search Row & Advanced Filter Button */}
+            {/* C. Clean Search Row + Compact Filter Button (No category tabs here) */}
             <View style={styles.searchRow}>
               <SearchInput
                 containerStyle={styles.searchBar}
@@ -737,29 +848,46 @@ export default function PlatformAuditLogScreen() {
               <TouchableOpacity
                 style={[
                   styles.filterIconButton,
-                  activeAdvancedCount > 0 && styles.filterIconButtonHighlighted,
+                  activeFilterCount > 0 && styles.filterIconButtonHighlighted,
                 ]}
-                onPress={openAdvancedModal}
+                onPress={openFilterModal}
                 activeOpacity={0.75}
-                accessibilityLabel="Open advanced audit filters"
+                accessibilityLabel="Filter Audit Log"
                 accessibilityRole="button"
               >
                 <SlidersHorizontal
-                  size={16}
-                  color={activeAdvancedCount > 0 ? '#176F5B' : '#475569'}
+                  size={17}
+                  color={activeFilterCount > 0 ? '#176F5B' : '#475569'}
                 />
-                {activeAdvancedCount > 0 && (
+                {activeFilterCount > 0 && (
                   <View style={styles.filterCountDot}>
-                    <AppText style={styles.filterCountDotText}>{activeAdvancedCount}</AppText>
+                    <AppText style={styles.filterCountDotText}>{activeFilterCount}</AppText>
                   </View>
                 )}
               </TouchableOpacity>
             </View>
 
-            {/* Active Filter Indicators — only rendered when filters are active */}
+            {/* Active Filter Indicators (only when filters or search are active) */}
             {hasAnyActiveFilter && (
               <View style={styles.activeFiltersWrap}>
                 <View style={styles.activeFilterPillsRow}>
+                  {dateRange !== 'all' && (
+                    <TouchableOpacity
+                      style={styles.activeFilterPill}
+                      onPress={() => {
+                        setDateRange('all');
+                        setCustomFromDate('');
+                        setCustomToDate('');
+                        setPage(1);
+                      }}
+                    >
+                      <AppText style={styles.activeFilterPillText} numberOfLines={1}>
+                        Date: {getDateSummaryLabel(dateRange, customFromDate, customToDate)}
+                      </AppText>
+                      <X size={12} color="#176F5B" />
+                    </TouchableOpacity>
+                  )}
+
                   {categoryFilter !== 'all' && (
                     <TouchableOpacity
                       style={styles.activeFilterPill}
@@ -768,23 +896,8 @@ export default function PlatformAuditLogScreen() {
                         setPage(1);
                       }}
                     >
-                      <AppText style={styles.activeFilterPillText}>
-                        Category: {CATEGORY_LABELS[categoryFilter]}
-                      </AppText>
-                      <X size={12} color="#176F5B" />
-                    </TouchableOpacity>
-                  )}
-
-                  {dateRange !== 'all' && (
-                    <TouchableOpacity
-                      style={styles.activeFilterPill}
-                      onPress={() => {
-                        setDateRange('all');
-                        setPage(1);
-                      }}
-                    >
-                      <AppText style={styles.activeFilterPillText}>
-                        Date: {DATE_PRESET_LABELS[dateRange]}
+                      <AppText style={styles.activeFilterPillText} numberOfLines={1}>
+                        Category: {CATEGORY_OPTIONS.find((c) => c.value === categoryFilter)?.label}
                       </AppText>
                       <X size={12} color="#176F5B" />
                     </TouchableOpacity>
@@ -798,10 +911,8 @@ export default function PlatformAuditLogScreen() {
                         setPage(1);
                       }}
                     >
-                      <AppText style={styles.activeFilterPillText}>
-                        Action:{' '}
-                        {ACTION_OPTIONS.find((a) => a.value === actionFilter)?.label ||
-                          actionFilter}
+                      <AppText style={styles.activeFilterPillText} numberOfLines={1}>
+                        Action: {getActionLabel(actionFilter)}
                       </AppText>
                       <X size={12} color="#176F5B" />
                     </TouchableOpacity>
@@ -815,7 +926,9 @@ export default function PlatformAuditLogScreen() {
                         setPage(1);
                       }}
                     >
-                      <AppText style={styles.activeFilterPillText}>Admin: {actorFilter}</AppText>
+                      <AppText style={styles.activeFilterPillText} numberOfLines={1}>
+                        Admin: {actorFilter}
+                      </AppText>
                       <X size={12} color="#176F5B" />
                     </TouchableOpacity>
                   )}
@@ -828,8 +941,8 @@ export default function PlatformAuditLogScreen() {
                         setPage(1);
                       }}
                     >
-                      <AppText style={styles.activeFilterPillText}>
-                        Outcome: {outcomeFilter === 'success' ? 'Success' : 'Failure'}
+                      <AppText style={styles.activeFilterPillText} numberOfLines={1}>
+                        Outcome: {outcomeFilter === 'success' ? 'Success' : 'Failure / Error'}
                       </AppText>
                       <X size={12} color="#176F5B" />
                     </TouchableOpacity>
@@ -840,7 +953,7 @@ export default function PlatformAuditLogScreen() {
                       style={styles.activeFilterPill}
                       onPress={() => setSearchQuery('')}
                     >
-                      <AppText style={styles.activeFilterPillText}>
+                      <AppText style={styles.activeFilterPillText} numberOfLines={1}>
                         Search: &quot;{debouncedSearch}&quot;
                       </AppText>
                       <X size={12} color="#176F5B" />
@@ -849,15 +962,23 @@ export default function PlatformAuditLogScreen() {
                 </View>
 
                 <TouchableOpacity
-                  onPress={resetAllFilters}
+                  onPress={handleClearFilters}
                   hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                   accessibilityRole="button"
                   accessibilityLabel="Clear all active filters"
                 >
-                  <AppText style={styles.clearAllText}>Clear All</AppText>
+                  <AppText style={styles.clearAllText}>Clear Filters</AppText>
                 </TouchableOpacity>
               </View>
             )}
+
+            {/* D. Recent Activity Section Heading + Matching Results Count */}
+            <View style={styles.sectionHeaderRow}>
+              <AppText style={styles.sectionHeading}>Recent Activity</AppText>
+              <AppText style={styles.sectionCountText}>
+                {total} {total === 1 ? 'result' : 'results'}
+              </AppText>
+            </View>
           </View>
         }
         ListEmptyComponent={
@@ -872,11 +993,11 @@ export default function PlatformAuditLogScreen() {
                 title="No Audit Records Found"
                 description={
                   hasAnyActiveFilter
-                    ? 'No administrative events match your active search or filter criteria.'
+                    ? 'No recorded events match your active search or filters.'
                     : 'No administrative actions have been recorded yet.'
                 }
-                actionLabel={hasAnyActiveFilter ? 'Reset Filters' : undefined}
-                onAction={hasAnyActiveFilter ? resetAllFilters : undefined}
+                actionLabel={hasAnyActiveFilter ? 'Clear Filters' : undefined}
+                onAction={hasAnyActiveFilter ? handleClearFilters : undefined}
               />
             </Card>
           )
@@ -886,7 +1007,7 @@ export default function PlatformAuditLogScreen() {
           const dateInfo = formatAuditDate(item.created_at);
           const cleanReason = cleanReasonText(item.reason);
           const isExpanded = Boolean(expandedCardIds[item.id]);
-          const isLongNarrative = pres.narrative.length > 160;
+          const isLongNarrative = pres.narrative.length > 150;
           const isLongReason = Boolean(cleanReason && cleanReason.length > 140);
           const hasExpandableText = isLongNarrative || isLongReason;
 
@@ -905,7 +1026,7 @@ export default function PlatformAuditLogScreen() {
               accessibilityRole="button"
               accessibilityLabel={`${pres.badgeLabel}: ${pres.entityTitle}`}
             >
-              {/* Top Row: Icon + Action Badge + Category Text + More Menu */}
+              {/* 1. Action status and category + more-actions menu */}
               <View style={styles.cardTopRow}>
                 <View style={styles.cardTopLeft}>
                   <View style={[styles.cardIconBox, { backgroundColor: pres.iconBg }]}>
@@ -936,7 +1057,7 @@ export default function PlatformAuditLogScreen() {
                 </TouchableOpacity>
               </View>
 
-              {/* Middle: Affected Entity Title + Readable Action Description */}
+              {/* 2 & 3. Affected entity name + short readable description */}
               <View style={styles.cardMiddle}>
                 <AppText style={styles.eventTitle}>{pres.entityTitle}</AppText>
                 <AppText
@@ -947,7 +1068,7 @@ export default function PlatformAuditLogScreen() {
                 </AppText>
               </View>
 
-              {/* Bottom: Timestamp, Actor (if present), Reason (if present) */}
+              {/* 4, 5, 6. Timestamp, Administrator (if available), Reason (if available) */}
               <View style={styles.cardFooter}>
                 <View style={styles.metaLine}>
                   <Clock size={12.5} color="#64748B" style={styles.metaIcon} />
@@ -1059,7 +1180,10 @@ export default function PlatformAuditLogScreen() {
           activeOpacity={1}
           onPress={() => setMenuLog(null)}
         >
-          <View style={styles.sheetContainer} onStartShouldSetResponder={() => true}>
+          <View
+            style={[styles.sheetContainer, { paddingBottom: Math.max(insets.bottom, 16) + 8 }]}
+            onStartShouldSetResponder={() => true}
+          >
             <View style={styles.sheetHeader}>
               <View style={styles.sheetHeaderTitleGroup}>
                 <AppText style={styles.sheetTitle} numberOfLines={1}>
@@ -1074,7 +1198,7 @@ export default function PlatformAuditLogScreen() {
                 style={styles.sheetCloseBtn}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
-                <X size={18} color="#64748B" />
+                <X size={18} color="#475569" />
               </TouchableOpacity>
             </View>
 
@@ -1154,222 +1278,343 @@ export default function PlatformAuditLogScreen() {
         </TouchableOpacity>
       </Modal>
 
-      {/* ─── Advanced Filters Bottom Sheet / Modal ─────────────────────────── */}
+      {/* ─── Structured Filter Form Sheet (Mobile Bottom Sheet / Desktop Modal) ── */}
       <Modal
         visible={isFilterModalOpen}
         animationType="fade"
         transparent
-        onRequestClose={() => setIsFilterModalOpen(false)}
+        onRequestClose={closeFilterModalWithoutApply}
       >
         <TouchableOpacity
-          style={styles.sheetOverlay}
+          style={[
+            styles.filterBackdrop,
+            isDesktopOrTablet && styles.filterBackdropCentered,
+          ]}
           activeOpacity={1}
-          onPress={() => setIsFilterModalOpen(false)}
+          onPress={closeFilterModalWithoutApply}
         >
-          <View
-            style={[styles.sheetContainer, styles.filterSheetContainer]}
-            onStartShouldSetResponder={() => true}
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={[
+              styles.filterKeyboardWrap,
+              isDesktopOrTablet && styles.filterKeyboardWrapCentered,
+            ]}
+            pointerEvents="box-none"
           >
-            <View style={styles.sheetHeader}>
-              <View style={styles.sheetHeaderTitleGroup}>
-                <AppText style={styles.sheetTitle}>Filter Audit Log</AppText>
-                <AppText style={styles.sheetSubtitle}>
-                  Narrow results by date range, category, action, or administrator
-                </AppText>
-              </View>
-              <TouchableOpacity
-                onPress={() => setIsFilterModalOpen(false)}
-                style={styles.sheetCloseBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <X size={18} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.filterSheetScroll} showsVerticalScrollIndicator={false}>
-              {/* 1. Date Range */}
-              <AppText style={styles.filterSectionTitle}>DATE RANGE</AppText>
-              <View style={styles.filterOptionsGrid}>
-                {(['all', 'today', '7d', '30d'] as DateRangePreset[]).map((preset) => {
-                  const isSelected = draftDateRange === preset;
-                  return (
-                    <TouchableOpacity
-                      key={preset}
-                      style={[
-                        styles.filterOptionPill,
-                        isSelected && styles.filterOptionPillSelected,
-                      ]}
-                      onPress={() => setDraftDateRange(preset)}
-                    >
-                      <AppText
-                        style={[
-                          styles.filterOptionText,
-                          isSelected && styles.filterOptionTextSelected,
-                        ]}
-                      >
-                        {DATE_PRESET_LABELS[preset]}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* 2. Event Category */}
-              <AppText style={styles.filterSectionTitle}>EVENT CATEGORY</AppText>
-              <View style={styles.filterOptionsGrid}>
-                {categoryTabs.map((tab) => {
-                  const isSelected = draftCategory === tab.key;
-                  return (
-                    <TouchableOpacity
-                      key={tab.key}
-                      style={[
-                        styles.filterOptionPill,
-                        isSelected && styles.filterOptionPillSelected,
-                      ]}
-                      onPress={() => setDraftCategory(tab.key)}
-                    >
-                      <AppText
-                        style={[
-                          styles.filterOptionText,
-                          isSelected && styles.filterOptionTextSelected,
-                        ]}
-                      >
-                        {tab.label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* 3. Action Type */}
-              <AppText style={styles.filterSectionTitle}>ACTION TYPE</AppText>
-              <View style={styles.filterOptionsGrid}>
-                {ACTION_OPTIONS.map((opt) => {
-                  const isSelected = draftAction === opt.value;
-                  return (
-                    <TouchableOpacity
-                      key={opt.value}
-                      style={[
-                        styles.filterOptionPill,
-                        isSelected && styles.filterOptionPillSelected,
-                      ]}
-                      onPress={() => setDraftAction(opt.value)}
-                    >
-                      <AppText
-                        style={[
-                          styles.filterOptionText,
-                          isSelected && styles.filterOptionTextSelected,
-                        ]}
-                      >
-                        {opt.label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* 4. Administrator (shown when backend actors exist) */}
-              {actorOptions.length > 0 && (
-                <>
-                  <AppText style={styles.filterSectionTitle}>ADMINISTRATOR</AppText>
-                  <View style={styles.filterOptionsGrid}>
-                    <TouchableOpacity
-                      style={[
-                        styles.filterOptionPill,
-                        draftActor === '' && styles.filterOptionPillSelected,
-                      ]}
-                      onPress={() => setDraftActor('')}
-                    >
-                      <AppText
-                        style={[
-                          styles.filterOptionText,
-                          draftActor === '' && styles.filterOptionTextSelected,
-                        ]}
-                      >
-                        All Admins
-                      </AppText>
-                    </TouchableOpacity>
-                    {actorOptions.map((act) => {
-                      const isSelected = draftActor === act.actor_email;
-                      const displayLabel = act.actor_name?.trim()
-                        ? `${act.actor_name.trim()} (${act.actor_email})`
-                        : act.actor_email;
-                      return (
-                        <TouchableOpacity
-                          key={act.actor_email}
-                          style={[
-                            styles.filterOptionPill,
-                            isSelected && styles.filterOptionPillSelected,
-                          ]}
-                          onPress={() => setDraftActor(act.actor_email)}
-                        >
-                          <AppText
-                            style={[
-                              styles.filterOptionText,
-                              isSelected && styles.filterOptionTextSelected,
-                            ]}
-                          >
-                            {displayLabel}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
+            <View
+              style={[
+                styles.filterSheetContainer,
+                isDesktopOrTablet && styles.filterModalDesktop,
+                { maxHeight: maxFilterSheetHeight },
+              ]}
+              onStartShouldSetResponder={() => true}
+            >
+              {/* Fixed Sheet Header */}
+              <View style={styles.filterSheetHeader}>
+                {activePicker ? (
+                  <TouchableOpacity
+                    style={styles.pickerBackBtn}
+                    onPress={() => {
+                      setActivePicker(null);
+                      setPickerSearch('');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to filters"
+                  >
+                    <ArrowLeft size={18} color="#0F2E28" />
+                    <AppText style={styles.filterSheetTitle}>
+                      {pickerTitleMap[activePicker]}
+                    </AppText>
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.sheetHeaderTitleGroup}>
+                    <AppText style={styles.filterSheetTitle}>Filter Audit Log</AppText>
+                    <AppText style={styles.filterSheetSubtitle}>
+                      Narrow events by date range, category, action, or administrator
+                    </AppText>
                   </View>
-                </>
+                )}
+
+                <TouchableOpacity
+                  onPress={closeFilterModalWithoutApply}
+                  style={styles.sheetCloseBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  accessibilityLabel="Close filter panel"
+                >
+                  <X size={18} color="#475569" />
+                </TouchableOpacity>
+              </View>
+
+              {/* Scrollable Form Body OR Select Option List */}
+              {activePicker === null ? (
+                <ScrollView
+                  style={styles.filterFormScroll}
+                  contentContainerStyle={styles.filterFormContent}
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {/* 1. Date Range */}
+                  <View style={styles.fieldGroup}>
+                    <AppText style={styles.fieldLabel}>Date range</AppText>
+                    <TouchableOpacity
+                      style={styles.selectControl}
+                      onPress={() => {
+                        setPickerSearch('');
+                        setActivePicker('date');
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Select Date range"
+                    >
+                      <AppText style={styles.selectValueText} numberOfLines={1}>
+                        {getDateSummaryLabel(draftDateRange, draftCustomFrom, draftCustomTo)}
+                      </AppText>
+                      <ChevronDown size={16} color="#64748B" />
+                    </TouchableOpacity>
+
+                    {draftDateRange === 'custom' && (
+                      <View style={styles.customDateGrid}>
+                        <View style={styles.customDateCol}>
+                          <AppText style={styles.customDateLabel}>From (YYYY-MM-DD)</AppText>
+                          <TextInput
+                            style={styles.customDateInput}
+                            value={draftCustomFrom}
+                            onChangeText={(txt) => {
+                              setDraftCustomFrom(txt);
+                              setDateError(null);
+                            }}
+                            placeholder="2026-12-01"
+                            placeholderTextColor="#94A3B8"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                          />
+                        </View>
+                        <View style={styles.customDateCol}>
+                          <AppText style={styles.customDateLabel}>To (YYYY-MM-DD)</AppText>
+                          <TextInput
+                            style={styles.customDateInput}
+                            value={draftCustomTo}
+                            onChangeText={(txt) => {
+                              setDraftCustomTo(txt);
+                              setDateError(null);
+                            }}
+                            placeholder="2026-12-08"
+                            placeholderTextColor="#94A3B8"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                          />
+                        </View>
+                      </View>
+                    )}
+
+                    {dateError && <AppText style={styles.dateErrorText}>{dateError}</AppText>}
+                  </View>
+
+                  {/* 2. Event Category */}
+                  <View style={styles.fieldGroup}>
+                    <AppText style={styles.fieldLabel}>Event category</AppText>
+                    <TouchableOpacity
+                      style={styles.selectControl}
+                      onPress={() => {
+                        setPickerSearch('');
+                        setActivePicker('category');
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Select Event category"
+                    >
+                      <AppText style={styles.selectValueText} numberOfLines={1}>
+                        {CATEGORY_OPTIONS.find((c) => c.value === draftCategory)?.label ||
+                          'All Categories'}
+                      </AppText>
+                      <ChevronDown size={16} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* 3. Action Type (Searchable Select) */}
+                  <View style={styles.fieldGroup}>
+                    <AppText style={styles.fieldLabel}>Action type</AppText>
+                    <TouchableOpacity
+                      style={styles.selectControl}
+                      onPress={() => {
+                        setPickerSearch('');
+                        setActivePicker('action');
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Select Action type"
+                    >
+                      <AppText style={styles.selectValueText} numberOfLines={1}>
+                        {getActionLabel(draftAction)}
+                      </AppText>
+                      <ChevronDown size={16} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* 4. Administrator (Searchable Select) */}
+                  <View style={styles.fieldGroup}>
+                    <AppText style={styles.fieldLabel}>Administrator</AppText>
+                    <TouchableOpacity
+                      style={styles.selectControl}
+                      onPress={() => {
+                        setPickerSearch('');
+                        setActivePicker('actor');
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Select Administrator"
+                    >
+                      <AppText style={styles.selectValueText} numberOfLines={1}>
+                        {getActorDisplay(draftActor)}
+                      </AppText>
+                      <ChevronDown size={16} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* 5. Execution Outcome */}
+                  <View style={styles.fieldGroup}>
+                    <AppText style={styles.fieldLabel}>Execution outcome</AppText>
+                    <TouchableOpacity
+                      style={styles.selectControl}
+                      onPress={() => {
+                        setPickerSearch('');
+                        setActivePicker('outcome');
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel="Select Execution outcome"
+                    >
+                      <AppText style={styles.selectValueText} numberOfLines={1}>
+                        {OUTCOME_OPTIONS.find((o) => o.value === draftOutcome)?.label ||
+                          'All Outcomes'}
+                      </AppText>
+                      <ChevronDown size={16} color="#64748B" />
+                    </TouchableOpacity>
+                  </View>
+                </ScrollView>
+              ) : (
+                <View style={styles.pickerContainer}>
+                  {(activePicker === 'action' || activePicker === 'actor') && (
+                    <View style={styles.pickerSearchBox}>
+                      <Search size={15} color="#94A3B8" />
+                      <TextInput
+                        style={styles.pickerSearchInput}
+                        value={pickerSearch}
+                        onChangeText={setPickerSearch}
+                        placeholder={
+                          activePicker === 'action'
+                            ? 'Search action types...'
+                            : 'Search admin name or email...'
+                        }
+                        placeholderTextColor="#94A3B8"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                      />
+                      {pickerSearch.length > 0 && (
+                        <TouchableOpacity onPress={() => setPickerSearch('')}>
+                          <X size={14} color="#94A3B8" />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+
+                  <ScrollView
+                    style={styles.pickerOptionsScroll}
+                    showsVerticalScrollIndicator={false}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {filteredPickerOptions.length === 0 ? (
+                      <View style={styles.pickerEmptyWrap}>
+                        <AppText style={styles.pickerEmptyText}>No matching options</AppText>
+                      </View>
+                    ) : (
+                      filteredPickerOptions.map((opt) => {
+                        const isSelected =
+                          (activePicker === 'date' && draftDateRange === opt.value) ||
+                          (activePicker === 'category' && draftCategory === opt.value) ||
+                          (activePicker === 'action' && draftAction === opt.value) ||
+                          (activePicker === 'actor' && draftActor === opt.value) ||
+                          (activePicker === 'outcome' && draftOutcome === opt.value);
+
+                        return (
+                          <TouchableOpacity
+                            key={`${activePicker}-${opt.value || 'all'}`}
+                            style={[
+                              styles.pickerOptionRow,
+                              isSelected && styles.pickerOptionRowSelected,
+                            ]}
+                            onPress={() => {
+                              if (activePicker === 'date') {
+                                setDraftDateRange(opt.value as DateRangePreset);
+                              } else if (activePicker === 'category') {
+                                setDraftCategory(opt.value as CategoryFilter);
+                              } else if (activePicker === 'action') {
+                                setDraftAction(opt.value);
+                              } else if (activePicker === 'actor') {
+                                setDraftActor(opt.value);
+                              } else if (activePicker === 'outcome') {
+                                setDraftOutcome(opt.value as OutcomeFilter);
+                              }
+                              setActivePicker(null);
+                              setPickerSearch('');
+                            }}
+                            activeOpacity={0.7}
+                          >
+                            <View style={styles.pickerOptionTextCol}>
+                              <AppText
+                                style={[
+                                  styles.pickerOptionLabel,
+                                  isSelected && styles.pickerOptionLabelSelected,
+                                ]}
+                              >
+                                {opt.label}
+                              </AppText>
+                              {!!opt.sub && (
+                                <AppText style={styles.pickerOptionSub}>{opt.sub}</AppText>
+                              )}
+                            </View>
+                            {isSelected && <Check size={16} color="#176F5B" strokeWidth={2.4} />}
+                          </TouchableOpacity>
+                        );
+                      })
+                    )}
+                  </ScrollView>
+                </View>
               )}
 
-              {/* 5. Execution Outcome */}
-              <AppText style={styles.filterSectionTitle}>EXECUTION OUTCOME</AppText>
-              <View style={styles.filterOptionsGrid}>
-                {(['all', 'success', 'failure'] as OutcomeFilter[]).map((val) => {
-                  const isSelected = draftOutcome === val;
-                  const label =
-                    val === 'all'
-                      ? 'All Outcomes'
-                      : val === 'success'
-                      ? 'Success Only'
-                      : 'Failure / Errors';
-                  return (
-                    <TouchableOpacity
-                      key={val}
-                      style={[
-                        styles.filterOptionPill,
-                        isSelected && styles.filterOptionPillSelected,
-                      ]}
-                      onPress={() => setDraftOutcome(val)}
-                    >
-                      <AppText
-                        style={[
-                          styles.filterOptionText,
-                          isSelected && styles.filterOptionTextSelected,
-                        ]}
-                      >
-                        {label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </ScrollView>
+              {/* Sticky Footer (Always accessible at bottom of filter sheet) */}
+              {activePicker === null && (
+                <View
+                  style={[
+                    styles.filterModalFooter,
+                    {
+                      paddingBottom: isDesktopOrTablet
+                        ? 16
+                        : Math.max(insets.bottom, 16),
+                    },
+                  ]}
+                >
+                  <TouchableOpacity
+                    style={styles.filterResetBtn}
+                    onPress={handleClearFilters}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear Filters"
+                  >
+                    <AppText style={styles.filterResetBtnText}>Clear Filters</AppText>
+                  </TouchableOpacity>
 
-            <View style={styles.filterModalFooter}>
-              <TouchableOpacity
-                style={styles.filterResetBtn}
-                onPress={resetAllFilters}
-                accessibilityRole="button"
-              >
-                <AppText style={styles.filterResetBtnText}>Reset All</AppText>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.filterApplyBtn}
-                onPress={applyAdvancedFilters}
-                accessibilityRole="button"
-              >
-                <AppText style={styles.filterApplyBtnText}>Apply Filters</AppText>
-              </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.filterApplyBtn}
+                    onPress={handleApplyFilters}
+                    accessibilityRole="button"
+                    accessibilityLabel="Apply Filters"
+                  >
+                    <AppText style={styles.filterApplyBtnText}>Apply Filters</AppText>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </TouchableOpacity>
       </Modal>
 
@@ -1412,13 +1657,12 @@ export default function PlatformAuditLogScreen() {
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         accessibilityLabel="Close audit details"
                       >
-                        <X size={18} color="#64748B" />
+                        <X size={18} color="#475569" />
                       </TouchableOpacity>
                     </View>
 
                     <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
                       <View style={styles.modalBody}>
-                        {/* Summary + Outcome */}
                         <View style={styles.modalSummaryCard}>
                           <AppText style={styles.modalSummaryText}>{pres.narrative}</AppText>
                           <View style={styles.modalOutcomeRow}>
@@ -1449,7 +1693,6 @@ export default function PlatformAuditLogScreen() {
                           </View>
                         </View>
 
-                        {/* Reason / Decision Notes (if present) */}
                         {cleanReason && (
                           <View style={styles.modalSection}>
                             <AppText style={styles.sectionHeaderLabel}>
@@ -1461,7 +1704,6 @@ export default function PlatformAuditLogScreen() {
                           </View>
                         )}
 
-                        {/* State Changes Diff (for settings updates) or Event Metadata */}
                         {selectedLog.action === 'platform_settings.updated' &&
                         details.before &&
                         details.after ? (
@@ -1526,7 +1768,6 @@ export default function PlatformAuditLogScreen() {
                           </View>
                         ) : null}
 
-                        {/* Technical & Actor Reference */}
                         <View style={styles.modalSection}>
                           <AppText style={styles.sectionHeaderLabel}>
                             Record & Actor Reference
@@ -1571,7 +1812,6 @@ export default function PlatformAuditLogScreen() {
                           </View>
                         </View>
 
-                        {/* Immutability Notice */}
                         <View style={styles.boundaryCard}>
                           <Lock size={14} color="#176F5B" />
                           <AppText style={styles.boundaryText}>
@@ -1619,7 +1859,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
 
-  // ─── Single Compact Summary Card ───────────────────────────────────────────
+  // ─── Compact Activity Summary ──────────────────────────────────────────────
   summaryCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
@@ -1684,7 +1924,7 @@ const styles = StyleSheet.create({
   summaryDivider: {
     height: 1,
     backgroundColor: '#F1F5F9',
-    marginVertical: 10,
+    marginVertical: 9,
   },
   breakdownRow: {
     flexDirection: 'row',
@@ -1695,91 +1935,25 @@ const styles = StyleSheet.create({
   breakdownItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  breakdownItemHalf: {
-    minWidth: '42%',
-  },
-  breakdownLabel: {
-    fontSize: 12.5,
-    color: '#5E736E',
-    fontWeight: '500',
+    gap: 5,
   },
   breakdownValue: {
     fontSize: 13,
     fontWeight: '700',
     color: '#0F2E28',
   },
-
-  // ─── Category Filter Strip ─────────────────────────────────────────────────
-  chipsScroll: {
-    marginBottom: 10,
-    width: '100%',
-  },
-  chipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingRight: 4,
-  },
-  filterChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 20,
-    borderWidth: 1,
-  },
-  filterChipActive: {
-    backgroundColor: '#176F5B',
-    borderColor: '#176F5B',
-  },
-  filterChipInactive: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E2E8F0',
-  },
-  filterChipText: {
+  breakdownLabel: {
     fontSize: 12.5,
-    fontWeight: '600',
-  },
-  filterChipTextActive: {
-    color: '#FFFFFF',
-  },
-  filterChipTextInactive: {
-    color: '#334155',
-  },
-  filterChipBadge: {
-    borderRadius: 10,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    minWidth: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filterChipBadgeActive: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
-  },
-  filterChipBadgeInactive: {
-    backgroundColor: '#F1F5F9',
-  },
-  filterChipBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  filterChipBadgeTextActive: {
-    color: '#FFFFFF',
-  },
-  filterChipBadgeTextInactive: {
-    color: '#475569',
+    color: '#5E736E',
+    fontWeight: '500',
   },
 
-  // ─── Search Row & Active Filters ───────────────────────────────────────────
+  // ─── Search Row & Filter Trigger ───────────────────────────────────────────
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginBottom: 10,
+    marginBottom: 12,
     width: '100%',
   },
   searchBar: {
@@ -1791,7 +1965,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    height: 42,
+    height: 44,
     paddingHorizontal: 11,
   },
   searchIcon: {
@@ -1812,8 +1986,8 @@ const styles = StyleSheet.create({
     }),
   },
   filterIconButton: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     backgroundColor: '#FFFFFF',
     borderRadius: 10,
     borderWidth: 1,
@@ -1852,7 +2026,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    marginBottom: 10,
+    marginBottom: 12,
     width: '100%',
   },
   activeFilterPillsRow: {
@@ -1869,12 +2043,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#E4F4EC',
     borderRadius: 14,
     paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingVertical: 5,
+    maxWidth: '100%',
   },
   activeFilterPillText: {
     fontSize: 11.5,
     fontWeight: '600',
     color: '#176F5B',
+    flexShrink: 1,
   },
   clearAllText: {
     fontSize: 12,
@@ -1883,7 +2059,26 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
 
-  // ─── Clean 3-Tier Audit Cards ──────────────────────────────────────────────
+  // ─── Recent Activity Section Heading ───────────────────────────────────────
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  sectionHeading: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F2E28',
+    letterSpacing: -0.2,
+  },
+  sectionCountText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+
+  // ─── Audit Activity Cards ──────────────────────────────────────────────────
   logCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
@@ -2102,7 +2297,7 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
 
-  // ─── Bottom Sheets (Quick Actions & Advanced Filters) ─────────────────────
+  // ─── Quick Actions Bottom Sheet ────────────────────────────────────────────
   sheetOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
@@ -2119,16 +2314,8 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     paddingHorizontal: 20,
     paddingTop: 18,
-    paddingBottom: 24,
     width: '100%',
-    maxWidth: 540,
-  },
-  filterSheetContainer: {
-    maxHeight: '85%',
-  },
-  filterSheetScroll: {
-    marginTop: 8,
-    marginBottom: 8,
+    maxWidth: 520,
   },
   sheetHeader: {
     flexDirection: 'row',
@@ -2140,12 +2327,13 @@ const styles = StyleSheet.create({
   },
   sheetHeaderTitleGroup: {
     flex: 1,
+    minWidth: 0,
     marginRight: 10,
   },
   sheetTitle: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   sheetSubtitle: {
     fontSize: 12,
@@ -2153,7 +2341,13 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   sheetCloseBtn: {
-    padding: 4,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F3F6F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   sheetBody: {
     paddingVertical: 12,
@@ -2182,7 +2376,7 @@ const styles = StyleSheet.create({
   sheetActionLabel: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   sheetActionDesc: {
     fontSize: 11.5,
@@ -2206,7 +2400,7 @@ const styles = StyleSheet.create({
     color: '#176F5B',
   },
   sheetCancelBtn: {
-    marginTop: 6,
+    marginTop: 4,
     backgroundColor: '#F1F5F9',
     borderRadius: 10,
     paddingVertical: 12,
@@ -2219,54 +2413,238 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
 
-  filterSectionTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#64748B',
-    letterSpacing: 0.6,
-    marginTop: 10,
-    marginBottom: 8,
+  // ─── Structured Filter Form Modal / Sheet ──────────────────────────────────
+  filterBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 46, 40, 0.45)',
+    justifyContent: 'flex-end',
   },
-  filterOptionsGrid: {
+  filterBackdropCentered: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  filterKeyboardWrap: {
+    width: '100%',
+    justifyContent: 'flex-end',
+  },
+  filterKeyboardWrapCentered: {
+    width: '100%',
+    maxWidth: 480,
+    justifyContent: 'center',
+  },
+  filterSheetContainer: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    width: '100%',
+    overflow: 'hidden',
+    ...Platform.select({
+      web: {
+        boxShadow: '0 12px 32px rgba(0, 0, 0, 0.16)',
+      },
+      default: {
+        elevation: 10,
+      },
+    }),
+  },
+  filterModalDesktop: {
+    borderRadius: 20,
+  },
+  filterSheetHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-    marginBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
-  filterOptionPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 18,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+  filterSheetTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F2E28',
   },
-  filterOptionPillSelected: {
-    backgroundColor: '#E4F4EC',
-    borderColor: '#176F5B',
-  },
-  filterOptionText: {
+  filterSheetSubtitle: {
     fontSize: 12.5,
-    color: '#334155',
+    color: '#64748B',
+    marginTop: 2,
+    lineHeight: 17,
+  },
+  pickerBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+    marginRight: 10,
+  },
+  filterFormScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  filterFormContent: {
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    paddingBottom: 16,
+    gap: 14,
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#2A4540',
+  },
+  selectControl: {
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  selectValueText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13.5,
+    color: '#0F2E28',
     fontWeight: '500',
   },
-  filterOptionTextSelected: {
-    color: '#176F5B',
-    fontWeight: '700',
+  customDateGrid: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
   },
+  customDateCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  customDateLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  customDateInput: {
+    height: 40,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    fontSize: 13,
+    color: '#0F172A',
+  },
+  dateErrorText: {
+    fontSize: 12,
+    color: '#DC2626',
+    marginTop: 2,
+  },
+
+  // Searchable Drill-Down Picker inside Filter Modal
+  pickerContainer: {
+    flexShrink: 1,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 16,
+  },
+  pickerSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 11,
+    marginBottom: 10,
+  },
+  pickerSearchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    color: '#0F172A',
+    height: '100%',
+    ...Platform.select({
+      web: {
+        outlineStyle: 'none',
+        outlineWidth: 0,
+        boxShadow: 'none',
+      } as any,
+    }),
+  },
+  pickerOptionsScroll: {
+    maxHeight: 320,
+  },
+  pickerEmptyWrap: {
+    paddingVertical: 24,
+    alignItems: 'center',
+  },
+  pickerEmptyText: {
+    fontSize: 13,
+    color: '#64748B',
+  },
+  pickerOptionRow: {
+    minHeight: 46,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 4,
+  },
+  pickerOptionRowSelected: {
+    backgroundColor: '#EAF6F0',
+  },
+  pickerOptionTextCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  pickerOptionLabel: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: '#0F2E28',
+  },
+  pickerOptionLabelSelected: {
+    fontWeight: '700',
+    color: '#176F5B',
+  },
+  pickerOptionSub: {
+    fontSize: 12,
+    color: '#64748B',
+    ...Platform.select({
+      web: {
+        overflowWrap: 'anywhere',
+        wordBreak: 'break-word',
+      },
+    }),
+  },
+
   filterModalFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    paddingHorizontal: 18,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
   },
   filterResetBtn: {
     flex: 1,
+    height: 44,
     backgroundColor: '#F1F5F9',
     borderRadius: 10,
-    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2277,9 +2655,9 @@ const styles = StyleSheet.create({
   },
   filterApplyBtn: {
     flex: 1,
+    height: 44,
     backgroundColor: '#176F5B',
     borderRadius: 10,
-    paddingVertical: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },

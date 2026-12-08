@@ -251,6 +251,11 @@ export interface PlatformAuditActorOption {
   actor_name?: string | null;
 }
 
+export interface PlatformAuditActionOption {
+  action: string;
+  label: string;
+}
+
 export interface PlatformAuditLogsListResponse {
   items: PlatformAuditLogItem[];
   total: number;
@@ -259,6 +264,7 @@ export interface PlatformAuditLogsListResponse {
   action_counts: Record<string, number>;
   category_counts?: Record<string, number>;
   actors?: PlatformAuditActorOption[];
+  available_actions?: PlatformAuditActionOption[];
 }
 
 export interface PlatformSupportTicketMessageItem {

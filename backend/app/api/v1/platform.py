@@ -34,6 +34,7 @@ from app.schemas.club_application import (
     ClubApplicationResponse,
 )
 from app.schemas.platform import (
+    PlatformAuditActionOption,
     PlatformAuditActorOption,
     PlatformAuditLogItem,
     PlatformAuditLogsListResponse,
@@ -1188,6 +1189,25 @@ async def list_platform_audit_logs(
         for entry in logs
     ]
 
+    from app.services.platform_audit_service import ACTION_LABELS
+
+    # Distinct actions recorded in DB + official platform audit action registry
+    recorded_actions_res = await db.execute(
+        select(PlatformAuditLog.action)
+        .where(
+            PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
+            ~PlatformAuditLog.action.like("payment.%"),
+        )
+        .distinct()
+    )
+    all_action_keys = set(ACTION_LABELS.keys()) | {
+        str(r[0]).strip().lower() for r in recorded_actions_res.all() if r[0]
+    }
+    available_actions = [
+        PlatformAuditActionOption(action=act, label=get_action_label(act))
+        for act in sorted(all_action_keys, key=lambda k: get_action_label(k).lower())
+    ]
+
     return PlatformAuditLogsListResponse(
         items=items,
         total=total,
@@ -1196,6 +1216,7 @@ async def list_platform_audit_logs(
         action_counts=action_counts,
         category_counts=category_counts,
         actors=actors,
+        available_actions=available_actions,
     )
 
 

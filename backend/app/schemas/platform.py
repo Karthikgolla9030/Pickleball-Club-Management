@@ -140,6 +140,12 @@ class PlatformAuditActorOption(BaseModel):
     actor_name: str | None = None
 
 
+class PlatformAuditActionOption(BaseModel):
+    """Supported or recorded audit event action option."""
+    action: str
+    label: str
+
+
 class PlatformAuditLogsListResponse(BaseModel):
     """Paginated list of platform audit log records with scoped category & action breakdown."""
     items: list[PlatformAuditLogItem]
@@ -149,6 +155,7 @@ class PlatformAuditLogsListResponse(BaseModel):
     action_counts: dict[str, int] = Field(default_factory=dict)
     category_counts: dict[str, int] = Field(default_factory=dict)
     actors: list[PlatformAuditActorOption] = Field(default_factory=list)
+    available_actions: list[PlatformAuditActionOption] = Field(default_factory=list)
 
 
 class PlatformOverviewApplications(BaseModel):

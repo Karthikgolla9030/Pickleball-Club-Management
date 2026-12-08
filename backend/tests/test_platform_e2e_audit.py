@@ -782,6 +782,7 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
     assert counts["settings_support"] == 2
     assert counts["roles"] == 1
     assert len(data_all["actors"]) >= 2
+    assert any(a["action"] == "club_application.approved" for a in data_all["available_actions"])
 
     # 2. Combined settings_support category includes both settings and support ticket
     res_ss = await async_client.get(
