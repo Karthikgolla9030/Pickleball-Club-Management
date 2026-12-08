@@ -415,10 +415,13 @@ class TournamentService:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
-    async def _auto_close_registration_if_deadline_passed(
+    async def _auto_close_single_with_status(
         self, tournament: Tournament
-    ) -> Tournament:
-        """If tournament is in registration_open and registration_close_at has passed, close registration."""
+    ) -> tuple[Tournament, bool]:
+        """
+        Attempt deadline auto-close for a single tournament and report whether a rollback occurred.
+        Checks closure eligibility upfront so expected ineligible deadlines never rollback the session.
+        """
         if tournament.status == TournamentStatus.REGISTRATION_OPEN and tournament.registration_close_at:
             now = datetime.now(timezone.utc)
             reg_close = (
@@ -430,17 +433,68 @@ class TournamentService:
                 t_id = tournament.id
                 c_id = tournament.club_id
                 try:
+                    pre_counts = await compute_tournament_counts(self.db, tournament)
+                    pre_meta = await compute_tournament_workflow_meta(self.db, tournament, pre_counts)
+                    if not pre_meta.closure_eligibility.can_close:
+                        return tournament, False
+                except Exception as exc:
+                    logger.warning(f"Pre-check for auto-close failed on tournament {t_id}: {exc}")
+                    return tournament, False
+
+                rolled_back = False
+                try:
                     await self.close_registration(c_id, t_id)
+                except HTTPException as exc:
+                    logger.info(f"Auto-close skipped for tournament {t_id}: {exc.detail}")
                 except Exception as e:
                     logger.warning(f"Auto-close registration failed for tournament {t_id}: {e}")
+                    rolled_back = True
                     try:
                         await self.db.rollback()
                     except Exception:
                         pass
                 refreshed = await self.tournament_repo.get_by_id(t_id, c_id)
                 if refreshed:
-                    return refreshed
-        return tournament
+                    return refreshed, rolled_back
+                return tournament, rolled_back
+        return tournament, False
+
+    async def _auto_close_registration_if_deadline_passed(
+        self, tournament: Tournament
+    ) -> Tournament:
+        """If tournament is in registration_open and registration_close_at has passed, close registration."""
+        updated, _ = await self._auto_close_single_with_status(tournament)
+        return updated
+
+    async def _auto_close_expired_registrations_batch(
+        self, tournaments: list[Tournament]
+    ) -> list[Tournament]:
+        """Auto-close eligible expired tournaments in a batch without leaving expired ORM state on rollback."""
+        if not tournaments:
+            return []
+        identity_pairs = [(t.id, t.club_id) for t in tournaments]
+        any_rolled_back = False
+        results: list[Tournament] = []
+        for idx, t in enumerate(tournaments):
+            if any_rolled_back:
+                tid, cid = identity_pairs[idx]
+                fresh = await self.tournament_repo.get_by_id(tid, cid)
+                if fresh is None:
+                    continue
+                t = fresh
+            updated_t, rolled_back = await self._auto_close_single_with_status(t)
+            if rolled_back:
+                any_rolled_back = True
+            results.append(updated_t)
+
+        if any_rolled_back:
+            rehydrated: list[Tournament] = []
+            for tid, cid in identity_pairs:
+                fresh = await self.tournament_repo.get_by_id(tid, cid)
+                if fresh is not None:
+                    rehydrated.append(fresh)
+            return rehydrated
+        return results
 
     # ─── Club-Scoped Tournament Management ─────────────────────────────────────
 
@@ -451,10 +505,9 @@ class TournamentService:
         tournaments = await self.tournament_repo.list_by_club(
             club_id=club_id, status=status_filter
         )
-        updated_tournaments = []
+        updated_tournaments = await self._auto_close_expired_registrations_batch(tournaments)
         needs_commit = False
-        for t in tournaments:
-            updated_t = await self._auto_close_registration_if_deadline_passed(t)
+        for updated_t in updated_tournaments:
             # Reconcile completion status from format_configuration (e.g. Pool Play / Scramble)
             if updated_t.status != TournamentStatus.COMPLETED:
                 cfg = updated_t.format_configuration or {}
@@ -466,7 +519,6 @@ class TournamentService:
                         status=TournamentStatus.COMPLETED,
                     )
                     needs_commit = True
-            updated_tournaments.append(updated_t)
 
         if needs_commit and self.db.is_active:
             try:
@@ -1403,10 +1455,7 @@ class TournamentService:
         if user_id and not club_id:
             tournaments = [t for t in tournaments if t.club_id in user_active_club_ids]
 
-        refreshed_tournaments = [
-            await self._auto_close_registration_if_deadline_passed(t)
-            for t in tournaments
-        ]
+        refreshed_tournaments = await self._auto_close_expired_registrations_batch(tournaments)
         counts_map = await compute_tournaments_counts(self.db, refreshed_tournaments)
 
         responses: list[TournamentDiscoveryResponse] = []

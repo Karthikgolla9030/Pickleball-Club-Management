@@ -1025,3 +1025,71 @@ async def test_19_get_tournament_auto_closes_expired_registration_without_500(
     assert data_closed["is_registered"] is True
 
 
+@pytest.mark.asyncio
+async def test_20_list_club_and_discover_tournaments_with_expired_registration_without_500(
+    async_client: AsyncClient, db_session: AsyncSession
+):
+    """
+    Regression test: GET /clubs/{club_id}/tournaments and GET /tournaments with multiple
+    tournaments where one has an expired registration_close_at that cannot auto-close
+    must return 200 without expiring earlier ORM objects in the batch (MissingGreenlet 500).
+    """
+    owner = await create_user(db_session, full_name="Owner Batch Deadline")
+    player = await create_user(db_session, full_name="Player Batch Deadline")
+    club = await create_club(db_session, name="Batch Deadline Club")
+    await create_staff_membership(db_session, owner, club, ClubRole.CLUB_OWNER)
+    await create_player_membership(db_session, player, club)
+
+    now = datetime.now(timezone.utc)
+    t_draft = Tournament(
+        club_id=club.id,
+        created_by_user_id=owner.id,
+        name="Draft Tourney First",
+        format=TournamentFormat.BRACKET,
+        status=TournamentStatus.DRAFT,
+        visibility=TournamentVisibility.PUBLIC,
+        min_participants=4,
+        max_participants=8,
+        registration_open_at=now - timedelta(days=2),
+        registration_close_at=now + timedelta(days=2),
+        start_date=now + timedelta(days=3),
+        end_date=now + timedelta(days=4),
+        format_configuration={"category": "Singles", "team_size": 1},
+    )
+    t_expired = Tournament(
+        club_id=club.id,
+        created_by_user_id=owner.id,
+        name="Expired Unclosable Tourney",
+        format=TournamentFormat.SCRAMBLE,
+        status=TournamentStatus.REGISTRATION_OPEN,
+        visibility=TournamentVisibility.PUBLIC,
+        min_participants=4,
+        max_participants=8,
+        registration_open_at=now - timedelta(days=3),
+        registration_close_at=now - timedelta(minutes=10),
+        start_date=now + timedelta(days=4),
+        end_date=now + timedelta(days=5),
+        format_configuration={"category": "Open Scramble", "team_size": 1},
+    )
+    db_session.add_all([t_draft, t_expired])
+    await db_session.commit()
+
+    # Club Management listing (200 OK, no MissingGreenlet)
+    club_res = await async_client.get(
+        f"/api/v1/clubs/{club.id}/tournaments",
+        headers=make_auth_header(owner.id),
+    )
+    assert club_res.status_code == 200, club_res.text
+    names = {item["name"] for item in club_res.json()}
+    assert names == {"Draft Tourney First", "Expired Unclosable Tourney"}
+
+    # Player discovery listing (200 OK, no MissingGreenlet)
+    player_res = await async_client.get(
+        "/api/v1/player/tournaments",
+        headers=make_auth_header(player.id),
+    )
+    assert player_res.status_code == 200, player_res.text
+    assert any(item["name"] == "Expired Unclosable Tourney" for item in player_res.json())
+
+
+
