@@ -9,7 +9,7 @@
 
 import React from 'react';
 
-import { HomePromoSection } from './HomePromoAdsCarousel';
+import { HomeNavigationBanners } from './HomeNavigationBanners';
 import { useActiveClub, useClubCarouselSlides, usePermission } from '@/hooks';
 
 interface ClubHeroCarouselProps {
@@ -35,7 +35,7 @@ export function ClubHeroCarousel({
   const { slides: clubAds = [] } = useClubCarouselSlides(effectiveClubId, true);
 
   return (
-    <HomePromoSection
+    <HomeNavigationBanners
       ads={clubAds}
       portal="club"
       isTournamentDirector={isTournamentDirectorHome}

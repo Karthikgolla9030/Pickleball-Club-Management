@@ -41,7 +41,7 @@ import {
   Trophy,
 } from 'lucide-react-native';
 
-import { AppText, HomeNavigationBanners, HomePromoSection } from '@/components';
+import { AppText, HomeNavigationBanners } from '@/components';
 import {
   useAuth,
   useDiscoverClubEvents,
@@ -391,14 +391,13 @@ export default function PlayerHomeScreen() {
           </View>
         </View>
 
-        {/* ─── 2. PROMOTIONAL ADS (IF ANY) + PERMANENT NAVIGATION BANNERS ────── */}
+        {/* ─── 2. UNIFIED CAROUSEL: PROMOTIONAL ADS (IF ANY) -> TOURNAMENTS -> LEAGUES */}
         <View style={styles.bannerStack}>
-          <HomePromoSection
-            ads={universalAds}
+          <HomeNavigationBanners
             portal="player"
+            ads={universalAds}
             showClubAttribution
           />
-          <HomeNavigationBanners portal="player" />
         </View>
 
         {/* ─── 3. UPCOMING ACTIVITIES (Multi-Club Discovery Preview) ────────────────── */}

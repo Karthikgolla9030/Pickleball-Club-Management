@@ -67,7 +67,7 @@ import {
   Users,
 } from 'lucide-react-native';
 
-import { AppText, ClubHeroCarousel, HomeNavigationBanners } from '@/components';
+import { AppText, ClubHeroCarousel } from '@/components';
 import {
   useActiveClub,
   useClubCourts,
@@ -330,10 +330,9 @@ export default function ClubHomeScreen() {
           </View>
         </View>
 
-        {/* 3. PROMOTIONAL ADS (IF ANY) + PERMANENT NAVIGATION BANNERS */}
+        {/* 3. UNIFIED CAROUSEL: PROMOTIONAL ADS (IF ANY) -> TOURNAMENTS -> LEAGUES */}
         <View style={styles.bannerStack}>
           <ClubHeroCarousel />
-          <HomeNavigationBanners portal="club" />
         </View>
 
         {isTournamentDirector ? (
