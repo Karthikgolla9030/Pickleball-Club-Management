@@ -52,6 +52,9 @@ export * from './scramble';
 export * from './tournament-registration';
 export * from './tournament-management';
 export { ClubHeroCarousel } from './ClubHeroCarousel';
+export { AppUpdateBanner } from './AppUpdateBanner';
+export { HomePromoAdsCarousel, HomePromoSection } from './HomePromoAdsCarousel';
+export type { HomePromoAdItem } from './HomePromoAdsCarousel';
 export { ClubBrandingSection } from './ClubBrandingSection';
 export { ClubTournamentConfigTab } from './club-details/ClubTournamentConfigTab';
 export {

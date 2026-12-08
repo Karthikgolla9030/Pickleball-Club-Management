@@ -76,32 +76,70 @@ export default function Root({ children }: PropsWithChildren) {
         <noscript>{`You need to enable JavaScript to run ${PRODUCT_NAME}.`}</noscript>
         {children}
 
-        {/* Service Worker Registration with Automatic Cache-Busting & Auto-Reload */}
+        {/* Service Worker Registration with Waiting Update Notification & Triggered Reload */}
         <script
           dangerouslySetInnerHTML={{
             __html: `
               if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
                 var swRefreshing = false;
+                window.__APP_UPDATE_STATE = window.__APP_UPDATE_STATE || {
+                  available: false,
+                  applying: false,
+                  registration: null,
+                };
+                var notifyAppUpdateAvailable = function(reg) {
+                  window.__APP_UPDATE_STATE.available = true;
+                  window.__APP_UPDATE_STATE.registration = reg;
+                  window.dispatchEvent(new CustomEvent('app-update-available', { detail: { available: true } }));
+                };
+                window.__APPLY_APP_UPDATE = function() {
+                  var state = window.__APP_UPDATE_STATE;
+                  var reg = state && state.registration;
+                  var waitingWorker = reg && reg.waiting;
+                  if (waitingWorker) {
+                    state.applying = true;
+                    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+                    return Promise.resolve(true);
+                  }
+                  if (reg && typeof reg.update === 'function') {
+                    return reg.update().then(function() {
+                      if (reg.waiting) {
+                        state.applying = true;
+                        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+                        return true;
+                      }
+                      return false;
+                    }).catch(function() { return false; });
+                  }
+                  return Promise.resolve(false);
+                };
                 window.addEventListener('load', function() {
                   navigator.serviceWorker.register('/sw.js').then(function(reg) {
+                    if (reg.waiting && navigator.serviceWorker.controller) {
+                      notifyAppUpdateAvailable(reg);
+                    }
                     reg.update();
                     reg.onupdatefound = function() {
                       var installingWorker = reg.installing;
                       if (installingWorker) {
                         installingWorker.onstatechange = function() {
                           if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                            console.log('[PWA] New version available, applying update...');
-                            installingWorker.postMessage({ type: 'SKIP_WAITING' });
+                            notifyAppUpdateAvailable(reg);
                           }
                         };
                       }
                     };
+                    document.addEventListener('visibilitychange', function() {
+                      if (document.visibilityState === 'visible') {
+                        reg.update();
+                      }
+                    });
                   }).catch(function(err) {
                     console.warn('[PWA] ServiceWorker registration failed: ', err);
                   });
                 });
                 navigator.serviceWorker.addEventListener('controllerchange', function() {
-                  if (swRefreshing) return;
+                  if (swRefreshing || !window.__APP_UPDATE_STATE.applying) return;
                   swRefreshing = true;
                   window.location.reload();
                 });

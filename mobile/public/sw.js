@@ -31,13 +31,16 @@ self.addEventListener('message', (event) => {
 });
 
 // ─── 1. Install Event ────────────────────────────────────────────────────────
+// Precaches essential shell assets cleanly. When an older SW already controls
+// the page, this update stays in "waiting" until the user taps "Update Now"
+// (or +html.tsx triggers SKIP_WAITING). First-time installs activate immediately.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.addAll(PRECACHE_ASSETS).catch((err) => {
         console.warn('[SW] Precache asset fetch notice:', err);
       });
-    }).then(() => self.skipWaiting())
+    })
   );
 });
 

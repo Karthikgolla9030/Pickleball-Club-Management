@@ -62,4 +62,5 @@ export * from './usePlatformBranding';
 export * from './useUniversalPromotionalAds';
 export * from './useImageResolution';
 export * from './useUpcomingActivities';
+export { useAppUpdate } from './useAppUpdate';
 

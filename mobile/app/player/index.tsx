@@ -44,11 +44,10 @@ import {
   Trophy,
 } from 'lucide-react-native';
 
-import { AppText, PlayerHeroBanner, BannerSlide } from '@/components';
+import { AppText, HomePromoSection, HomePromoAdItem } from '@/components';
 import {
   useAuth,
   useDiscoverClubEvents,
-  usePlatformBanner,
   usePlatformBranding,
   usePlayerActivity,
   usePlayerBookings,
@@ -261,79 +260,23 @@ export default function PlayerHomeScreen() {
   // 4. Real-time Unread Notifications
   const { data: unreadNotifsCount } = useUnreadNotificationCount();
 
-  // 5. Global Player Home Page Banner (configured by Platform Admin)
-  const { banner: playerBanner, refetch: refetchPlayerBanner } = usePlatformBanner('player_home');
-
-  // 6. Universal Promotional Ads Carousel (aggregating eligible ads from all active clubs)
+  // 5. Universal Promotional Ads Carousel (aggregating eligible ads from all active clubs)
   const {
     ads: universalAds,
-    isLoading: isUniversalAdsLoading,
     refetch: refetchUniversalAds,
   } = useUniversalPromotionalAds();
 
-  const displayName = profile?.display_name || user?.full_name || 'Player';
-
-  // ─── Multi-Slide Hero Carousel (Slide 1: Welcome Banner; Slides 2+: Universal Promotional Ads) ───
-  const playerHeroSlides = useMemo<BannerSlide[]>(() => {
-    // 1. First slide is the global Welcome banner (neutral fallback until dynamic branding loads)
-    const welcomeTag = platformName
-      ? `WELCOME TO ${platformName.trim().toUpperCase()}`
-      : playerBanner?.title && !/aught\s*2/i.test(playerBanner.title)
-      ? playerBanner.title.toUpperCase()
-      : 'WELCOME';
-
-    const welcomeTitle = `Hello,\n${displayName}`;
-    const welcomeDescription =
-      playerBanner?.subtitle ||
-      'Ready to play, compete and make the most of your game?';
-    const welcomeCta = playerBanner?.cta_text || 'Find a Court';
-    const welcomeDest =
-      normalizeAppRoute(playerBanner?.cta_destination) || '/player/book-court-club';
-
-    const welcomeSlide: BannerSlide = {
-      id: 'welcome-slide',
-      isWelcomeSlide: true,
-      tag: welcomeTag,
-      title: welcomeTitle,
-      description: welcomeDescription,
-      ctaText: welcomeCta,
-      onCtaPress: () => router.push(welcomeDest as any),
-      imageUrl: playerBanner?.image_url || null,
-      topRightBadge: null, // Global player home welcome banner must not display club-specific branding
-    };
-
-    // 2. Subsequent slides are eligible promotional advertisements
-    const adSlides: BannerSlide[] = (universalAds || []).map((ad) => {
-      const isDistinctSubtitle =
-        ad.subtitle &&
-        ad.subtitle.trim().length > 0 &&
-        ad.subtitle.trim().toLowerCase() !== (ad.title || '').trim().toLowerCase();
-
-      return {
-        id: `ad-${ad.id}`,
-        isWelcomeSlide: false,
-        tag: (ad.tag || 'SPECIAL OFFER').toUpperCase(),
-        title: ad.title || 'Special Promotion',
-        description: isDistinctSubtitle ? ad.subtitle! : undefined,
-        ctaText: ad.cta_text || 'View Details',
-        imageUrl: ad.image_url,
-        topRightBadge: ad.club_name ? { text: ad.club_name } : null,
-        onCtaPress: () => {
-          const normalized = normalizeAppRoute(ad.cta_route);
-          if (normalized) {
-            router.push(normalized as any);
-          } else if (ad.club_id) {
-            router.push({
-              pathname: '/player/club-details',
-              params: { id: ad.club_id },
-            } as any);
-          }
-        },
-      };
-    });
-
-    return [welcomeSlide, ...adSlides];
-  }, [platformName, playerBanner, displayName, universalAds, router]);
+  const handlePressPromoAd = (ad: HomePromoAdItem) => {
+    const normalized = normalizeAppRoute(ad.cta_route);
+    if (normalized) {
+      router.push(normalized as any);
+    } else if (ad.club_id) {
+      router.push({
+        pathname: '/player/club-details',
+        params: { id: ad.club_id },
+      } as any);
+    }
+  };
 
   // ─── Compute Next Upcoming Booking ─────────────────────────────────────────
   const nextBooking: Booking | null = useMemo(() => {
@@ -387,7 +330,6 @@ export default function PlayerHomeScreen() {
       refetchBookings(),
       refetchUpcomingActivities(),
       refetchActivity(),
-      refetchPlayerBanner(),
       refetchUniversalAds(),
     ]);
   };
@@ -488,13 +430,12 @@ export default function PlayerHomeScreen() {
           </View>
         </View>
 
-        {/* ─── 2. EVENTS-STYLE HERO CAROUSEL (Slide 1: Welcome Banner; Slides 2+: Promotional Ads) ─── */}
-        <View style={styles.heroSection}>
-          <PlayerHeroBanner
-            slides={playerHeroSlides}
-            style={{ marginBottom: 0 }}
-          />
-        </View>
+        {/* ─── 2. UPDATE NOTIFICATION + PROMOTIONAL ADVERTISEMENT CAROUSEL ─── */}
+        <HomePromoSection
+          ads={universalAds}
+          onPressAd={handlePressPromoAd}
+          showClubAttribution
+        />
 
         {/* ─── 3. UPCOMING ACTIVITIES (Multi-Club Discovery Preview) ────────────────── */}
         <View style={styles.sectionContainer}>
