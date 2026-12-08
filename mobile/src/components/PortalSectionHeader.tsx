@@ -14,6 +14,7 @@ import {
   StyleProp,
   StyleSheet,
   TouchableOpacity,
+  useWindowDimensions,
   View,
   ViewStyle,
 } from 'react-native';
@@ -55,6 +56,8 @@ export function PortalSectionHeader({
   const router = useRouter();
   const pathname = usePathname();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactWithRight = windowWidth < 360 && !!rightElement;
 
   const resolvedFallback =
     fallbackRoute ||
@@ -115,8 +118,11 @@ export function PortalSectionHeader({
           <AppText
             variant="title"
             bold
-            numberOfLines={2}
-            style={styles.headerTitle}
+            numberOfLines={isCompactWithRight ? 1 : 2}
+            style={[
+              styles.headerTitle,
+              isCompactWithRight && styles.headerTitleCompact,
+            ]}
           >
             {title}
           </AppText>
@@ -172,6 +178,10 @@ const styles = StyleSheet.create({
     color: '#0F2E28',
     letterSpacing: -0.3,
     lineHeight: 26,
+  },
+  headerTitleCompact: {
+    fontSize: 18,
+    lineHeight: 22,
   },
   headerRightGroup: {
     flexDirection: 'row',

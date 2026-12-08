@@ -65,8 +65,9 @@ export function ClubPolicyForm({
   onInputFocus,
 }: ClubPolicyFormProps) {
   const { width: windowWidth } = useWindowDimensions();
-  const stackRowFields = windowWidth < 400;
+  const stackRowFields = windowWidth < 380;
   const singleColActivities = windowWidth < 360;
+  const isUltraNarrow = windowWidth < 360;
 
   const categoryOptions = useMemo<SelectPickerOption[]>(
     () =>
@@ -165,31 +166,34 @@ export function ClubPolicyForm({
             label="Policy Title *"
             value={form.title}
             onChangeText={(t) => onChangeForm((p) => ({ ...p, title: t }))}
-            placeholder="e.g., 24-Hour Court Cancellation & Refund Policy"
+            placeholder="e.g., 24-Hour Cancellation Policy"
             editable={!disabled}
             autoCapitalize="sentences"
+            style={styles.textInputClean}
           />
 
           <Input
             label="Short Summary (Optional)"
             value={form.short_description}
             onChangeText={(t) => onChangeForm((p) => ({ ...p, short_description: t }))}
-            placeholder="Brief one-line overview shown in policy lists"
+            placeholder="Brief one-line overview"
             editable={!disabled}
             autoCapitalize="sentences"
+            style={styles.textInputClean}
           />
 
           <View style={[styles.rowFields, stackRowFields && styles.rowFieldsStacked]}>
-            <View style={stackRowFields ? styles.fullWidthField : { flex: 1 }}>
+            <View style={stackRowFields ? styles.fullWidthField : { flex: 1, minWidth: 0 }}>
               <Input
                 label="Version Label"
                 value={form.version_label}
                 onChangeText={(t) => onChangeForm((p) => ({ ...p, version_label: t }))}
                 placeholder="1.0"
                 editable={!disabled}
+                style={styles.textInputClean}
               />
             </View>
-            <View style={stackRowFields ? styles.fullWidthField : { flex: 1.35 }}>
+            <View style={stackRowFields ? styles.fullWidthField : { flex: 1.35, minWidth: 0 }}>
               <Input
                 label="Effective Date"
                 value={form.effective_date}
@@ -197,6 +201,7 @@ export function ClubPolicyForm({
                 placeholder="YYYY-MM-DD"
                 maxLength={10}
                 editable={!disabled}
+                style={styles.textInputClean}
               />
             </View>
           </View>
@@ -264,7 +269,7 @@ export function ClubPolicyForm({
           <View style={styles.editorSurface}>
             <View style={styles.formatToolbar}>
               <TouchableOpacity
-                style={styles.toolBtn}
+                style={[styles.toolBtn, isUltraNarrow && styles.toolBtnCompact]}
                 onPress={() => appendMarkdownSnippet('## Section Title')}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -275,7 +280,7 @@ export function ClubPolicyForm({
               </TouchableOpacity>
               <View style={styles.toolDivider} />
               <TouchableOpacity
-                style={styles.toolBtn}
+                style={[styles.toolBtn, isUltraNarrow && styles.toolBtnCompact]}
                 onPress={() => appendMarkdownSnippet('- Bullet item')}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -286,7 +291,7 @@ export function ClubPolicyForm({
               </TouchableOpacity>
               <View style={styles.toolDivider} />
               <TouchableOpacity
-                style={styles.toolBtn}
+                style={[styles.toolBtn, isUltraNarrow && styles.toolBtnCompact]}
                 onPress={() => appendMarkdownSnippet('**Important requirement**')}
                 disabled={disabled}
                 accessibilityRole="button"
@@ -304,7 +309,7 @@ export function ClubPolicyForm({
               multiline
               textAlignVertical="top"
               editable={!disabled}
-              placeholder="Write clear club rules using Markdown headings (##), bullet lists (-), and bold (**text**)..."
+              placeholder="Write policy rules using headings (##), bullets (-), and bold (**text**)..."
               placeholderTextColor="#94A3B8"
               onFocus={onInputFocus}
             />
@@ -501,10 +506,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   sectionCard: {
-    backgroundColor: Colors.surface.default,
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E1ECE6',
+    borderColor: '#E2E8F0',
     padding: 16,
     gap: 14,
   },
@@ -520,7 +525,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 15.5,
     fontWeight: '700',
-    color: Colors.text.primary,
+    color: '#0F2E28',
     letterSpacing: -0.2,
   },
   sectionRequiredLegend: {
@@ -531,11 +536,16 @@ const styles = StyleSheet.create({
   sectionSubtleNote: {
     fontSize: 12.5,
     fontWeight: '400',
-    color: Colors.text.secondary,
+    color: '#64748B',
     lineHeight: 18,
   },
   fieldsStack: {
     gap: 14,
+  },
+  textInputClean: {
+    borderColor: '#DCE8E2',
+    borderRadius: 12,
+    minWidth: 0,
   },
   rowFields: {
     flexDirection: 'row',
@@ -549,38 +559,39 @@ const styles = StyleSheet.create({
   },
   contentHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 10,
   },
   contentHeaderLeft: {
     flex: 1,
-    minWidth: 190,
+    minWidth: 170,
     gap: 2,
   },
   tabTrack: {
     flexDirection: 'row',
-    backgroundColor: '#E8EFEA',
+    backgroundColor: '#EAF2ED',
     borderRadius: 10,
     padding: 3,
     gap: 3,
+    flexShrink: 0,
   },
   tabPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 12,
-    height: 30,
+    height: 32,
     borderRadius: 7.5,
   },
   tabPillActive: {
-    backgroundColor: Colors.brand.primary,
+    backgroundColor: '#176B57',
   },
   tabPillText: {
     fontSize: 12.5,
     fontWeight: '500',
-    color: Colors.text.secondary,
+    color: '#475569',
   },
   tabPillTextActive: {
     color: '#FFFFFF',
@@ -595,11 +606,12 @@ const styles = StyleSheet.create({
   },
   formatToolbar: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     backgroundColor: '#F6FAF8',
     borderBottomWidth: 1,
     borderBottomColor: '#E5EFEA',
-    height: 38,
+    minHeight: 40,
     paddingHorizontal: 6,
   },
   toolBtn: {
@@ -607,7 +619,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 8,
+  },
+  toolBtnCompact: {
+    paddingHorizontal: 7,
+    gap: 4,
   },
   toolBtnText: {
     fontSize: 12,

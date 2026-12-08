@@ -32,10 +32,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   Image,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -84,6 +86,9 @@ export default function ClubHomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
+  const { width: windowWidth } = useWindowDimensions();
+  const useTwoColQuickGrid = windowWidth < 370;
+  const isCompactQuickLabel = windowWidth >= 370 && windowWidth < 405;
 
   const { clubId, clubName } = useActiveClub();
   const { platformName, maintenanceMode } = usePlatformBranding();
@@ -335,7 +340,7 @@ export default function ClubHomeScreen() {
 
             <View style={styles.quickGrid}>
               <TouchableOpacity
-                style={styles.quickCard}
+                style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
                 onPress={() => router.push('/club-portal/tournaments' as any)}
                 activeOpacity={0.8}
                 accessibilityLabel="Tournaments"
@@ -344,13 +349,18 @@ export default function ClubHomeScreen() {
                   <Trophy size={18} color="#0D9488" strokeWidth={2.2} />
                 </View>
                 <View style={styles.quickLabelRow}>
-                  <AppText style={styles.quickLabel}>Tournaments</AppText>
-                  <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+                  <AppText
+                    numberOfLines={1}
+                    style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+                  >
+                    Tournaments
+                  </AppText>
+                  <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.quickCard}
+                style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
                 onPress={() => router.push('/club-portal/leagues' as any)}
                 activeOpacity={0.8}
                 accessibilityLabel="Leagues"
@@ -359,13 +369,18 @@ export default function ClubHomeScreen() {
                   <Medal size={18} color="#D97706" strokeWidth={2.2} />
                 </View>
                 <View style={styles.quickLabelRow}>
-                  <AppText style={styles.quickLabel}>Leagues</AppText>
-                  <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+                  <AppText
+                    numberOfLines={1}
+                    style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+                  >
+                    Leagues
+                  </AppText>
+                  <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.quickCard}
+                style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
                 onPress={() => router.push('/club-portal/tournaments?create=true' as any)}
                 activeOpacity={0.8}
                 accessibilityLabel="New Tournament"
@@ -374,13 +389,18 @@ export default function ClubHomeScreen() {
                   <Plus size={18} color="#18794E" strokeWidth={2.2} />
                 </View>
                 <View style={styles.quickLabelRow}>
-                  <AppText style={styles.quickLabel}>New Tourney</AppText>
-                  <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+                  <AppText
+                    numberOfLines={1}
+                    style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+                  >
+                    New Tourney
+                  </AppText>
+                  <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.quickCard}
+                style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
                 onPress={() => router.push('/club-portal/leagues?create=true' as any)}
                 activeOpacity={0.8}
                 accessibilityLabel="New League"
@@ -389,13 +409,18 @@ export default function ClubHomeScreen() {
                   <LayoutGrid size={18} color="#7C3AED" strokeWidth={2.2} />
                 </View>
                 <View style={styles.quickLabelRow}>
-                  <AppText style={styles.quickLabel}>New League</AppText>
-                  <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+                  <AppText
+                    numberOfLines={1}
+                    style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+                  >
+                    New League
+                  </AppText>
+                  <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
                 </View>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.quickCard}
+                style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
                 onPress={() => router.push('/club-portal/profile' as any)}
                 activeOpacity={0.8}
                 accessibilityLabel="Profile"
@@ -404,8 +429,13 @@ export default function ClubHomeScreen() {
                   <User size={18} color="#DB2777" strokeWidth={2.2} />
                 </View>
                 <View style={styles.quickLabelRow}>
-                  <AppText style={styles.quickLabel}>Profile</AppText>
-                  <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+                  <AppText
+                    numberOfLines={1}
+                    style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+                  >
+                    Profile
+                  </AppText>
+                  <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
                 </View>
               </TouchableOpacity>
             </View>
@@ -568,7 +598,7 @@ export default function ClubHomeScreen() {
         <View style={styles.quickGrid}>
           {/* 1. Members */}
           <TouchableOpacity
-            style={styles.quickCard}
+            style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
             onPress={() => router.push('/club-portal/members' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Members"
@@ -577,14 +607,19 @@ export default function ClubHomeScreen() {
               <Users size={18} color="#18794E" strokeWidth={2.2} />
             </View>
             <View style={styles.quickLabelRow}>
-              <AppText style={styles.quickLabel}>Members</AppText>
-              <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+              <AppText
+                numberOfLines={1}
+                style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+              >
+                Members
+              </AppText>
+              <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
             </View>
           </TouchableOpacity>
 
           {/* 2. Courts */}
           <TouchableOpacity
-            style={styles.quickCard}
+            style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
             onPress={() => router.push('/club-portal/courts' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Courts"
@@ -593,14 +628,19 @@ export default function ClubHomeScreen() {
               <LayoutGrid size={18} color="#1E40AF" strokeWidth={2.2} />
             </View>
             <View style={styles.quickLabelRow}>
-              <AppText style={styles.quickLabel}>Courts</AppText>
-              <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+              <AppText
+                numberOfLines={1}
+                style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+              >
+                Courts
+              </AppText>
+              <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
             </View>
           </TouchableOpacity>
 
           {/* 3. Bookings */}
           <TouchableOpacity
-            style={styles.quickCard}
+            style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
             onPress={() => router.push('/club-portal/bookings' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Bookings"
@@ -609,14 +649,19 @@ export default function ClubHomeScreen() {
               <CalendarDays size={18} color="#D97706" strokeWidth={2.2} />
             </View>
             <View style={styles.quickLabelRow}>
-              <AppText style={styles.quickLabel}>Bookings</AppText>
-              <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+              <AppText
+                numberOfLines={1}
+                style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+              >
+                Bookings
+              </AppText>
+              <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
             </View>
           </TouchableOpacity>
 
           {/* 4. Memberships */}
           <TouchableOpacity
-            style={styles.quickCard}
+            style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
             onPress={() => router.push('/club-portal/memberships' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Memberships"
@@ -625,14 +670,19 @@ export default function ClubHomeScreen() {
               <Crown size={18} color="#7C3AED" strokeWidth={2.2} />
             </View>
             <View style={styles.quickLabelRow}>
-              <AppText style={styles.quickLabel}>Memberships</AppText>
-              <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+              <AppText
+                numberOfLines={1}
+                style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+              >
+                Memberships
+              </AppText>
+              <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
             </View>
           </TouchableOpacity>
 
           {/* 5. Events */}
           <TouchableOpacity
-            style={styles.quickCard}
+            style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
             onPress={() => router.push('/club-portal/events' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Events"
@@ -641,14 +691,19 @@ export default function ClubHomeScreen() {
               <CalendarHeart size={18} color="#DB2777" strokeWidth={2.2} />
             </View>
             <View style={styles.quickLabelRow}>
-              <AppText style={styles.quickLabel}>Events</AppText>
-              <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+              <AppText
+                numberOfLines={1}
+                style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+              >
+                Events
+              </AppText>
+              <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
             </View>
           </TouchableOpacity>
 
           {/* 6. Tournaments */}
           <TouchableOpacity
-            style={styles.quickCard}
+            style={[styles.quickCard, useTwoColQuickGrid && styles.quickCardTwoCol]}
             onPress={() => router.push('/club-portal/tournaments' as any)}
             activeOpacity={0.8}
             accessibilityLabel="Tournaments"
@@ -657,8 +712,13 @@ export default function ClubHomeScreen() {
               <Trophy size={18} color="#0D9488" strokeWidth={2.2} />
             </View>
             <View style={styles.quickLabelRow}>
-              <AppText style={styles.quickLabel}>Tournaments</AppText>
-              <ChevronRight size={13} color="#9CAAA5" strokeWidth={2} />
+              <AppText
+                numberOfLines={1}
+                style={[styles.quickLabel, isCompactQuickLabel && styles.quickLabelCompact]}
+              >
+                Tournaments
+              </AppText>
+              <ChevronRight size={12} color="#9CAAA5" strokeWidth={2} style={styles.quickChevron} />
             </View>
           </TouchableOpacity>
         </View>
@@ -1002,21 +1062,22 @@ const styles = StyleSheet.create({
     color: '#176B57',
   },
 
-  // Quick Actions Grid (2 rows × 3 cols)
+  // Quick Actions Grid (3 cols >= 370px, 2 cols on ultra-narrow < 370px)
   quickGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    gap: 8,
   },
   quickCard: {
-    flexBasis: '30%',
+    flexBasis: '31%',
     flexGrow: 1,
-    minWidth: 96,
+    minWidth: 0,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     borderColor: '#E5EFE9',
     borderWidth: 1,
-    padding: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
     justifyContent: 'space-between',
     minHeight: 88,
     shadowColor: '#102F2B',
@@ -1024,6 +1085,10 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 3,
     elevation: 1.5,
+  },
+  quickCardTwoCol: {
+    flexBasis: '47%',
+    paddingHorizontal: 12,
   },
   quickIconBox: {
     width: 36,
@@ -1038,12 +1103,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 2,
+    minWidth: 0,
   },
   quickLabel: {
     flex: 1,
+    minWidth: 0,
     fontSize: 12,
     fontWeight: '600',
     color: '#12231E',
+    ...(Platform.OS === 'web' ? ({ whiteSpace: 'nowrap' } as any) : {}),
+  },
+  quickLabelCompact: {
+    fontSize: 11.5,
+  },
+  quickChevron: {
+    flexShrink: 0,
   },
 
   // 5. Today's Schedule Card

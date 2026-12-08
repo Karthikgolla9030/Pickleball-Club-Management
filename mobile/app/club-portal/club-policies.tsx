@@ -34,10 +34,11 @@ import {
 } from 'lucide-react-native';
 
 import {
-  AppHeader,
   AppText,
+  PortalSectionHeader,
   Screen,
   SearchInput,
+  SECTION_HEADER_CONTENT_GAP,
   SelectPickerInput,
   SelectPickerOption,
 } from '@/components';
@@ -90,7 +91,9 @@ export default function ClubPoliciesScreen() {
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = windowWidth >= 768;
+  const isUltraNarrow = windowWidth < 360;
   const wrapStatusTabs = windowWidth < 365;
+  const isCompactTabWidth = windowWidth < 410;
 
   const { clubId } = useActiveClub();
   const permissions = usePermission();
@@ -439,10 +442,12 @@ export default function ClubPoliciesScreen() {
   if (!permissions.canManagePolicies) {
     return (
       <Screen safeArea edges={['left', 'right']}>
-        <AppHeader
+        <PortalSectionHeader
           title="Club Policies"
           showBack
+          showMenu={false}
           fallbackRoute="/club-portal/settings"
+          bottomGap
         />
         <View style={styles.emptyBox}>
           <ShieldAlert size={28} color="#B45309" />
@@ -459,11 +464,30 @@ export default function ClubPoliciesScreen() {
 
   return (
     <Screen safeArea edges={['left', 'right']}>
-      <AppHeader
+      <PortalSectionHeader
         title="Club Policies"
         showBack
         showMenu={false}
         fallbackRoute="/club-portal/settings"
+        rightElement={
+          <TouchableOpacity
+            style={[styles.headerAddBtn, isUltraNarrow && styles.headerAddBtnCompact]}
+            onPress={openCreatePolicy}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Add Policy"
+          >
+            <Plus size={14} color="#FFFFFF" strokeWidth={2.5} />
+            <AppText
+              style={[
+                styles.headerAddBtnText,
+                isUltraNarrow && styles.headerAddBtnTextCompact,
+              ]}
+            >
+              Add Policy
+            </AppText>
+          </TouchableOpacity>
+        }
       />
 
       <ScrollView
@@ -482,20 +506,6 @@ export default function ClubPoliciesScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.innerContainer}>
-          {/* Single Primary Action aligned neatly right below header */}
-          <View style={styles.topActionRow}>
-            <TouchableOpacity
-              style={styles.addPolicyBtn}
-              onPress={openCreatePolicy}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Add Policy"
-            >
-              <Plus size={15} color="#FFFFFF" strokeWidth={2.4} />
-              <AppText style={styles.addPolicyBtnText}>Add Policy</AppText>
-            </TouchableOpacity>
-          </View>
-
           {feedbackMessage ? (
             <View style={styles.toastBanner}>
               <CheckCircle2 size={15} color="#15803D" />
@@ -511,6 +521,7 @@ export default function ClubPoliciesScreen() {
               onClear={() => setSearchQuery('')}
               placeholder="Search policies by title or category..."
               containerStyle={styles.searchContainer}
+              inputStyle={isUltraNarrow ? styles.searchInputCompact : undefined}
               clearAccessibilityLabel="Clear policy search"
             />
 
@@ -540,6 +551,7 @@ export default function ClubPoliciesScreen() {
                     <AppText
                       style={[
                         styles.statusTabText,
+                        isCompactTabWidth && styles.statusTabTextCompact,
                         active && styles.statusTabTextActive,
                       ]}
                       numberOfLines={1}
@@ -805,32 +817,36 @@ export default function ClubPoliciesScreen() {
 const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: Spacing[4],
-    paddingTop: 12,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
   },
   innerContainer: {
     width: '100%',
     maxWidth: 820,
     alignSelf: 'center',
-    gap: 12,
+    gap: 14,
   },
-  topActionRow: {
+  headerAddBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: '#176B57',
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 17,
   },
-  addPolicyBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.brand.primary,
-    height: 38,
-    paddingHorizontal: 14,
-    borderRadius: 10,
+  headerAddBtnCompact: {
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 16,
   },
-  addPolicyBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
+  headerAddBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
     color: '#FFFFFF',
+  },
+  headerAddBtnTextCompact: {
+    fontSize: 12,
   },
   toastBanner: {
     flexDirection: 'row',
@@ -850,25 +866,29 @@ const styles = StyleSheet.create({
     color: '#166534',
   },
   filtersCard: {
-    backgroundColor: Colors.surface.default,
-    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E1ECE6',
-    padding: 12,
-    gap: 10,
+    borderColor: '#E2E8F0',
+    padding: 14,
+    gap: 12,
+    ...Shadows.sm,
   },
   searchContainer: {
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: '#F6FAF8',
+    height: 44,
+    borderRadius: 11,
+    backgroundColor: '#F8FAF9',
     borderWidth: 1,
     borderColor: '#DCE8E2',
     paddingHorizontal: 12,
   },
+  searchInputCompact: {
+    fontSize: 11.5,
+  },
   statusTrack: {
     flexDirection: 'row',
-    backgroundColor: '#EAF2ED',
-    borderRadius: 10,
+    backgroundColor: '#EEF4F0',
+    borderRadius: 11,
     padding: 3,
     gap: 3,
   },
@@ -876,8 +896,8 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   statusTab: {
-    height: 32,
-    borderRadius: 7.5,
+    height: 34,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 6,
@@ -885,7 +905,7 @@ const styles = StyleSheet.create({
   statusTabFlex: {
     flexGrow: 1,
     flexShrink: 0,
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
   },
   statusTabWrap: {
     flexBasis: '48.5%',
@@ -898,11 +918,14 @@ const styles = StyleSheet.create({
   statusTabText: {
     fontSize: 12,
     fontWeight: '500',
-    color: Colors.text.secondary,
+    color: '#475569',
+  },
+  statusTabTextCompact: {
+    fontSize: 11.5,
   },
   statusTabTextActive: {
-    color: Colors.brand.primaryDark,
-    fontWeight: '600',
+    color: '#0F2E28',
+    fontWeight: '700',
   },
   categoryRow: {
     flexDirection: 'row',
@@ -914,9 +937,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   resetCatBtn: {
-    height: 46,
+    height: 44,
     paddingHorizontal: 14,
-    borderRadius: 12,
+    borderRadius: 11,
     borderWidth: 1,
     borderColor: '#DCE8E2',
     backgroundColor: '#F8FBFA',
@@ -926,52 +949,53 @@ const styles = StyleSheet.create({
   resetCatText: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: Colors.brand.primary,
+    color: '#176B57',
   },
   loadingCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E1ECE6',
+    borderColor: '#E2E8F0',
     padding: 28,
     alignItems: 'center',
     gap: 8,
   },
   loadingText: {
     fontSize: 13,
-    color: Colors.text.secondary,
+    color: '#64748B',
   },
   emptyBox: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E1ECE6',
-    paddingVertical: 26,
-    paddingHorizontal: 20,
+    borderColor: '#E2E8F0',
+    paddingVertical: 30,
+    paddingHorizontal: 22,
     alignItems: 'center',
     gap: 8,
+    ...Shadows.sm,
   },
   emptyIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#E7F5EE',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#E6F4EA',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+    marginBottom: 4,
   },
   emptyTitle: {
-    fontSize: 15.5,
+    fontSize: 16,
     fontWeight: '700',
-    color: Colors.text.primary,
+    color: '#0F2E28',
     textAlign: 'center',
   },
   emptySubtitle: {
     fontSize: 13,
     lineHeight: 19,
-    color: Colors.text.secondary,
+    color: '#64748B',
     textAlign: 'center',
-    maxWidth: 380,
+    maxWidth: 360,
   },
   emptySecondaryBtn: {
     marginTop: 6,
@@ -985,17 +1009,17 @@ const styles = StyleSheet.create({
   emptySecondaryBtnText: {
     fontSize: 13,
     fontWeight: '600',
-    color: Colors.brand.primary,
+    color: '#176B57',
   },
   listStack: {
     gap: 12,
   },
   policyCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E1ECE6',
-    padding: 15,
+    borderColor: '#E2E8F0',
+    padding: 16,
     gap: 10,
     ...Shadows.sm,
   },

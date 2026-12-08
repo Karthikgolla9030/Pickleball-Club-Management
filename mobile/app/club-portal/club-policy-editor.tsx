@@ -20,9 +20,14 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Send, ShieldAlert } from 'lucide-react-native';
+import { Send, ShieldAlert } from 'lucide-react-native';
 
-import { AppHeader, AppText, Screen } from '@/components';
+import {
+  AppText,
+  PortalSectionHeader,
+  Screen,
+  SECTION_HEADER_CONTENT_GAP,
+} from '@/components';
 import { ClubPolicyForm } from '@/components/club-policies/ClubPolicyForm';
 import { ClubPolicyConfirmModal } from '@/components/club-policies/ClubPolicyReaderAndHistoryModal';
 import {
@@ -89,12 +94,6 @@ export default function ClubPolicyEditorScreen() {
     createMutation.isPending || updateMutation.isPending || publishMutation.isPending;
 
   const isEditing = Boolean(resolvedPolicyId);
-  const isEditingPublishedWithoutDraft = Boolean(
-    existingPolicy &&
-      existingPolicy.status === 'published' &&
-      !existingPolicy.has_unpublished_draft
-  );
-
   const navigateBack = () => {
     safeGoBack(router, '/club-portal/club-policies');
   };
@@ -225,10 +224,12 @@ export default function ClubPolicyEditorScreen() {
   if (!permissions.canManagePolicies) {
     return (
       <Screen safeArea edges={['left', 'right']}>
-        <AppHeader
+        <PortalSectionHeader
           title="Club Policies"
           showBack
+          showMenu={false}
           fallbackRoute="/club-portal/club-policies"
+          bottomGap
         />
         <View style={styles.restrictedBox}>
           <ShieldAlert size={28} color="#B45309" />
@@ -243,33 +244,14 @@ export default function ClubPolicyEditorScreen() {
 
   return (
     <Screen safeArea edges={['left', 'right']} style={styles.screenRoot}>
-      {/* Compact Sticky Header */}
-      <View style={[styles.stickyHeader, { paddingTop: insets.top + 8 }]}>
-        <View style={styles.headerInner}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={navigateBack}
-            disabled={isSubmitting}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Back to Club Policies"
-          >
-            <ArrowLeft size={21} color={Colors.text.primary} strokeWidth={2.1} />
-          </TouchableOpacity>
-          <View style={styles.headerTextCol}>
-            <AppText style={styles.headerTitle} numberOfLines={1}>
-              {isEditing ? 'Edit Club Policy' : 'Create Club Policy'}
-            </AppText>
-            <AppText style={styles.headerSubtitle} numberOfLines={2}>
-              {isEditingPublishedWithoutDraft
-                ? 'Saving edits stages a new Draft version without altering the active policy.'
-                : existingPolicy?.has_unpublished_draft
-                  ? 'Updating staged Draft changes.'
-                  : 'Write terms, choose applicability, then save as draft or publish.'}
-            </AppText>
-          </View>
-        </View>
-      </View>
+      {/* Standardized Title-Only Section Header matching Tournament & League pages */}
+      <PortalSectionHeader
+        title={isEditing ? 'Edit Club Policy' : 'Create Club Policy'}
+        showBack
+        showMenu={false}
+        onBack={navigateBack}
+        fallbackRoute="/club-portal/club-policies"
+      />
 
       {/* Scrollable Editor Workspace */}
       <KeyboardAvoidingView
@@ -323,12 +305,16 @@ export default function ClubPolicyEditorScreen() {
               style={[styles.cancelBtn, isCompactWidth && styles.footerBtnCompact]}
               onPress={navigateBack}
               disabled={isSubmitting}
+              activeOpacity={0.8}
               accessibilityRole="button"
+              accessibilityLabel="Cancel"
             >
-              <AppText style={styles.cancelBtnText}>Cancel</AppText>
+              <AppText style={[styles.cancelBtnText, isCompactWidth && styles.footerBtnTextCompact]}>
+                Cancel
+              </AppText>
             </TouchableOpacity>
 
-            <View style={styles.footerPrimaryGroup}>
+            <View style={[styles.footerPrimaryGroup, isCompactWidth && styles.footerPrimaryGroupCompact]}>
               <TouchableOpacity
                 style={[
                   styles.draftBtn,
@@ -337,12 +323,16 @@ export default function ClubPolicyEditorScreen() {
                 ]}
                 onPress={handleSaveDraft}
                 disabled={isSubmitting}
+                activeOpacity={0.8}
                 accessibilityRole="button"
+                accessibilityLabel="Save Draft"
               >
                 {createMutation.isPending || updateMutation.isPending ? (
-                  <ActivityIndicator size="small" color={Colors.brand.primary} />
+                  <ActivityIndicator size="small" color="#176B57" />
                 ) : (
-                  <AppText style={styles.draftBtnText}>Save Draft</AppText>
+                  <AppText style={[styles.draftBtnText, isCompactWidth && styles.footerBtnTextCompact]}>
+                    Save Draft
+                  </AppText>
                 )}
               </TouchableOpacity>
 
@@ -354,10 +344,14 @@ export default function ClubPolicyEditorScreen() {
                 ]}
                 onPress={handleRequestPublish}
                 disabled={isSubmitting}
+                activeOpacity={0.85}
                 accessibilityRole="button"
+                accessibilityLabel="Publish"
               >
-                <Send size={13} color="#FFFFFF" strokeWidth={2.2} />
-                <AppText style={styles.publishBtnText}>Publish</AppText>
+                <Send size={isCompactWidth ? 12 : 13} color="#FFFFFF" strokeWidth={2.2} />
+                <AppText style={[styles.publishBtnText, isCompactWidth && styles.footerBtnTextCompact]}>
+                  Publish
+                </AppText>
               </TouchableOpacity>
             </View>
           </View>
@@ -383,49 +377,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background.primary,
   },
-  stickyHeader: {
-    backgroundColor: '#FFFFFF',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E1ECE6',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-  },
-  headerInner: {
-    width: '100%',
-    maxWidth: 740,
-    alignSelf: 'center',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    borderColor: '#E1ECE6',
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  headerTextCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.text.primary,
-    letterSpacing: -0.2,
-  },
-  headerSubtitle: {
-    fontSize: 12.5,
-    fontWeight: '400',
-    color: Colors.text.secondary,
-    lineHeight: 17,
-  },
   keyboardWrap: {
     flex: 1,
   },
@@ -434,8 +385,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 28,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
+    paddingBottom: 32,
   },
   innerContainer: {
     width: '100%',
@@ -455,9 +406,17 @@ const styles = StyleSheet.create({
   stickyFooter: {
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#E1ECE6',
+    borderTopColor: '#E2E8F0',
     paddingTop: 12,
     paddingHorizontal: 16,
+    ...Platform.select({
+      web: {
+        boxShadow: '0 -2px 8px rgba(15, 46, 40, 0.04)',
+      },
+      default: {
+        elevation: 6,
+      },
+    }),
   },
   footerInner: {
     width: '100%',
@@ -466,7 +425,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 10,
   },
   footerInnerCompact: {
     gap: 6,
@@ -475,13 +434,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
+  },
+  footerPrimaryGroupCompact: {
+    gap: 6,
   },
   cancelBtn: {
-    minHeight: 42,
-    paddingHorizontal: 14,
-    borderRadius: Radius.lg,
+    height: 42,
+    paddingHorizontal: 15,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: '#D7E3DC',
+    borderColor: '#CBD5E1',
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
@@ -489,14 +452,14 @@ const styles = StyleSheet.create({
   cancelBtnText: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: Colors.text.secondary,
+    color: '#475569',
   },
   draftBtn: {
-    minHeight: 42,
-    paddingHorizontal: 14,
-    borderRadius: Radius.lg,
+    height: 42,
+    paddingHorizontal: 15,
+    borderRadius: 11,
     borderWidth: 1.5,
-    borderColor: Colors.brand.primary,
+    borderColor: '#176B57',
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
@@ -504,17 +467,17 @@ const styles = StyleSheet.create({
   draftBtnText: {
     fontSize: 13.5,
     fontWeight: '600',
-    color: Colors.brand.primary,
+    color: '#176B57',
   },
   publishBtn: {
-    minHeight: 42,
+    height: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 16,
-    borderRadius: Radius.lg,
-    backgroundColor: Colors.brand.primary,
+    paddingHorizontal: 17,
+    borderRadius: 11,
+    backgroundColor: '#176B57',
   },
   publishBtnText: {
     fontSize: 13.5,
@@ -522,7 +485,12 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   footerBtnCompact: {
+    height: 40,
     paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  footerBtnTextCompact: {
+    fontSize: 12.5,
   },
   btnDisabled: {
     opacity: 0.65,

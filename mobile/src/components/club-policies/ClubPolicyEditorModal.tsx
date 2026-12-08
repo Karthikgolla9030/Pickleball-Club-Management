@@ -97,13 +97,15 @@ export function ClubPolicyEditorModal({
               <AppText style={styles.headerTitle}>
                 {editingPolicy ? 'Edit Club Policy' : 'Create Club Policy'}
               </AppText>
-              <AppText style={styles.headerSubtitle}>
-                {isEditingPublishedWithoutDraft
-                  ? 'Edits create a new Draft version without altering the active published policy.'
-                  : editingPolicy?.has_unpublished_draft
-                    ? 'Updating staged Draft changes.'
-                    : 'Draft your policy rules or publish directly to players.'}
-              </AppText>
+              {isEditingPublishedWithoutDraft ? (
+                <AppText style={styles.headerSubtitle}>
+                  Edits create a new Draft version without altering the active published policy.
+                </AppText>
+              ) : editingPolicy?.has_unpublished_draft ? (
+                <AppText style={styles.headerSubtitle}>
+                  Updating staged Draft changes.
+                </AppText>
+              ) : null}
             </View>
             <TouchableOpacity
               onPress={onClose}
