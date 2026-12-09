@@ -172,13 +172,6 @@ export default function PlayerLeaguesScreen() {
       {/* Top Header with Hamburger Menu */}
       <PortalSectionHeader title="Leagues" />
 
-      {/* Subtitle / Intro Description directly below header */}
-      <View style={styles.introContainer}>
-        <AppText style={styles.introText}>
-          Discover leagues across all clubs. Track weekly standings and playoff brackets.
-        </AppText>
-      </View>
-
       {/* Search Input Bar */}
       <View style={styles.searchBarContainer}>
         <SearchInput
@@ -469,21 +462,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#F3F8F5',
     paddingBottom: 2,
   },
-  introContainer: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: SECTION_HEADER_CONTENT_GAP,
-    paddingBottom: Spacing.xs,
-    backgroundColor: '#F3F8F5',
-  },
-  introText: {
-    fontSize: 13,
-    color: '#4B6358',
-    lineHeight: 18,
-    fontWeight: '400',
-  },
   searchBarContainer: {
     paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.xs,
+    paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: Spacing.xs,
     backgroundColor: '#F3F8F5',
   },

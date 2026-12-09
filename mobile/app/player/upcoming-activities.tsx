@@ -20,9 +20,11 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   StyleSheet,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,18 +35,18 @@ import {
   Calendar,
   CalendarHeart,
   ChevronRight,
-  Clock,
   Compass,
+  Filter,
   GraduationCap,
-  MapPin,
-  Medal,
   RefreshCw,
   Sparkles,
   Tag,
   Trophy,
+  X,
 } from 'lucide-react-native';
+import { Medal } from 'lucide-react-native';
 
-import { PortalSectionHeader } from '@/components';
+import { PortalSectionHeader, SearchInput } from '@/components';
 import { AppText } from '@/components/AppText';
 import { useUpcomingActivities } from '@/hooks';
 import { Colors } from '@/theme';
@@ -111,7 +113,11 @@ function getActivityBadgeInfo(type: UpcomingActivityType) {
   }
 }
 
-function formatTournamentCardDate(startIso: string, endIso?: string | null): string {
+function formatActivitySchedule(
+  startIso: string,
+  endIso?: string | null,
+  activityType?: UpcomingActivityType
+): string {
   try {
     const s = new Date(startIso);
     if (isNaN(s.getTime())) return startIso;
@@ -120,6 +126,14 @@ function formatTournamentCardDate(startIso: string, endIso?: string | null): str
     const day = s.getDate();
     const month = s.toLocaleDateString('en-GB', { month: 'short' });
     const year = s.getFullYear();
+    const startDateStr = `${weekday}, ${day} ${month} ${year}`;
+
+    const formatTime = (d: Date) =>
+      d.toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
 
     if (endIso) {
       const e = new Date(endIso);
@@ -137,19 +151,59 @@ function formatTournamentCardDate(startIso: string, endIso?: string | null): str
           if (year === endYear) {
             return `${weekday}, ${day} ${month} – ${endWeekday}, ${endDay} ${endMonth} ${year}`;
           }
-          return `${weekday}, ${day} ${month} ${year} – ${endWeekday}, ${endDay} ${endMonth} ${endYear}`;
+          return `${startDateStr} – ${endWeekday}, ${endDay} ${endMonth} ${endYear}`;
+        }
+
+        if (activityType === 'event' || activityType === 'lesson') {
+          return `${startDateStr} · ${formatTime(s)} – ${formatTime(e)}`;
         }
       }
     }
 
-    return `${weekday}, ${day} ${month} ${year}`;
+    if (activityType === 'event' || activityType === 'lesson') {
+      return `${startDateStr} · ${formatTime(s)}`;
+    }
+
+    return startDateStr;
   } catch {
     return startIso;
   }
 }
 
-function formatActivitySchedule(startIso: string, endIso?: string | null): string {
-  return formatTournamentCardDate(startIso, endIso);
+function getStatusBadgeTheme(item: UpcomingActivityItem) {
+  if (item.is_registered) {
+    return { bg: '#DCFCE7', text: '#15803D', label: 'Registered' };
+  }
+  const st = (item.status || '').toLowerCase();
+  const lbl = (item.status_label || '').toLowerCase();
+  if (st === 'in_progress' || st === 'playoffs' || lbl.includes('progress') || lbl.includes('playoff')) {
+    return { bg: '#CCFBF1', text: '#0F766E', label: item.status_label };
+  }
+  if (lbl === 'full' || lbl.includes('waitlist') || lbl.includes('opens soon')) {
+    return { bg: '#FEF3C7', text: '#B45309', label: item.status_label };
+  }
+  if (st === 'registration_closed' || st === 'completed' || lbl.includes('closed')) {
+    return { bg: '#F1F5F9', text: '#475569', label: item.status_label };
+  }
+  return { bg: '#E0F2FE', text: '#0369A1', label: item.status_label };
+}
+
+function shouldShowAvailableSpots(item: UpcomingActivityItem): boolean {
+  if (item.available_spots == null || item.available_spots <= 0) return false;
+  const st = (item.status || '').toLowerCase();
+  const lbl = (item.status_label || '').toLowerCase();
+  if (
+    st === 'registration_closed' ||
+    st === 'in_progress' ||
+    st === 'playoffs' ||
+    st === 'completed' ||
+    lbl.includes('closed') ||
+    lbl.includes('progress') ||
+    lbl.includes('playoff')
+  ) {
+    return false;
+  }
+  return true;
 }
 
 const PAGE_SIZE = 25;
@@ -167,6 +221,12 @@ export default function PlayerUpcomingActivitiesScreen() {
   const [selectedFilter, setSelectedFilter] = useState<FilterType>(() =>
     isValidFilter(filterUrlParam) ? filterUrlParam : 'all'
   );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isFilterSheetVisible, setIsFilterSheetVisible] = useState(false);
+  const [draftFilter, setDraftFilter] = useState<FilterType>(() =>
+    isValidFilter(filterUrlParam) ? filterUrlParam : 'all'
+  );
+  const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const [limit, setLimit] = useState(PAGE_SIZE);
 
   useEffect(() => {
@@ -196,9 +256,46 @@ export default function PlayerUpcomingActivitiesScreen() {
 
   const handleFilterChange = (filter: FilterType) => {
     setSelectedFilter(filter);
+    setDraftFilter(filter);
     setLimit(PAGE_SIZE);
     router.setParams({ filter } as any);
   };
+
+  const handleOpenFilters = () => {
+    setDraftFilter(selectedFilter);
+    setIsFilterSheetVisible(true);
+  };
+
+  const handleApplyFilter = () => {
+    setIsFilterSheetVisible(false);
+    handleFilterChange(draftFilter);
+  };
+
+  const handleClearFilter = () => {
+    setDraftFilter('all');
+    setIsFilterSheetVisible(false);
+    handleFilterChange('all');
+  };
+
+  const handleResetAllFilters = () => {
+    setSearchQuery('');
+    handleClearFilter();
+  };
+
+  const filteredActivities = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return activities;
+    return activities.filter((item) => {
+      const titleMatch = (item.title || '').toLowerCase().includes(q);
+      const clubMatch = (item.club_name || '').toLowerCase().includes(q);
+      return titleMatch || clubMatch;
+    });
+  }, [activities, searchQuery]);
+
+  const hasActiveFilter = selectedFilter !== 'all';
+  const hasSearchOrFilter = Boolean(searchQuery.trim()) || hasActiveFilter;
+  const activeFilterLabel =
+    FILTER_OPTIONS.find((opt) => opt.key === selectedFilter)?.label || 'All';
 
   const handleLoadMore = () => {
     if (hasMore && !isFetching) {
@@ -248,17 +345,23 @@ export default function PlayerUpcomingActivitiesScreen() {
     ({ item }: { item: UpcomingActivityItem }) => {
       const badgeInfo = getActivityBadgeInfo(item.activity_type);
       const BadgeIcon = badgeInfo.icon;
-      const scheduleText =
-        item.activity_type === 'tournament'
-          ? formatTournamentCardDate(item.start_date, item.end_date)
-          : formatActivitySchedule(item.start_date, item.end_date);
+      const statusTheme = getStatusBadgeTheme(item);
+      const scheduleText = formatActivitySchedule(
+        item.start_date,
+        item.end_date,
+        item.activity_type
+      );
 
       const priceDisplay =
         item.price != null
           ? Number(item.price) === 0
             ? 'Free'
-            : formatCurrency(item.price)
+            : formatCurrency(item.price, item.currency || 'USD')
           : null;
+
+      const showSpots = shouldShowAvailableSpots(item);
+      const itemKey = `${item.activity_type}-${item.id}`;
+      const showImage = Boolean(item.image_url) && !imgErrors[itemKey];
 
       return (
         <Pressable
@@ -270,104 +373,92 @@ export default function PlayerUpcomingActivitiesScreen() {
           accessibilityRole="button"
           accessibilityLabel={`${item.title}, ${badgeInfo.label} hosted by ${item.club_name}`}
         >
-          {/* Activity Thumbnail or Branded Fallback */}
-          {item.image_url ? (
+          {/* Left: Compact Activity Thumbnail or Branded Fallback */}
+          {showImage ? (
             <Image
-              source={{ uri: resolveMediaUrl(item.image_url) }}
+              source={{ uri: resolveMediaUrl(item.image_url!) }}
               style={styles.cardThumbnail}
               resizeMode="cover"
+              onError={() => setImgErrors((prev) => ({ ...prev, [itemKey]: true }))}
             />
           ) : (
             <View style={[styles.cardThumbnailFallback, { backgroundColor: badgeInfo.bg }]}>
-              <BadgeIcon size={30} color={badgeInfo.color} strokeWidth={1.8} />
+              <BadgeIcon size={24} color={badgeInfo.color} strokeWidth={1.8} />
             </View>
           )}
 
-          {/* Activity Content */}
+          {/* Right: Structured Hierarchy */}
           <View style={styles.cardContentCol}>
-            {/* Badges Row */}
-            <View style={styles.cardBadgesRow}>
-              {/* Type Badge */}
+            {/* 1. Top Row: Category on left, Status aligned to right */}
+            <View style={styles.cardTopRow}>
               <View style={[styles.typeBadge, { backgroundColor: badgeInfo.bg, borderColor: badgeInfo.border }]}>
-                <BadgeIcon size={11} color={badgeInfo.color} strokeWidth={2.2} style={{ marginRight: 3.5 }} />
-                <AppText style={[styles.typeBadgeText, { color: badgeInfo.color }]}>
+                <BadgeIcon size={10.5} color={badgeInfo.color} strokeWidth={2.2} style={styles.badgeIcon} />
+                <AppText style={[styles.typeBadgeText, { color: badgeInfo.color }]} numberOfLines={1}>
                   {badgeInfo.label}
                 </AppText>
               </View>
 
-              {/* Status Badge */}
-              <View
-                style={[
-                  styles.statusBadge,
-                  item.is_registered ? styles.statusBadgeRegistered : styles.statusBadgeOpen,
-                ]}
-              >
+              <View style={[styles.statusBadge, { backgroundColor: statusTheme.bg }]}>
                 <AppText
-                  style={[
-                    styles.statusBadgeText,
-                    item.is_registered ? styles.statusTextRegistered : styles.statusTextOpen,
-                  ]}
+                  style={[styles.statusBadgeText, { color: statusTheme.text }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
-                  {item.is_registered ? 'Registered' : item.status_label}
+                  {statusTheme.label}
                 </AppText>
               </View>
-
-              {/* Format Badge (if present) */}
-              {item.format_label && (
-                <View style={styles.formatBadge}>
-                  <AppText style={styles.formatBadgeText} numberOfLines={1}>
-                    {item.format_label}
-                  </AppText>
-                </View>
-              )}
             </View>
 
-            {/* Title */}
-            <AppText style={styles.cardTitle} numberOfLines={3}>
+            {/* 2. Main Title */}
+            <AppText style={styles.cardTitle}>
               {item.title}
             </AppText>
 
-            {/* Date & Time */}
-            <View style={styles.metaRow}>
-              <Calendar size={13} color="#527068" strokeWidth={1.9} />
-              <AppText style={styles.metaText} numberOfLines={1}>
-                {scheduleText}
-              </AppText>
-            </View>
+            {/* 3. Supporting Information: Date/Time & Club Name */}
+            <View style={styles.metaStack}>
+              <View style={styles.metaRow}>
+                <Calendar size={13} color="#64748B" strokeWidth={1.9} style={styles.metaIcon} />
+                <AppText style={styles.metaText}>
+                  {scheduleText}
+                </AppText>
+              </View>
 
-            {/* Hosting Club */}
-            <View style={styles.metaRow}>
-              <Building2 size={13} color="#527068" strokeWidth={1.9} />
-              <AppText style={styles.metaText} numberOfLines={1}>
-                {item.club_name}
-              </AppText>
-            </View>
-
-            {/* Footer Row: Pricing & Available Spots */}
-            <View style={styles.footerRow}>
-              {priceDisplay ? (
-                <View style={styles.pricePill}>
-                  <Tag size={11} color="#0E5E4C" strokeWidth={2} style={{ marginRight: 3 }} />
-                  <AppText style={styles.priceText}>{priceDisplay}</AppText>
+              {item.club_name ? (
+                <View style={styles.metaRow}>
+                  <Building2 size={13} color="#64748B" strokeWidth={1.9} style={styles.metaIcon} />
+                  <AppText style={styles.metaText}>
+                    {item.club_name}
+                  </AppText>
                 </View>
               ) : null}
-
-              {item.available_spots != null ? (
-                <AppText style={styles.spotsText}>
-                  {item.available_spots > 0 ? `${item.available_spots} spots available` : 'Full / Waitlist'}
-                </AppText>
-              ) : null}
             </View>
-          </View>
 
-          {/* Right Chevron */}
-          <View style={styles.chevronCol}>
-            <ChevronRight size={20} color="#94A3B8" strokeWidth={2} />
+            {/* 4. Bottom Row: Price, Remaining Spots (when meaningful), and subtle chevron */}
+            <View style={styles.footerRow}>
+              <View style={styles.footerLeftGroup}>
+                {priceDisplay ? (
+                  <View style={styles.pricePill}>
+                    <Tag size={11} color="#0E5E4C" strokeWidth={2} style={styles.priceIcon} />
+                    <AppText style={styles.priceText} numberOfLines={1}>
+                      {priceDisplay}
+                    </AppText>
+                  </View>
+                ) : null}
+
+                {showSpots ? (
+                  <AppText style={styles.spotsText} numberOfLines={1}>
+                    {`${item.available_spots} ${item.available_spots === 1 ? 'spot' : 'spots'} available`}
+                  </AppText>
+                ) : null}
+              </View>
+
+              <ChevronRight size={18} color="#94A3B8" strokeWidth={2} style={styles.chevronIcon} />
+            </View>
           </View>
         </Pressable>
       );
     },
-    [handleActivityPress]
+    [handleActivityPress, imgErrors]
   );
 
   return (
@@ -375,33 +466,46 @@ export default function PlayerUpcomingActivitiesScreen() {
       {/* ─── Shared Player Header with Hamburger Menu ──────────────── */}
       <PortalSectionHeader title="Upcoming Activities" bottomGap />
 
-      {/* ─── Filter Bar ────────────────────────────────────────────── */}
-      <View style={styles.filterBarContainer}>
-        <View style={styles.filterBarRow}>
-          {FILTER_OPTIONS.map((opt) => {
-            const isSelected = selectedFilter === opt.key;
-            return (
-              <Pressable
-                key={opt.key}
-                style={[
-                  styles.filterPill,
-                  isSelected && styles.filterPillActive,
-                ]}
-                onPress={() => handleFilterChange(opt.key)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isSelected }}
-              >
-                <AppText
-                  style={[
-                    styles.filterPillText,
-                    isSelected && styles.filterPillTextActive,
-                  ]}
-                >
-                  {opt.label}
-                </AppText>
-              </Pressable>
-            );
-          })}
+      {/* ─── Search & Filter Row ───────────────────────────────────── */}
+      <View style={styles.searchFilterBar}>
+        <View style={styles.searchFilterInner}>
+          <SearchInput
+            containerStyle={styles.searchInputContainer}
+            inputStyle={styles.searchInputText}
+            iconSize={16}
+            iconColor="#64748B"
+            iconStyle={styles.searchIcon}
+            clearIconSize={15}
+            clearIconColor="#64748B"
+            placeholder="Search activities or club..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            accessibilityLabel="Search upcoming activities"
+            clearAccessibilityLabel="Clear activity search"
+          />
+
+          <TouchableOpacity
+            style={[styles.filterButton, hasActiveFilter && styles.filterButtonActive]}
+            onPress={handleOpenFilters}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={
+              hasActiveFilter ? `Filter activities (${activeFilterLabel})` : 'Filter activities'
+            }
+          >
+            <Filter
+              size={15}
+              color={hasActiveFilter ? '#FFFFFF' : '#0D5C46'}
+              strokeWidth={2}
+            />
+            <AppText
+              style={[styles.filterButtonText, hasActiveFilter && styles.filterButtonTextActive]}
+              numberOfLines={1}
+            >
+              {hasActiveFilter ? activeFilterLabel : 'Filters'}
+            </AppText>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -423,29 +527,33 @@ export default function PlayerUpcomingActivitiesScreen() {
             <AppText style={styles.retryButtonText}>Try Again</AppText>
           </Pressable>
         </View>
-      ) : activities.length === 0 ? (
+      ) : filteredActivities.length === 0 ? (
         <View style={styles.emptyContainer}>
           <View style={styles.emptyIconPill}>
             <Compass size={36} color="#176B57" strokeWidth={1.7} />
           </View>
-          <AppText style={styles.emptyTitle}>No Upcoming Activities Found</AppText>
-          <AppText style={styles.emptySubtitle}>
-            {selectedFilter !== 'all'
-              ? `There are currently no active upcoming ${selectedFilter}s scheduled.`
-              : 'Clubs will publish upcoming tournaments, leagues, events, and lessons soon. Check back shortly!'}
+          <AppText style={styles.emptyTitle}>
+            {hasSearchOrFilter ? 'No Matching Activities' : 'No Upcoming Activities Found'}
           </AppText>
-          {selectedFilter !== 'all' && (
+          <AppText style={styles.emptySubtitle}>
+            {searchQuery.trim()
+              ? 'No upcoming activities match your search or category filter. Try adjusting your search or filter.'
+              : hasActiveFilter
+                ? `There are currently no active upcoming ${activeFilterLabel.toLowerCase()} scheduled.`
+                : 'Clubs will publish upcoming tournaments, leagues, events, and lessons soon. Check back shortly!'}
+          </AppText>
+          {hasSearchOrFilter && (
             <Pressable
               style={styles.resetFilterButton}
-              onPress={() => handleFilterChange('all')}
+              onPress={handleResetAllFilters}
             >
-              <AppText style={styles.resetFilterText}>Show All Activities</AppText>
+              <AppText style={styles.resetFilterText}>Clear Search & Filters</AppText>
             </Pressable>
           )}
         </View>
       ) : (
         <FlatList
-          data={activities}
+          data={filteredActivities}
           renderItem={renderActivityCard}
           keyExtractor={(item) => `${item.activity_type}-${item.id}`}
           contentContainerStyle={[
@@ -467,7 +575,7 @@ export default function PlayerUpcomingActivitiesScreen() {
                   <AppText style={styles.loadMoreText}>Load More Activities</AppText>
                 )}
               </Pressable>
-            ) : activities.length > 0 ? (
+            ) : filteredActivities.length > 0 ? (
               <View style={styles.endOfListIndicator}>
                 <AppText style={styles.endOfListText}>All upcoming activities loaded</AppText>
               </View>
@@ -476,7 +584,10 @@ export default function PlayerUpcomingActivitiesScreen() {
           refreshControl={
             <RefreshControl
               refreshing={isRefetching}
-              onRefresh={refetch}
+              onRefresh={() => {
+                setImgErrors({});
+                refetch();
+              }}
               tintColor="#176B57"
               colors={['#176B57']}
             />
@@ -484,6 +595,96 @@ export default function PlayerUpcomingActivitiesScreen() {
           showsVerticalScrollIndicator={false}
         />
       )}
+
+      {/* ─── Category Filter Panel ─────────────────────────────────── */}
+      <Modal
+        visible={isFilterSheetVisible}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setIsFilterSheetVisible(false)}
+      >
+        <View style={styles.sheetOverlay}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => setIsFilterSheetVisible(false)}
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+          >
+            <View style={styles.sheetHandle} />
+
+            <View style={styles.sheetHeader}>
+              <AppText style={styles.sheetTitle}>Filters</AppText>
+              <TouchableOpacity
+                onPress={() => setIsFilterSheetVisible(false)}
+                style={styles.sheetCloseBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityLabel="Close filters"
+                accessibilityRole="button"
+              >
+                <X size={18} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.sheetBody}>
+              <AppText style={styles.sheetSectionTitle}>Activity Category</AppText>
+              <View style={styles.sheetPillGrid}>
+                {FILTER_OPTIONS.map((opt) => {
+                  const isSelected = draftFilter === opt.key;
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
+                      style={[
+                        styles.sheetFilterPill,
+                        isSelected && styles.sheetFilterPillActive,
+                      ]}
+                      onPress={() => setDraftFilter(opt.key)}
+                      activeOpacity={0.75}
+                      accessibilityRole="radio"
+                      accessibilityLabel={opt.label}
+                      accessibilityState={{ selected: isSelected }}
+                    >
+                      <AppText
+                        style={[
+                          styles.sheetFilterPillText,
+                          isSelected && styles.sheetFilterPillTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.sheetActionsRow}>
+              <TouchableOpacity
+                style={styles.sheetClearActionBtn}
+                onPress={handleClearFilter}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel="Clear"
+              >
+                <AppText style={styles.sheetClearActionText}>Clear</AppText>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sheetApplyActionBtn}
+                onPress={handleApplyFilter}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Apply"
+              >
+                <AppText style={styles.sheetApplyActionText}>Apply</AppText>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -528,48 +729,76 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
 
-  // Filter Bar
-  filterBarContainer: {
-    backgroundColor: '#FFFFFF',
+  // Search & Filter Row
+  searchFilterBar: {
+    backgroundColor: '#F8FAF9',
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EDF2EF',
+    paddingTop: 12,
+    paddingBottom: 6,
   },
-  filterBarRow: {
+  searchFilterInner: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+    width: '100%',
+    maxWidth: 648,
+    alignSelf: 'center',
   },
-  filterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
+  searchInputContainer: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DCE5DF',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 42,
+  },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInputText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13.5,
+    color: '#0F172A',
+    paddingVertical: 0,
+  },
+  filterButton: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F3F6F5',
+    gap: 6,
+    height: 42,
+    paddingHorizontal: 13,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2ECE6',
+    borderColor: '#DCE5DF',
+    flexShrink: 0,
   },
-  filterPillActive: {
-    backgroundColor: '#176B57',
-    borderColor: '#176B57',
+  filterButtonActive: {
+    backgroundColor: '#114D3F',
+    borderColor: '#114D3F',
   },
-  filterPillText: {
-    fontSize: 12.5,
+  filterButtonText: {
+    fontSize: 13,
     fontWeight: '600',
-    color: '#475569',
+    color: '#0D5C46',
   },
-  filterPillTextActive: {
+  filterButtonTextActive: {
     color: '#FFFFFF',
-    fontWeight: '700',
   },
 
   // List
   listContent: {
     padding: 16,
-    gap: 14,
+    gap: 12,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
   },
 
   // Activity Card
@@ -578,134 +807,265 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 14,
-    alignItems: 'center',
+    alignItems: 'flex-start',
     borderWidth: 1,
-    borderColor: '#E2ECE6',
+    borderColor: '#E6EEE9',
     shadowColor: '#102B2A',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
-    gap: 14,
+    gap: 12,
   },
   cardPressed: {
-    opacity: 0.9,
+    opacity: 0.92,
     transform: [{ scale: 0.99 }],
   },
   cardThumbnail: {
-    width: 96,
-    height: 96,
+    width: 64,
+    height: 64,
     borderRadius: 12,
+    flexShrink: 0,
+    backgroundColor: '#EEF4F0',
   },
   cardThumbnailFallback: {
-    width: 96,
-    height: 96,
+    width: 64,
+    height: 64,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cardContentCol: {
     flex: 1,
-    gap: 3.5,
+    minWidth: 0,
   },
-  cardBadgesRow: {
+  cardTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     flexWrap: 'wrap',
     gap: 6,
-    marginBottom: 1,
+    marginBottom: 8,
   },
   typeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingVertical: 2.5,
     borderRadius: 6,
     borderWidth: 1,
+    flexShrink: 0,
+  },
+  badgeIcon: {
+    marginRight: 3.5,
+    flexShrink: 0,
   },
   typeBadgeText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
+    lineHeight: 14,
   },
   statusBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 7.5,
+    paddingVertical: 2.5,
     borderRadius: 6,
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   statusBadgeText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
-  },
-  statusBadgeOpen: {
-    backgroundColor: '#E0F2FE',
-  },
-  statusTextOpen: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0369A1',
-  },
-  statusBadgeRegistered: {
-    backgroundColor: '#DCFCE7',
-  },
-  statusTextRegistered: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#15803D',
-  },
-  formatBadge: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  formatBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
+    lineHeight: 14,
   },
   cardTitle: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: '700',
     color: '#102B2A',
-    lineHeight: 20,
+    lineHeight: 21,
+    marginBottom: 6,
+  },
+  metaStack: {
+    gap: 4.5,
   },
   metaRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+    alignItems: 'flex-start',
+    gap: 6,
+    minWidth: 0,
+  },
+  metaIcon: {
+    marginTop: 2,
+    flexShrink: 0,
   },
   metaText: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#556A65',
     fontWeight: '500',
+    lineHeight: 17,
     flex: 1,
+    minWidth: 0,
   },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
-    marginTop: 2,
+    marginTop: 9,
+  },
+  footerLeftGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
   pricePill: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#E8F5EE',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 7.5,
+    paddingVertical: 2.5,
     borderRadius: 6,
+    flexShrink: 0,
+  },
+  priceIcon: {
+    marginRight: 3.5,
+    flexShrink: 0,
   },
   priceText: {
     fontSize: 11.5,
     fontWeight: '700',
     color: '#0E5E4C',
+    lineHeight: 15,
   },
   spotsText: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: '#64748B',
     fontWeight: '500',
+    lineHeight: 15,
   },
-  chevronCol: {
-    paddingLeft: 2,
+  chevronIcon: {
+    flexShrink: 0,
+  },
+
+  // Filter Sheet
+  sheetOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(16, 43, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  sheetBackdrop: {
+    flex: 1,
+  },
+  sheetContainer: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    maxHeight: '85%',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#E2E8F0',
+    alignSelf: 'center',
+    marginBottom: 12,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF4F1',
+  },
+  sheetTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#102B2A',
+  },
+  sheetCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetBody: {
+    paddingVertical: 16,
+  },
+  sheetSectionTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#102B2A',
+    marginBottom: 12,
+  },
+  sheetPillGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sheetFilterPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sheetFilterPillActive: {
+    backgroundColor: '#E5F6EC',
+    borderColor: '#176B57',
+    borderWidth: 1.5,
+  },
+  sheetFilterPillText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#475569',
+  },
+  sheetFilterPillTextActive: {
+    color: '#176B57',
+    fontWeight: '700',
+  },
+  sheetActionsRow: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#EEF4F1',
+  },
+  sheetClearActionBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  sheetClearActionText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  sheetApplyActionBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: '#176B57',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetApplyActionText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 
   // Loading, Error & Empty States
