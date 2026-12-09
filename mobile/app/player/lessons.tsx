@@ -39,7 +39,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
   Award,
@@ -62,11 +62,11 @@ import {
 } from 'lucide-react-native';
 
 import { AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from '@/components';
-import { lessonApi } from '@/services/api';
+import { clubsApi, lessonApi } from '@/services/api';
 import {
-  useActiveClub,
   useAuth,
   useClubBranding,
+  useDiscoverAllLessons,
   useDiscoverLessons,
   useMyLessons,
   usePlatformBanners,
@@ -134,25 +134,34 @@ export default function PlayerLessonsScreen() {
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
-  const { clubId, clubName } = useActiveClub();
   const {
     clubId: paramClubId,
     id: paramLessonId,
     discover: paramDiscover,
   } = useLocalSearchParams<{ clubId?: string; id?: string; discover?: string }>();
-  const effectiveClubId = paramClubId || clubId || '';
-  const { data: clubBranding } = useClubBranding(effectiveClubId);
+  const scopedClubId = (paramClubId || '').trim();
+  const isClubScoped = Boolean(scopedClubId);
+  const { data: clubBranding } = useClubBranding(scopedClubId);
+  const { data: scopedClub } = useQuery({
+    queryKey: ['clubs', scopedClubId, 'public-lesson-scope'],
+    queryFn: () => clubsApi.getPublicClub(scopedClubId),
+    enabled: isClubScoped,
+    staleTime: 60 * 1000,
+  });
+  const scopedClubName = scopedClub?.name?.trim() || '';
   const { banners: platformBanners } = usePlatformBanners();
 
   const [activeTab, setActiveTab] = useState<TabKey>('discover');
 
-  // Queries
-  const {
-    data: discoverLessons = [],
-    isLoading: isLoadingDiscover,
-    isRefetching: isRefetchingDiscover,
-    refetch: refetchDiscover,
-  } = useDiscoverLessons(effectiveClubId || '');
+  // Queries: global multi-club + public discovery by default; club-scoped only when ?clubId= is provided
+  const globalDiscoverQuery = useDiscoverAllLessons(!isClubScoped);
+  const clubDiscoverQuery = useDiscoverLessons(isClubScoped ? scopedClubId : '');
+
+  const activeDiscoverQuery = isClubScoped ? clubDiscoverQuery : globalDiscoverQuery;
+  const discoverLessons = activeDiscoverQuery.data ?? [];
+  const isLoadingDiscover = activeDiscoverQuery.isLoading;
+  const isRefetchingDiscover = activeDiscoverQuery.isRefetching;
+  const refetchDiscover = activeDiscoverQuery.refetch;
 
   const {
     data: myRegistrations = [],
@@ -168,11 +177,9 @@ export default function PlayerLessonsScreen() {
   useFocusEffect(
     useCallback(() => {
       if (authLoading || !isAuthenticated || isPlatformAdmin) return;
-      if (effectiveClubId) {
-        refetchDiscover();
-      }
+      refetchDiscover();
       refetchMyLessons();
-    }, [authLoading, isAuthenticated, isPlatformAdmin, effectiveClubId, refetchDiscover, refetchMyLessons])
+    }, [authLoading, isAuthenticated, isPlatformAdmin, refetchDiscover, refetchMyLessons])
   );
 
   // Selected lesson for detail / registration modal
@@ -189,7 +196,7 @@ export default function PlayerLessonsScreen() {
       setSelectedLesson(found);
     } else {
       lessonApi
-        .getPlayerLessonDetail(paramLessonId, paramDiscover === '1' || Boolean(paramClubId))
+        .getPlayerLessonDetail(paramLessonId, paramDiscover === '1' || !isClubScoped || Boolean(paramClubId))
         .then((detail) => {
           if (detail) {
             setSelectedLesson(detail);
@@ -197,19 +204,19 @@ export default function PlayerLessonsScreen() {
         })
         .catch(() => {});
     }
-  }, [paramLessonId, paramDiscover, paramClubId, discoverLessons, isLoadingDiscover]);
+  }, [paramLessonId, paramDiscover, paramClubId, isClubScoped, discoverLessons, isLoadingDiscover]);
 
   // Register mutation
   const registerMutation = usePlayerRegisterLesson(
     registeringLesson?.id || '',
-    registeringLesson?.club_id || effectiveClubId || undefined
+    registeringLesson?.club_id || scopedClubId || undefined
   );
 
   // Cancel mutation
   const [cancellingLessonId, setCancellingLessonId] = useState<string | null>(null);
   const cancelMutation = usePlayerCancelLessonRegistration(
     undefined,
-    registeringLesson?.club_id || effectiveClubId || undefined
+    registeringLesson?.club_id || scopedClubId || undefined
   );
 
   const handleOpenRegister = (lesson: PlayerLessonDetail) => {
@@ -221,7 +228,7 @@ export default function PlayerLessonsScreen() {
     try {
       await registerMutation.mutateAsync({
         lessonId: registeringLesson.id,
-        clubId: registeringLesson.club_id || effectiveClubId,
+        clubId: registeringLesson.club_id || scopedClubId,
         notes: registrationNotes.trim() || undefined,
       });
       const registeredTitle = registeringLesson.title;
@@ -260,9 +267,9 @@ export default function PlayerLessonsScreen() {
               refetchDiscover();
               refetchMyLessons();
             queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
-            if (effectiveClubId) {
+            if (scopedClubId) {
               queryClient.invalidateQueries({
-                queryKey: ['clubs', effectiveClubId, 'lessons'],
+                queryKey: ['clubs', scopedClubId, 'lessons'],
               });
             } else {
               queryClient.invalidateQueries({ queryKey: ['clubs'] });
@@ -309,38 +316,27 @@ export default function PlayerLessonsScreen() {
         tag: 'COACHING & LESSONS',
         title: 'Learn. Improve. Play with Confidence.',
         description: 'Book coaching sessions with our certified coaches.',
-        ctaText: 'Explore Lessons →',
-        onCtaPress: () => {
-          setActiveTab('discover');
-          scrollViewRef.current?.scrollTo({ y: 310, animated: true });
-        },
       },
       {
         tag: 'PRIVATE SESSIONS',
         title: 'Tailored 1-on-1 Guidance',
         description: 'Accelerate your technique, strategy, and game confidence.',
-        ctaText: 'Explore Lessons →',
-        onCtaPress: () => {
-          setActiveTab('discover');
-          scrollViewRef.current?.scrollTo({ y: 310, animated: true });
-        },
       },
       {
         tag: 'GROUP CLINICS',
         title: 'Master The Soft Game & Drops',
         description: 'Targeted drills for positioning, transitions, and winning dinks.',
-        ctaText: 'Explore Lessons →',
-        onCtaPress: () => {
-          setActiveTab('discover');
-          scrollViewRef.current?.scrollTo({ y: 310, animated: true });
-        },
       },
     ],
     []
   );
 
   const renderDiscoverCard = (item: PlayerLessonDetail, index: number) => {
-    const thumbnail = resolveLessonImage(item, clubBranding, platformBanners);
+    const thumbnail = resolveLessonImage(
+      item,
+      isClubScoped ? clubBranding : undefined,
+      platformBanners
+    );
     const myReg = item.my_registration || getPlayerRegistration(item.id);
     const isRegistered = !!myReg;
     const availableSpots = item.available_spots ?? 0;
@@ -350,6 +346,12 @@ export default function PlayerLessonsScreen() {
       item.duration_minutes
     );
     const courtName = item.court_name || `Court ${index + 1}`;
+    const clubLabel = item.club_name?.trim() || (isClubScoped ? scopedClubName : '');
+    const venueLabel = clubLabel
+      ? item.court_name
+        ? `${clubLabel} · ${item.court_name}`
+        : clubLabel
+      : courtName;
     const priceNum = Number(item.price);
     const priceText = isNaN(priceNum) || priceNum === 0 ? 'Free' : formatCurrency(priceNum);
 
@@ -410,10 +412,12 @@ export default function PlayerLessonsScreen() {
                   </AppText>
                 </View>
 
-                {/* Court / Venue */}
+                {/* Club & Court / Venue */}
                 <View style={styles.metaRow}>
-                  <MapPin size={13} color="#647570" strokeWidth={1.8} />
-                  <AppText style={styles.metaText}>{courtName}</AppText>
+                  <MapPin size={13} color="#647570" strokeWidth={1.8} style={{ flexShrink: 0 }} />
+                  <AppText style={styles.metaText} numberOfLines={1} ellipsizeMode="tail">
+                    {venueLabel}
+                  </AppText>
                 </View>
 
                 {/* Available Spots */}
@@ -471,7 +475,11 @@ export default function PlayerLessonsScreen() {
   };
 
   const renderRegistrationCard = (item: LessonRegistration, _index: number) => {
-    const thumbnail = resolveLessonImage({ image_url: item.lesson_image_url }, clubBranding, platformBanners);
+    const thumbnail = resolveLessonImage(
+      { image_url: item.lesson_image_url },
+      isClubScoped ? clubBranding : undefined,
+      platformBanners
+    );
     const isRegistered = item.status === 'registered';
     const isAttended = item.status === 'attended';
     const isCancelled = item.status === 'cancelled';
@@ -631,9 +639,9 @@ export default function PlayerLessonsScreen() {
               refetchDiscover();
               refetchMyLessons();
             queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
-            if (effectiveClubId) {
+            if (scopedClubId) {
               queryClient.invalidateQueries({
-                queryKey: ['clubs', effectiveClubId, 'lessons'],
+                queryKey: ['clubs', scopedClubId, 'lessons'],
               });
             } else {
               queryClient.invalidateQueries({ queryKey: ['clubs'] });
@@ -647,8 +655,9 @@ export default function PlayerLessonsScreen() {
         {/* ─── Hero Banner ─── */}
         <PlayerHeroBanner
           slides={lessonBannerSlides}
+          height={162}
           imageSource={
-            clubBranding?.default_lesson_banner_url
+            isClubScoped && clubBranding?.default_lesson_banner_url
               ? { uri: resolveMediaUrl(clubBranding.default_lesson_banner_url) }
               : null
           }
@@ -714,8 +723,9 @@ export default function PlayerLessonsScreen() {
                 </View>
                 <AppText style={styles.emptyTitle}>No Lessons Available</AppText>
                 <AppText style={styles.emptyDescription}>
-                  There are no published coaching sessions scheduled right now at{' '}
-                  {clubName || 'this club'}. Check back soon or pull to refresh.
+                  {isClubScoped
+                    ? `There are no published coaching sessions scheduled right now${scopedClubName ? ` at ${scopedClubName}` : ''}. Check back soon or pull to refresh.`
+                    : 'There are no coaching sessions available right now. Check back soon for upcoming lessons from clubs on Pickleball.'}
                 </AppText>
                 <TouchableOpacity
                   style={styles.refreshButton}
@@ -869,7 +879,7 @@ export default function PlayerLessonsScreen() {
           onClose={() => setCheckoutLesson(null)}
           showBackButton
           onBack={() => setCheckoutLesson(null)}
-          clubId={checkoutLesson.club_id || effectiveClubId}
+          clubId={checkoutLesson.club_id || scopedClubId}
           purpose="lesson"
           activityId={checkoutLesson.id}
           activityTitle={checkoutLesson.title}
@@ -926,12 +936,12 @@ export default function PlayerLessonsScreen() {
             queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
             queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
             queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
-            if (effectiveClubId) {
+            if (scopedClubId) {
               queryClient.invalidateQueries({
-                queryKey: ['clubs', effectiveClubId, 'lessons'],
+                queryKey: ['clubs', scopedClubId, 'lessons'],
               });
               queryClient.invalidateQueries({
-                queryKey: ['clubs', effectiveClubId, 'payments'],
+                queryKey: ['clubs', scopedClubId, 'payments'],
               });
             } else {
               queryClient.invalidateQueries({ queryKey: ['clubs'] });
@@ -1061,6 +1071,7 @@ const styles = StyleSheet.create({
   },
   cardRightCol: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 14,
     justifyContent: 'space-between',
   },
@@ -1109,16 +1120,20 @@ const styles = StyleSheet.create({
   metaRowsContainer: {
     gap: 3,
     flex: 1,
+    minWidth: 0,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    minWidth: 0,
   },
   metaText: {
     fontSize: 12,
     color: '#647570',
     lineHeight: 16,
+    flex: 1,
+    minWidth: 0,
   },
 
   // ─── Action Buttons ────────────────────────────────────────────────────────

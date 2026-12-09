@@ -266,6 +266,13 @@ export const lessonApi = {
   },
 
   /**
+   * Discover eligible & publicly discoverable lessons across all active clubs.
+   */
+  discoverAllLessons(): Promise<PlayerLessonDetail[]> {
+    return apiClient.get<PlayerLessonDetail[]>(API_ENDPOINTS.PLAYER_LESSONS_DISCOVER_ALL);
+  },
+
+  /**
    * List current player's lesson registrations.
    */
   getMyLessons(): Promise<LessonRegistration[]> {

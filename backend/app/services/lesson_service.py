@@ -1229,10 +1229,34 @@ class LessonService:
 
     # ─── Player Discovery & My Lessons ────────────────────────────────────────
 
+    async def _get_user_active_club_ids(self, user_id: UUID, now: datetime) -> set[UUID]:
+        """Return the set of club IDs where the user holds an active player or staff membership."""
+        from app.models.club_membership import ClubMembership
+
+        club_ids: set[UUID] = set()
+        pm_stmt = select(ClubPlayerMembership).where(
+            ClubPlayerMembership.user_id == user_id,
+            ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+        )
+        pm_rows = (await self.db.execute(pm_stmt)).scalars().all()
+        for pm in pm_rows:
+            exp = _ensure_utc(pm.expires_at) if pm.expires_at else None
+            if exp is None or exp >= now:
+                club_ids.add(pm.club_id)
+
+        sm_stmt = select(ClubMembership.club_id).where(
+            ClubMembership.user_id == user_id,
+            ClubMembership.is_active == True,
+        )
+        for cid in (await self.db.execute(sm_stmt)).scalars().all():
+            club_ids.add(cid)
+
+        return club_ids
+
     async def discover_lessons(
         self,
-        club_id: UUID,
         user_id: UUID,
+        club_id: UUID | None = None,
         lesson_type_id: UUID | None = None,
         date_from: datetime | None = None,
         date_to: datetime | None = None,
@@ -1240,23 +1264,12 @@ class LessonService:
         offset: int = 0,
         limit: int = 50,
     ) -> list[PlayerLessonDetailResponse]:
-        # Check if player has active membership (or staff role) to this club for eligibility metadata
         now = datetime.now(timezone.utc)
-        membership = await self.cpm_repo.get_by_user_and_club(user_id, club_id)
-        exp = _ensure_utc(membership.expires_at) if membership and membership.expires_at else None
-        is_member = (
-            membership is not None
-            and membership.status == PlayerMembershipStatus.ACTIVE
-            and (exp is None or exp >= now)
-        )
-        if not is_member:
-            from app.repositories.club_membership_repository import ClubMembershipRepository
-            staff_mem = await ClubMembershipRepository(self.db).get_by_user_and_club(user_id, club_id)
-            if staff_mem and staff_mem.is_active:
-                is_member = True
+        member_club_ids = await self._get_user_active_club_ids(user_id, now)
 
         lessons = await self.lesson_repo.list_player_discover(
             club_id=club_id,
+            member_club_ids=member_club_ids,
             lesson_type_id=lesson_type_id,
             date_from=date_from,
             date_to=date_to,
@@ -1265,7 +1278,15 @@ class LessonService:
             limit=limit,
         )
 
-        lesson_ids = [l.id for l in lessons]
+        # Deduplicate defensively in case of overlapping joins
+        seen_ids: set[UUID] = set()
+        unique_lessons: list[Lesson] = []
+        for l in lessons:
+            if l.id not in seen_ids:
+                seen_ids.add(l.id)
+                unique_lessons.append(l)
+
+        lesson_ids = [l.id for l in unique_lessons]
         user_regs_map: dict[UUID, LessonRegistration] = {}
         if lesson_ids:
             stmt_regs = (
@@ -1282,18 +1303,19 @@ class LessonService:
                 user_regs_map[r.lesson_id] = r
 
         results: list[PlayerLessonDetailResponse] = []
-        for l in lessons:
+        for l in unique_lessons:
             base_resp = await self._to_lesson_response(l)
             my_reg = user_regs_map.get(l.id)
             reg_resp = None
             if my_reg:
                 reg_resp = self._to_registration_response(my_reg, lesson=l, user=my_reg.user)
+            is_member = l.club_id in member_club_ids
             results.append(
                 PlayerLessonDetailResponse(
                     **base_resp.model_dump(),
                     my_registration=reg_resp,
                     is_registered=(my_reg is not None),
-                    is_eligible=True,
+                    is_eligible=is_member,
                     eligibility_reason=None if is_member else "Requires active club player membership",
                 )
             )
@@ -1467,6 +1489,7 @@ class LessonService:
             created_by_user_id=lesson.created_by_user_id,
             created_at=lesson.created_at,
             updated_at=lesson.updated_at,
+            club_name=club.name if club else None,
             coach_name=coach_name,
             lesson_type_name=lesson_type_name,
             court_name=court_name,

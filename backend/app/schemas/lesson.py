@@ -207,6 +207,7 @@ class LessonResponse(BaseModel):
     updated_at: datetime
 
     # Computed convenience fields
+    club_name: str | None = None
     coach_name: str | None = None
     lesson_type_name: str | None = None
     court_name: str | None = None

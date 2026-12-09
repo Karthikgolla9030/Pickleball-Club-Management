@@ -221,6 +221,7 @@ export const API_ENDPOINTS = {
     `${API_BASE}/api/v1/clubs/${clubId}/lessons/${lessonId}/registrations/${registrationId}/reset-attendance`,
 
   PLAYER_LESSONS_DISCOVER: (clubId: string) => `${API_BASE}/api/v1/clubs/${clubId}/lessons/discover`,
+  PLAYER_LESSONS_DISCOVER_ALL: `${API_BASE}/api/v1/players/me/lessons/discover`,
   PLAYER_MY_LESSONS: `${API_BASE}/api/v1/players/me/lessons`,
   PLAYER_LESSON_DETAIL: (lessonId: string) => `${API_BASE}/api/v1/players/me/lessons/${lessonId}`,
   PLAYER_LESSON_REGISTER: (lessonId: string) => `${API_BASE}/api/v1/players/me/lessons/${lessonId}/register`,
@@ -465,6 +466,8 @@ export const QUERY_KEYS = {
     ['clubs', clubId, 'lessons', lessonId, 'registrations', status ?? 'all'] as const,
   PLAYER_DISCOVER_LESSONS: (clubId: string) =>
     ['player', 'lessons', 'discover', clubId] as const,
+  PLAYER_DISCOVER_ALL_LESSONS: () =>
+    ['player', 'lessons', 'discover', 'all'] as const,
   PLAYER_MY_LESSONS: (status?: string) =>
     ['player', 'lessons', 'my', status ?? 'all'] as const,
   PLAYER_LESSON_DETAIL: (lessonId: string) =>

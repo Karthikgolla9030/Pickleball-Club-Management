@@ -2704,6 +2704,7 @@ export interface LessonType {
 export interface ClubLesson {
   id: string;
   club_id: string;
+  club_name?: string | null;
   lesson_type_id: string;
   coach_id: string;
   court_id: string | null;

@@ -20,6 +20,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.club import Club
 from app.models.lesson import (
     Coach,
     Lesson,
@@ -317,7 +318,8 @@ class LessonRepository:
 
     async def list_player_discover(
         self,
-        club_id: UUID,
+        club_id: UUID | None = None,
+        member_club_ids: set[UUID] | None = None,
         lesson_type_id: UUID | None = None,
         date_from: datetime | date | None = None,
         date_to: datetime | date | None = None,
@@ -328,9 +330,12 @@ class LessonRepository:
         now = datetime.now(timezone.utc)
         stmt = (
             select(Lesson)
+            .join(Club, Lesson.club_id == Club.id)
+            .join(LessonType, Lesson.lesson_type_id == LessonType.id)
             .where(
-                Lesson.club_id == club_id,
+                Club.is_active == True,
                 Lesson.status == LessonStatus.PUBLISHED,
+                LessonType.is_active == True,
             )
             .options(
                 selectinload(Lesson.club),
@@ -339,8 +344,26 @@ class LessonRepository:
                 selectinload(Lesson.court),
             )
         )
+        if club_id is not None:
+            stmt = stmt.where(Lesson.club_id == club_id)
+        if member_club_ids:
+            stmt = stmt.where(
+                or_(
+                    LessonType.is_private == False,
+                    Lesson.club_id.in_(member_club_ids),
+                )
+            )
+        else:
+            stmt = stmt.where(LessonType.is_private == False)
         if upcoming_only:
-            stmt = stmt.where(Lesson.end_at >= now)
+            stmt = stmt.where(
+                Lesson.end_at >= now,
+                Lesson.start_at > now,
+                or_(
+                    Lesson.registration_closes_at.is_(None),
+                    Lesson.registration_closes_at >= now,
+                ),
+            )
         if lesson_type_id is not None:
             stmt = stmt.where(Lesson.lesson_type_id == lesson_type_id)
         if date_from is not None:

@@ -391,6 +391,16 @@ export function useDiscoverLessons(clubId: string) {
   });
 }
 
+export function useDiscoverAllLessons(enabled: boolean = true) {
+  const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
+  return useQuery({
+    queryKey: QUERY_KEYS.PLAYER_DISCOVER_ALL_LESSONS(),
+    queryFn: () => lessonApi.discoverAllLessons(),
+    enabled: !authLoading && isAuthenticated && !isPlatformAdmin && enabled,
+    staleTime: 15 * 1000,
+  });
+}
+
 export function useMyLessons() {
   const { isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   return useQuery({

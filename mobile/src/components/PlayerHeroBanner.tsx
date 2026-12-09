@@ -237,9 +237,16 @@ export function PlayerHeroBanner({
     if (
       snapIfNeeded &&
       mouseStartXRef.current === null &&
-      Math.abs(offsetX - targetX) > 2 &&
+      Math.abs(offsetX - targetX) > 4 &&
       carouselRef.current
     ) {
+      programmaticTargetRef.current = nextIdx;
+      if (programmaticTimerRef.current) {
+        clearTimeout(programmaticTimerRef.current);
+      }
+      programmaticTimerRef.current = setTimeout(() => {
+        programmaticTargetRef.current = null;
+      }, 350);
       carouselRef.current.scrollTo({ x: targetX, animated: true });
     }
   };
@@ -247,6 +254,9 @@ export function PlayerHeroBanner({
   const handleCarouselScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offsetX = e.nativeEvent.contentOffset.x;
     lastScrollXRef.current = offsetX;
+    if (programmaticTargetRef.current === null) {
+      handleUserInteraction();
+    }
 
     if (scrollSettleTimerRef.current) {
       clearTimeout(scrollSettleTimerRef.current);
@@ -518,6 +528,8 @@ export function PlayerHeroBanner({
           directionalLockEnabled
           nestedScrollEnabled
           scrollEventThrottle={16}
+          onTouchStart={handleUserInteraction}
+          onTouchEnd={handleUserInteraction}
           onScrollBeginDrag={handleUserInteraction}
           onScroll={handleCarouselScroll}
           onScrollEndDrag={handleCarouselScrollEnd}

@@ -1526,3 +1526,213 @@ async def test_active_only_query_filter_coaches_and_lesson_types(
     assert resp_all.status_code == 200
     assert any(c["id"] == str(coach_1.id) for c in resp_all.json())
 
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 12. MULTI-CLUB & GLOBAL PUBLIC LESSON DISCOVERY
+# ══════════════════════════════════════════════════════════════════════════════
+
+@pytest.mark.asyncio
+async def test_global_lesson_discovery_multiclub_visibility_and_exclusions(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    club_a: Club,
+    club_b: Club,
+    owner_user: User,
+    owner_membership: ClubMembership,
+    player_user_1: User,
+    player_cpm_1: ClubPlayerMembership,
+    coach_1: Coach,
+    lesson_type_group: LessonType,
+):
+    """
+    Verify global /players/me/lessons/discover:
+      1. Multi-club aggregation with club_name and no duplicates.
+      2. Private lessons visible only to members of that club.
+      3. Draft, cancelled, expired, and registration-closed lessons excluded.
+      4. Club-less player sees public lessons only, not private lessons.
+      5. Club-specific endpoint remains scoped to that club.
+    """
+    now = datetime.now(timezone.utc)
+
+    # Create Club B owner/coach/lesson types
+    owner_b = User(
+        email=f"ownerb-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password=hash_password("OwnerB123!"),
+        full_name="Owner B",
+        is_active=True,
+    )
+    player_no_clubs = User(
+        email=f"noclubs-{uuid.uuid4().hex[:8]}@example.com",
+        hashed_password=hash_password("Player123!"),
+        full_name="Solo Player",
+        is_active=True,
+    )
+    db_session.add_all([owner_b, player_no_clubs])
+    await db_session.flush()
+
+    db_session.add(ClubMembership(club_id=club_b.id, user_id=owner_b.id, role=ClubRole.CLUB_OWNER))
+    # Enroll player_user_1 in Club B too (multi-club player)
+    db_session.add(
+        ClubPlayerMembership(
+            club_id=club_b.id,
+            user_id=player_user_1.id,
+            status=PlayerMembershipStatus.ACTIVE,
+        )
+    )
+    coach_b = Coach(club_id=club_b.id, name="Coach B", is_active=True)
+    lt_b_public = LessonType(
+        club_id=club_b.id,
+        name="Public Clinic B",
+        duration_minutes=60,
+        default_capacity=8,
+        default_price=Decimal("30.00"),
+        currency="USD",
+        is_private=False,
+        is_active=True,
+    )
+    lt_b_private = LessonType(
+        club_id=club_b.id,
+        name="Private 1:1 B",
+        duration_minutes=60,
+        default_capacity=1,
+        default_price=Decimal("75.00"),
+        currency="USD",
+        is_private=True,
+        is_active=True,
+    )
+    db_session.add_all([coach_b, lt_b_public, lt_b_private])
+    await db_session.flush()
+
+    # Club A: 1 eligible public lesson, plus draft/cancelled/expired/closed lessons
+    l_a_valid = Lesson(
+        club_id=club_a.id,
+        lesson_type_id=lesson_type_group.id,
+        coach_id=coach_1.id,
+        title="Club A Valid Public",
+        start_at=now + timedelta(days=2),
+        end_at=now + timedelta(days=2, hours=1),
+        capacity=8,
+        price=Decimal("25.00"),
+        currency="USD",
+        status=LessonStatus.PUBLISHED,
+    )
+    l_a_draft = Lesson(
+        club_id=club_a.id,
+        lesson_type_id=lesson_type_group.id,
+        coach_id=coach_1.id,
+        title="Club A Draft",
+        start_at=now + timedelta(days=2),
+        end_at=now + timedelta(days=2, hours=1),
+        capacity=8,
+        price=Decimal("25.00"),
+        currency="USD",
+        status=LessonStatus.DRAFT,
+    )
+    l_a_cancelled = Lesson(
+        club_id=club_a.id,
+        lesson_type_id=lesson_type_group.id,
+        coach_id=coach_1.id,
+        title="Club A Cancelled",
+        start_at=now + timedelta(days=2),
+        end_at=now + timedelta(days=2, hours=1),
+        capacity=8,
+        price=Decimal("25.00"),
+        currency="USD",
+        status=LessonStatus.CANCELLED,
+    )
+    l_a_expired = Lesson(
+        club_id=club_a.id,
+        lesson_type_id=lesson_type_group.id,
+        coach_id=coach_1.id,
+        title="Club A Expired",
+        start_at=now - timedelta(days=2),
+        end_at=now - timedelta(days=2) + timedelta(hours=1),
+        capacity=8,
+        price=Decimal("25.00"),
+        currency="USD",
+        status=LessonStatus.PUBLISHED,
+    )
+    l_a_closed = Lesson(
+        club_id=club_a.id,
+        lesson_type_id=lesson_type_group.id,
+        coach_id=coach_1.id,
+        title="Club A Reg Closed",
+        start_at=now + timedelta(days=3),
+        end_at=now + timedelta(days=3, hours=1),
+        registration_closes_at=now - timedelta(minutes=15),
+        capacity=8,
+        price=Decimal("25.00"),
+        currency="USD",
+        status=LessonStatus.PUBLISHED,
+    )
+
+    # Club B: 1 eligible public + 1 eligible private
+    l_b_public = Lesson(
+        club_id=club_b.id,
+        lesson_type_id=lt_b_public.id,
+        coach_id=coach_b.id,
+        title="Club B Valid Public",
+        start_at=now + timedelta(days=4),
+        end_at=now + timedelta(days=4, hours=1),
+        capacity=8,
+        price=Decimal("30.00"),
+        currency="USD",
+        status=LessonStatus.PUBLISHED,
+    )
+    l_b_private = Lesson(
+        club_id=club_b.id,
+        lesson_type_id=lt_b_private.id,
+        coach_id=coach_b.id,
+        title="Club B Member Private",
+        start_at=now + timedelta(days=5),
+        end_at=now + timedelta(days=5, hours=1),
+        capacity=1,
+        price=Decimal("75.00"),
+        currency="USD",
+        status=LessonStatus.PUBLISHED,
+    )
+    db_session.add_all([l_a_valid, l_a_draft, l_a_cancelled, l_a_expired, l_a_closed, l_b_public, l_b_private])
+    await db_session.flush()
+
+    # 1. Multi-club player sees Club A valid + Club B public + Club B private (with club_name)
+    resp_multi = await async_client.get(
+        "/api/v1/players/me/lessons/discover",
+        headers=make_auth_header(player_user_1),
+    )
+    assert resp_multi.status_code == 200
+    items = resp_multi.json()
+    titles = [x["title"] for x in items]
+    assert len(titles) == len(set(titles))  # no duplicates
+    assert "Club A Valid Public" in titles
+    assert "Club B Valid Public" in titles
+    assert "Club B Member Private" in titles
+    assert "Club A Draft" not in titles
+    assert "Club A Cancelled" not in titles
+    assert "Club A Expired" not in titles
+    assert "Club A Reg Closed" not in titles
+    by_title = {x["title"]: x for x in items}
+    assert by_title["Club A Valid Public"]["club_name"] == club_a.name
+    assert by_title["Club B Valid Public"]["club_name"] == club_b.name
+
+    # 2. Player with NO club memberships sees public lessons only (not Club B private)
+    resp_solo = await async_client.get(
+        "/api/v1/players/me/lessons/discover",
+        headers=make_auth_header(player_no_clubs),
+    )
+    assert resp_solo.status_code == 200
+    solo_titles = [x["title"] for x in resp_solo.json()]
+    assert "Club A Valid Public" in solo_titles
+    assert "Club B Valid Public" in solo_titles
+    assert "Club B Member Private" not in solo_titles
+
+    # 3. Club-specific endpoint remains scoped strictly to Club B
+    resp_club_b = await async_client.get(
+        f"/api/v1/clubs/{club_b.id}/lessons/discover",
+        headers=make_auth_header(player_user_1),
+    )
+    assert resp_club_b.status_code == 200
+    b_titles = [x["title"] for x in resp_club_b.json()]
+    assert "Club B Valid Public" in b_titles
+    assert "Club A Valid Public" not in b_titles
+
+

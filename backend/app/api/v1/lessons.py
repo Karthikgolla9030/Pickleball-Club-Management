@@ -606,6 +606,34 @@ async def list_my_lessons(
 
 
 @player_lessons_router.get(
+    "/players/me/lessons/discover",
+    response_model=list[PlayerLessonDetailResponse],
+    summary="Discover available lessons across eligible and public clubs",
+)
+async def discover_all_lessons(
+    lesson_type_id: UUID | None = Query(default=None),
+    date_from: datetime | None = Query(default=None),
+    date_to: datetime | None = Query(default=None),
+    upcoming_only: bool = Query(default=True),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[PlayerLessonDetailResponse]:
+    service = LessonService(db)
+    return await service.discover_lessons(
+        user_id=current_user.id,
+        club_id=None,
+        lesson_type_id=lesson_type_id,
+        date_from=date_from,
+        date_to=date_to,
+        upcoming_only=upcoming_only,
+        offset=offset,
+        limit=limit,
+    )
+
+
+@player_lessons_router.get(
     "/players/me/lessons/{lesson_id}",
     response_model=PlayerLessonDetailResponse,
     summary="Get lesson detail with player registration status",
