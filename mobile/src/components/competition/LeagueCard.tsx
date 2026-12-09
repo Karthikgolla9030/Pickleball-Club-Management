@@ -22,19 +22,20 @@ import {
   ImageSourcePropType,
   StyleSheet,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {
+  Award,
   Building2,
-  Calendar,
   CheckCircle2,
   ChevronRight,
   Clock,
   Lock,
   MoreVertical,
   Trophy,
+  UserPlus,
   Users,
-  Award,
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
@@ -57,6 +58,7 @@ export interface LeagueCardProps {
   onOptionsPress?: () => void;
   onManagePress?: () => void;
   actionLabel?: string;
+  variant?: 'player' | 'club';
 }
 
 interface StatusConfig {
@@ -76,7 +78,7 @@ export function getAuthoritativeStatusConfig(
 
   if (norm === 'in_progress' || norm === 'live') {
     return {
-      label: 'LIVE / IN PROGRESS',
+      label: 'Live / In Progress',
       bg: '#DCFCE7',
       text: '#15803D',
       dotColor: '#16A34A',
@@ -86,7 +88,7 @@ export function getAuthoritativeStatusConfig(
 
   if (norm === 'playoffs') {
     return {
-      label: 'PLAYOFFS',
+      label: 'Playoffs',
       bg: '#F3E8FF',
       text: '#7E22CE',
       dotColor: '#9333EA',
@@ -96,7 +98,7 @@ export function getAuthoritativeStatusConfig(
 
   if (norm === 'completed') {
     return {
-      label: 'COMPLETED',
+      label: 'Completed',
       bg: '#F1F5F9',
       text: '#475569',
       icon: 'check',
@@ -105,25 +107,25 @@ export function getAuthoritativeStatusConfig(
 
   if (norm === 'registration_open' || (norm === 'draft' && normReg === 'open') || normReg === 'open') {
     return {
-      label: 'OPEN REGISTRATION',
-      bg: '#FEF3C7',
-      text: '#B45309',
+      label: 'Open Registration',
+      bg: '#DCFCE7',
+      text: '#15803D',
       icon: 'users',
     };
   }
 
   if (norm === 'registration_closed' || normReg === 'closed') {
     return {
-      label: 'REGISTRATION CLOSED',
+      label: 'Registration Closed',
       bg: '#F1F5F9',
-      text: '#64748B',
+      text: '#475569',
       icon: 'lock',
     };
   }
 
   if (norm === 'upcoming' || norm === 'draft' || norm === 'scheduled') {
     return {
-      label: 'UPCOMING',
+      label: 'Upcoming',
       bg: '#E0F2FE',
       text: '#0284C7',
       icon: 'clock',
@@ -131,7 +133,9 @@ export function getAuthoritativeStatusConfig(
   }
 
   return {
-    label: norm.replace(/_/g, ' ').toUpperCase(),
+    label: norm
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase()),
     bg: '#F1F5F9',
     text: '#475569',
     icon: 'dot',
@@ -150,7 +154,12 @@ export function LeagueCard({
   onOptionsPress,
   onManagePress,
   actionLabel,
+  variant,
 }: LeagueCardProps) {
+  const { width: viewportWidth } = useWindowDimensions();
+  const isCompact = viewportWidth < 360;
+  const isPlayerLayout = variant === 'player' || (!onOptionsPress && variant !== 'club');
+
   const totalWeeks = league.total_weeks || league.number_of_weeks || 12;
   const currentWeek = league.current_week || 1;
   const teamCount = league.current_teams_count ?? league.teams_count ?? 0;
@@ -158,11 +167,15 @@ export function LeagueCard({
   const formatLabel = (league.team_size ?? 2) === 1 ? 'Singles' : (league.category || 'Doubles');
 
   const statusConfig = getAuthoritativeStatusConfig(league.status, league.registration_status);
-  const isLive = league.status === 'in_progress';
+  const isLive = league.status === 'in_progress' || league.status === 'playoffs';
   const isCompleted = league.status === 'completed';
   const isOpenReg = league.status === 'registration_open' || league.registration_status === 'open';
   const isClosedReg = league.status === 'registration_closed' || league.registration_status === 'closed';
-  const isUpcoming = league.status === 'draft' && !isOpenReg;
+  const isUpcoming =
+    (league.status === 'draft' ||
+      (league.status as string) === 'upcoming' ||
+      (league.status as string) === 'scheduled') &&
+    !isOpenReg;
   const isRegistered = Boolean(league.is_registered);
 
   // Match counts for progress bar
@@ -173,11 +186,19 @@ export function LeagueCard({
   const { branding: fetchedClubBranding } = useClubBranding(clubBranding ? null : league.club_id);
   const { banners: platformBanners } = usePlatformBanners();
   const activeClubBranding = clubBranding || fetchedClubBranding;
-  const imgSource = resolveLeagueBanner(league, activeClubBranding, platformBanners);
-  const [currentImg, setCurrentImg] = React.useState<ImageSourcePropType | null>(() => imgSource ?? BUILTIN_FALLBACKS.league);
+  const resolvedCustomOrDefault = resolveLeagueBanner(
+    league,
+    activeClubBranding,
+    platformBanners,
+    { allowBuiltinFallback: false }
+  );
+  const playerFallbackImg = BUILTIN_FALLBACKS.event ?? BUILTIN_FALLBACKS.league;
+  const fallbackImg = isPlayerLayout ? playerFallbackImg : BUILTIN_FALLBACKS.league;
+  const imgSource = resolvedCustomOrDefault ?? fallbackImg;
+  const [currentImg, setCurrentImg] = React.useState<ImageSourcePropType | null>(() => imgSource);
 
   React.useEffect(() => {
-    setCurrentImg(imgSource ?? BUILTIN_FALLBACKS.league);
+    setCurrentImg(imgSource);
   }, [imgSource]);
 
   const formatCardDate = (dateStr?: string | null): string => {
@@ -208,156 +229,205 @@ export function LeagueCard({
 
   return (
     <TouchableOpacity
-      style={styles.cardContainer}
+      style={[styles.cardContainer, isCompact && styles.cardContainerCompact]}
       onPress={onPress}
       activeOpacity={0.92}
       accessibilityRole="button"
       accessibilityLabel={`League: ${league.name}`}
     >
-      {/* Top Row: Thumbnail on left, Status Badge (and optional club options) on right */}
-      <View style={styles.topRow}>
-        <View style={styles.imageWrapper}>
+      {/* Upper Area: Left rectangular thumbnail + Right info column */}
+      <View style={[styles.upperRow, isCompact && styles.upperRowCompact]}>
+        {/* Left Column: League Image / Thumbnail */}
+        <View style={[styles.imageWrapper, isCompact && styles.imageWrapperCompact]}>
           {currentImg ? (
             <Image
               source={currentImg}
               style={styles.thumbnail}
               resizeMode="cover"
-              onError={() => setCurrentImg(BUILTIN_FALLBACKS.league)}
+              onError={() => setCurrentImg(fallbackImg)}
             />
           ) : (
             <View style={styles.thumbnailFallback}>
-              <Award size={22} color="#18794E" strokeWidth={1.8} />
+              <Award size={24} color="#18794E" strokeWidth={1.8} />
             </View>
           )}
         </View>
 
-        <View style={styles.topRightGroup}>
-          <View style={[styles.statusBadge, { backgroundColor: statusConfig.bg }]}>
-            {statusConfig.icon === 'dot' && (
+        {/* Right Column: Category + Status, Title, Club, Metadata */}
+        <View style={styles.rightCol}>
+          {/* Top Row: League category badge left + Status badge right */}
+          <View style={[styles.topRow, isCompact && styles.topRowCompact]}>
+            {isPlayerLayout ? (
+              <View style={[styles.categoryBadge, isCompact && styles.categoryBadgeCompact]}>
+                <Trophy
+                  size={isCompact ? 10 : 11}
+                  color="#6D28D9"
+                  strokeWidth={2.1}
+                  style={[styles.badgeIcon, isCompact && styles.badgeIconCompact]}
+                />
+                <AppText
+                  style={[styles.categoryBadgeText, isCompact && styles.categoryBadgeTextCompact]}
+                  numberOfLines={1}
+                >
+                  League
+                </AppText>
+              </View>
+            ) : null}
+
+            <View style={styles.topRightGroup}>
               <View
                 style={[
-                  styles.statusDot,
-                  { backgroundColor: statusConfig.dotColor || statusConfig.text },
+                  styles.statusBadge,
+                  isCompact && styles.statusBadgeCompact,
+                  { backgroundColor: statusConfig.bg },
                 ]}
-              />
-            )}
-            {statusConfig.icon === 'clock' && (
-              <Clock size={11} color={statusConfig.text} style={styles.badgeIcon} />
-            )}
-            {statusConfig.icon === 'users' && (
-              <Users size={11} color={statusConfig.text} style={styles.badgeIcon} />
-            )}
-            {statusConfig.icon === 'lock' && (
-              <Lock size={11} color={statusConfig.text} style={styles.badgeIcon} />
-            )}
-            {statusConfig.icon === 'check' && (
-              <CheckCircle2 size={11} color={statusConfig.text} style={styles.badgeIcon} />
-            )}
-            <AppText
-              style={[styles.statusText, { color: statusConfig.text }]}
-              numberOfLines={1}
-              ellipsizeMode="tail"
-            >
-              {statusConfig.label}
-            </AppText>
+              >
+                {!isPlayerLayout && statusConfig.icon === 'dot' && (
+                  <View
+                    style={[
+                      styles.statusDot,
+                      { backgroundColor: statusConfig.dotColor || statusConfig.text },
+                    ]}
+                  />
+                )}
+                {!isPlayerLayout && statusConfig.icon === 'clock' && (
+                  <Clock size={11} color={statusConfig.text} style={styles.badgeIcon} />
+                )}
+                {!isPlayerLayout && statusConfig.icon === 'users' && (
+                  <Users size={11} color={statusConfig.text} style={styles.badgeIcon} />
+                )}
+                {!isPlayerLayout && statusConfig.icon === 'lock' && (
+                  <Lock size={11} color={statusConfig.text} style={styles.badgeIcon} />
+                )}
+                {!isPlayerLayout && statusConfig.icon === 'check' && (
+                  <CheckCircle2 size={11} color={statusConfig.text} style={styles.badgeIcon} />
+                )}
+                <AppText
+                  style={[
+                    styles.statusText,
+                    isCompact && styles.statusTextCompact,
+                    { color: statusConfig.text },
+                  ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {statusConfig.label}
+                </AppText>
+              </View>
+
+              {onOptionsPress ? (
+                <TouchableOpacity
+                  onPress={(e) => {
+                    e.stopPropagation?.();
+                    onOptionsPress();
+                  }}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  style={styles.optionsButton}
+                  accessibilityLabel="League options"
+                  accessibilityRole="button"
+                >
+                  <MoreVertical size={18} color="#64748B" strokeWidth={2.2} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
 
-          {onOptionsPress ? (
+          {/* Title */}
+          <AppText style={styles.leagueName}>
+            {league.name}
+          </AppText>
+
+          {/* Club Information */}
+          {league.club_name ? (
             <TouchableOpacity
               onPress={(e) => {
-                e.stopPropagation?.();
-                onOptionsPress();
+                if (onClubPress) {
+                  e.stopPropagation?.();
+                  onClubPress(league.club_id);
+                }
               }}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              style={styles.optionsButton}
-              accessibilityLabel="League options"
-              accessibilityRole="button"
+              disabled={!onClubPress}
+              hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+              activeOpacity={0.75}
+              style={styles.clubNameWrapper}
+              accessibilityLabel={`Hosted by ${league.club_name}`}
+              accessibilityRole={onClubPress ? 'button' : undefined}
             >
-              <MoreVertical size={18} color="#64748B" strokeWidth={2.2} />
+              <Building2 size={13} color="#475569" strokeWidth={1.9} style={styles.clubIcon} />
+              <AppText style={styles.clubNameText}>
+                {league.club_name}
+              </AppText>
             </TouchableOpacity>
+          ) : null}
+
+          {/* League Metadata: Number of teams | Singles/Doubles format */}
+          {isPlayerLayout ? (
+            <View style={styles.metaRow}>
+              <View style={styles.metaItem}>
+                <Users size={13} color="#64748B" strokeWidth={1.9} style={styles.metaIcon} />
+                <AppText style={styles.metaItemText} numberOfLines={1}>
+                  {`${maxTeams || teamCount} Teams`}
+                </AppText>
+              </View>
+              <View style={styles.metaDivider} />
+              <View style={styles.metaItem}>
+                <UserPlus size={13} color="#64748B" strokeWidth={1.9} style={styles.metaIcon} />
+                <AppText style={styles.metaItemText} numberOfLines={1}>
+                  {formatLabel}
+                </AppText>
+              </View>
+            </View>
+          ) : (
+            <AppText style={styles.subtitleText}>
+              {`${totalWeeks} Weeks  •  ${maxTeams || teamCount} Teams  •  ${formatLabel}`}
+            </AppText>
+          )}
+
+          {/* Live progress bar (only when live / playoffs) */}
+          {isLive ? (
+            <View style={styles.liveProgressContainer}>
+              <View style={styles.progressLabelRow}>
+                <AppText style={styles.progressWeekText}>
+                  Week {currentWeek} of {totalWeeks}
+                </AppText>
+                <AppText style={styles.progressMatchesText}>
+                  {completedMatches} of {totalMatches} matches{'   '}
+                  <AppText style={styles.progressPctText}>{progressPct}%</AppText>
+                </AppText>
+              </View>
+              <View style={styles.progressBarTrack}>
+                <View style={[styles.progressBarFill, { width: `${Math.max(4, progressPct)}%` }]} />
+              </View>
+            </View>
+          ) : !isPlayerLayout && isUpcoming ? (
+            <View style={styles.dateRow}>
+              <AppText style={styles.dateText}>
+                Starts {formatCardDate(league.start_date) || 'Coming Soon'}
+              </AppText>
+            </View>
+          ) : !isPlayerLayout && isOpenReg && league.registration_close_at ? (
+            <View style={styles.dateRow}>
+              <AppText style={styles.dateText}>
+                Registration closes {formatShortDate(league.registration_close_at)}
+              </AppText>
+            </View>
+          ) : !isPlayerLayout && isClosedReg && league.registration_close_at ? (
+            <View style={styles.dateRow}>
+              <AppText style={styles.dateText}>
+                Registration closed {formatShortDate(league.registration_close_at)}
+              </AppText>
+            </View>
+          ) : !isPlayerLayout && isCompleted ? (
+            <View style={styles.dateRow}>
+              <AppText style={styles.dateText}>
+                Completed {formatShortDate(league.end_date || league.updated_at)}
+              </AppText>
+            </View>
           ) : null}
         </View>
       </View>
 
-      {/* Main Information: Title, Club Name, Metadata & Contextual Schedule */}
-      <View style={styles.mainInfoBlock}>
-        <AppText style={styles.leagueName}>
-          {league.name}
-        </AppText>
-
-        {league.club_name ? (
-          <TouchableOpacity
-            onPress={(e) => {
-              if (onClubPress) {
-                e.stopPropagation?.();
-                onClubPress(league.club_id);
-              }
-            }}
-            disabled={!onClubPress}
-            hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-            activeOpacity={0.75}
-            style={styles.clubNameWrapper}
-            accessibilityLabel={`Hosted by ${league.club_name}`}
-            accessibilityRole={onClubPress ? 'button' : undefined}
-          >
-            <Building2 size={13} color="#065F46" strokeWidth={2.1} style={styles.clubIcon} />
-            <AppText style={styles.clubNameText}>
-              {league.club_name}
-            </AppText>
-          </TouchableOpacity>
-        ) : null}
-
-        <AppText style={styles.subtitleText}>
-          {`${totalWeeks} Weeks  •  ${maxTeams || teamCount} Teams  •  ${formatLabel}`}
-        </AppText>
-
-        {isLive ? (
-          <View style={styles.liveProgressContainer}>
-            <View style={styles.progressLabelRow}>
-              <AppText style={styles.progressWeekText}>
-                Week {currentWeek} of {totalWeeks}
-              </AppText>
-              <AppText style={styles.progressMatchesText}>
-                {completedMatches} of {totalMatches} matches{'   '}
-                <AppText style={styles.progressPctText}>{progressPct}%</AppText>
-              </AppText>
-            </View>
-            <View style={styles.progressBarTrack}>
-              <View style={[styles.progressBarFill, { width: `${Math.max(4, progressPct)}%` }]} />
-            </View>
-          </View>
-        ) : isUpcoming ? (
-          <View style={styles.dateRow}>
-            <Calendar size={12} color="#64748B" strokeWidth={2} style={styles.dateIcon} />
-            <AppText style={styles.dateText}>
-              Starts {formatCardDate(league.start_date) || 'Coming Soon'}
-            </AppText>
-          </View>
-        ) : isOpenReg && league.registration_close_at ? (
-          <View style={styles.dateRow}>
-            <Calendar size={12} color="#64748B" strokeWidth={2} style={styles.dateIcon} />
-            <AppText style={styles.dateText}>
-              Registration closes {formatShortDate(league.registration_close_at)}
-            </AppText>
-          </View>
-        ) : isClosedReg && league.registration_close_at ? (
-          <View style={styles.dateRow}>
-            <Calendar size={12} color="#64748B" strokeWidth={2} style={styles.dateIcon} />
-            <AppText style={styles.dateText}>
-              Registration closed {formatShortDate(league.registration_close_at)}
-            </AppText>
-          </View>
-        ) : isCompleted ? (
-          <View style={styles.dateRow}>
-            <Calendar size={12} color="#64748B" strokeWidth={2} style={styles.dateIcon} />
-            <AppText style={styles.dateText}>
-              Completed {formatShortDate(league.end_date || league.updated_at)}
-            </AppText>
-          </View>
-        ) : null}
-      </View>
-
-      {/* Bottom Area: Contextual Action + Subtle Navigation Indicator */}
+      {/* Bottom Action Area */}
       <View style={styles.bottomRow}>
         <View style={styles.actionSlot}>
           {onOptionsPress ? (
@@ -389,7 +459,7 @@ export function LeagueCard({
               activeOpacity={0.8}
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             >
-              <CheckCircle2 size={14} color="#065F46" style={styles.actionIcon} />
+              <CheckCircle2 size={14} color="#0D5C46" style={styles.actionIcon} />
               <AppText style={styles.registeredButtonText} numberOfLines={1}>
                 View Registration Details
               </AppText>
@@ -424,7 +494,7 @@ export function LeagueCard({
         </View>
 
         <View style={styles.chevronIndicator}>
-          <ChevronRight size={18} color="#94A3B8" strokeWidth={2} />
+          <ChevronRight size={18} color="#64748B" strokeWidth={2} />
         </View>
       </View>
     </TouchableOpacity>
@@ -436,24 +506,34 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#E8EFEA',
+    borderColor: '#E6EFE9',
     padding: 16,
     marginBottom: 14,
     ...Shadows.sm,
   },
-  topRow: {
+  cardContainerCompact: {
+    padding: 12,
+  },
+  upperRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
+    alignItems: 'flex-start',
+    gap: 14,
+  },
+  upperRowCompact: {
+    gap: 10,
   },
   imageWrapper: {
-    width: 56,
-    height: 56,
-    borderRadius: 12,
+    width: 84,
+    height: 98,
+    borderRadius: 14,
     overflow: 'hidden',
     backgroundColor: '#F1F5F9',
     flexShrink: 0,
+  },
+  imageWrapperCompact: {
+    width: 64,
+    height: 76,
+    borderRadius: 12,
   },
   thumbnail: {
     width: '100%',
@@ -466,23 +546,65 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topRightGroup: {
+  rightCol: {
     flex: 1,
+    minWidth: 0,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 6,
+  },
+  topRowCompact: {
+    gap: 4,
+  },
+  categoryBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EDE9FE',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.full,
+    flexShrink: 0,
+  },
+  categoryBadgeCompact: {
+    paddingHorizontal: 6,
+    paddingVertical: 2.5,
+  },
+  categoryBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#5B21B6',
+    lineHeight: 14,
+  },
+  categoryBadgeTextCompact: {
+    fontSize: 10.5,
+    lineHeight: 13,
+  },
+  topRightGroup: {
+    flexShrink: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 8,
+    gap: 6,
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingVertical: 3,
     borderRadius: Radius.full,
-    gap: 4.5,
+    gap: 4,
     flexShrink: 1,
     maxWidth: '100%',
+  },
+  statusBadgeCompact: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
   },
   statusDot: {
     width: 6,
@@ -491,24 +613,27 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   badgeIcon: {
+    marginRight: 3.5,
     flexShrink: 0,
   },
+  badgeIconCompact: {
+    marginRight: 2.5,
+  },
   statusText: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.35,
+    fontSize: 11,
+    fontWeight: '700',
     lineHeight: 14,
     flexShrink: 1,
   },
-  mainInfoBlock: {
-    marginTop: 12,
-    minWidth: 0,
+  statusTextCompact: {
+    fontSize: 10.5,
+    lineHeight: 13,
   },
   leagueName: {
-    fontSize: 16.5,
+    fontSize: 16,
     fontWeight: '700',
-    color: '#0F172A',
-    lineHeight: 22,
+    color: '#0F2922',
+    lineHeight: 21,
     letterSpacing: -0.2,
   },
   clubNameWrapper: {
@@ -525,11 +650,37 @@ const styles = StyleSheet.create({
   },
   clubNameText: {
     fontSize: 13,
-    color: '#065F46',
-    fontWeight: '600',
+    color: '#334155',
+    fontWeight: '500',
     lineHeight: 18,
     flexShrink: 1,
     minWidth: 0,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 7,
+  },
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4.5,
+  },
+  metaIcon: {
+    flexShrink: 0,
+  },
+  metaItemText: {
+    fontSize: 12.5,
+    color: '#475569',
+    fontWeight: '500',
+    lineHeight: 17,
+  },
+  metaDivider: {
+    width: 1,
+    height: 12,
+    backgroundColor: '#CBD5E1',
   },
   subtitleText: {
     fontSize: 13,
@@ -539,7 +690,7 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   liveProgressContainer: {
-    marginTop: 10,
+    marginTop: 8,
   },
   progressLabelRow: {
     flexDirection: 'row',
@@ -547,16 +698,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 5,
+    marginBottom: 4,
   },
   progressWeekText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     color: '#0F172A',
     lineHeight: 16,
   },
   progressMatchesText: {
-    fontSize: 11.5,
+    fontSize: 11,
     color: '#64748B',
     fontWeight: '500',
     lineHeight: 16,
@@ -581,9 +732,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     marginTop: 6,
-  },
-  dateIcon: {
-    flexShrink: 0,
   },
   dateText: {
     fontSize: 12,
@@ -619,8 +767,8 @@ const styles = StyleSheet.create({
   registerButton: {
     backgroundColor: '#065F46',
     paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: Radius.md,
+    paddingVertical: 7.5,
+    borderRadius: Radius.full,
     maxWidth: '100%',
   },
   registerButtonText: {
@@ -635,24 +783,24 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: '#ECFDF5',
     borderWidth: 1,
-    borderColor: '#A7F3D0',
-    paddingHorizontal: 12,
-    paddingVertical: 6.5,
+    borderColor: '#C6F6D5',
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: Radius.full,
     maxWidth: '100%',
   },
   registeredButtonText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#065F46',
+    color: '#0F3D2E',
     lineHeight: 17,
     flexShrink: 1,
   },
   liveButton: {
     backgroundColor: '#0D9488',
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: Radius.md,
+    paddingVertical: 7.5,
+    borderRadius: Radius.full,
     maxWidth: '100%',
   },
   liveButtonText: {
@@ -666,8 +814,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#CBD5E1',
     paddingHorizontal: 14,
-    paddingVertical: 6.5,
-    borderRadius: Radius.md,
+    paddingVertical: 7,
+    borderRadius: Radius.full,
     maxWidth: '100%',
   },
   resultsButtonText: {

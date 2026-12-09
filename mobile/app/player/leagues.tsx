@@ -3,27 +3,29 @@
  *
  * Dedicated platform-wide player league discovery screen:
  *   - Top header with hamburger menu control and title "Leagues"
- *   - Introductory subtitle
- *   - Integrated search bar (search by league name or host club)
- *   - 4 Status tabs: All, Registration Open, Live / Playoffs, Completed with dynamic counts
+ *   - Integrated search bar (search by league name or host club) + filter button
+ *   - 4 Status pills: All Leagues, Registration Open, Live / Playoffs, Completed with dynamic counts
+ *   - Filter modal sheet for Status, Format (Singles/Doubles), and Host Club
  *   - Club filter banner when scoped to a specific club
- *   - Roomy cards with court thumbnails, authoritative lifecycle status badges,
- *     natural wrapping titles, host club link, and contextual actions
+ *   - Spacious cards matching Player Side design system with court thumbnails,
+ *     authoritative lifecycle status badges, natural wrapping titles, host club link, and actions
  *   - Full integration with dedicated registration modal and saved registration details modal
  */
 
 import React, { useMemo, useState } from 'react';
 import {
   FlatList,
+  Modal,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { Radio, Search, Trophy, UserPlus, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Check, SlidersHorizontal, X } from 'lucide-react-native';
 
 import {
   AppText,
@@ -44,13 +46,22 @@ import { Colors, Radius, Spacing } from '@/theme';
 import type { LeagueSummary } from '@/types';
 
 type StatusTabKey = 'all' | 'registration_open' | 'live' | 'completed';
+type FormatFilterKey = 'all' | 'singles' | 'doubles';
 
 export default function PlayerLeaguesScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { clubId: paramClubId } = useLocalSearchParams<{ clubId?: string }>();
   const [clubFilter, setClubFilter] = useState<string | null>(paramClubId || null);
   const [activeTab, setActiveTab] = useState<StatusTabKey>('all');
+  const [formatFilter, setFormatFilter] = useState<FormatFilterKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Filter sheet state
+  const [isFilterSheetVisible, setIsFilterSheetVisible] = useState(false);
+  const [draftTab, setDraftTab] = useState<StatusTabKey>('all');
+  const [draftFormat, setDraftFormat] = useState<FormatFilterKey>('all');
+  const [draftClubId, setDraftClubId] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (paramClubId) {
@@ -77,6 +88,20 @@ export default function PlayerLeaguesScreen() {
     const match = leagues?.find((l) => l.club_id === clubFilter);
     return match?.club_name || 'Selected Club';
   }, [clubFilter, leagues]);
+
+  const clubOptions = useMemo(() => {
+    if (!leagues) return [];
+    const seen = new Map<string, string>();
+    for (const l of leagues) {
+      if (l.status === 'draft') continue;
+      if (l.club_id && l.club_name && !seen.has(l.club_id)) {
+        seen.set(l.club_id, l.club_name);
+      }
+    }
+    return Array.from(seen.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [leagues]);
 
   // Dynamic counts for status tabs
   const tabCounts = useMemo(() => {
@@ -116,7 +141,11 @@ export default function PlayerLeaguesScreen() {
         if (l.status !== 'completed') return false;
       }
 
-      // 2. Search query filter
+      // 2. Format filter
+      if (formatFilter === 'singles' && l.team_size !== 1) return false;
+      if (formatFilter === 'doubles' && l.team_size === 1) return false;
+
+      // 3. Search query filter
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
         const matchName = l.name.toLowerCase().includes(q);
@@ -127,7 +156,7 @@ export default function PlayerLeaguesScreen() {
 
       return true;
     });
-  }, [leagues, activeTab, searchQuery]);
+  }, [leagues, activeTab, formatFilter, searchQuery]);
 
   const handleOpenLeague = (league: LeagueSummary) => {
     router.push({
@@ -164,7 +193,32 @@ export default function PlayerLeaguesScreen() {
   const handleClearFilters = () => {
     setSearchQuery('');
     setActiveTab('all');
+    setFormatFilter('all');
     setClubFilter(null);
+  };
+
+  const hasSecondaryFilters = formatFilter !== 'all' || Boolean(clubFilter);
+  const hasAnyFilters =
+    Boolean(searchQuery.trim()) || activeTab !== 'all' || hasSecondaryFilters;
+
+  const openFilterSheet = () => {
+    setDraftTab(activeTab);
+    setDraftFormat(formatFilter);
+    setDraftClubId(clubFilter);
+    setIsFilterSheetVisible(true);
+  };
+
+  const resetDraftFilters = () => {
+    setDraftTab('all');
+    setDraftFormat('all');
+    setDraftClubId(null);
+  };
+
+  const applyFilterSheet = () => {
+    setActiveTab(draftTab);
+    setFormatFilter(draftFormat);
+    setClubFilter(draftClubId);
+    setIsFilterSheetVisible(false);
   };
 
   return (
@@ -172,33 +226,49 @@ export default function PlayerLeaguesScreen() {
       {/* Top Header with Hamburger Menu */}
       <PortalSectionHeader title="Leagues" />
 
-      {/* Search Input Bar */}
+      {/* Search + Filter Row */}
       <View style={styles.searchBarContainer}>
-        <SearchInput
-          containerStyle={styles.searchBarInner}
-          inputStyle={styles.searchInput}
-          iconSize={17}
-          iconColor="#64748B"
-          iconStyle={styles.searchIcon}
-          clearIconSize={16}
-          clearIconColor="#64748B"
-          placeholder="Search leagues or host club..."
-          placeholderTextColor="#94A3B8"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          accessibilityLabel="Search leagues"
-          clearAccessibilityLabel="Clear search text"
-        />
+        <View style={styles.searchRow}>
+          <SearchInput
+            containerStyle={styles.searchBarInner}
+            inputStyle={styles.searchInput}
+            iconSize={17}
+            iconColor="#64748B"
+            iconStyle={styles.searchIcon}
+            clearIconSize={16}
+            clearIconColor="#64748B"
+            placeholder="Search leagues or host club..."
+            placeholderTextColor="#94A3B8"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            accessibilityLabel="Search leagues"
+            clearAccessibilityLabel="Clear search text"
+          />
+          <TouchableOpacity
+            style={[styles.filterButton, hasSecondaryFilters && styles.filterButtonActive]}
+            onPress={openFilterSheet}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Filter leagues"
+            testID="leagues-filter-button"
+          >
+            <SlidersHorizontal
+              size={18}
+              color={hasSecondaryFilters ? '#FFFFFF' : '#0D5C46'}
+              strokeWidth={2}
+            />
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Status Filter Tabs Row */}
+      {/* Status Filter Pills Row */}
       <View style={styles.tabsContainer}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.tabsScrollContent}
         >
-          {/* 1. All */}
+          {/* 1. All Leagues */}
           <TouchableOpacity
             style={[
               styles.statusTab,
@@ -210,10 +280,7 @@ export default function PlayerLeaguesScreen() {
             <AppText
               variant="caption"
               bold
-              style={[
-                styles.statusTabText,
-                activeTab === 'all' && styles.statusTabTextActive,
-              ]}
+              style={[styles.statusTabText, activeTab === 'all' && styles.statusTabTextActive]}
             >
               All Leagues
             </AppText>
@@ -245,11 +312,6 @@ export default function PlayerLeaguesScreen() {
             onPress={() => setActiveTab('registration_open')}
             activeOpacity={0.8}
           >
-            <UserPlus
-              size={14}
-              color={activeTab === 'registration_open' ? '#FFFFFF' : '#334155'}
-              strokeWidth={2}
-            />
             <AppText
               variant="caption"
               bold
@@ -263,7 +325,9 @@ export default function PlayerLeaguesScreen() {
             <View
               style={[
                 styles.statusTabBadge,
-                activeTab === 'registration_open' ? styles.statusTabBadgeActive : styles.statusTabBadgeInactive,
+                activeTab === 'registration_open'
+                  ? styles.statusTabBadgeActive
+                  : styles.statusTabBadgeInactive,
               ]}
             >
               <AppText
@@ -279,7 +343,7 @@ export default function PlayerLeaguesScreen() {
             </View>
           </TouchableOpacity>
 
-          {/* 3. Live / In Progress */}
+          {/* 3. Live / Playoffs */}
           <TouchableOpacity
             style={[
               styles.statusTab,
@@ -288,18 +352,10 @@ export default function PlayerLeaguesScreen() {
             onPress={() => setActiveTab('live')}
             activeOpacity={0.8}
           >
-            <Radio
-              size={14}
-              color={activeTab === 'live' ? '#FFFFFF' : '#334155'}
-              strokeWidth={2}
-            />
             <AppText
               variant="caption"
               bold
-              style={[
-                styles.statusTabText,
-                activeTab === 'live' && styles.statusTabTextActive,
-              ]}
+              style={[styles.statusTabText, activeTab === 'live' && styles.statusTabTextActive]}
             >
               Live / Playoffs
             </AppText>
@@ -331,11 +387,6 @@ export default function PlayerLeaguesScreen() {
             onPress={() => setActiveTab('completed')}
             activeOpacity={0.8}
           >
-            <Trophy
-              size={14}
-              color={activeTab === 'completed' ? '#FFFFFF' : '#334155'}
-              strokeWidth={2}
-            />
             <AppText
               variant="caption"
               bold
@@ -349,7 +400,9 @@ export default function PlayerLeaguesScreen() {
             <View
               style={[
                 styles.statusTabBadge,
-                activeTab === 'completed' ? styles.statusTabBadgeActive : styles.statusTabBadgeInactive,
+                activeTab === 'completed'
+                  ? styles.statusTabBadgeActive
+                  : styles.statusTabBadgeInactive,
               ]}
             >
               <AppText
@@ -367,23 +420,41 @@ export default function PlayerLeaguesScreen() {
         </ScrollView>
       </View>
 
-      {/* Club Filter Banner */}
-      {clubFilter && (
+      {/* Active Secondary Filter Pills (Club / Format) */}
+      {(clubFilter || formatFilter !== 'all') && (
         <View style={styles.filterBanner}>
-          <View style={styles.filterPill}>
-            <AppText style={styles.filterPillText} numberOfLines={1}>
-              Club: {filteredClubName}
-            </AppText>
-            <TouchableOpacity
-              onPress={() => setClubFilter(null)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              style={styles.filterCloseBtn}
-              accessibilityLabel="Clear club filter"
-              accessibilityRole="button"
-            >
-              <X size={14} color="#064E3B" />
-            </TouchableOpacity>
-          </View>
+          {clubFilter && (
+            <View style={styles.filterPill}>
+              <AppText style={styles.filterPillText} numberOfLines={1}>
+                Club: {filteredClubName}
+              </AppText>
+              <TouchableOpacity
+                onPress={() => setClubFilter(null)}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={styles.filterCloseBtn}
+                accessibilityLabel="Clear club filter"
+                accessibilityRole="button"
+              >
+                <X size={14} color="#0D5C46" />
+              </TouchableOpacity>
+            </View>
+          )}
+          {formatFilter !== 'all' && (
+            <View style={styles.filterPill}>
+              <AppText style={styles.filterPillText} numberOfLines={1}>
+                Format: {formatFilter === 'singles' ? 'Singles' : 'Doubles'}
+              </AppText>
+              <TouchableOpacity
+                onPress={() => setFormatFilter('all')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                style={styles.filterCloseBtn}
+                accessibilityLabel="Clear format filter"
+                accessibilityRole="button"
+              >
+                <X size={14} color="#0D5C46" />
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
       )}
 
@@ -399,7 +470,10 @@ export default function PlayerLeaguesScreen() {
         <FlatList
           data={filteredLeagues}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 24) + 84 },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
@@ -412,6 +486,7 @@ export default function PlayerLeaguesScreen() {
           renderItem={({ item, index }) => (
             <LeagueCard
               league={item}
+              variant="player"
               imageIndex={index}
               onPress={() => handleOpenLeague(item)}
               onRegisterPress={() => handleRegisterPress(item)}
@@ -421,18 +496,194 @@ export default function PlayerLeaguesScreen() {
           )}
           ListEmptyComponent={
             <EmptyState
-              title={searchQuery || activeTab !== 'all' ? 'No Matching Leagues' : 'No Leagues Available'}
+              title={hasAnyFilters ? 'No Matching Leagues' : 'No Leagues Available'}
               description={
-                searchQuery || activeTab !== 'all'
-                  ? 'No leagues match your search or filter criteria. Try adjusting your search query or status tab.'
+                hasAnyFilters
+                  ? 'No leagues match your search or filter criteria. Try adjusting your filters or search query.'
                   : 'There are currently no published leagues across active clubs. Check back soon for new seasons!'
               }
-              actionLabel={searchQuery || activeTab !== 'all' || clubFilter ? 'Clear All Filters' : undefined}
-              onAction={searchQuery || activeTab !== 'all' || clubFilter ? handleClearFilters : undefined}
+              actionLabel={hasAnyFilters ? 'Clear All Filters' : undefined}
+              onAction={hasAnyFilters ? handleClearFilters : undefined}
             />
           }
         />
       )}
+
+      {/* Filter Bottom Sheet Modal */}
+      <Modal
+        visible={isFilterSheetVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsFilterSheetVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setIsFilterSheetVisible(false)}
+        >
+          <Pressable
+            style={[
+              styles.modalSheet,
+              { paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.modalHeader}>
+              <AppText style={styles.modalTitle}>Filter Leagues</AppText>
+              <TouchableOpacity
+                onPress={() => setIsFilterSheetVisible(false)}
+                style={styles.modalCloseBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Close filters"
+              >
+                <X size={20} color="#475569" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalBody}
+            >
+              {/* Status Group */}
+              <View style={styles.filterGroup}>
+                <AppText style={styles.filterGroupTitle}>League Status</AppText>
+                <View style={styles.filterChipsWrap}>
+                  {(
+                    [
+                      { key: 'all', label: `All Leagues (${tabCounts.all})` },
+                      {
+                        key: 'registration_open',
+                        label: `Registration Open (${tabCounts.registration_open})`,
+                      },
+                      { key: 'live', label: `Live / Playoffs (${tabCounts.live})` },
+                      { key: 'completed', label: `Completed (${tabCounts.completed})` },
+                    ] as const
+                  ).map((option) => {
+                    const selected = draftTab === option.key;
+                    return (
+                      <TouchableOpacity
+                        key={option.key}
+                        style={[styles.modalChip, selected && styles.modalChipActive]}
+                        onPress={() => setDraftTab(option.key)}
+                        activeOpacity={0.8}
+                      >
+                        {selected && <Check size={14} color="#FFFFFF" strokeWidth={2.5} />}
+                        <AppText
+                          style={[
+                            styles.modalChipText,
+                            selected && styles.modalChipTextActive,
+                          ]}
+                        >
+                          {option.label}
+                        </AppText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Format Group */}
+              <View style={styles.filterGroup}>
+                <AppText style={styles.filterGroupTitle}>Format</AppText>
+                <View style={styles.filterChipsWrap}>
+                  {(
+                    [
+                      { key: 'all', label: 'All Formats' },
+                      { key: 'doubles', label: 'Doubles' },
+                      { key: 'singles', label: 'Singles' },
+                    ] as const
+                  ).map((option) => {
+                    const selected = draftFormat === option.key;
+                    return (
+                      <TouchableOpacity
+                        key={option.key}
+                        style={[styles.modalChip, selected && styles.modalChipActive]}
+                        onPress={() => setDraftFormat(option.key)}
+                        activeOpacity={0.8}
+                      >
+                        {selected && <Check size={14} color="#FFFFFF" strokeWidth={2.5} />}
+                        <AppText
+                          style={[
+                            styles.modalChipText,
+                            selected && styles.modalChipTextActive,
+                          ]}
+                        >
+                          {option.label}
+                        </AppText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Host Club Group */}
+              {(clubOptions.length > 1 || Boolean(clubFilter)) && (
+                <View style={styles.filterGroup}>
+                  <AppText style={styles.filterGroupTitle}>Host Club</AppText>
+                  <View style={styles.filterChipsWrap}>
+                    <TouchableOpacity
+                      style={[styles.modalChip, draftClubId === null && styles.modalChipActive]}
+                      onPress={() => setDraftClubId(null)}
+                      activeOpacity={0.8}
+                    >
+                      {draftClubId === null && (
+                        <Check size={14} color="#FFFFFF" strokeWidth={2.5} />
+                      )}
+                      <AppText
+                        style={[
+                          styles.modalChipText,
+                          draftClubId === null && styles.modalChipTextActive,
+                        ]}
+                      >
+                        All Clubs
+                      </AppText>
+                    </TouchableOpacity>
+                    {clubOptions.map((club) => {
+                      const selected = draftClubId === club.id;
+                      return (
+                        <TouchableOpacity
+                          key={club.id}
+                          style={[styles.modalChip, selected && styles.modalChipActive]}
+                          onPress={() => setDraftClubId(club.id)}
+                          activeOpacity={0.8}
+                        >
+                          {selected && (
+                            <Check size={14} color="#FFFFFF" strokeWidth={2.5} />
+                          )}
+                          <AppText
+                            style={[
+                              styles.modalChipText,
+                              selected && styles.modalChipTextActive,
+                            ]}
+                          >
+                            {club.name}
+                          </AppText>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+            </ScrollView>
+
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.modalResetBtn}
+                onPress={resetDraftFilters}
+                activeOpacity={0.8}
+              >
+                <AppText style={styles.modalResetText}>Reset</AppText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.modalApplyBtn}
+                onPress={applyFilterSheet}
+                activeOpacity={0.85}
+              >
+                <AppText style={styles.modalApplyText}>Apply Filters</AppText>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Dedicated Multi-Step Registration Modal */}
       <LeagueRegistrationModal
@@ -463,49 +714,74 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   searchBarContainer: {
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     paddingTop: SECTION_HEADER_CONTENT_GAP,
-    paddingBottom: Spacing.xs,
+    paddingBottom: 10,
     backgroundColor: '#F3F8F5',
   },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+  },
   searchBarInner: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: Radius.md,
+    borderRadius: 12,
     paddingHorizontal: 12,
-    height: 40,
+    height: 44,
+  },
+  filterButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#ECF7F1',
+    borderWidth: 1,
+    borderColor: '#CFE8DB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  filterButtonActive: {
+    backgroundColor: '#0D5C46',
+    borderColor: '#0D5C46',
   },
   searchIcon: {
     marginRight: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13.5,
+    fontSize: 14,
     color: '#0F172A',
     paddingVertical: 0,
   },
   tabsContainer: {
     backgroundColor: '#F3F8F5',
-    paddingBottom: Spacing.xs,
+    paddingBottom: 8,
   },
   tabsScrollContent: {
-    paddingHorizontal: Spacing.lg,
+    paddingHorizontal: Spacing.md,
     gap: 8,
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
   statusTab: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderRadius: Radius.full,
     gap: 6,
   },
   statusTabActive: {
-    backgroundColor: '#064E3B',
+    backgroundColor: '#0D5C46',
   },
   statusTabInactive: {
     backgroundColor: '#FFFFFF',
@@ -513,7 +789,7 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
   },
   statusTabText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: '#334155',
   },
@@ -540,34 +816,149 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   listContent: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.sm,
-    paddingBottom: 32,
+    paddingHorizontal: Spacing.md,
+    paddingTop: 10,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
   },
   filterBanner: {
-    paddingHorizontal: Spacing.lg,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: Spacing.md,
     paddingBottom: Spacing.sm,
     backgroundColor: '#F3F8F5',
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
   },
   filterPill: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    backgroundColor: '#E6F4EA',
+    backgroundColor: '#ECF7F1',
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: Radius.full,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: '#CFE8DB',
     gap: 6,
   },
   filterPillText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#064E3B',
-    maxWidth: 240,
+    color: '#0D5C46',
+    maxWidth: 220,
   },
   filterCloseBtn: {
     padding: 2,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 16,
+    paddingHorizontal: 20,
+    maxHeight: '80%',
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  modalCloseBtn: {
+    padding: 4,
+  },
+  modalBody: {
+    paddingVertical: 16,
+    gap: 18,
+  },
+  filterGroup: {
+    gap: 10,
+  },
+  filterGroupTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#475569',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  filterChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  modalChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  modalChipActive: {
+    backgroundColor: '#0D5C46',
+    borderColor: '#0D5C46',
+  },
+  modalChipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  modalChipTextActive: {
+    color: '#FFFFFF',
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+  },
+  modalResetBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalResetText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  modalApplyBtn: {
+    flex: 2,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#0D5C46',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalApplyText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });
