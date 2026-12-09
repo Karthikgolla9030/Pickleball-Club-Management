@@ -20,11 +20,13 @@ import {
   StyleSheet,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
+  ArrowRight,
   Bell,
   Building2,
   Calendar,
@@ -55,6 +57,9 @@ import { useDrawerStore } from '@/navigation';
 import { Colors } from '@/theme';
 import { formatCurrency, resolveMediaUrl } from '@/utils';
 import type { Booking, UpcomingActivityItem } from '@/types';
+
+const EXPLORE_CLUBS_CARD_BG = require('../../assets/home/explore_clubs_bg.jpg');
+const IMPROVE_GAME_CARD_BG = require('../../assets/home/improve_game_bg.jpg');
 
 type DiscoverFilterKey = 'all' | 'tournament' | 'league' | 'event' | 'lesson';
 
@@ -279,6 +284,9 @@ function ActivityThumb({
 export default function PlayerHomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { width: viewportWidth } = useWindowDimensions();
+  const isCompactFeature = viewportWidth < 360;
+  const isMediumFeature = viewportWidth < 380;
   const openDrawer = useDrawerStore((s) => s.openDrawer);
 
   const { platformName, maintenanceMode } = usePlatformBranding();
@@ -489,7 +497,168 @@ export default function PlayerHomeScreen() {
           />
         </View>
 
-        {/* ─── 3. DISCOVER GAMES (Multi-Club Public & Member Discovery) ──────── */}
+        {/* ─── 3. QUICK FEATURE CARDS: EXPLORE CLUBS & IMPROVE YOUR GAME ───── */}
+        <View
+          style={[
+            styles.featureCardsRow,
+            isCompactFeature && styles.featureCardsRowCompact,
+          ]}
+          testID="home-feature-cards-row"
+        >
+          {/* Left Card: Explore Clubs */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.featureCard,
+              styles.exploreFeatureCard,
+              {
+                height: isCompactFeature ? 104 : isMediumFeature ? 114 : 122,
+                paddingHorizontal: isCompactFeature ? 9 : 10,
+                paddingTop: isCompactFeature ? 10 : 12,
+              },
+              pressed && styles.cardPressed,
+            ]}
+            onPress={() => router.push('/player/explore-clubs' as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Explore Clubs"
+            testID="explore-clubs-card"
+          >
+            <Image
+              source={EXPLORE_CLUBS_CARD_BG}
+              style={styles.featureCardBgImage}
+              resizeMode="cover"
+            />
+            <View
+              style={[
+                styles.featureCardHeader,
+                { gap: isCompactFeature ? 5 : 6 },
+              ]}
+            >
+              <View
+                style={[
+                  styles.featureIconCircle,
+                  styles.exploreIconCircle,
+                  isCompactFeature
+                    ? styles.featureIconCircleCompact
+                    : isMediumFeature
+                      ? styles.featureIconCircleMedium
+                      : null,
+                ]}
+              >
+                <Store
+                  size={isCompactFeature ? 14 : 16}
+                  color="#168049"
+                  strokeWidth={2.1}
+                />
+              </View>
+              <AppText
+                style={[
+                  styles.featureCardTitle,
+                  isCompactFeature
+                    ? styles.featureCardTitleCompact
+                    : isMediumFeature
+                      ? styles.featureCardTitleMedium
+                      : null,
+                ]}
+              >
+                {'Explore\nClubs'}
+              </AppText>
+              <View
+                style={[
+                  styles.featureArrowCircle,
+                  isCompactFeature
+                    ? styles.featureArrowCircleCompact
+                    : isMediumFeature
+                      ? styles.featureArrowCircleMedium
+                      : null,
+                ]}
+              >
+                <ArrowRight
+                  size={isCompactFeature ? 12 : isMediumFeature ? 13 : 14}
+                  color="#0F2922"
+                  strokeWidth={2.2}
+                />
+              </View>
+            </View>
+          </Pressable>
+
+          {/* Right Card: Improve Your Game */}
+          <Pressable
+            style={({ pressed }) => [
+              styles.featureCard,
+              styles.improveFeatureCard,
+              {
+                height: isCompactFeature ? 104 : isMediumFeature ? 114 : 122,
+                paddingHorizontal: isCompactFeature ? 9 : 10,
+                paddingTop: isCompactFeature ? 10 : 12,
+              },
+              pressed && styles.cardPressed,
+            ]}
+            onPress={() => router.push('/player/lessons' as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Improve Your Game"
+            testID="improve-your-game-row"
+          >
+            <Image
+              source={IMPROVE_GAME_CARD_BG}
+              style={styles.featureCardBgImage}
+              resizeMode="cover"
+            />
+            <View
+              style={[
+                styles.featureCardHeader,
+                { gap: isCompactFeature ? 5 : 6 },
+              ]}
+            >
+              <View
+                style={[
+                  styles.featureIconCircle,
+                  styles.improveIconCircle,
+                  isCompactFeature
+                    ? styles.featureIconCircleCompact
+                    : isMediumFeature
+                      ? styles.featureIconCircleMedium
+                      : null,
+                ]}
+              >
+                <GraduationCap
+                  size={isCompactFeature ? 14 : 16}
+                  color="#D97706"
+                  strokeWidth={2.1}
+                />
+              </View>
+              <AppText
+                style={[
+                  styles.featureCardTitle,
+                  isCompactFeature
+                    ? styles.featureCardTitleCompact
+                    : isMediumFeature
+                      ? styles.featureCardTitleMedium
+                      : null,
+                ]}
+              >
+                {'Improve\nYour Game'}
+              </AppText>
+              <View
+                style={[
+                  styles.featureArrowCircle,
+                  isCompactFeature
+                    ? styles.featureArrowCircleCompact
+                    : isMediumFeature
+                      ? styles.featureArrowCircleMedium
+                      : null,
+                ]}
+              >
+                <ArrowRight
+                  size={isCompactFeature ? 12 : isMediumFeature ? 13 : 14}
+                  color="#0F2922"
+                  strokeWidth={2.2}
+                />
+              </View>
+            </View>
+          </Pressable>
+        </View>
+
+        {/* ─── 4. DISCOVER GAMES (Multi-Club Public & Member Discovery) ──────── */}
         <View style={styles.sectionContainer} testID="discover-games-section">
           <View style={styles.sectionHeaderRow}>
             <AppText style={styles.sectionTitle}>Discover Games</AppText>
@@ -776,62 +945,6 @@ export default function PlayerHomeScreen() {
             })()}
           </View>
         )}
-
-        {/* ─── 5. EXPLORE CLUBS ────────────────────────────────────────────── */}
-        <View style={styles.sectionContainer} testID="explore-clubs-section">
-          <View style={styles.sectionTitleBlock}>
-            <AppText style={styles.sectionTitle}>Explore Clubs</AppText>
-            <AppText style={styles.sectionSubtitle}>
-              Find pickleball clubs and facilities to play at.
-            </AppText>
-          </View>
-
-          <Pressable
-            style={({ pressed }) => [
-              styles.exploreClubsCard,
-              pressed && styles.cardPressed,
-            ]}
-            onPress={() => router.push('/player/explore-clubs' as any)}
-            accessibilityRole="button"
-            accessibilityLabel="Discover clubs near your preferred area"
-            testID="explore-clubs-card"
-          >
-            <View style={styles.exploreClubsIconPill}>
-              <Store size={20} color="#176B57" strokeWidth={2.1} />
-            </View>
-
-            <AppText style={styles.exploreClubsTitle} numberOfLines={2}>
-              Discover clubs near your preferred area
-            </AppText>
-
-            <View style={styles.chevronSlot}>
-              <ChevronRight size={18} color="#176B57" strokeWidth={2.2} />
-            </View>
-          </Pressable>
-        </View>
-
-        {/* ─── 6. IMPROVE YOUR GAME ────────────────────────────────────────── */}
-        <Pressable
-          style={({ pressed }) => [
-            styles.improveGameRow,
-            pressed && styles.cardPressed,
-          ]}
-          onPress={() => router.push('/player/lessons' as any)}
-          accessibilityRole="button"
-          accessibilityLabel="Improve Your Game"
-          testID="improve-your-game-row"
-        >
-          <View style={styles.sectionTitleBlock}>
-            <AppText style={styles.sectionTitle}>Improve Your Game</AppText>
-            <AppText style={styles.sectionSubtitle}>
-              Discover coaching, lessons and ways to develop your skills.
-            </AppText>
-          </View>
-
-          <View style={styles.chevronSlot}>
-            <ChevronRight size={19} color="#475569" strokeWidth={2.2} />
-          </View>
-        </Pressable>
       </ScrollView>
     </View>
   );
@@ -1300,44 +1413,117 @@ const styles = StyleSheet.create({
     gap: 14,
   },
 
-  // Explore Clubs Card
-  exploreClubsCard: {
+  // Side-by-Side Feature Cards (Explore Clubs + Improve Your Game)
+  featureCardsRow: {
     flexDirection: 'row',
-    backgroundColor: '#EAF5EF',
-    borderRadius: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#D4EAE0',
+    alignItems: 'stretch',
     gap: 12,
+    width: '100%',
   },
-  exploreClubsIconPill: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#D1EDE0',
+  featureCardsRowCompact: {
+    gap: 10,
+  },
+  featureCard: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 18,
+    borderWidth: 1,
+    overflow: 'hidden',
+    position: 'relative',
+    shadowColor: '#102B2A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  exploreFeatureCard: {
+    backgroundColor: '#EEF9F2',
+    borderColor: '#D6ECDF',
+  },
+  improveFeatureCard: {
+    backgroundColor: '#FFF9ED',
+    borderColor: '#F6E5C8',
+  },
+  featureCardBgImage: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    width: '100%',
+    height: '100%',
+  },
+  featureCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    zIndex: 1,
+  },
+  featureIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  exploreClubsTitle: {
+  featureIconCircleMedium: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+  },
+  featureIconCircleCompact: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+  },
+  exploreIconCircle: {
+    backgroundColor: '#D7F1E2',
+  },
+  improveIconCircle: {
+    backgroundColor: '#FCEBC9',
+  },
+  featureCardTitle: {
     flex: 1,
     minWidth: 0,
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#102B2A',
-    lineHeight: 19,
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#0F2922',
+    lineHeight: 16.5,
+    letterSpacing: -0.2,
   },
-
-  // Improve Your Game Row
-  improveGameRow: {
-    flexDirection: 'row',
+  featureCardTitleMedium: {
+    fontSize: 12.5,
+    lineHeight: 15.5,
+  },
+  featureCardTitleCompact: {
+    fontSize: 11.5,
+    lineHeight: 14,
+  },
+  featureArrowCircle: {
+    width: 25,
+    height: 25,
+    borderRadius: 12.5,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(15, 41, 34, 0.06)',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 4,
-    paddingHorizontal: 2,
-    gap: 12,
+    justifyContent: 'center',
+    flexShrink: 0,
+    shadowColor: '#0F2922',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  featureArrowCircleMedium: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+  },
+  featureArrowCircleCompact: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
   },
   maintenanceBanner: {
     flexDirection: 'row',
