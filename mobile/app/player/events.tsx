@@ -72,7 +72,7 @@ export default function PlayerEventsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
-  const { clubId, role } = useActiveClub();
+  const { clubId, clubName: activeClubName, role } = useActiveClub();
   const { user, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const { profile } = usePlayerProfile();
   const { clubId: paramClubId, id: paramEventId } = useLocalSearchParams<{ clubId?: string; id?: string }>();
@@ -114,31 +114,16 @@ export default function PlayerEventsScreen() {
         tag: 'CLUB EVENTS',
         title: 'Play Together, Get Better',
         description: 'Join socials, clinics and tournaments at your club.',
-        ctaText: 'Explore Events →',
-        onCtaPress: () => {
-          setActiveTab('discover');
-          scrollViewRef.current?.scrollTo({ y: 310, animated: true });
-        },
       },
       {
         tag: 'TOURNAMENTS',
         title: 'Compete & Win Together',
         description: 'Challenge your skills in club tournaments and leagues.',
-        ctaText: 'Explore Events →',
-        onCtaPress: () => {
-          setActiveTab('discover');
-          scrollViewRef.current?.scrollTo({ y: 310, animated: true });
-        },
       },
       {
         tag: 'SOCIAL OPEN PLAY',
         title: 'Connect With Players',
         description: 'Weekly open play and social mixers for all levels.',
-        ctaText: 'Explore Events →',
-        onCtaPress: () => {
-          setActiveTab('discover');
-          scrollViewRef.current?.scrollTo({ y: 310, animated: true });
-        },
       },
     ],
     []
@@ -418,6 +403,7 @@ export default function PlayerEventsScreen() {
     const { month, day, weekday, formattedDate } = parseEventDate(item.start_at);
     const reg = getActiveRegistration(item.id);
     const imageSource = getEventImage(item, index);
+    const clubDisplayName = item.club_name?.trim() || activeClubName?.trim() || '';
 
     return (
       <TouchableOpacity
@@ -462,16 +448,16 @@ export default function PlayerEventsScreen() {
 
           {/* Date Row */}
           <View style={styles.cardMetaRow}>
-            <Calendar size={13} color="#718279" strokeWidth={2} />
+            <Calendar size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
             <AppText style={styles.cardMetaText}>{formattedDate}</AppText>
           </View>
 
-          {/* Location Row */}
-          {item.location ? (
+          {/* Club Row */}
+          {clubDisplayName ? (
             <View style={styles.cardMetaRow}>
-              <MapPin size={13} color="#718279" strokeWidth={2} />
-              <AppText style={styles.cardMetaText} numberOfLines={1}>
-                {item.location}
+              <MapPin size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
+              <AppText style={styles.cardMetaText} numberOfLines={1} ellipsizeMode="tail">
+                {clubDisplayName}
               </AppText>
             </View>
           ) : null}
@@ -608,6 +594,7 @@ export default function PlayerEventsScreen() {
         {/* ─── Hero Banner ─── */}
         <PlayerHeroBanner
           slides={eventBannerSlides}
+          height={162}
           imageSource={
             clubBranding?.default_event_banner_url
               ? { uri: resolveMediaUrl(clubBranding.default_event_banner_url) }
@@ -1141,6 +1128,7 @@ const styles = StyleSheet.create({
   },
   cardDetails: {
     flex: 1,
+    minWidth: 0,
     paddingLeft: 14,
     justifyContent: 'center',
   },
@@ -1172,12 +1160,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 3,
+    minWidth: 0,
+  },
+  cardMetaIcon: {
+    flexShrink: 0,
   },
   cardMetaText: {
     fontSize: 12,
     color: '#5E6E66',
     marginLeft: 5,
-    flexShrink: 1,
+    flex: 1,
+    minWidth: 0,
   },
   badgesRow: {
     flexDirection: 'row',
@@ -1191,6 +1184,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     flexWrap: 'wrap',
+    flexShrink: 1,
+    minWidth: 0,
   },
   pillBadge: {
     paddingHorizontal: 7,

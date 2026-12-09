@@ -381,13 +381,24 @@ export default function PlayerBookingsScreen() {
     }
   };
 
+  const renderClubMetaRow = (clubName?: string | null) => {
+    const trimmedClubName = clubName?.trim();
+    if (!trimmedClubName) return null;
+
+    return (
+      <View style={styles.cardMetaRow}>
+        <MapPin size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
+        <AppText style={styles.cardMetaText} numberOfLines={1} ellipsizeMode="tail">
+          {trimmedClubName}
+        </AppText>
+      </View>
+    );
+  };
+
   // ─── Render Cards ──────────────────────────────────────────────────────────
   const renderUpcomingCard = (item: PlayerBookingItem) => {
     const { weekday, day, monthYear } = parseDateBox(item.start_at);
     const secondaryLine = getSecondaryInfoLine(item);
-    const venueText = item.location && item.location !== item.club_name
-      ? `${item.location} • ${item.club_name}`
-      : item.club_name;
     const pmtStatusLabel = item.details?.payment_status_label as string | undefined;
 
     return (
@@ -419,17 +430,12 @@ export default function PlayerBookingsScreen() {
 
           {secondaryLine ? (
             <View style={styles.cardMetaRow}>
-              <Clock size={13} color="#718279" strokeWidth={2} />
+              <Clock size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
               <AppText style={styles.cardMetaText}>{secondaryLine}</AppText>
             </View>
           ) : null}
 
-          <View style={styles.cardMetaRow}>
-            <MapPin size={13} color="#718279" strokeWidth={2} />
-            <AppText style={styles.cardMetaText}>
-              {venueText}
-            </AppText>
-          </View>
+          {renderClubMetaRow(item.club_name)}
 
           <View style={styles.badgeRow}>
             <View style={styles.playerPriceBadge}>
@@ -456,9 +462,6 @@ export default function PlayerBookingsScreen() {
   const renderPastCard = (item: PlayerBookingItem) => {
     const dateFormatted = formatPastDate(item.start_at);
     const secondaryLine = getSecondaryInfoLine(item);
-    const venueText = item.location && item.location !== item.club_name
-      ? `${item.location} • ${item.club_name}`
-      : item.club_name;
 
     return (
       <TouchableOpacity
@@ -514,23 +517,18 @@ export default function PlayerBookingsScreen() {
           </View>
 
           <View style={styles.cardMetaRow}>
-            <Calendar size={13} color="#718279" strokeWidth={2} />
+            <Calendar size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
             <AppText style={styles.cardMetaText}>{dateFormatted}</AppText>
           </View>
 
           {secondaryLine ? (
             <View style={styles.cardMetaRow}>
-              <Clock size={13} color="#718279" strokeWidth={2} />
+              <Clock size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
               <AppText style={styles.cardMetaText}>{secondaryLine}</AppText>
             </View>
           ) : null}
 
-          <View style={styles.cardMetaRow}>
-            <MapPin size={13} color="#718279" strokeWidth={2} />
-            <AppText style={styles.cardMetaText}>
-              {venueText}
-            </AppText>
-          </View>
+          {renderClubMetaRow(item.club_name)}
         </View>
 
         <View style={styles.chevronWrapper}>
@@ -543,9 +541,6 @@ export default function PlayerBookingsScreen() {
   const renderCancelledCard = (item: PlayerBookingItem) => {
     const dateFormatted = formatPastDate(item.start_at);
     const secondaryLine = getSecondaryInfoLine(item);
-    const venueText = item.location && item.location !== item.club_name
-      ? `${item.location} • ${item.club_name}`
-      : item.club_name;
 
     return (
       <TouchableOpacity
@@ -585,23 +580,18 @@ export default function PlayerBookingsScreen() {
           </View>
 
           <View style={styles.cardMetaRow}>
-            <Calendar size={13} color="#718279" strokeWidth={2} />
+            <Calendar size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
             <AppText style={styles.cardMetaText}>{dateFormatted}</AppText>
           </View>
 
           {secondaryLine ? (
             <View style={styles.cardMetaRow}>
-              <Clock size={13} color="#718279" strokeWidth={2} />
+              <Clock size={13} color="#718279" strokeWidth={2} style={styles.cardMetaIcon} />
               <AppText style={styles.cardMetaText}>{secondaryLine}</AppText>
             </View>
           ) : null}
 
-          <View style={styles.cardMetaRow}>
-            <MapPin size={13} color="#718279" strokeWidth={2} />
-            <AppText style={styles.cardMetaText}>
-              {venueText}
-            </AppText>
-          </View>
+          {renderClubMetaRow(item.club_name)}
         </View>
 
         <View style={styles.chevronWrapper}>
@@ -1357,12 +1347,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     marginTop: 2,
+    minWidth: 0,
+  },
+  cardMetaIcon: {
+    flexShrink: 0,
   },
   cardMetaText: {
     fontSize: 12,
     color: '#5C7065',
     fontWeight: '500',
-    flexShrink: 1,
+    flex: 1,
+    minWidth: 0,
   },
   badgeRow: {
     flexDirection: 'row',
