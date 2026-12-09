@@ -66,10 +66,9 @@ const DISCOVER_FILTERS: { key: DiscoverFilterKey; label: string }[] = [
   { key: 'lesson', label: 'Lessons' },
 ];
 
-const EMPTY_FILTER_MESSAGES: Record<DiscoverFilterKey, { title: string; subtitle: string }> = {
+const EMPTY_FILTER_MESSAGES: Record<DiscoverFilterKey, { title: string; subtitle?: string }> = {
   all: {
     title: 'No discoverable games available right now.',
-    subtitle: 'Check back soon for open tournaments, leagues, events, and coaching lessons.',
   },
   tournament: {
     title: 'No tournaments available right now.',
@@ -479,9 +478,6 @@ export default function PlayerHomeScreen() {
               </View>
             </View>
           </View>
-          <AppText style={styles.welcomeTagline}>
-            Discover games, meet players and find your next competition.
-          </AppText>
         </View>
 
         {/* ─── 2. UNIFIED CAROUSEL: PROMOTIONAL ADS (IF ANY) -> TOURNAMENTS -> LEAGUES */}
@@ -557,16 +553,24 @@ export default function PlayerHomeScreen() {
               </TouchableOpacity>
             </View>
           ) : discoverActivities.length === 0 ? (
-            <View style={styles.homeActivitiesEmptyContainer} testID="discover-games-empty">
+            <View
+              style={[
+                styles.homeActivitiesEmptyContainer,
+                !EMPTY_FILTER_MESSAGES[discoverFilter].subtitle && styles.homeActivitiesEmptyCompact,
+              ]}
+              testID="discover-games-empty"
+            >
               <View style={styles.homeActivitiesEmptyIconPill}>
                 <Compass size={22} color="#176B57" strokeWidth={1.9} />
               </View>
               <AppText style={styles.homeActivitiesEmptyTitle}>
                 {EMPTY_FILTER_MESSAGES[discoverFilter].title}
               </AppText>
-              <AppText style={styles.homeActivitiesEmptySubtitle}>
-                {EMPTY_FILTER_MESSAGES[discoverFilter].subtitle}
-              </AppText>
+              {EMPTY_FILTER_MESSAGES[discoverFilter].subtitle ? (
+                <AppText style={styles.homeActivitiesEmptySubtitle}>
+                  {EMPTY_FILTER_MESSAGES[discoverFilter].subtitle}
+                </AppText>
+              ) : null}
             </View>
           ) : (
             <View style={styles.activityListCol}>
@@ -893,8 +897,8 @@ const styles = StyleSheet.create({
 
   // Welcome Section
   welcomeBlock: {
-    gap: 6,
     marginTop: 2,
+    marginBottom: -4,
   },
   welcomeRow: {
     flexDirection: 'row',
@@ -919,12 +923,6 @@ const styles = StyleSheet.create({
     color: '#102F2B',
     lineHeight: 27,
     letterSpacing: -0.35,
-  },
-  welcomeTagline: {
-    fontSize: 13,
-    color: '#5E736E',
-    fontWeight: '500',
-    lineHeight: 18,
   },
   locationPill: {
     flexDirection: 'row',
@@ -1269,6 +1267,10 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 1,
     gap: 6,
+  },
+  homeActivitiesEmptyCompact: {
+    paddingVertical: 30,
+    gap: 8,
   },
   homeActivitiesEmptyIconPill: {
     width: 48,
