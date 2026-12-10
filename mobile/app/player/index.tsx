@@ -674,36 +674,42 @@ export default function PlayerHomeScreen() {
             </Pressable>
           </View>
 
-          {/* Horizontal Filter Pills matching Club Tournaments reference styling */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.filterTabsScrollView}
-            contentContainerStyle={styles.filterTabsRow}
-            testID="discover-games-filters"
-          >
-            {DISCOVER_FILTERS.map((f) => {
-              const isSelected = discoverFilter === f.key;
-              return (
-                <TouchableOpacity
-                  key={f.key}
-                  style={[styles.filterTab, isSelected && styles.filterTabActive]}
-                  onPress={() => setDiscoverFilter(f.key)}
-                  activeOpacity={0.75}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isSelected }}
-                  testID={`discover-filter-${f.key}`}
-                >
-                  <AppText
-                    style={[styles.filterTabText, isSelected && styles.filterTabTextActive]}
-                    numberOfLines={1}
+          {/* Horizontal Text-Only Filter Pills inside Soft Mint Container */}
+          <View style={styles.filterTabsContainer}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.filterTabsScrollView}
+              contentContainerStyle={styles.filterTabsRow}
+              testID="discover-games-filters"
+            >
+              {DISCOVER_FILTERS.map((f) => {
+                const isSelected = discoverFilter === f.key;
+                return (
+                  <TouchableOpacity
+                    key={f.key}
+                    style={[
+                      styles.filterTab,
+                      isCompactFeature && styles.filterTabCompact,
+                      isSelected && styles.filterTabActive,
+                    ]}
+                    onPress={() => setDiscoverFilter(f.key)}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    testID={`discover-filter-${f.key}`}
                   >
-                    {f.label}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+                    <AppText
+                      style={[styles.filterTabText, isSelected && styles.filterTabTextActive]}
+                      numberOfLines={1}
+                    >
+                      {f.label}
+                    </AppText>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
 
           {isActivitiesLoading ? (
             <View style={styles.homeActivitiesLoadingCard}>
@@ -1068,14 +1074,24 @@ const styles = StyleSheet.create({
   },
 
   // Discover Games Horizontal Filters
+  filterTabsContainer: {
+    backgroundColor: '#E6F4EC',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#D6ECE0',
+    padding: 5,
+    overflow: 'hidden',
+    width: '100%',
+  },
   filterTabsScrollView: {
-    marginHorizontal: -16,
+    width: '100%',
   },
   filterTabsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
+    justifyContent: 'space-between',
+    flexGrow: 1,
+    gap: 5,
   },
   filterTab: {
     flexDirection: 'row',
@@ -1083,26 +1099,29 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2EAE6',
-    borderRadius: 17,
-    height: 34,
-    minHeight: 34,
-    paddingHorizontal: 14,
+    borderColor: '#D8EBE1',
+    borderRadius: 999,
+    height: 31,
+    minHeight: 31,
+    paddingHorizontal: 10,
     flexShrink: 0,
   },
+  filterTabCompact: {
+    paddingHorizontal: 9,
+  },
   filterTabActive: {
-    backgroundColor: '#176B57',
-    borderColor: '#176B57',
+    backgroundColor: '#0D5C46',
+    borderColor: '#0D5C46',
   },
   filterTabText: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: '#3D544F',
-    letterSpacing: 0.1,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#0D5C46',
+    letterSpacing: 0.05,
   },
   filterTabTextActive: {
     color: '#FFFFFF',
-    fontWeight: '600',
+    fontWeight: '700',
   },
 
   // Section Headers
