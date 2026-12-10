@@ -702,7 +702,9 @@ async def test_owner_cannot_downgrade_sole_owner_role(
         headers=headers,
         json={"role": "club_manager"},
     )
-    assert resp.status_code == 400
+    # Self-role-modification is blocked first by RBAC (403) before sole-owner rule (400)
+    assert resp.status_code == 403
+    assert "own role" in resp.json()["detail"].lower()
 
 
 # ===========================================================================

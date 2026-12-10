@@ -24,10 +24,11 @@ class BookingRepository:
         self.db = db
 
     async def get_by_id(self, booking_id: UUID, club_id: UUID | None = None) -> Booking | None:
-        """Fetch booking by ID with court and player relationships eagerly loaded."""
+        """Fetch booking by ID with club, court and player relationships eagerly loaded."""
         stmt = (
             select(Booking)
             .options(
+                selectinload(Booking.club),
                 selectinload(Booking.court),
                 selectinload(Booking.player).selectinload(User.player_profile),
             )
@@ -113,6 +114,7 @@ class BookingRepository:
         stmt = (
             select(Booking)
             .options(
+                selectinload(Booking.club),
                 selectinload(Booking.court),
                 selectinload(Booking.player).selectinload(User.player_profile),
             )

@@ -188,9 +188,11 @@ async def dispatch_event(
                     or event_name in (EventType.MEMBERSHIP_APPROVED.value, EventType.MEMBERSHIP_REVOKED.value)
                 )
                 target_channel = f"{club_id}:staff" if is_staff_scoped else club_id
-                await ws_manager.broadcast_to_club(target_channel, payload, exclude_user_id=exclude_user_id)
-                # Also deliver directly to the target user (whether or not subscribed to staff channel)
-                if user_id:
+                # Avoid duplicate delivery when target user also belongs to target_channel
+                effective_exclude = exclude_user_id or user_id
+                await ws_manager.broadcast_to_club(target_channel, payload, exclude_user_id=effective_exclude)
+                # Also deliver directly to the target user
+                if user_id and (not exclude_user_id or str(user_id) != str(exclude_user_id)):
                     await ws_manager.broadcast_to_user(user_id, payload)
                 # Deliver non-financial club, staff, application & membership lifecycle updates to Platform Admin sockets
                 if is_platform_relevant:

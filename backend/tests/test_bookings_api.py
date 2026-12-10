@@ -762,3 +762,48 @@ async def test_club_court_availability(async_client: AsyncClient, db_session: As
     # Court 2 should have all 3 slots available
     c2_data = next(c for c in data["courts"] if c["court_id"] == str(court2.id))
     assert all(s["is_available"] for s in c2_data["slots"])
+
+
+@pytest.mark.asyncio
+async def test_booking_get_and_cancel_fresh_identity_map(db_session: AsyncSession):
+    """
+    Regression: get_booking, list_club_bookings, and cancel_player_booking must
+    eagerly load Booking.club so serialization succeeds even when Club is not
+    pre-populated in the session identity map (prevents async MissingGreenlet 500s).
+    """
+    from app.services.booking_service import BookingService
+    from app.schemas.booking import BookingCancelRequest
+
+    player = await create_user(db_session, full_name="Fresh Session Player")
+    club = await create_club(db_session, name="Fresh Club")
+    court = await create_court(db_session, club, name="Court Fresh")
+    await add_player_member(db_session, club, player)
+
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=2)).date()
+    b = Booking(
+        club_id=club.id,
+        court_id=court.id,
+        player_id=player.id,
+        booked_by_user_id=player.id,
+        booking_type=BookingType.PLAYER,
+        status=BookingStatus.CONFIRMED,
+        start_at=datetime.combine(tomorrow, time(14, 0), tzinfo=timezone.utc),
+        end_at=datetime.combine(tomorrow, time(15, 0), tzinfo=timezone.utc),
+    )
+    db_session.add(b)
+    await db_session.flush()
+    b_id, p_id, c_id = b.id, player.id, club.id
+    db_session.expunge_all()
+
+    svc = BookingService(db_session)
+    fetched = await svc.get_booking(booking_id=b_id, user_id=p_id)
+    assert fetched.club_name == "Fresh Club"
+
+    listed = await svc.list_club_bookings(club_id=c_id)
+    assert len(listed) == 1 and listed[0].club_name == "Fresh Club"
+
+    cancelled = await svc.cancel_player_booking(
+        booking_id=b_id, user_id=p_id, payload=BookingCancelRequest()
+    )
+    assert cancelled.status == BookingStatus.CANCELLED
+    assert cancelled.club_name == "Fresh Club"

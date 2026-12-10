@@ -705,8 +705,16 @@ class TestLeaguePlayerReadAPI:
         assert r_pub.status_code == 200
         assert any(l["id"] == lid for l in r_pub.json())
 
-        # 2. Player get league details
-        r_det = await async_client.get(f"/api/v1/leagues/{lid}", headers=player_headers)
+        # 2. Strict isolation: non-member without ?discover=true is denied (403); ?discover=true & club member succeed (200)
+        r_det_non_member = await async_client.get(f"/api/v1/leagues/{lid}", headers=player_headers)
+        assert r_det_non_member.status_code == 403
+
+        r_det_discover = await async_client.get(f"/api/v1/leagues/{lid}?discover=true", headers=player_headers)
+        assert r_det_discover.status_code == 200
+        assert r_det_discover.json()["name"] == "Public Summer League"
+
+        member_headers = make_auth_header(data["player_users_a"][0])
+        r_det = await async_client.get(f"/api/v1/leagues/{lid}", headers=member_headers)
         assert r_det.status_code == 200
         assert r_det.json()["name"] == "Public Summer League"
 

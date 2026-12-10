@@ -143,15 +143,21 @@ def test_websocket_auth_handshake():
     """Test WebSocket endpoint /api/v1/ws connection with valid and invalid JWT tokens."""
     client = TestClient(app)
 
-    # 1. Connection without token must fail with policy violation (1008)
-    with pytest.raises(Exception):
-        with client.websocket_connect("/api/v1/ws") as websocket:
-            pass
+    # 1. Connection without token must receive auth.failed and close with 1008
+    with client.websocket_connect("/api/v1/ws") as websocket:
+        msg = websocket.receive_json()
+        assert msg.get("type") == "auth.failed"
+        assert msg.get("code") == "UNAUTHORIZED"
+        with pytest.raises(Exception):
+            websocket.receive_json()
 
-    # 2. Connection with invalid token must fail with policy violation (1008)
-    with pytest.raises(Exception):
-        with client.websocket_connect("/api/v1/ws?token=invalid.jwt.token") as websocket:
-            pass
+    # 2. Connection with invalid token must receive auth.failed and close with 1008
+    with client.websocket_connect("/api/v1/ws?token=invalid.jwt.token") as websocket:
+        msg = websocket.receive_json()
+        assert msg.get("type") == "auth.failed"
+        assert msg.get("code") == "TOKEN_EXPIRED"
+        with pytest.raises(Exception):
+            websocket.receive_json()
 
     # 3. Connection with valid token must succeed and respond to ping
     test_user_id = uuid.uuid4()
