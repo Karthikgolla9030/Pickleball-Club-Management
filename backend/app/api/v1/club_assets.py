@@ -44,7 +44,7 @@ from app.api.deps import (
 from app.core.database import get_db
 from app.models.club_membership import ClubMembership
 from app.models.user import User
-from app.permissions import Permission, has_permission
+from app.permissions import Permission, membership_has_permission
 from app.schemas.club_asset import (
     AdDestinationOptionResponse,
     ClubBrandingResponse,
@@ -157,7 +157,7 @@ async def upload_club_media(
     else:
         required_permission = Permission.MANAGE_CLUB
 
-    if not has_permission(membership.role, required_permission):
+    if not membership_has_permission(membership, required_permission):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Permission denied: {required_permission.value} required to upload {asset_type}",

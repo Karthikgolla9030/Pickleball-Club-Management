@@ -124,20 +124,24 @@ class SupportTicketService:
         self.db = db
 
     async def _broadcast_support_event(self, event_type: str, ticket: SupportTicket) -> None:
-        """Broadcast post-commit support ticket event to connected WebSocket clients."""
+        """Deliver post-commit support ticket event strictly to authorized parties (creator, platform admins, club staff)."""
+        event_payload = {
+            "type": event_type,
+            "data": {
+                "ticket_id": str(ticket.id),
+                "reference_number": ticket.reference_number,
+                "status": ticket.status,
+                "priority": ticket.priority,
+                "source_portal": ticket.source_portal,
+                "club_id": str(ticket.club_id) if ticket.club_id else None,
+            },
+        }
         try:
-            await ws_manager.broadcast_all(
-                {
-                    "type": event_type,
-                    "data": {
-                        "ticket_id": str(ticket.id),
-                        "reference_number": ticket.reference_number,
-                        "status": ticket.status,
-                        "priority": ticket.priority,
-                        "source_portal": ticket.source_portal,
-                    },
-                }
-            )
+            if getattr(ticket, "requester_id", None):
+                await ws_manager.broadcast_to_user(ticket.requester_id, event_payload)
+            if getattr(ticket, "club_id", None):
+                await ws_manager.broadcast_to_club(f"{ticket.club_id}:staff", event_payload)
+            await ws_manager.broadcast_to_club("platform", event_payload)
         except Exception as exc:
             logger.warning("Failed to broadcast support ticket event %s: %s", event_type, exc)
 

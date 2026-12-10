@@ -595,6 +595,7 @@ class ClubApplicationService:
                         "club_id": club.id,
                     },
                     club_id=club.id,
+                    user_id=getattr(app, "user_id", None),
                 )
             except Exception:
                 pass
@@ -670,6 +671,7 @@ class ClubApplicationService:
                         "application_id": app.id,
                         "status": "rejected",
                     },
+                    user_id=getattr(app, "user_id", None),
                 )
             except Exception:
                 pass

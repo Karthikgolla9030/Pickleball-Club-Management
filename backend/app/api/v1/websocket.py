@@ -27,20 +27,25 @@ ws_router = APIRouter(tags=["Real-Time WebSockets"])
 
 
 async def _get_user_authorized_clubs(user_id: UUID) -> list[str]:
-    """Retrieve all club IDs where the user has staff or player membership."""
+    """Retrieve all authorized channels (active clubs, :staff sub-channels, and platform)."""
     club_ids: set[str] = set()
     async with AsyncSessionLocal() as session:
-        # 1. Staff memberships
+        # 1. Staff memberships (strictly on active clubs; join both club channel and :staff channel)
         staff_res = await session.execute(
-            select(ClubMembership.club_id).where(
+            select(ClubMembership.club_id)
+            .join(Club, Club.id == ClubMembership.club_id)
+            .where(
                 ClubMembership.user_id == user_id,
                 ClubMembership.is_active == True,
+                Club.is_active.is_(True),
             )
         )
         for row in staff_res.scalars().all():
-            club_ids.add(str(row))
+            cid_str = str(row)
+            club_ids.add(cid_str)
+            club_ids.add(f"{cid_str}:staff")
 
-        # 2. Player memberships (strictly active, non-expired, on active clubs)
+        # 2. Player memberships (strictly active, non-expired, on active clubs — never :staff)
         now = datetime.now(timezone.utc)
         player_res = await session.execute(
             select(ClubPlayerMembership.club_id)
@@ -176,6 +181,9 @@ async def websocket_endpoint(
                     current_clubs = await _get_user_authorized_clubs(user_id)
                     if cid_str in current_clubs:
                         await ws_manager.subscribe_club(websocket, cid_str)
+                        staff_ch = f"{cid_str}:staff"
+                        if staff_ch in current_clubs:
+                            await ws_manager.subscribe_club(websocket, staff_ch)
                         await websocket.send_text(
                             json.dumps(
                                 {
@@ -200,6 +208,7 @@ async def websocket_endpoint(
                 if req_club_id:
                     cid_str = str(req_club_id)
                     await ws_manager.unsubscribe_club(websocket, cid_str)
+                    await ws_manager.unsubscribe_club(websocket, f"{cid_str}:staff")
                     await websocket.send_text(
                         json.dumps(
                             {

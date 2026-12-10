@@ -591,18 +591,34 @@ class TournamentService:
                 detail="Tournament not found",
             )
         tournament = await self._auto_close_registration_if_deadline_passed(tournament)
+        now = datetime.now(timezone.utc)
+        club_active = bool(getattr(tournament, "club", None) and tournament.club.is_active)
         if current_user_id:
             player_mem = await self.player_membership_repo.get_by_user_and_club(
                 user_id=current_user_id, club_id=tournament.club_id
             )
+            pm_exp = (
+                player_mem.expires_at.replace(tzinfo=timezone.utc)
+                if (player_mem and player_mem.expires_at and player_mem.expires_at.tzinfo is None)
+                else (player_mem.expires_at if player_mem else None)
+            )
+            has_valid_pm = (
+                player_mem is not None
+                and player_mem.status == PlayerMembershipStatus.ACTIVE
+                and (pm_exp is None or pm_exp >= now)
+            )
             staff_mem = await self.club_membership_repo.get_by_user_and_club(
                 user_id=current_user_id, club_id=tournament.club_id
             )
-            is_active_member = (
-                (player_mem is not None and player_mem.status == PlayerMembershipStatus.ACTIVE)
-                or (staff_mem is not None and staff_mem.is_active)
-                or (tournament.created_by_user_id == current_user_id)
+            is_staff = (staff_mem is not None and staff_mem.is_active) or (
+                tournament.created_by_user_id == current_user_id
             )
+            is_active_member = (club_active and has_valid_pm) or is_staff
+            if not is_staff and (not club_active or tournament.status == TournamentStatus.DRAFT):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Tournament not found",
+                )
             if not is_active_member:
                 can_public_view = (
                     allow_public_discovery
@@ -613,18 +629,23 @@ class TournamentService:
                         TournamentStatus.IN_PROGRESS,
                         TournamentStatus.COMPLETED,
                     )
-                    and bool(getattr(tournament, "club", None) and tournament.club.is_active)
+                    and club_active
                 )
                 if not can_public_view:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Access restricted to active club members",
                     )
-        elif tournament.visibility == TournamentVisibility.PRIVATE:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Tournament not found",
-            )
+        else:
+            if (
+                not club_active
+                or tournament.status == TournamentStatus.DRAFT
+                or tournament.visibility == TournamentVisibility.PRIVATE
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Tournament not found",
+                )
         is_reg = False
         reg_id = None
         reg_status = None
@@ -1336,15 +1357,53 @@ class TournamentService:
         return [_build_registration_response(r) for r in registrations]
 
     async def list_tournament_registrations_public(
-        self, tournament_id: UUID
+        self,
+        tournament_id: UUID,
+        current_user_id: UUID | None = None,
     ) -> list[TournamentRegistrationResponse]:
-        """List confirmed participant registrations for a public tournament."""
+        """List confirmed participant registrations for a visible tournament."""
         tournament = await self.tournament_repo.get_by_id(tournament_id=tournament_id)
         if not tournament:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Tournament not found",
             )
+        club_active = bool(getattr(tournament, "club", None) and tournament.club.is_active)
+        is_staff = False
+        has_valid_pm = False
+        if current_user_id:
+            staff_mem = await self.club_membership_repo.get_by_user_and_club(
+                user_id=current_user_id, club_id=tournament.club_id
+            )
+            is_staff = bool(staff_mem and staff_mem.is_active) or (tournament.created_by_user_id == current_user_id)
+            pm = await self.player_membership_repo.get_by_user_and_club(
+                user_id=current_user_id, club_id=tournament.club_id
+            )
+            now = datetime.now(timezone.utc)
+            pm_exp = (
+                pm.expires_at.replace(tzinfo=timezone.utc)
+                if (pm and pm.expires_at and pm.expires_at.tzinfo is None)
+                else (pm.expires_at if pm else None)
+            )
+            has_valid_pm = bool(
+                pm and pm.status == PlayerMembershipStatus.ACTIVE and (pm_exp is None or pm_exp >= now)
+            )
+        if not is_staff and (not club_active or tournament.status == TournamentStatus.DRAFT):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tournament not found",
+            )
+        if tournament.visibility == TournamentVisibility.PRIVATE and not is_staff and not has_valid_pm:
+            reg = (
+                await self.registration_repo.get_by_tournament_and_user(tournament_id, current_user_id)
+                if current_user_id
+                else None
+            )
+            if not reg or reg.status != RegistrationStatus.CONFIRMED:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access restricted for private tournaments",
+                )
         registrations = await self.registration_repo.list_by_tournament(tournament_id)
         return [
             _build_registration_response(r)

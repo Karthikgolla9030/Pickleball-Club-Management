@@ -57,6 +57,17 @@ class MembershipPlanService:
 
     # ─── Plan CRUD ────────────────────────────────────────────────────────────
 
+    async def _emit_plan_updated(self, club_id: UUID, plan_id: UUID, action: str) -> None:
+        try:
+            from app.core.events import EventType, dispatch_event
+            await dispatch_event(
+                event_type=EventType.MEMBERSHIP_PLAN_UPDATED,
+                data={"club_id": str(club_id), "plan_id": str(plan_id), "action": action},
+                club_id=club_id,
+            )
+        except Exception:
+            pass
+
     async def create_plan(
         self,
         club_id: UUID,
@@ -81,6 +92,7 @@ class MembershipPlanService:
             booking_limit=payload.booking_limit,
             advance_booking_days=payload.advance_booking_days,
         )
+        await self._emit_plan_updated(club_id, plan.id, "created")
         return MembershipPlanResponse.from_orm_with_status(plan)
 
     async def get_plan(
@@ -153,6 +165,7 @@ class MembershipPlanService:
             kwargs["status"] = payload.status
 
         updated = await self.plan_repo.update(plan, **kwargs)
+        await self._emit_plan_updated(club_id, updated.id, "updated")
         return MembershipPlanResponse.from_orm_with_status(updated)
 
     async def deactivate_plan(
@@ -177,6 +190,7 @@ class MembershipPlanService:
                 detail="Plan is already inactive",
             )
         updated = await self.plan_repo.update(plan, status=PlanStatus.INACTIVE)
+        await self._emit_plan_updated(club_id, updated.id, "deactivated")
         return MembershipPlanResponse.from_orm_with_status(updated)
 
     async def reactivate_plan(
@@ -197,4 +211,5 @@ class MembershipPlanService:
                 detail="Plan is already active",
             )
         updated = await self.plan_repo.update(plan, status=PlanStatus.ACTIVE)
+        await self._emit_plan_updated(club_id, updated.id, "reactivated")
         return MembershipPlanResponse.from_orm_with_status(updated)

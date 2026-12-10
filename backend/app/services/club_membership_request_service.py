@@ -100,17 +100,29 @@ class ClubMembershipRequestService:
             accepted_policy_version_ids=accepted_policy_version_ids,
         )
 
-        # 2. Check if user already has an active player membership in this club
+        # 2. Check existing player membership state (reject suspended, skip already-active unless expired)
+        now = datetime.now(timezone.utc)
         mem_stmt = select(ClubPlayerMembership).where(
             ClubPlayerMembership.club_id == club_id,
             ClubPlayerMembership.user_id == user_id,
-            ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
         )
-        if (await self.db.execute(mem_stmt)).scalars().first():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="You are already an active player member of this club",
+        existing_mem = (await self.db.execute(mem_stmt)).scalars().first()
+        if existing_mem:
+            if existing_mem.status == PlayerMembershipStatus.SUSPENDED:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your membership at this club is suspended. Please contact club staff.",
+                )
+            exp_utc = (
+                existing_mem.expires_at.replace(tzinfo=timezone.utc)
+                if existing_mem.expires_at and existing_mem.expires_at.tzinfo is None
+                else existing_mem.expires_at
             )
+            if existing_mem.status == PlayerMembershipStatus.ACTIVE and (exp_utc is None or exp_utc >= now):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="You are already an active player member of this club",
+                )
 
         # 3. Check for existing pending request
         pending_stmt = select(ClubMembershipRequest).where(
@@ -320,21 +332,35 @@ class ClubMembershipRequestService:
                 detail="Staff members cannot approve their own membership requests",
             )
 
+        club_stmt = select(Club).where(Club.id == club_id)
+        club_obj = (await self.db.execute(club_stmt)).scalars().first()
+        if not club_obj or not club_obj.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot approve membership request for an inactive or suspended club",
+            )
+
         now = datetime.now(timezone.utc)
         req.status = MembershipRequestStatus.APPROVED
         req.reviewed_by_id = reviewer_user_id
         req.reviewed_at = now
         req.updated_at = now
 
-        # Create or activate player membership
+        # Create or activate player membership (never bypass suspension silently)
         mem_stmt = select(ClubPlayerMembership).where(
             ClubPlayerMembership.club_id == club_id,
             ClubPlayerMembership.user_id == req.user_id,
         )
         membership = (await self.db.execute(mem_stmt)).scalars().first()
         if membership:
+            if membership.status == PlayerMembershipStatus.SUSPENDED:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot approve membership request for a suspended player; unsuspend them directly first.",
+                )
             membership.status = PlayerMembershipStatus.ACTIVE
             membership.joined_at = now
+            membership.expires_at = None
             membership.updated_at = now
         else:
             membership = ClubPlayerMembership(

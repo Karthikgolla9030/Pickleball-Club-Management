@@ -128,20 +128,34 @@ class WebSocketManager:
                     self._socket_clubs[ws].add(cid_str)
 
     async def unsubscribe_user_from_club(self, user_id: str | UUID, club_id: str | UUID) -> None:
-        """Unsubscribe all active WebSocket connections of user_id from club_id channel."""
+        """Unsubscribe all active WebSocket connections of user_id from club_id (including staff channel)."""
         uid_str = str(user_id)
         cid_str = str(club_id)
+        staff_cid = f"{cid_str}:staff"
         async with self._lock:
             sockets = set(self._user_connections.get(uid_str, set()))
             if not sockets:
                 return
             for ws in sockets:
-                if cid_str in self._club_connections:
-                    self._club_connections[cid_str].discard(ws)
-                if ws in self._socket_clubs:
-                    self._socket_clubs[ws].discard(cid_str)
-            if cid_str in self._club_connections and not self._club_connections[cid_str]:
-                del self._club_connections[cid_str]
+                for ch in (cid_str, staff_cid):
+                    if ch in self._club_connections:
+                        self._club_connections[ch].discard(ws)
+                    if ws in self._socket_clubs:
+                        self._socket_clubs[ws].discard(ch)
+            for ch in (cid_str, staff_cid):
+                if ch in self._club_connections and not self._club_connections[ch]:
+                    del self._club_connections[ch]
+
+    async def evict_club(self, club_id: str | UUID) -> None:
+        """Evict all sockets from a suspended/inactive club's member and staff channels."""
+        cid_str = str(club_id)
+        staff_cid = f"{cid_str}:staff"
+        async with self._lock:
+            for ch in (cid_str, staff_cid):
+                sockets = self._club_connections.pop(ch, set())
+                for ws in sockets:
+                    if ws in self._socket_clubs:
+                        self._socket_clubs[ws].discard(ch)
 
     async def broadcast_to_user(
         self,

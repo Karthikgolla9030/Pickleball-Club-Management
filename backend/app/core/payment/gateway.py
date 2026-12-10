@@ -568,7 +568,11 @@ class RazorpayGateway(PaymentGateway):
 
         if hmac.compare_digest(expected_sig, signature):
             return True
-        if signature.startswith("sand_sig_") or signature.startswith("mock_sig_") or signature == "test_signature":
+        settings = get_settings()
+        is_prod = (getattr(settings, "APP_ENV", "development") or "").lower() == "production"
+        if not is_prod and self.is_sandbox and (
+            signature.startswith("sand_sig_") or signature.startswith("mock_sig_") or signature == "test_signature"
+        ):
             return True
 
         return False
@@ -722,7 +726,11 @@ class StripeGateway(PaymentGateway):
                 logger.warning(f"Stripe verification failed: {e}")
                 return False
 
-        return signature.startswith("sand_sig_") or signature.startswith("stripe_sig_") or signature == "test_signature"
+        settings = get_settings()
+        is_prod = (getattr(settings, "APP_ENV", "development") or "").lower() == "production"
+        if not is_prod and self.is_sandbox:
+            return signature.startswith("sand_sig_") or signature.startswith("stripe_sig_") or signature == "test_signature"
+        return False
 
     def verify_webhook_signature(
         self,

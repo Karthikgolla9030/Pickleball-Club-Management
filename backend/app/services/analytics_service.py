@@ -33,7 +33,7 @@ from app.models.membership import MemberSubscription, MembershipPlan, Subscripti
 from app.models.payment import Payment, PaymentMethod, PaymentStatus
 from app.models.tournament import Tournament, TournamentStatus
 from app.models.tournament_registration import TournamentRegistration
-from app.permissions import Permission, has_permission
+from app.permissions import Permission, has_permission, membership_has_permission
 from app.repositories.club_repository import ClubRepository
 from app.schemas.analytics import (
     AnalyticsPeriodInfo,
@@ -685,6 +685,7 @@ class AnalyticsService:
         preset: str | None = "30d",
         start_date: date | None = None,
         end_date: date | None = None,
+        caller_membership: ClubMembership | None = None,
     ) -> ClubAnalyticsSummaryResponse:
         """
         Return comprehensive operational analytics summary for the authorized club.
@@ -723,7 +724,12 @@ class AnalyticsService:
 
         payments_summary = None
         daily_revenue = None
-        if has_permission(caller_role, Permission.MANAGE_PAYMENTS):
+        can_view_payments = (
+            membership_has_permission(caller_membership, Permission.MANAGE_PAYMENTS)
+            if caller_membership is not None
+            else has_permission(caller_role, Permission.MANAGE_PAYMENTS)
+        )
+        if can_view_payments:
             payments_summary, daily_revenue = await self._compute_payments_summary(
                 club_id=club_id,
                 club=club,
@@ -951,12 +957,18 @@ class AnalyticsService:
         preset: str | None = "30d",
         start_date: date | None = None,
         end_date: date | None = None,
+        caller_membership: ClubMembership | None = None,
     ) -> PaymentsReportResponse:
         """
         Detailed payment and revenue report.
         Requires Permission.MANAGE_PAYMENTS. Tournament Director is rejected with 403.
         """
-        if not has_permission(caller_role, Permission.MANAGE_PAYMENTS):
+        can_view_payments = (
+            membership_has_permission(caller_membership, Permission.MANAGE_PAYMENTS)
+            if caller_membership is not None
+            else has_permission(caller_role, Permission.MANAGE_PAYMENTS)
+        )
+        if not can_view_payments:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Permission denied: manage_payments required",
@@ -1002,6 +1014,7 @@ class AnalyticsService:
         preset: str | None = "30d",
         start_date: date | None = None,
         end_date: date | None = None,
+        caller_membership: ClubMembership | None = None,
     ) -> tuple[str, str]:
         """
         Generate sanitized CSV export for the specified report type.
@@ -1022,7 +1035,12 @@ class AnalyticsService:
                 detail="report_type must be one of: bookings, memberships, payments",
             )
 
-        if report_type_clean == "payments" and not has_permission(caller_role, Permission.MANAGE_PAYMENTS):
+        can_view_payments = (
+            membership_has_permission(caller_membership, Permission.MANAGE_PAYMENTS)
+            if caller_membership is not None
+            else has_permission(caller_role, Permission.MANAGE_PAYMENTS)
+        )
+        if report_type_clean == "payments" and not can_view_payments:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Permission denied: manage_payments required for payment exports",

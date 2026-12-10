@@ -863,7 +863,7 @@ async def player_list_teams(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[TeamResponse]:
-    return await CompetitionService(db).list_teams_public(tournament_id)
+    return await CompetitionService(db).list_teams_public(tournament_id, current_user_id=current_user.id)
 
 
 @player_competition_router.get(
@@ -876,7 +876,7 @@ async def player_list_matches(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[MatchResponse]:
-    return await CompetitionService(db).list_matches_public(tournament_id)
+    return await CompetitionService(db).list_matches_public(tournament_id, current_user_id=current_user.id)
 
 
 @player_competition_router.get(
@@ -889,7 +889,7 @@ async def player_get_standings(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StandingsResponse:
-    return await CompetitionService(db).get_standings_public(tournament_id)
+    return await CompetitionService(db).get_standings_public(tournament_id, current_user_id=current_user.id)
 
 
 @player_competition_router.get(
@@ -902,7 +902,7 @@ async def player_list_pools(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[PoolResponse]:
-    return await CompetitionService(db).list_pools_public(tournament_id)
+    return await CompetitionService(db).list_pools_public(tournament_id, current_user_id=current_user.id)
 
 
 @player_competition_router.get(
@@ -916,7 +916,9 @@ async def player_get_pool_standings(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Union[AllPoolsStandingsResponse, PoolStandingsResponse]:
-    return await CompetitionService(db).get_pool_standings_public(tournament_id, _parse_optional_uuid(pool_id))
+    return await CompetitionService(db).get_pool_standings_public(
+        tournament_id, _parse_optional_uuid(pool_id), current_user_id=current_user.id
+    )
 
 
 @player_competition_router.get(
@@ -930,7 +932,9 @@ async def player_list_pool_matches(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[MatchResponse]:
-    return await CompetitionService(db).list_pool_matches_public(tournament_id, _parse_optional_uuid(pool_id))
+    return await CompetitionService(db).list_pool_matches_public(
+        tournament_id, _parse_optional_uuid(pool_id), current_user_id=current_user.id
+    )
 
 
 @player_competition_router.get(
@@ -943,7 +947,9 @@ async def player_list_championship_matches(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[MatchResponse]:
-    return await CompetitionService(db).list_championship_matches_public(tournament_id)
+    return await CompetitionService(db).list_championship_matches_public(
+        tournament_id, current_user_id=current_user.id
+    )
 
 
 @player_competition_router.get(
@@ -956,7 +962,9 @@ async def player_list_scramble_matches(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[MatchResponse]:
-    return await CompetitionService(db).list_scramble_matches_public(tournament_id)
+    return await CompetitionService(db).list_scramble_matches_public(
+        tournament_id, current_user_id=current_user.id
+    )
 
 
 @player_competition_router.get(
@@ -969,7 +977,9 @@ async def player_get_scramble_standings(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ScrambleStandingsResponse:
-    return await CompetitionService(db).get_scramble_standings_public(tournament_id)
+    return await CompetitionService(db).get_scramble_standings_public(
+        tournament_id, current_user_id=current_user.id
+    )
 
 
 @player_competition_router.get(
@@ -982,7 +992,9 @@ async def player_get_scramble_state(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ScrambleStateResponse:
-    return await CompetitionService(db).get_scramble_state(None, tournament_id)
+    return await CompetitionService(db).get_scramble_state(
+        None, tournament_id, current_user_id=current_user.id
+    )
 
 
 # ─── Standalone Bracket (Staff - Phase 8) ─────────────────────────────────────
@@ -1075,7 +1087,9 @@ async def player_get_bracket_summary(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> BracketSummaryResponse:
-    return await CompetitionService(db).get_bracket_summary(None, tournament_id)
+    return await CompetitionService(db).get_bracket_summary(
+        None, tournament_id, current_user_id=current_user.id
+    )
 
 
 @player_competition_router.get(
@@ -1089,7 +1103,9 @@ async def player_list_bracket_matches(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[MatchResponse]:
-    return await CompetitionService(db).get_bracket_matches(None, tournament_id)
+    return await CompetitionService(db).get_bracket_matches(
+        None, tournament_id, current_user_id=current_user.id
+    )
 
 
 # ─── Competition Customization & Lock (Phase 6) ───────────────────────────

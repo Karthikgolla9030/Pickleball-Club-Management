@@ -314,15 +314,16 @@ class BookingService:
         if not club or not club.is_active:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Club not found or inactive")
 
-        # Verify caller has permission: active staff member, platform admin, or active player member
-        if not is_staff:
-            staff_membership = await self.club_membership_repo.get_by_user_and_club(
-                user_id=user_id, club_id=club_id
-            )
-            if staff_membership and staff_membership.is_active:
-                is_staff = True
+        # Verify caller has permission: active staff in THIS club, platform admin, or active non-expired player member.
+        # Never trust client-supplied is_staff parameter blindly.
+        caller_is_staff = False
+        staff_membership = await self.club_membership_repo.get_by_user_and_club(
+            user_id=user_id, club_id=club_id
+        )
+        if staff_membership and staff_membership.is_active:
+            caller_is_staff = True
 
-        if not is_staff:
+        if not caller_is_staff:
             # Check platform owner/admin emails
             user_res = await self.db.execute(select(User).where(User.id == user_id))
             user_obj = user_res.scalar_one_or_none()
@@ -331,22 +332,18 @@ class BookingService:
                 settings = get_settings()
                 allowed_platform = {e.lower().strip() for e in settings.PLATFORM_OWNER_EMAILS}
                 if user_obj.email.lower().strip() in allowed_platform:
-                    is_staff = True
+                    caller_is_staff = True
 
-        if not is_staff:
-            # Check if caller has any active club staff role (owner, manager, tournament director)
-            any_staff_res = await self.db.execute(
-                select(ClubMembership).where(
-                    ClubMembership.user_id == user_id,
-                    ClubMembership.is_active == True,  # noqa: E712
-                )
-            )
-            if any_staff_res.scalars().first():
-                is_staff = True
-
+        is_staff = caller_is_staff
         if not is_staff:
             membership = await self.club_player_repo.get_by_user_and_club(user_id=user_id, club_id=club_id)
-            if not membership or membership.status != PlayerMembershipStatus.ACTIVE:
+            now_utc = datetime.now(timezone.utc)
+            mem_exp = _ensure_utc(membership.expires_at) if (membership and membership.expires_at) else None
+            if (
+                not membership
+                or membership.status != PlayerMembershipStatus.ACTIVE
+                or (mem_exp is not None and mem_exp < now_utc)
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Active club player membership required to book courts at this club",
@@ -642,7 +639,10 @@ class BookingService:
                 message=f"Your reservation for {court_name} on {start_time_str} is confirmed.",
                 data={"booking_id": str(booking.id)},
             )
-            player_name = current_user.full_name or "Player"
+            player_user = (
+                await self.db.execute(select(User).where(User.id == user_id))
+            ).scalar_one_or_none()
+            player_name = (player_user.full_name if player_user else None) or "Player"
             await notif_svc.notify_club_staff(
                 club_id=club_id,
                 category="booking",
@@ -1218,12 +1218,27 @@ class BookingService:
         if not booking:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
 
-        # Caller can view if they are the player or creator
+        # Caller can view if they are the player, creator, active club staff in booking.club_id, or platform owner
         is_player_owner = (booking.player_id == user_id or booking.booked_by_user_id == user_id)
         if not is_player_owner:
-            # Also allow club staff
-            membership = await self.club_player_repo.get_by_user_and_club(user_id, booking.club_id)
-            # Will be verified if accessed via staff endpoint
+            staff_membership = await self.club_membership_repo.get_by_user_and_club(
+                user_id=user_id, club_id=booking.club_id
+            )
+            is_authorized_staff = bool(staff_membership and staff_membership.is_active)
+            if not is_authorized_staff:
+                user_obj = (
+                    await self.db.execute(select(User).where(User.id == user_id))
+                ).scalar_one_or_none()
+                if user_obj and user_obj.email:
+                    from app.core.config import get_settings
+                    allowed_platform = {e.lower().strip() for e in get_settings().PLATFORM_OWNER_EMAILS}
+                    if user_obj.email.lower().strip() in allowed_platform:
+                        is_authorized_staff = True
+            if not is_authorized_staff:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You are not authorized to view this booking",
+                )
         return self._serialize_booking(booking)
 
     async def list_player_bookings(

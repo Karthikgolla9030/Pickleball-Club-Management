@@ -301,7 +301,7 @@ export default function PlayerHomeScreen() {
     refetch: refetchBookings,
   } = usePlayerBookings({ upcomingOnly: true });
 
-  // 2. Discover Games across active clubs (including public games from non-joined clubs)
+  // 2. Discover Games strictly scoped to clubs where this player holds an active membership
   const {
     activities: discoverActivities,
     isLoading: isActivitiesLoading,
@@ -309,7 +309,7 @@ export default function PlayerHomeScreen() {
     refetch: refetchUpcomingActivities,
   } = useUpcomingActivities({
     activity_type: discoverFilter === 'all' ? undefined : discoverFilter,
-    include_public: true,
+    include_public: false,
     limit: 6,
   });
 

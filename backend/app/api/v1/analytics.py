@@ -55,6 +55,7 @@ async def get_club_analytics_summary(
     return await AnalyticsService(db).get_club_summary(
         club_id=club_id,
         caller_role=membership.role,
+        caller_membership=membership,
         preset=preset,
         start_date=start_date,
         end_date=end_date,
@@ -168,6 +169,7 @@ async def get_payments_analytics(
     return await AnalyticsService(db).get_payments_report(
         club_id=club_id,
         caller_role=membership.role,
+        caller_membership=membership,
         preset=preset,
         start_date=start_date,
         end_date=end_date,
@@ -201,6 +203,7 @@ async def export_analytics_csv(
     csv_content, filename = await AnalyticsService(db).export_report_csv(
         club_id=club_id,
         caller_role=membership.role,
+        caller_membership=membership,
         report_type=report_type,
         preset=preset,
         start_date=start_date,

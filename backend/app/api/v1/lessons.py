@@ -460,6 +460,7 @@ async def staff_register_player(
     service = LessonService(db)
     return await service.register_player(
         lesson_id=lesson_id,
+        club_id=club_id,
         user_id=payload.user_id,
         notes=payload.notes,
         is_staff=True,
@@ -481,6 +482,7 @@ async def staff_cancel_registration(
     service = LessonService(db)
     return await service.cancel_registration(
         lesson_id=lesson_id,
+        club_id=club_id,
         registration_id=registration_id,
         is_staff=True,
     )

@@ -111,11 +111,14 @@ class EventRepository:
         Otherwise returns only PUBLIC events.
         Private events are omitted.
         """
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc)
         stmt = (
             select(Event)
             .where(
                 Event.club_id == club_id,
                 Event.status == EventStatus.PUBLISHED,
+                Event.end_at >= now,
             )
             .options(
                 selectinload(Event.club),

@@ -36,6 +36,7 @@ export class WebSocketClient {
   private pingIntervalId: ReturnType<typeof setInterval> | null = null;
   private listeners: Map<string, Set<WebSocketEventListener>> = new Map();
   private onConnectListeners: Set<() => void> = new Set();
+  private pendingMessages: string[] = [];
   private isConnected = false;
 
   constructor(
@@ -152,8 +153,14 @@ export class WebSocketClient {
   }
 
   public send(action: string, payload: Record<string, unknown> = {}): void {
+    const serialized = JSON.stringify({ action, ...payload });
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({ action, ...payload }));
+      this.socket.send(serialized);
+    } else if (!this.isExplicitlyClosed) {
+      if (this.pendingMessages.length >= 25) {
+        this.pendingMessages.shift();
+      }
+      this.pendingMessages.push(serialized);
     }
   }
 
@@ -194,6 +201,16 @@ export class WebSocketClient {
         this.reconnectAttempts = 0;
         this.startPing();
 
+        if (this.pendingMessages.length > 0) {
+          const queued = [...this.pendingMessages];
+          this.pendingMessages = [];
+          for (const msg of queued) {
+            try {
+              ws.send(msg);
+            } catch {}
+          }
+        }
+
         this.onConnectListeners.forEach((listener) => {
           try {
             listener();
@@ -206,7 +223,7 @@ export class WebSocketClient {
       ws.onmessage = (event) => {
         try {
           const parsed = JSON.parse(event.data);
-          if (parsed.action === 'pong') {
+          if (parsed.type === 'pong' || parsed.action === 'pong') {
             return;
           }
 

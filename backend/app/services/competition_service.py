@@ -34,8 +34,9 @@ from app.models.competition import (
     PoolTeam,
     Team,
 )
-from app.models.tournament import Tournament, TournamentFormat, TournamentStatus
+from app.models.tournament import Tournament, TournamentFormat, TournamentStatus, TournamentVisibility
 from app.models.tournament_registration import RegistrationStatus
+from app.repositories.club_membership_repository import ClubMembershipRepository
 from app.repositories.club_player_membership_repository import (
     ClubPlayerMembershipRepository,
 )
@@ -1680,17 +1681,13 @@ class CompetitionService:
         club_id: uuid.UUID | None,
         tournament_id: uuid.UUID,
         pool_id: uuid.UUID | None = None,
+        current_user_id: uuid.UUID | None = None,
     ) -> AllPoolsStandingsResponse | PoolStandingsResponse:
         """Derive standings independently for each pool or a single pool."""
         if club_id is not None:
             tournament = await self._get_tournament_or_404(tournament_id, club_id)
         else:
-            tournament = await self.tournament_repo.get_by_id(tournament_id)
-            if not tournament:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Tournament not found",
-                )
+            tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
 
         config = tournament.format_configuration or {}
         qualifiers_per_pool = config.get("qualifiers_per_pool", 2)
@@ -2329,6 +2326,21 @@ class CompetitionService:
         await self._evaluate_and_persist_tournament_completion(tournament)
 
         await self.db.commit()
+        try:
+            await dispatch_event(
+                event_type=EventType.MATCH_UPDATED,
+                data={
+                    "match_id": str(match_id),
+                    "tournament_id": str(tournament_id),
+                    "club_id": str(club_id),
+                    "score_a": score_a,
+                    "score_b": score_b,
+                    "tournament_status": tournament.status.value,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
         refreshed = await self.competition_repo.get_match(match_id, tournament_id)
         resp = _build_match_response(refreshed)  # type: ignore
         format_cfg = tournament.format_configuration or {}
@@ -2550,6 +2562,22 @@ class CompetitionService:
         await self._evaluate_and_persist_tournament_completion(tournament)
 
         await self.db.commit()
+        try:
+            await dispatch_event(
+                event_type=EventType.MATCH_UPDATED,
+                data={
+                    "match_id": str(match_id),
+                    "tournament_id": str(tournament_id),
+                    "club_id": str(club_id),
+                    "score_a": score_a,
+                    "score_b": score_b,
+                    "corrected": True,
+                    "tournament_status": tournament.status.value,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
         # Single refresh after commit to get fully-populated relationships for the response
         refreshed = await self.competition_repo.get_match(match_id, tournament_id)
         resp = _build_match_response(refreshed)  # type: ignore
@@ -3053,26 +3081,85 @@ class CompetitionService:
 
     # ─── Player Read-Only Access ──────────────────────────────────────────────
 
+    async def _get_public_tournament_or_404(
+        self,
+        tournament_id: uuid.UUID,
+        current_user_id: uuid.UUID | None = None,
+    ) -> Tournament:
+        tournament = await self.tournament_repo.get_by_id(tournament_id)
+        if not tournament:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tournament not found",
+            )
+        club_active = bool(getattr(tournament, "club", None) and tournament.club.is_active)
+        is_staff = False
+        has_valid_pm = False
+        if current_user_id:
+            staff_mem = await ClubMembershipRepository(self.db).get_by_user_and_club(
+                user_id=current_user_id, club_id=tournament.club_id
+            )
+            is_staff = bool(staff_mem and staff_mem.is_active) or (
+                tournament.created_by_user_id == current_user_id
+            )
+            pm = await self.cpm_repo.get_by_user_and_club(
+                user_id=current_user_id, club_id=tournament.club_id
+            )
+            now = datetime.now(timezone.utc)
+            pm_exp = (
+                pm.expires_at.replace(tzinfo=timezone.utc)
+                if (pm and pm.expires_at and pm.expires_at.tzinfo is None)
+                else (pm.expires_at if pm else None)
+            )
+            has_valid_pm = bool(
+                pm and pm.status == PlayerMembershipStatus.ACTIVE and (pm_exp is None or pm_exp >= now)
+            )
+        if not is_staff and (not club_active or tournament.status == TournamentStatus.DRAFT):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tournament not found",
+            )
+        if (
+            getattr(tournament, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE
+            and not is_staff
+            and not has_valid_pm
+        ):
+            reg = (
+                await self.registration_repo.get_by_tournament_and_user(tournament_id, current_user_id)
+                if current_user_id
+                else None
+            )
+            if not reg or reg.status != RegistrationStatus.CONFIRMED:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access restricted for private tournaments",
+                )
+        return tournament
+
     async def list_teams_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> list[TeamResponse]:
-        tournament = await self.tournament_repo.get_by_id_minimal(tournament_id)
+        tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
-        if tournament:
-            matches_count = await self.competition_repo.count_all_matches(tournament_id)
-            if matches_count == 0:
-                teams = await self._get_valid_confirmed_teams(tournament, teams)
+        matches_count = await self.competition_repo.count_all_matches(tournament_id)
+        if matches_count == 0:
+            teams = await self._get_valid_confirmed_teams(tournament, teams)
         return [_build_team_response(t) for t in teams]
 
     async def list_matches_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> list[MatchResponse]:
+        await self._get_public_tournament_or_404(tournament_id, current_user_id)
         matches = await self.competition_repo.list_matches_by_tournament(tournament_id)
         return [_build_match_response(m) for m in matches]
 
     async def list_pool_matches_public(
-        self, tournament_id: uuid.UUID, pool_id: uuid.UUID | None = None
+        self,
+        tournament_id: uuid.UUID,
+        pool_id: uuid.UUID | None = None,
+        current_user_id: uuid.UUID | None = None,
     ) -> list[MatchResponse]:
+        await self._get_public_tournament_or_404(tournament_id, current_user_id)
         if pool_id is not None:
             matches = await self.competition_repo.list_matches_by_pool(tournament_id, pool_id)
         else:
@@ -3082,23 +3169,25 @@ class CompetitionService:
         return [_build_match_response(m) for m in matches]
 
     async def list_championship_matches_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> list[MatchResponse]:
+        await self._get_public_tournament_or_404(tournament_id, current_user_id)
         matches = await self.competition_repo.list_matches_by_stage(
             tournament_id, MatchStage.CHAMPIONSHIP
         )
         return [_build_match_response(m) for m in matches]
 
     async def list_pools_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> list[PoolResponse]:
+        await self._get_public_tournament_or_404(tournament_id, current_user_id)
         pools = await self.competition_repo.list_pools_by_tournament(tournament_id)
         return [_build_pool_response(p) for p in pools]
 
     async def get_standings_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> StandingsResponse:
-        tournament = await self.tournament_repo.get_by_id(tournament_id)
+        tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
         matches = await self.competition_repo.list_matches_by_tournament(tournament_id)
 
@@ -3167,9 +3256,14 @@ class CompetitionService:
         )
 
     async def get_pool_standings_public(
-        self, tournament_id: uuid.UUID, pool_id: uuid.UUID | None = None
+        self,
+        tournament_id: uuid.UUID,
+        pool_id: uuid.UUID | None = None,
+        current_user_id: uuid.UUID | None = None,
     ) -> AllPoolsStandingsResponse | PoolStandingsResponse:
-        return await self.get_pool_standings(None, tournament_id, pool_id)
+        return await self.get_pool_standings(
+            None, tournament_id, pool_id, current_user_id=current_user_id
+        )
 
     # ─── Scramble Operations (Phase 7) ────────────────────────────────────────
 
@@ -3577,18 +3671,16 @@ class CompetitionService:
         return responses
 
     async def get_scramble_standings(
-        self, club_id: uuid.UUID | None, tournament_id: uuid.UUID
+        self,
+        club_id: uuid.UUID | None,
+        tournament_id: uuid.UUID,
+        current_user_id: uuid.UUID | None = None,
     ) -> ScrambleStandingsResponse:
         """Calculate and return individual player standings for a Scramble tournament."""
         if club_id is not None:
             tournament = await self._get_tournament_or_404(tournament_id, club_id)
         else:
-            tournament = await self.tournament_repo.get_by_id(tournament_id)
-            if not tournament:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Tournament not found",
-                )
+            tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         self._assert_scramble(tournament)
 
         regs = await self.registration_repo.list_by_tournament(tournament_id)
@@ -3676,15 +3768,10 @@ class CompetitionService:
         )
 
     async def list_scramble_matches_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> list[MatchResponse]:
         """Player read-only list of scramble matches within planned rounds."""
-        tournament = await self.tournament_repo.get_by_id(tournament_id)
-        if not tournament:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Tournament not found",
-            )
+        tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         self._assert_scramble(tournament)
         matches = await self.competition_repo.list_matches_by_tournament(tournament_id)
         config = dict(tournament.format_configuration or {})
@@ -3736,10 +3823,10 @@ class CompetitionService:
         return responses
 
     async def get_scramble_standings_public(
-        self, tournament_id: uuid.UUID
+        self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> ScrambleStandingsResponse:
         """Player read-only individual standings for a Scramble tournament."""
-        return await self.get_scramble_standings(None, tournament_id)
+        return await self.get_scramble_standings(None, tournament_id, current_user_id=current_user_id)
 
     async def finalize_scramble_registrations_and_seed(
         self, tournament: Tournament
@@ -3794,15 +3881,16 @@ class CompetitionService:
         await self.db.commit()
 
     async def get_scramble_state(
-        self, club_id: uuid.UUID | None, tournament_id: uuid.UUID
+        self,
+        club_id: uuid.UUID | None,
+        tournament_id: uuid.UUID,
+        current_user_id: uuid.UUID | None = None,
     ) -> ScrambleStateResponse:
         """Get the authoritative Scramble tournament round state, availability, courts, and valid actions."""
         if club_id is not None:
             tournament = await self._get_tournament_or_404(tournament_id, club_id)
         else:
-            tournament = await self.tournament_repo.get_by_id(tournament_id)
-            if not tournament:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tournament not found")
+            tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         self._assert_scramble(tournament)
 
         config = dict(tournament.format_configuration or {})
@@ -4921,17 +5009,13 @@ class CompetitionService:
         self,
         club_id: uuid.UUID | None,
         tournament_id: uuid.UUID,
+        current_user_id: uuid.UUID | None = None,
     ) -> list[MatchResponse]:
         """List all bracket matches for a standalone Bracket tournament."""
         if club_id is not None:
             tournament = await self._get_tournament_or_404(tournament_id, club_id)
         else:
-            tournament = await self.tournament_repo.get_by_id(tournament_id)
-            if not tournament:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Tournament not found",
-                )
+            tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         self._assert_bracket(tournament)
         matches = await self.competition_repo.list_matches_by_tournament(tournament_id)
         format_cfg = tournament.format_configuration or {}
@@ -4970,17 +5054,13 @@ class CompetitionService:
         self,
         club_id: uuid.UUID | None,
         tournament_id: uuid.UUID,
+        current_user_id: uuid.UUID | None = None,
     ) -> BracketSummaryResponse:
         """Return a high-level bracket summary with current state and champion."""
         if club_id is not None:
             tournament = await self._get_tournament_or_404(tournament_id, club_id)
         else:
-            tournament = await self.tournament_repo.get_by_id(tournament_id)
-            if not tournament:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Tournament not found",
-                )
+            tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
         self._assert_bracket(tournament)
 
         teams = await self.competition_repo.list_teams_by_tournament(tournament_id)

@@ -636,6 +636,11 @@ class PlayerService:
         now = datetime.now(timezone.utc)
         existing = await self.player_membership_repo.get_by_user_and_club(user_id, club_id)
         if existing:
+            if existing.status == PlayerMembershipStatus.SUSPENDED:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Your membership at this club is suspended. Please contact club staff.",
+                )
             existing_exp = (
                 existing.expires_at.replace(tzinfo=timezone.utc)
                 if (existing.expires_at and existing.expires_at.tzinfo is None)
@@ -644,7 +649,7 @@ class PlayerService:
             is_existing_expired = existing_exp is not None and existing_exp < now
             if existing.status == PlayerMembershipStatus.ACTIVE and not is_existing_expired:
                 return _build_player_club_response(existing, club)
-            # Reactivate membership if it was inactive, suspended, or expired
+            # Reactivate membership if it was inactive or expired
             updated = await self.player_membership_repo.update(
                 existing,
                 status=PlayerMembershipStatus.ACTIVE,
@@ -1184,19 +1189,33 @@ class PlayerService:
             ls_res = await self.db.execute(ls_stmt)
             user_lesson_ids = set(ls_res.scalars().all())
 
-            # Caller's active club memberships
-            c_stmt = select(ClubPlayerMembership.club_id).where(
-                ClubPlayerMembership.user_id == user_id,
-                ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+            # Caller's active, non-expired club memberships at active clubs
+            c_stmt = (
+                select(ClubPlayerMembership.club_id)
+                .join(Club, Club.id == ClubPlayerMembership.club_id)
+                .where(
+                    ClubPlayerMembership.user_id == user_id,
+                    ClubPlayerMembership.status == PlayerMembershipStatus.ACTIVE,
+                    Club.is_active == True,
+                    or_(
+                        ClubPlayerMembership.expires_at.is_(None),
+                        ClubPlayerMembership.expires_at >= now,
+                    ),
+                )
             )
             c_res = await self.db.execute(c_stmt)
             user_club_ids = set(c_res.scalars().all())
 
-            # Also include active staff club memberships
+            # Also include active staff club memberships at active clubs
             from app.models.club_membership import ClubMembership
-            sm_stmt = select(ClubMembership.club_id).where(
-                ClubMembership.user_id == user_id,
-                ClubMembership.is_active == True,
+            sm_stmt = (
+                select(ClubMembership.club_id)
+                .join(Club, Club.id == ClubMembership.club_id)
+                .where(
+                    ClubMembership.user_id == user_id,
+                    ClubMembership.is_active == True,
+                    Club.is_active == True,
+                )
             )
             sm_res = await self.db.execute(sm_stmt)
             for cid in sm_res.scalars().all():
@@ -1246,6 +1265,11 @@ class PlayerService:
                 counts_map = await compute_tournaments_counts(self.db, tourney_objs)
                 for tourney, club in tourney_rows:
                     if tourney.end_date and to_utc(tourney.end_date) < now:
+                        continue
+                    if (
+                        getattr(tourney, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE
+                        and tourney.id not in user_tourney_ids
+                    ):
                         continue
                     t_open_at = to_utc(tourney.registration_open_at) if tourney.registration_open_at else None
                     t_close_at = to_utc(tourney.registration_close_at) if tourney.registration_close_at else None
@@ -1532,6 +1556,7 @@ class PlayerService:
                     .where(
                         Club.is_active == True,
                         Lesson.status == LessonStatus.PUBLISHED,
+                        LessonType.is_active == True,
                         Lesson.end_at >= now,
                     )
                 )

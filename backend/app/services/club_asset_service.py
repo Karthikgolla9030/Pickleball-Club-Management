@@ -60,7 +60,7 @@ class ClubAssetService:
 
     async def get_branding(self, club_id: UUID) -> ClubBrandingResponse:
         """Retrieve club branding (logo, cover, owner banner, and category defaults)."""
-        stmt = select(Club).where(Club.id == club_id)
+        stmt = select(Club).where(Club.id == club_id, Club.is_active.is_(True))
         res = await self.db.execute(stmt)
         club = res.scalar_one_or_none()
         if not club:
@@ -134,6 +134,16 @@ class ClubAssetService:
 
         await self.db.commit()
         await self.db.refresh(club)
+
+        try:
+            from app.core.events import EventType, dispatch_event
+            await dispatch_event(
+                event_type=EventType.CLUB_UPDATED,
+                data={"id": str(club.id), "club_id": str(club.id), "branding_updated": True},
+                club_id=club.id,
+            )
+        except Exception:
+            pass
 
         # Safely clean up orphaned media files on replacement
         for field, old_url in old_values.items():
@@ -308,6 +318,8 @@ class ClubAssetService:
         if not destination_id:
             return False, None, f"Please select a specific {norm_type.replace('_', ' ')} for this promotion."
 
+        now = datetime.now(timezone.utc)
+
         if norm_type == "tournament":
             rec = (
                 await self.db.execute(
@@ -325,6 +337,8 @@ class ClubAssetService:
                 TournamentStatus.IN_PROGRESS,
             ):
                 return False, rec.name, "This promoted tournament is no longer active or open."
+            if rec.end_date and self._to_utc(rec.end_date) < now:
+                return False, rec.name, "This promoted tournament has already ended."
             if getattr(rec, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE:
                 return False, rec.name, "This promoted tournament is private."
             return True, rec.name, None
@@ -347,6 +361,8 @@ class ClubAssetService:
                 LeagueStatus.PLAYOFFS,
             ):
                 return False, rec.name, "This promoted league is no longer active."
+            if rec.end_date and self._to_utc(rec.end_date) < now:
+                return False, rec.name, "This promoted league has already ended."
             return True, rec.name, None
 
         if norm_type == "event":
@@ -362,23 +378,30 @@ class ClubAssetService:
                 return False, None, "This promoted event was not found at this club."
             if rec.status != EventStatus.PUBLISHED:
                 return False, rec.title, "This promoted event is unpublished or has been cancelled."
+            if rec.end_at and self._to_utc(rec.end_at) < now:
+                return False, rec.title, "This promoted event has already ended."
             if getattr(rec, "visibility", EventVisibility.PUBLIC) == EventVisibility.PRIVATE:
                 return False, rec.title, "This promoted event is private."
             return True, rec.title, None
 
         if norm_type == "lesson":
-            rec = (
+            row = (
                 await self.db.execute(
-                    select(Lesson).where(
+                    select(Lesson, LessonType)
+                    .join(LessonType, Lesson.lesson_type_id == LessonType.id)
+                    .where(
                         Lesson.id == destination_id,
                         Lesson.club_id == club_id,
                     )
                 )
-            ).scalar_one_or_none()
-            if not rec:
+            ).first()
+            if not row:
                 return False, None, "This promoted lesson was not found at this club."
-            if rec.status != LessonStatus.PUBLISHED:
+            rec, lt = row
+            if rec.status != LessonStatus.PUBLISHED or not lt.is_active:
                 return False, rec.title, "This promoted lesson is unpublished or has been cancelled."
+            if rec.end_at and self._to_utc(rec.end_at) < now:
+                return False, rec.title, "This promoted lesson has already ended."
             return True, rec.title, None
 
         if norm_type == "membership":
@@ -904,6 +927,8 @@ class ClubAssetService:
                 destination_id=slide.destination_id,
             )
             needs_update = not bool(slide.destination_type) or not dest_avail
+            if needs_update:
+                continue
 
             if slide.club_id not in club_queues:
                 club_queues[slide.club_id] = []
@@ -979,6 +1004,14 @@ class ClubAssetService:
             )
 
             if norm_portal == "club":
+                if not club.is_active:
+                    return ResolvedAdDestinationResponse(
+                        ad_id=ad_id,
+                        valid=False,
+                        club_id=slide.club_id,
+                        club_name=club.name,
+                        reason="This club is currently inactive or suspended.",
+                    )
                 if not is_staff:
                     return ResolvedAdDestinationResponse(
                         ad_id=ad_id,
@@ -1004,20 +1037,19 @@ class ClubAssetService:
                         club_name=club.name,
                         reason="This promotion has ended or is no longer active.",
                     )
-                if not is_staff:
-                    is_member = await self._has_active_player_membership(
+                is_member = await self._has_active_player_membership(
+                    club_id=slide.club_id,
+                    user_id=current_user.id,
+                    now=now,
+                )
+                if not is_member:
+                    return ResolvedAdDestinationResponse(
+                        ad_id=ad_id,
+                        valid=False,
                         club_id=slide.club_id,
-                        user_id=current_user.id,
-                        now=now,
+                        club_name=club.name,
+                        reason="Active membership in this club is required to open this promotion.",
                     )
-                    if not is_member:
-                        return ResolvedAdDestinationResponse(
-                            ad_id=ad_id,
-                            valid=False,
-                            club_id=slide.club_id,
-                            club_name=club.name,
-                            reason="Active membership in this club is required to open this promotion.",
-                        )
 
             ok, dest_title, failure_reason = await self._inspect_club_destination(
                 club_id=slide.club_id,

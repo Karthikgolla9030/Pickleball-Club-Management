@@ -150,11 +150,12 @@ class NotificationService:
             "action_url": data_dict.get("action_url"),
             "created_at": notification.created_at.isoformat(),
         }
+        # Deliver personal notification strictly to recipient user_id (never broadcast to club channel)
         await dispatch_event(
             event_type=EventType.NOTIFICATION_CREATED,
             data=payload,
             user_id=user_id,
-            club_id=club_id,
+            club_id=None,
         )
 
         logger.info(

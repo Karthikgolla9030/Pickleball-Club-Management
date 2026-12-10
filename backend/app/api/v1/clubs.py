@@ -367,6 +367,7 @@ async def get_club_dashboard(
     return await ClubService(db).get_dashboard_summary(
         club_id=club_id,
         caller_role=membership.role,
+        caller_membership=membership,
     )
 
 

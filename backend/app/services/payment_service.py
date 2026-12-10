@@ -1507,12 +1507,12 @@ class PaymentService:
         Initiate real-time checkout across any paid activity:
         Court booking, Tournament registration, Event, Lesson, League, Membership.
         """
-        # 1. Verify club exists
+        # 1. Verify club exists and is active
         club = await self.club_repo.get_by_id(payload.club_id)
-        if not club:
+        if not club or not club.is_active:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Club not found",
+                detail="Club not found or inactive",
             )
 
         # 2. Verify user exists
@@ -1533,7 +1533,13 @@ class PaymentService:
         pm = await self.player_membership_repo.get_by_user_and_club(
             user_id=user_id, club_id=payload.club_id
         )
-        is_club_member = pm is not None and pm.status == PlayerMembershipStatus.ACTIVE
+        now_mem_check = datetime.now(timezone.utc)
+        pm_exp = _ensure_utc(pm.expires_at) if (pm and pm.expires_at) else None
+        is_club_member = (
+            pm is not None
+            and pm.status == PlayerMembershipStatus.ACTIVE
+            and (pm_exp is None or pm_exp >= now_mem_check)
+        )
 
         base_amount = Decimal("0.00")
         summary: dict[str, Any] = {
@@ -1590,15 +1596,23 @@ class PaymentService:
                 "hourly_rate": float(rate),
             })
             incoming_meta = payload.metadata or {}
+            requested_staff_booking = bool(incoming_meta.get("staff_booking", False))
+            is_verified_staff = False
+            if requested_staff_booking or incoming_meta.get("player_id") or incoming_meta.get("guest_name"):
+                from app.repositories.club_membership_repository import ClubMembershipRepository
+                staff_mem = await ClubMembershipRepository(self.db).get_by_user_and_club(
+                    user_id=user_id, club_id=payload.club_id
+                )
+                is_verified_staff = bool(staff_mem and staff_mem.is_active)
             meta_dict.update({
                 "court_id": str(court.id),
                 "start_at": payload.start_at.isoformat(),
                 "end_at": payload.end_at.isoformat(),
                 "hourly_rate": float(rate),
                 "notes": incoming_meta.get("notes") or payload.notes,
-                "staff_booking": bool(incoming_meta.get("staff_booking", False)),
-                "player_id": incoming_meta.get("player_id"),
-                "guest_name": incoming_meta.get("guest_name"),
+                "staff_booking": is_verified_staff,
+                "player_id": incoming_meta.get("player_id") if is_verified_staff else None,
+                "guest_name": incoming_meta.get("guest_name") if is_verified_staff else None,
             })
 
         elif payload.purpose == PaymentPurpose.TOURNAMENT:
@@ -2813,8 +2827,20 @@ class PaymentService:
                 detail="Order ID does not match the initiated payment session.",
             )
 
-        gateway = get_payment_gateway(payload.provider)
-        provider_name = (payload.provider or "direct").lower()
+        if payment.provider and payment.provider not in ("direct", "sandbox", "free"):
+            if payload.provider and payload.provider.lower() != payment.provider.lower():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Payment provider does not match the initiated payment session.",
+                )
+
+        resolved_provider = (
+            payment.provider
+            if (payment.provider and payment.provider not in ("direct", "sandbox", "free"))
+            else payload.provider
+        )
+        gateway = get_payment_gateway(resolved_provider)
+        provider_name = (resolved_provider or "direct").lower()
 
         async def _mark_verify_failed(reason: str, target_st: PaymentStatus = PaymentStatus.FAILED) -> None:
             fail_now = datetime.now(timezone.utc)
@@ -3035,38 +3061,20 @@ class PaymentService:
             )
         except HTTPException as exc:
             await self.db.rollback()
-            fresh_payment = await self.payment_repo.get_by_id(payload.payment_id)
-            if (
-                fresh_payment
-                and fresh_payment.amount > Decimal("0.00")
-                and fresh_payment.status != PaymentStatus.REFUNDED
-            ):
-                fresh_payment.status = PaymentStatus.REFUNDED
-                fresh_payment.refund_reason = (
-                    f"Fulfillment could not complete after payment verification ({exc.detail}). "
-                    "Automatic refund initiated."
-                )
-                fresh_payment.refunded_at = datetime.now(timezone.utc)
-                fresh_payment.refunded_amount = fresh_payment.amount
-                await self.db.commit()
+            await self._attempt_refund_after_fulfillment_failure(
+                payment_id=payload.payment_id,
+                actor_user_id=user_id,
+                reason=f"Fulfillment could not complete after payment verification ({exc.detail}). Automatic refund initiated.",
+            )
             raise
         except Exception as exc:
             await self.db.rollback()
             logger.exception(f"Unexpected error during paid checkout fulfillment: {exc}")
-            fresh_payment = await self.payment_repo.get_by_id(payload.payment_id)
-            if (
-                fresh_payment
-                and fresh_payment.amount > Decimal("0.00")
-                and fresh_payment.status != PaymentStatus.REFUNDED
-            ):
-                fresh_payment.status = PaymentStatus.REFUNDED
-                fresh_payment.refund_reason = (
-                    "Unexpected fulfillment failure after payment verification. "
-                    "Automatic refund initiated."
-                )
-                fresh_payment.refunded_at = datetime.now(timezone.utc)
-                fresh_payment.refunded_amount = fresh_payment.amount
-                await self.db.commit()
+            await self._attempt_refund_after_fulfillment_failure(
+                payment_id=payload.payment_id,
+                actor_user_id=user_id,
+                reason="Unexpected fulfillment failure after payment verification. Automatic refund initiated.",
+            )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Unable to fulfill transaction after payment verification. A full refund has been initiated.",
@@ -3079,6 +3087,59 @@ class PaymentService:
             message="Payment successfully verified and booking confirmed.",
             booking_or_registration=booking_or_reg,
         )
+
+    async def _attempt_refund_after_fulfillment_failure(
+        self,
+        payment_id: UUID,
+        actor_user_id: UUID,
+        reason: str,
+    ) -> None:
+        """Attempt gateway refund and mark payment refunded with audit trail after fulfillment fails."""
+        fresh_payment = await self.payment_repo.get_by_id(payment_id)
+        if (
+            not fresh_payment
+            or fresh_payment.amount <= Decimal("0.00")
+            or fresh_payment.status == PaymentStatus.REFUNDED
+        ):
+            return
+
+        now_rf = datetime.now(timezone.utc)
+        refund_id = f"rf_{uuid.uuid4().hex[:14]}"
+        provider_refund_id = None
+        if fresh_payment.provider and fresh_payment.provider not in ("direct", "sandbox", "free") and fresh_payment.provider_payment_id:
+            try:
+                gw = get_payment_gateway(fresh_payment.provider)
+                ok, gw_ref_id, err, _ = gw.issue_refund(
+                    payment_id=fresh_payment.provider_payment_id,
+                    order_id=fresh_payment.provider_order_id,
+                    amount=fresh_payment.amount,
+                    currency=fresh_payment.currency or "USD",
+                    refund_id=refund_id,
+                    reason=reason,
+                )
+                if ok:
+                    provider_refund_id = gw_ref_id or refund_id
+                else:
+                    logger.error(f"Automatic gateway refund failed for payment {fresh_payment.id}: {err}")
+            except Exception as gw_exc:
+                logger.exception(f"Automatic gateway refund exception for payment {fresh_payment.id}: {gw_exc}")
+
+        prev_status = fresh_payment.status.value
+        fresh_payment.status = PaymentStatus.REFUNDED
+        fresh_payment.refund_reason = reason
+        fresh_payment.refunded_at = now_rf
+        fresh_payment.refunded_amount = fresh_payment.amount
+        if provider_refund_id:
+            fresh_payment.provider_refund_id = provider_refund_id
+        await self.payment_repo.add_audit_log(
+            payment_id=fresh_payment.id,
+            from_status=prev_status,
+            to_status=PaymentStatus.REFUNDED.value,
+            trigger_source="auto_refund_fulfillment_failure",
+            actor_user_id=actor_user_id,
+            message=reason,
+        )
+        await self.db.commit()
 
     async def _fulfill_activity_and_notify(
         self,
@@ -3126,9 +3187,17 @@ class PaymentService:
                         detail="Selected court slot is no longer available. A full refund has been initiated.",
                     )
 
-                is_staff_booking = bool(meta.get("staff_booking", False))
+                requested_staff_booking = bool(meta.get("staff_booking", False))
+                is_staff_booking = False
+                if requested_staff_booking:
+                    from app.repositories.club_membership_repository import ClubMembershipRepository
+                    staff_mem = await ClubMembershipRepository(self.db).get_by_user_and_club(
+                        user_id=payment.created_by_user_id or user_id,
+                        club_id=payment.club_id,
+                    )
+                    is_staff_booking = bool(staff_mem and staff_mem.is_active)
                 target_player_id = None
-                if meta.get("player_id"):
+                if is_staff_booking and meta.get("player_id"):
                     try:
                         target_player_id = UUID(str(meta["player_id"]))
                     except Exception:
@@ -3504,7 +3573,7 @@ class PaymentService:
                     user_id=payment.player_id,
                 )
                 await dispatch_event(
-                    event_type="court.availability_changed",
+                    event_type=EventType.COURT_AVAILABILITY_CHANGED,
                     data={
                         "court_id": court_id_str,
                         "club_id": club_id_str,
@@ -3518,7 +3587,7 @@ class PaymentService:
             elif payment.purpose == PaymentPurpose.EVENT:
                 event_id = booking_or_reg.get("event_id") or (str(payment.event_id) if payment.event_id else None)
                 await dispatch_event(
-                    event_type="event.registration_created",
+                    event_type=EventType.EVENT_REGISTRATION_CREATED,
                     data={
                         "event_id": event_id,
                         "registration_id": booking_or_reg.get("registration_id"),
@@ -3533,7 +3602,7 @@ class PaymentService:
             elif payment.purpose == PaymentPurpose.LESSON:
                 lesson_id = booking_or_reg.get("lesson_id") or (str(payment.lesson_id) if payment.lesson_id else None)
                 await dispatch_event(
-                    event_type="lesson.booking_created",
+                    event_type=EventType.LESSON_REGISTRATION_CREATED,
                     data={
                         "lesson_id": lesson_id,
                         "registration_id": booking_or_reg.get("registration_id"),
@@ -3548,7 +3617,7 @@ class PaymentService:
             elif payment.purpose == PaymentPurpose.TOURNAMENT:
                 tournament_id = booking_or_reg.get("tournament_id") or (str(payment.tournament_id) if payment.tournament_id else None)
                 await dispatch_event(
-                    event_type="tournament.registration_created",
+                    event_type=EventType.TOURNAMENT_REGISTRATION_CREATED,
                     data={
                         "tournament_id": tournament_id,
                         "registration_id": booking_or_reg.get("id"),
@@ -3580,7 +3649,7 @@ class PaymentService:
             elif payment.purpose == PaymentPurpose.LEAGUE:
                 league_id = booking_or_reg.get("league_id") or (str(payment.league_id) if payment.league_id else None)
                 await dispatch_event(
-                    event_type="league.registration_created",
+                    event_type=EventType.LEAGUE_REGISTRATION_CREATED,
                     data={
                         "league_id": league_id,
                         "club_id": club_id_str,

@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import HTTPException, status
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.events import EventType, dispatch_event, serialize_for_event
@@ -31,6 +32,7 @@ from app.models.league import (
 from app.models.user import User
 from app.repositories.club_membership_repository import ClubMembershipRepository
 from app.repositories.club_player_membership_repository import ClubPlayerMembershipRepository
+from app.repositories.club_repository import ClubRepository
 from app.repositories.league_repository import LeagueRepository
 from app.repositories.player_profile_repository import PlayerProfileRepository
 from app.repositories.user_repository import UserRepository
@@ -267,6 +269,13 @@ class LeagueService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="League not found or does not belong to this club.",
             )
+        if club_id is None:
+            club = await ClubRepository(self.db).get_by_id(league.club_id)
+            if not club or not club.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="League not found.",
+                )
         return league
 
     def _assert_status(self, league: League, allowed: list[LeagueStatus], action: str) -> None:
@@ -436,17 +445,36 @@ class LeagueService:
         current_user: User | None = None,
         allow_public_discovery: bool = False,
     ) -> LeagueResponse:
-        league = await self._get_league_or_404(league_id, club_id=club_id)
-        if current_user:
-            pm = await self.member_repo.get_by_user_and_club(current_user.id, league.club_id)
-            sm = await self.staff_member_repo.get_by_user_and_club(current_user.id, league.club_id)
-            is_active_member = (
-                (pm is not None and pm.status == PlayerMembershipStatus.ACTIVE)
-                or (sm is not None and sm.is_active)
+        league = await self.league_repo.get_league(league_id, club_id=club_id)
+        if not league:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="League not found or does not belong to this club.",
             )
-            if not is_active_member:
-                club_obj = getattr(league, "club", None)
-                club_active = bool(club_obj.is_active) if club_obj is not None else True
+        club_obj = getattr(league, "club", None) or await ClubRepository(self.db).get_by_id(league.club_id)
+        club_active = bool(club_obj and club_obj.is_active)
+        now = datetime.now(timezone.utc)
+        if club_id is None:
+            is_staff = False
+            is_valid_pm = False
+            if current_user:
+                sm = await self.staff_member_repo.get_by_user_and_club(current_user.id, league.club_id)
+                is_staff = bool(sm and sm.is_active)
+                pm = await self.member_repo.get_by_user_and_club(current_user.id, league.club_id)
+                pm_exp = (
+                    pm.expires_at.replace(tzinfo=timezone.utc)
+                    if (pm and pm.expires_at and pm.expires_at.tzinfo is None)
+                    else (pm.expires_at if pm else None)
+                )
+                is_valid_pm = bool(
+                    pm and pm.status == PlayerMembershipStatus.ACTIVE and (pm_exp is None or pm_exp >= now)
+                )
+            if not is_staff and (not club_active or league.status == LeagueStatus.DRAFT):
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="League not found.",
+                )
+            if current_user and not is_staff and not is_valid_pm:
                 can_public_view = (
                     allow_public_discovery
                     and league.status in (
@@ -459,6 +487,22 @@ class LeagueService:
                     and club_active
                 )
                 if not can_public_view:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Access restricted to active club members",
+                    )
+            elif not current_user:
+                if not (
+                    allow_public_discovery
+                    and league.status in (
+                        LeagueStatus.REGISTRATION_OPEN,
+                        LeagueStatus.REGISTRATION_CLOSED,
+                        LeagueStatus.IN_PROGRESS,
+                        LeagueStatus.PLAYOFFS,
+                        LeagueStatus.COMPLETED,
+                    )
+                    and club_active
+                ):
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Access restricted to active club members",
@@ -509,10 +553,16 @@ class LeagueService:
         offset: int | None = None,
     ) -> list[LeagueResponse]:
         active_club_ids: set[uuid.UUID] = set()
+        now = datetime.now(timezone.utc)
         if current_user:
             pms = await self.member_repo.get_user_player_memberships(current_user.id)
             for m in pms:
-                if m.status == PlayerMembershipStatus.ACTIVE:
+                m_exp = (
+                    m.expires_at.replace(tzinfo=timezone.utc)
+                    if (m.expires_at and m.expires_at.tzinfo is None)
+                    else m.expires_at
+                )
+                if m.status == PlayerMembershipStatus.ACTIVE and (m_exp is None or m_exp >= now):
                     active_club_ids.add(m.club_id)
             sms = await self.staff_member_repo.get_user_memberships(current_user.id)
             for s in sms:
@@ -1360,6 +1410,19 @@ class LeagueService:
         # uses the Start League action to begin play.
 
         await self.db.commit()
+        try:
+            await dispatch_event(
+                event_type=EventType.LEAGUE_UPDATED,
+                data={
+                    "id": str(league_id),
+                    "league_id": str(league_id),
+                    "club_id": str(club_id),
+                    "schedule_generated": True,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
         return await self.list_weeks(club_id, league_id)
 
     # ─── Weeks & Matches ──────────────────────────────────────────────────────
@@ -1587,6 +1650,22 @@ class LeagueService:
             await self._handle_playoff_match_scored(league, match, winner_id)
 
         await self.db.commit()
+        try:
+            await dispatch_event(
+                event_type=EventType.LEAGUE_STANDINGS_UPDATED,
+                data={
+                    "id": str(league_id),
+                    "league_id": str(league_id),
+                    "match_id": str(match_id),
+                    "club_id": str(club_id),
+                    "score_a": score_a,
+                    "score_b": score_b,
+                    "status": league.status.value,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
         updated_match = await self.league_repo.get_match_by_id(match_id, league_id=league_id)
         return self._format_match_response(updated_match)
 
@@ -1663,6 +1742,23 @@ class LeagueService:
                 await self.league_repo.update_league(league, champion_team_id=winner_id)
 
         await self.db.commit()
+        try:
+            await dispatch_event(
+                event_type=EventType.LEAGUE_STANDINGS_UPDATED,
+                data={
+                    "id": str(league_id),
+                    "league_id": str(league_id),
+                    "match_id": str(match_id),
+                    "club_id": str(club_id),
+                    "score_a": score_a,
+                    "score_b": score_b,
+                    "corrected": True,
+                    "status": league.status.value,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
         updated_match = await self.league_repo.get_match_by_id(match_id, league_id=league_id)
         return self._format_match_response(updated_match)
 
@@ -1939,6 +2035,20 @@ class LeagueService:
 
         await self._generate_playoffs_internal(league)
         await self.db.commit()
+        try:
+            await dispatch_event(
+                event_type=EventType.LEAGUE_UPDATED,
+                data={
+                    "id": str(league_id),
+                    "league_id": str(league_id),
+                    "club_id": str(club_id),
+                    "playoffs_generated": True,
+                    "status": league.status.value,
+                },
+                club_id=club_id,
+            )
+        except Exception:
+            pass
         return await self.get_playoffs(club_id, league_id)
 
     async def _generate_playoffs_internal(self, league: League) -> None:
@@ -2116,22 +2226,46 @@ class LeagueService:
         persist_missing_profile: bool = False,
     ) -> dict[str, Any]:
         """Validate league rules, player profiles, partner eligibility, and individual ratings."""
-        league = await self._get_league_or_404(league_id)
+        league = (
+            await self.db.execute(
+                select(League).where(League.id == league_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if not league:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="League not found.",
+            )
+        club = await ClubRepository(self.db).get_by_id(league.club_id)
+        if not club or not club.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found or inactive.",
+            )
         self._assert_status(league, [LeagueStatus.REGISTRATION_OPEN], "register for league")
 
-        # 1. Caller must have an active player membership in this club
+        # 1. Caller must have an active, non-expired player membership in this club
+        now = datetime.now(timezone.utc)
         caller_pm = await self.member_repo.get_by_user_and_club(
             user_id=user.id,
             club_id=league.club_id,
         )
-        if not caller_pm or caller_pm.status != PlayerMembershipStatus.ACTIVE:
+        caller_exp = (
+            caller_pm.expires_at.replace(tzinfo=timezone.utc)
+            if (caller_pm and caller_pm.expires_at and caller_pm.expires_at.tzinfo is None)
+            else (caller_pm.expires_at if caller_pm else None)
+        )
+        if (
+            not caller_pm
+            or caller_pm.status != PlayerMembershipStatus.ACTIVE
+            or (caller_exp is not None and caller_exp < now)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="You must have an active player membership in this club to register.",
             )
 
         # 1b. Validate registration dates and capacity
-        now = datetime.now(timezone.utc)
         if league.registration_open_at and now < league.registration_open_at:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -2825,8 +2959,12 @@ class LeagueService:
                     created_by_user_id=user.id,
                 )
                 await pay_repo.create(created_payment)
-            except Exception:
-                created_payment = None
+            except Exception as exc:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to record league payment. Registration cancelled.",
+                ) from exc
 
         if not skip_payment_creation and payload.accepted_policy_version_ids:
             from app.services.club_policy_service import ClubPolicyService

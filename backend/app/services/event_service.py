@@ -18,7 +18,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.club_player_membership import PlayerMembershipStatus
@@ -157,14 +157,24 @@ class EventService:
     ) -> list[EventDetailResponse]:
         """
         List published events eligible for a player to discover.
-        Filters visibility based on active club player membership.
+        Filters visibility based on active, non-expired club player membership.
         """
+        club = await ClubRepository(self.db).get_by_id(club_id)
+        if not club or not club.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found",
+            )
+
         is_club_member = False
         if current_user:
+            now = datetime.now(timezone.utc)
             membership = await self.cpm_repo.get_by_user_and_club(current_user.id, club_id)
+            mem_exp = _ensure_utc(membership.expires_at) if (membership and membership.expires_at) else None
             is_club_member = (
                 membership is not None
                 and membership.status == PlayerMembershipStatus.ACTIVE
+                and (mem_exp is None or mem_exp >= now)
             )
 
         events = await self.event_repo.list_published_for_discovery(
@@ -350,11 +360,21 @@ class EventService:
           - Capacity constraints: becomes registered if spots available, otherwise waitlisted
           - No duplicate active registration
         """
-        event = await self.event_repo.get_by_id(event_id)
+        # Lock event row to serialize capacity checks and avoid race over-registration
+        ev_res = await self.db.execute(
+            select(Event).where(Event.id == event_id).with_for_update()
+        )
+        event = ev_res.scalar_one_or_none()
         if not event:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Event not found",
+            )
+        club = await ClubRepository(self.db).get_by_id(event.club_id)
+        if not club or not club.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found or inactive",
             )
 
         if not is_staff and not skip_payment_creation:
@@ -408,7 +428,12 @@ class EventService:
                 )
             elif event.visibility == EventVisibility.MEMBERS_ONLY:
                 membership = await self.cpm_repo.get_by_user_and_club(user_id, event.club_id)
-                if not membership or membership.status != PlayerMembershipStatus.ACTIVE:
+                mem_exp = _ensure_utc(membership.expires_at) if (membership and membership.expires_at) else None
+                if (
+                    not membership
+                    or membership.status != PlayerMembershipStatus.ACTIVE
+                    or (mem_exp is not None and mem_exp < now)
+                ):
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="This event is restricted to active club members",
@@ -464,12 +489,11 @@ class EventService:
                 transaction_type="event",
                 transaction_id=registration.id,
                 transaction_reference=event.title,
-                commit=True,
+                commit=False,
             )
 
         created_payment = None
         if not skip_payment_creation and initial_status == EventRegistrationStatus.REGISTERED:
-            from sqlalchemy import select
             from app.models.payment import Payment, PaymentMethod, PaymentPurpose, PaymentStatus
             from app.repositories.payment_repository import PaymentRepository
             try:
@@ -502,8 +526,14 @@ class EventService:
                         created_by_user_id=user_id,
                     )
                     await pay_repo.create(created_payment)
-            except Exception:
-                created_payment = None
+            except Exception as exc:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to record event payment. Registration cancelled.",
+                ) from exc
+
+        await self.db.commit()
 
         try:
             event = await self.event_repo.get_by_id(event_id)
@@ -844,6 +874,12 @@ class EventService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Event not found",
             )
+        club = await ClubRepository(self.db).get_by_id(event.club_id)
+        if not club or not club.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found",
+            )
 
         # Check visibility
         if event.status != EventStatus.PUBLISHED:
@@ -852,6 +888,7 @@ class EventService:
                 detail="Event is not published",
             )
 
+        now = datetime.now(timezone.utc)
         if event.visibility == EventVisibility.PRIVATE:
             # Check if user has an active registration (invited/registered by staff)
             active_reg = await self.event_repo.get_active_registration_for_user(event_id, user.id)
@@ -862,7 +899,12 @@ class EventService:
                 )
         elif event.visibility == EventVisibility.MEMBERS_ONLY:
             membership = await self.cpm_repo.get_by_user_and_club(user.id, event.club_id)
-            is_active_member = membership is not None and membership.status == PlayerMembershipStatus.ACTIVE
+            mem_exp = _ensure_utc(membership.expires_at) if (membership and membership.expires_at) else None
+            is_active_member = (
+                membership is not None
+                and membership.status == PlayerMembershipStatus.ACTIVE
+                and (mem_exp is None or mem_exp >= now)
+            )
             if not is_active_member:
                 from app.repositories.club_membership_repository import ClubMembershipRepository
                 sm = await ClubMembershipRepository(self.db).get_by_user_and_club(user.id, event.club_id)

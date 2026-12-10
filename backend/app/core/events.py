@@ -45,6 +45,7 @@ class EventType(str, Enum):
     TOURNAMENT_CANCELLED = "tournament.cancelled"
     TOURNAMENT_REGISTRATION_CREATED = "tournament.registration.created"
     TOURNAMENT_REGISTRATION_CANCELLED = "tournament.registration.cancelled"
+    MATCH_UPDATED = "match.updated"
 
     # Leagues
     LEAGUE_PUBLISHED = "league.published"
@@ -57,6 +58,7 @@ class EventType(str, Enum):
     # Memberships
     MEMBERSHIP_APPROVED = "membership.approved"
     MEMBERSHIP_REVOKED = "membership.revoked"
+    MEMBERSHIP_PLAN_UPDATED = "membership.plan.updated"
 
     # Events
     EVENT_PUBLISHED = "event.published"
@@ -168,10 +170,26 @@ async def dispatch_event(
                     await ws_manager.broadcast_to_club(
                         "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
                     )
+                if event_name == EventType.CLUB_UPDATED.value and cleaned_data.get("is_active") is False:
+                    await ws_manager.evict_club(club_id)
             else:
-                # Broadcast to club members / staff
-                await ws_manager.broadcast_to_club(club_id, payload, exclude_user_id=exclude_user_id)
-                # If target user is also specified and might not be subscribed to club channel, also deliver to user
+                # Privacy-sensitive club events (bookings, payments, individual memberships, staff)
+                # route ONLY to the club's :staff channel + the specific target user_id (not peer players).
+                is_staff_scoped = (
+                    event_name.startswith(
+                        (
+                            "payment.",
+                            "booking.",
+                            "club.staff.",
+                            "player.membership.",
+                            "club.membership_request.",
+                        )
+                    )
+                    or event_name in (EventType.MEMBERSHIP_APPROVED.value, EventType.MEMBERSHIP_REVOKED.value)
+                )
+                target_channel = f"{club_id}:staff" if is_staff_scoped else club_id
+                await ws_manager.broadcast_to_club(target_channel, payload, exclude_user_id=exclude_user_id)
+                # Also deliver directly to the target user (whether or not subscribed to staff channel)
                 if user_id:
                     await ws_manager.broadcast_to_user(user_id, payload)
                 # Deliver non-financial club, staff, application & membership lifecycle updates to Platform Admin sockets
@@ -184,11 +202,11 @@ async def dispatch_event(
                     if event_name == EventType.MEMBERSHIP_APPROVED.value or (
                         event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
                         and str(cleaned_data.get("status") or "").lower() == "active"
-                    ) or (
-                        event_name == EventType.CLUB_STAFF_UPDATED.value
-                        and cleaned_data.get("is_active") is True
                     ):
                         await ws_manager.subscribe_user_to_club(user_id, club_id)
+                    elif event_name == EventType.CLUB_STAFF_UPDATED.value and cleaned_data.get("is_active") is True:
+                        await ws_manager.subscribe_user_to_club(user_id, club_id)
+                        await ws_manager.subscribe_user_to_club(user_id, f"{club_id}:staff")
                     elif event_name == EventType.MEMBERSHIP_REVOKED.value or (
                         event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
                         and str(cleaned_data.get("status") or "").lower() in ("suspended", "expired", "inactive")

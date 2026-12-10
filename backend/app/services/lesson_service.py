@@ -798,13 +798,21 @@ class LessonService:
         is_staff: bool = False,
         skip_payment_creation: bool = False,
         accepted_policy_version_ids: list[UUID] | None = None,
+        club_id: UUID | None = None,
     ) -> LessonRegistrationResponse:
         # Use get_for_update to lock lesson row and serialize capacity check
         lesson = await self.lesson_repo.get_for_update(lesson_id)
-        if not lesson:
+        if not lesson or (club_id is not None and lesson.club_id != club_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Lesson not found",
+            )
+        from app.repositories.club_repository import ClubRepository
+        club_obj = await ClubRepository(self.db).get_by_id(lesson.club_id)
+        if not club_obj or not club_obj.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found or inactive",
             )
 
         if not is_staff and not skip_payment_creation:
@@ -957,8 +965,12 @@ class LessonService:
                     pmt = await self.payment_repo.create(payment)
                 else:
                     pmt = existing_pmt
-            except Exception:
-                pass
+            except Exception as exc:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Failed to record lesson payment. Registration cancelled.",
+                ) from exc
         else:
             stmt_pay = select(Payment).where(
                 Payment.lesson_id == lesson_id,
@@ -1029,9 +1041,10 @@ class LessonService:
         registration_id: UUID,
         user_id: UUID | None = None,
         is_staff: bool = False,
+        club_id: UUID | None = None,
     ) -> LessonRegistrationResponse:
         lesson = await self.lesson_repo.get_by_id(lesson_id)
-        if not lesson:
+        if not lesson or (club_id is not None and lesson.club_id != club_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Lesson not found",

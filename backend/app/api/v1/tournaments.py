@@ -34,7 +34,7 @@ from app.core.database import get_db
 from app.models.club_membership import ClubMembership
 from app.models.tournament import TournamentStatus
 from app.models.user import User
-from app.permissions import Permission, has_permission
+from app.permissions import Permission, membership_has_permission
 from app.schemas.tournament import (
     TournamentCreate,
     TournamentResponse,
@@ -369,7 +369,7 @@ async def close_registration_direct(
     membership = await service.club_membership_repo.get_by_user_and_club(
         user_id=current_user.id, club_id=tournament.club_id
     )
-    if not membership or not has_permission(membership.role, Permission.MANAGE_TOURNAMENTS):
+    if not membership or not membership_has_permission(membership, Permission.MANAGE_TOURNAMENTS):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions to manage tournaments in this club",
@@ -420,7 +420,10 @@ async def list_registrations_public(
     db: AsyncSession = Depends(get_db),
 ) -> list[TournamentRegistrationResponse]:
     """Retrieve confirmed participant registrations for a public tournament."""
-    return await TournamentService(db).list_tournament_registrations_public(tournament_id)
+    return await TournamentService(db).list_tournament_registrations_public(
+        tournament_id,
+        current_user_id=current_user.id,
+    )
 
 
 @tournaments_router.get(

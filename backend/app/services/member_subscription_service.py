@@ -65,10 +65,34 @@ class MemberSubscriptionService:
 
     # ─── Authoritative Lifecycle Sync & Reconciliation ────────────────────────
 
+    async def _sync_player_membership_on_sub_end(
+        self,
+        club_id: UUID,
+        player_membership_id: UUID,
+        fallback_status: PlayerMembershipStatus,
+    ) -> None:
+        """For clubs without free-join, transition ClubPlayerMembership when its last active paid sub ends."""
+        other_active = (
+            await self.db.execute(
+                select(MemberSubscription.id).where(
+                    MemberSubscription.player_membership_id == player_membership_id,
+                    MemberSubscription.club_id == club_id,
+                    MemberSubscription.status == SubscriptionStatus.ACTIVE,
+                ).limit(1)
+            )
+        ).scalar_one_or_none()
+        if other_active is not None:
+            return
+        club = await ClubRepository(self.db).get_by_id(club_id)
+        if club and not club.allows_free_join:
+            pm = await self.player_repo.get_by_id(player_membership_id)
+            if pm and pm.status == PlayerMembershipStatus.ACTIVE:
+                await self.player_repo.update(pm, status=fallback_status)
+
     async def _sync_lifecycle(self, sub: MemberSubscription) -> bool:
         """
         Authoritative read/sweep transition helper (zero silent fabrication):
-          1. If ACTIVE and today > end_date -> EXPIRED.
+          1. If ACTIVE and today > end_date -> EXPIRED (and sync paid-only club membership).
           2. If SCHEDULED AND payment is verified (SUCCEEDED/PARTIALLY_REFUNDED or $0 free plan):
                - if start_date <= today <= end_date -> EXPIRE prior active subs & activate -> ACTIVE
                - if today > end_date -> EXPIRED
@@ -79,6 +103,11 @@ class MemberSubscriptionService:
         today = date.today()
         if sub.status == SubscriptionStatus.ACTIVE and today > sub.end_date:
             await self.sub_repo.update(sub, status=SubscriptionStatus.EXPIRED)
+            await self._sync_player_membership_on_sub_end(
+                club_id=sub.club_id,
+                player_membership_id=sub.player_membership_id,
+                fallback_status=PlayerMembershipStatus.EXPIRED,
+            )
             return True
 
         if sub.status == SubscriptionStatus.SCHEDULED:
@@ -114,6 +143,8 @@ class MemberSubscriptionService:
                 pm = getattr(sub, "player_membership", None) or await self.player_repo.get_by_id(
                     sub.player_membership_id
                 )
+                if pm and pm.status == PlayerMembershipStatus.SUSPENDED:
+                    return True
                 if pm and pm.status != PlayerMembershipStatus.ACTIVE:
                     await self.player_repo.update(
                         pm,
@@ -338,6 +369,12 @@ class MemberSubscriptionService:
                     pmt.updated_at = now
 
         await self.db.flush()
+        if not was_scheduled:
+            await self._sync_player_membership_on_sub_end(
+                club_id=club_id,
+                player_membership_id=sub.player_membership_id,
+                fallback_status=PlayerMembershipStatus.INACTIVE,
+            )
         await self.db.commit()
         full_sub = await self.sub_repo.get_by_id(sub.id, club_id=club_id)
         resp = MemberSubscriptionResponse.from_orm(full_sub)
@@ -574,6 +611,11 @@ class MemberSubscriptionService:
                 status=initial_pm_status,
                 joined_at=now,
             )
+        elif pm.status == PlayerMembershipStatus.SUSPENDED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your membership at this club is suspended. Please contact club staff.",
+            )
         elif pm.status in (PlayerMembershipStatus.INACTIVE, PlayerMembershipStatus.EXPIRED) and is_free and start_date == today:
             pm = await self.player_repo.update(
                 pm,
@@ -607,7 +649,25 @@ class MemberSubscriptionService:
             if existing.status == SubscriptionStatus.SCHEDULED and not has_succeeded_pmt and all_failed_or_cancelled:
                 await self.sub_repo.update(existing, status=SubscriptionStatus.CANCELLED)
             elif is_free_tier_upgrade:
-                await self.sub_repo.update(existing, status=SubscriptionStatus.EXPIRED)
+                # Keep the active free plan intact until the paid upgrade payment succeeds;
+                # ensure we don't already have another scheduled paid upgrade pending.
+                sched_stmt = select(MemberSubscription).where(
+                    MemberSubscription.player_membership_id == pm.id,
+                    MemberSubscription.club_id == club_id,
+                    MemberSubscription.status == SubscriptionStatus.SCHEDULED,
+                ).options(selectinload(MemberSubscription.payments))
+                for sched in (await self.db.execute(sched_stmt)).scalars().all():
+                    sched_pmts = list(getattr(sched, "payments", None) or [])
+                    if sched_pmts and all(
+                        p.status in (PaymentStatus.FAILED, PaymentStatus.CANCELLED)
+                        for p in sched_pmts
+                    ):
+                        await self.sub_repo.update(sched, status=SubscriptionStatus.CANCELLED)
+                    else:
+                        raise HTTPException(
+                            status_code=status.HTTP_409_CONFLICT,
+                            detail="You already have a scheduled subscription in this club.",
+                        )
             else:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -784,6 +844,19 @@ class MemberSubscriptionService:
                 detail="You can only renew your own subscription",
             )
 
+        if sub.player_membership.status == PlayerMembershipStatus.SUSPENDED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your membership at this club is suspended. Please contact club staff.",
+            )
+
+        club = await ClubRepository(self.db).get_by_id(sub.club_id)
+        if not club or not club.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found or inactive",
+            )
+
         if sub.status not in (SubscriptionStatus.ACTIVE, SubscriptionStatus.EXPIRED):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -815,15 +888,6 @@ class MemberSubscriptionService:
             accepted_policy_version_ids=accepted_policy_version_ids,
         )
 
-        if sub.player_membership.status != PlayerMembershipStatus.ACTIVE:
-            await self.player_repo.update(
-                sub.player_membership,
-                status=PlayerMembershipStatus.ACTIVE,
-            )
-
-        if sub.status == SubscriptionStatus.ACTIVE:
-            await self.sub_repo.update(sub, status=SubscriptionStatus.EXPIRED)
-
         today = date.today()
         new_start = max(sub.end_date + timedelta(days=1), today)
         new_end = MembershipPlanService.calculate_end_date(
@@ -837,6 +901,18 @@ class MemberSubscriptionService:
             if (is_free and new_start <= today)
             else SubscriptionStatus.SCHEDULED
         )
+
+        # Only activate membership or expire prior active subscription immediately for verified $0 renewals starting today.
+        if is_free and new_start <= today:
+            if sub.player_membership.status != PlayerMembershipStatus.ACTIVE:
+                await self.player_repo.update(
+                    sub.player_membership,
+                    status=PlayerMembershipStatus.ACTIVE,
+                    joined_at=sub.player_membership.joined_at or datetime.now(timezone.utc),
+                    clear_expires_at=True,
+                )
+            if sub.status == SubscriptionStatus.ACTIVE:
+                await self.sub_repo.update(sub, status=SubscriptionStatus.EXPIRED)
 
         new_sub = await self.sub_repo.create(
             club_id=sub.club_id,

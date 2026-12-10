@@ -32,7 +32,7 @@ from app.models.event import Event, EventRegistration, EventRegistrationStatus, 
 from app.models.league import League, LeagueStatus
 from app.models.lesson import Lesson, LessonRegistration, LessonRegistrationStatus, LessonStatus
 from app.models.payment import Payment, PaymentStatus
-from app.permissions import Permission, has_permission
+from app.permissions import Permission, has_permission, membership_has_permission
 from app.repositories.club_custom_role_repository import ClubCustomRoleRepository
 from app.repositories.club_membership_repository import ClubMembershipRepository
 from app.repositories.club_repository import ClubRepository
@@ -373,6 +373,16 @@ class ClubService:
         await self.club_repo.update(club, operating_hours=hours_dict)
         await self.db.commit()
 
+        try:
+            from app.core.events import EventType, dispatch_event
+            await dispatch_event(
+                event_type=EventType.CLUB_UPDATED,
+                data={"id": str(club.id), "club_id": str(club.id), "operating_hours_updated": True},
+                club_id=club.id,
+            )
+        except Exception:
+            pass
+
         schedule = build_weekly_schedule_dict(club)
         return ClubOperatingHoursResponse(
             club_id=club.id,
@@ -702,6 +712,7 @@ class ClubService:
         self,
         club_id: UUID,
         caller_role: ClubRole,
+        caller_membership: ClubMembership | None = None,
     ) -> ClubDashboardResponse:
         """
         Return server-aggregated operational metrics for the authorized club.
@@ -950,9 +961,14 @@ class ClubService:
             today_item=today_item,
         )
 
-        # 5. Payments (strictly permission-checked: Owner & Manager only)
+        # 5. Payments (strictly permission-checked via membership custom role or default role)
         payments_summary = None
-        if has_permission(caller_role, Permission.MANAGE_PAYMENTS):
+        can_view_payments = (
+            membership_has_permission(caller_membership, Permission.MANAGE_PAYMENTS)
+            if caller_membership is not None
+            else has_permission(caller_role, Permission.MANAGE_PAYMENTS)
+        )
+        if can_view_payments:
             try:
                 pending_count = (
                     await self.db.scalar(

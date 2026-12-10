@@ -1629,6 +1629,13 @@ async def reset_database_endpoint(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Purge all demo and business records, leaving ONLY the single platform administrator."""
+    from app.core.config import get_settings
+    if get_settings().is_production:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Database reset is disabled in production environments.",
+        )
+
     from sqlalchemy import select, text
     from app.core.security import hash_password
     from app.models.user import User
