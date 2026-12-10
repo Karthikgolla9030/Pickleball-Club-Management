@@ -1075,11 +1075,12 @@ const styles = StyleSheet.create({
 
   // Discover Games Horizontal Filters
   filterTabsContainer: {
-    backgroundColor: '#E6F4EC',
-    borderRadius: 16,
+    backgroundColor: '#E9F5EE',
+    borderRadius: 26,
     borderWidth: 1,
     borderColor: '#D6ECE0',
-    padding: 5,
+    paddingVertical: 7,
+    paddingHorizontal: 7,
     overflow: 'hidden',
     width: '100%',
   },
@@ -1091,7 +1092,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     flexGrow: 1,
-    gap: 5,
+    gap: 6,
   },
   filterTab: {
     flexDirection: 'row',
@@ -1101,22 +1102,24 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#D8EBE1',
     borderRadius: 999,
-    height: 31,
-    minHeight: 31,
-    paddingHorizontal: 10,
+    height: 37,
+    minHeight: 37,
+    paddingVertical: 8,
+    paddingHorizontal: 13,
     flexShrink: 0,
   },
   filterTabCompact: {
-    paddingHorizontal: 9,
+    paddingHorizontal: 11,
   },
   filterTabActive: {
     backgroundColor: '#0D5C46',
     borderColor: '#0D5C46',
   },
   filterTabText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     color: '#0D5C46',
+    lineHeight: 16,
     letterSpacing: 0.05,
   },
   filterTabTextActive: {
