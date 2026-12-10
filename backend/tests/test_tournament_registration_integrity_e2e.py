@@ -427,7 +427,7 @@ async def test_simultaneous_registrations_respect_capacity_and_broadcast(
     try:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as concurrent_client:
-            with patch("app.core.websocket_manager.ws_manager.broadcast_all", new_callable=AsyncMock) as mock_ws:
+            with patch("app.core.websocket_manager.ws_manager.deliver_event", new_callable=AsyncMock) as mock_ws:
                 res_a, res_b = await asyncio.gather(
                     concurrent_client.post(
                         f"/api/v1/tournaments/{scramble.id}/register",
@@ -468,6 +468,12 @@ async def test_simultaneous_registrations_respect_capacity_and_broadcast(
         expected_participant_count=2, expected_teams_count=None, expected_confirmed_players=2
     )
     assert mock_ws.called
-    last_payload = mock_ws.call_args_list[-1].args[0]["data"]
+    tournament_payloads = [
+        call.kwargs["payload"]["data"]
+        for call in mock_ws.call_args_list
+        if call.kwargs.get("payload", {}).get("type") == "tournament.updated"
+    ]
+    assert tournament_payloads
+    last_payload = tournament_payloads[-1]
     assert last_payload["participant_count"] == 2
     assert last_payload["confirmed_players_count"] == 2

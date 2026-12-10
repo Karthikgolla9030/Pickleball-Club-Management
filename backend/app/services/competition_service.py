@@ -341,6 +341,7 @@ class CompetitionService:
         self.tournament_repo = TournamentRepository(db)
         self.registration_repo = TournamentRegistrationRepository(db)
         self.player_membership_repo = ClubPlayerMembershipRepository(db)
+        self.cpm_repo = self.player_membership_repo
         self.court_repo = CourtRepository(db)
 
     # ─── Internal Helpers ────────────────────────────────────────────────────
@@ -5868,12 +5869,6 @@ class CompetitionService:
             data=payload,
             club_id=club_id,
         )
-        await ws_manager.broadcast_all({
-            "type": EventType.TOURNAMENT_UPDATED.value,
-            "data": serialize_for_event(payload),
-            "club_id": str(club_id),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
 
     async def get_tournament_setup(
         self,

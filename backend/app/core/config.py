@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     # ─── Database ───────────────────────────────────────────────
     DATABASE_URL: str = "postgresql+asyncpg://postgres:9030@localhost:5432/aught2_pickleball"
 
+    # ─── Redis (Real-Time Pub/Sub) ──────────────────────────────
+    REDIS_URL: str | None = None
+    REDIS_CHANNEL_PREFIX: str = "aught2:ws"
+    REDIS_CONNECT_TIMEOUT_SECONDS: float = 3.0
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = 5.0
+    REDIS_REQUIRED_IN_PRODUCTION: bool = False
+
     # ─── JWT / Security ─────────────────────────────────────────
     JWT_SECRET_KEY: str = "CHANGE-THIS-IN-PRODUCTION"
     JWT_ALGORITHM: str = "HS256"
@@ -197,7 +204,32 @@ class Settings(BaseSettings):
                         "Production configuration error: CORS_ORIGINS must not contain wildcard '*' in production."
                     )
 
-            # 6. Durable Storage Validation
+            # 6. Redis Pub/Sub Configuration Validation
+            redis_url = (self.REDIS_URL or "").strip()
+            if redis_url:
+                redis_lower = redis_url.lower()
+                if not redis_lower.startswith(("redis://", "rediss://", "unix://")):
+                    raise ValueError(
+                        "Production configuration error: REDIS_URL must use redis://, rediss://, or unix:// scheme."
+                    )
+                if "localhost" in redis_lower or "127.0.0.1" in redis_lower:
+                    raise ValueError(
+                        "Production configuration error: REDIS_URL must not point to localhost in production."
+                    )
+            else:
+                if self.REDIS_REQUIRED_IN_PRODUCTION:
+                    raise ValueError(
+                        "Production configuration error: REDIS_URL is required when REDIS_REQUIRED_IN_PRODUCTION is enabled."
+                    )
+                import warnings
+                warnings.warn(
+                    "Production warning: REDIS_URL is not configured. Cross-worker WebSocket Pub/Sub fanout "
+                    "will run in single-worker degraded mode until REDIS_URL is set.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+
+            # 7. Durable Storage Validation
             if self.STORAGE_BACKEND.lower() == "s3":
                 if not self.S3_BUCKET:
                     raise ValueError(

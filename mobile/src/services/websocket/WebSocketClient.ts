@@ -11,7 +11,9 @@
 /* eslint-disable no-console */
 
 export interface WebSocketEvent<T = Record<string, unknown>> {
+  event_id?: string;
   type: string;
+  privacy?: string;
   data: T;
   club_id?: string | null;
   user_id?: string | null;
@@ -38,6 +40,9 @@ export class WebSocketClient {
   private onConnectListeners: Set<() => void> = new Set();
   private pendingMessages: string[] = [];
   private isConnected = false;
+  private seenEventIds: Set<string> = new Set();
+  private seenEventOrder: string[] = [];
+  private static readonly MAX_SEEN_EVENT_IDS = 200;
 
   constructor(
     wsUrl: string,
@@ -225,6 +230,19 @@ export class WebSocketClient {
           const parsed = JSON.parse(event.data);
           if (parsed.type === 'pong' || parsed.action === 'pong') {
             return;
+          }
+
+          if (parsed.event_id) {
+            const eventId = String(parsed.event_id);
+            if (this.seenEventIds.has(eventId)) {
+              return;
+            }
+            this.seenEventIds.add(eventId);
+            this.seenEventOrder.push(eventId);
+            if (this.seenEventOrder.length > WebSocketClient.MAX_SEEN_EVENT_IDS) {
+              const oldest = this.seenEventOrder.shift();
+              if (oldest) this.seenEventIds.delete(oldest);
+            }
           }
 
           if (parsed.type) {

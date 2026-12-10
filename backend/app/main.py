@@ -246,6 +246,15 @@ async def lifespan(app: FastAPI):
         await _ensure_platform_banners_exist()
         await _reconcile_subscriptions_once()
         await _reconcile_payments_once()
+        from app.core.redis_pubsub import redis_bridge
+        from app.core.websocket_manager import ws_manager
+        await redis_bridge.start(
+            redis_url=settings.REDIS_URL,
+            channel_prefix=settings.REDIS_CHANNEL_PREFIX,
+            connect_timeout=settings.REDIS_CONNECT_TIMEOUT_SECONDS,
+            socket_timeout=settings.REDIS_SOCKET_TIMEOUT_SECONDS,
+            on_message=ws_manager.handle_remote_envelope,
+        )
         lifecycle_task = asyncio.create_task(_subscription_lifecycle_loop())
         reconcile_interval = max(15, int(getattr(settings, "PAYMENT_RECONCILIATION_INTERVAL_SECONDS", 60) or 60))
         reconcile_task = asyncio.create_task(_payment_reconciliation_loop(reconcile_interval))
@@ -258,6 +267,8 @@ async def lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 pass
+    from app.core.redis_pubsub import redis_bridge
+    await redis_bridge.shutdown()
     logger.info("Shutting down %s", settings.APP_NAME)
 
 
@@ -431,13 +442,26 @@ def create_app() -> FastAPI:
             async with AsyncSessionLocal() as session:
                 await session.execute(text("SELECT 1"))
         except Exception as e:
-            logging.getLogger(__name__).error("Database health check failed: %s", e)
+            logging.getLogger(__name__).error("Database health check failed: %s", type(e).__name__)
             db_status = "unavailable"
+
+        current_settings = get_settings()
+        from app.core.redis_pubsub import redis_bridge
+        redis_health = await redis_bridge.health_check()
+        redis_status = redis_health.get("status", "not_configured")
+
+        # Fail readiness ("degraded") if DB fails, if configured Redis is down, or if production lacks Redis
+        redis_ready = (redis_status == "ok") or (not current_settings.is_production and redis_status == "not_configured")
+        overall_ok = (db_status == "ok") and redis_ready
+
         return {
-            "status": "ok" if db_status == "ok" else "degraded",
-            "version": settings.APP_VERSION,
+            "status": "ok" if overall_ok else "degraded",
+            "version": current_settings.APP_VERSION,
             "commit": os.getenv("RENDER_GIT_COMMIT", "local"),
             "database": db_status,
+            "redis": redis_status,
+            "redis_details": redis_health,
+            "realtime_mode": "redis_pubsub" if redis_status == "ok" else "single_worker_degraded",
         }
 
     @app.api_route(
@@ -454,9 +478,10 @@ def create_app() -> FastAPI:
         Never accepts JWT_SECRET_KEY as a substitute.
         """
         import secrets
+        current_settings = get_settings()
 
-        if settings.is_production:
-            if not settings.MIGRATION_SECRET:
+        if current_settings.is_production:
+            if not current_settings.MIGRATION_SECRET:
                 return JSONResponse(
                     status_code=status.HTTP_404_NOT_FOUND,
                     content={"detail": "Migration endpoint is disabled in production"},
@@ -465,8 +490,8 @@ def create_app() -> FastAPI:
             migration_secret = request.headers.get("X-Migration-Secret")
             if (
                 not migration_secret
-                or (settings.JWT_SECRET_KEY and secrets.compare_digest(migration_secret, settings.JWT_SECRET_KEY))
-                or not secrets.compare_digest(migration_secret, settings.MIGRATION_SECRET)
+                or (current_settings.JWT_SECRET_KEY and secrets.compare_digest(migration_secret, current_settings.JWT_SECRET_KEY))
+                or not secrets.compare_digest(migration_secret, current_settings.MIGRATION_SECRET)
             ):
                 return JSONResponse(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -481,7 +506,7 @@ def create_app() -> FastAPI:
             )
         except Exception as e:
             logger.error("Error executing migrations on-demand: %s", type(e).__name__)
-            error_msg = "Migration execution failed" if settings.is_production else str(e)
+            error_msg = "Migration execution failed" if current_settings.is_production else str(e)
             return JSONResponse(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 content={"status": "error", "message": error_msg},

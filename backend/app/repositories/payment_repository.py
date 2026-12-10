@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -39,10 +40,23 @@ class PaymentRepository:
         self.db = db
 
     async def create(self, payment: Payment) -> Payment:
-        """Persist a new Payment record."""
-        self.db.add(payment)
-        await self.db.flush()
-        await self.db.refresh(payment)
+        """Persist a new Payment record, safely retrying on reference unique collisions."""
+        import uuid
+
+        for attempt in range(4):
+            try:
+                async with self.db.begin_nested():
+                    self.db.add(payment)
+                    await self.db.flush()
+                await self.db.refresh(payment)
+                return payment
+            except IntegrityError as exc:
+                err_msg = str(exc).lower()
+                if "reference" in err_msg and attempt < 3:
+                    year = datetime.now(timezone.utc).year
+                    payment.reference = f"A2P-{year}-{uuid.uuid4().hex[:8].upper()}"
+                    continue
+                raise
         return payment
 
     async def get_by_id(

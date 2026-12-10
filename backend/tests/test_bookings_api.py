@@ -807,3 +807,138 @@ async def test_booking_get_and_cancel_fresh_identity_map(db_session: AsyncSessio
     )
     assert cancelled.status == BookingStatus.CANCELLED
     assert cancelled.club_name == "Fresh Club"
+
+
+@pytest.mark.asyncio
+async def test_booking_authorization_all_endpoints_and_fresh_session(
+    async_client: AsyncClient, test_engine, db_session: AsyncSession
+):
+    """
+    Verify consistent HTTP 401/403/404 status codes (never 500) across player,
+    other-player, other-club, Tournament Director, Manager, and fresh-session checkout flows.
+    """
+    from decimal import Decimal
+    from sqlalchemy.ext.asyncio import AsyncSession as _AS, async_sessionmaker
+    from app.core.database import get_db
+    from app.main import app
+    from app.models.payment import Payment, PaymentMethod, PaymentPurpose, PaymentStatus
+
+    club_a = await create_club(db_session, name="Auth Club A")
+    club_b = await create_club(db_session, name="Auth Club B")
+    court_a = await create_court(db_session, club_a, name="Court A1")
+
+    player_a = await create_user(db_session, full_name="Player A")
+    player_b = await create_user(db_session, full_name="Player B")
+    mgr_a = await create_user(db_session, full_name="Manager A")
+    td_a = await create_user(db_session, full_name="TD A")
+    owner_b = await create_user(db_session, full_name="Owner B")
+
+    await add_player_member(db_session, club_a, player_a)
+    await add_player_member(db_session, club_a, player_b)
+    await add_staff(db_session, club_a, mgr_a, role=ClubRole.CLUB_MANAGER)
+    await add_staff(db_session, club_a, td_a, role=ClubRole.TOURNAMENT_DIRECTOR)
+    await add_staff(db_session, club_b, owner_b, role=ClubRole.CLUB_OWNER)
+
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=3)).date()
+    booking = Booking(
+        club_id=club_a.id,
+        court_id=court_a.id,
+        player_id=player_a.id,
+        booked_by_user_id=player_a.id,
+        booking_type=BookingType.PLAYER,
+        status=BookingStatus.CONFIRMED,
+        start_at=datetime.combine(tomorrow, time(10, 0), tzinfo=timezone.utc),
+        end_at=datetime.combine(tomorrow, time(11, 0), tzinfo=timezone.utc),
+        total_price=Decimal("40.00"),
+    )
+    db_session.add(booking)
+    await db_session.flush()
+    pmt = Payment(
+        reference=f"A2P-TEST-{uuid.uuid4().hex[:8].upper()}",
+        club_id=club_a.id,
+        player_id=player_a.id,
+        booking_id=booking.id,
+        amount=Decimal("40.00"),
+        currency="USD",
+        status=PaymentStatus.PENDING,
+        purpose=PaymentPurpose.COURT_BOOKING,
+        payment_method=PaymentMethod.OTHER,
+        created_by_user_id=player_a.id,
+    )
+    db_session.add(pmt)
+    await db_session.commit()
+
+    # Override get_db with per-request fresh sessions to mirror production FastAPI
+    session_factory = async_sessionmaker(bind=test_engine, class_=_AS, expire_on_commit=False)
+
+    async def fresh_get_db():
+        async with session_factory() as s:
+            try:
+                yield s
+                await s.commit()
+            except Exception:
+                await s.rollback()
+                raise
+
+    app.dependency_overrides[get_db] = fresh_get_db
+    missing_id = uuid.uuid4()
+
+    # 1. Unauthenticated -> 401
+    assert (await async_client.get(f"/api/v1/bookings/{booking.id}")).status_code == 401
+    assert (await async_client.post(f"/api/v1/bookings/{booking.id}/cancel")).status_code == 401
+
+    # 2. Nonexistent booking -> 404
+    assert (
+        await async_client.get(f"/api/v1/bookings/{missing_id}", headers=make_auth_header(player_a))
+    ).status_code == 404
+    assert (
+        await async_client.post(f"/api/v1/bookings/{missing_id}/cancel", headers=make_auth_header(player_a))
+    ).status_code == 404
+
+    # 3. Same-club peer player -> 403; cross-club owner -> 403; TD without MANAGE_BOOKINGS -> 403
+    assert (
+        await async_client.get(f"/api/v1/bookings/{booking.id}", headers=make_auth_header(player_b))
+    ).status_code == 403
+    assert (
+        await async_client.post(f"/api/v1/bookings/{booking.id}/cancel", headers=make_auth_header(player_b))
+    ).status_code == 403
+    assert (
+        await async_client.get(f"/api/v1/bookings/{booking.id}", headers=make_auth_header(owner_b))
+    ).status_code == 403
+    assert (
+        await async_client.get(f"/api/v1/bookings/{booking.id}", headers=make_auth_header(td_a))
+    ).status_code == 403
+    assert (
+        await async_client.get(f"/api/v1/clubs/{club_a.id}/bookings", headers=make_auth_header(td_a))
+    ).status_code == 403
+    assert (
+        await async_client.post(
+            f"/api/v1/clubs/{club_b.id}/bookings/{booking.id}/cancel",
+            headers=make_auth_header(owner_b),
+        )
+    ).status_code == 404
+
+    # 4. Authorized manager and booking owner -> 200 in fresh sessions
+    r_mgr = await async_client.get(f"/api/v1/bookings/{booking.id}", headers=make_auth_header(mgr_a))
+    assert r_mgr.status_code == 200 and r_mgr.json()["club_name"] == "Auth Club A"
+    r_own = await async_client.get(f"/api/v1/bookings/{booking.id}", headers=make_auth_header(player_a))
+    assert r_own.status_code == 200 and r_own.json()["club_name"] == "Auth Club A"
+
+    # 5. Fresh-session checkout pending booking cancel -> 200 and Payment marked cancelled
+    r_cancel = await async_client.post(
+        f"/api/v1/bookings/{booking.id}/cancel",
+        headers=make_auth_header(player_a),
+        json={"cancellation_reason": "Fresh session cancel check"},
+    )
+    assert r_cancel.status_code == 200
+    assert r_cancel.json()["status"] == "cancelled"
+    assert r_cancel.json()["club_name"] == "Auth Club A"
+
+    # 6. Retrieve cancelled booking in a fresh session -> 200
+    r_after = await async_client.get(f"/api/v1/bookings/{booking.id}", headers=make_auth_header(player_a))
+    assert r_after.status_code == 200 and r_after.json()["status"] == "cancelled"
+
+    async with session_factory() as verify_s:
+        from sqlalchemy import select as sa_select
+        pmt_row = (await verify_s.execute(sa_select(Payment).where(Payment.id == pmt.id))).scalar_one()
+        assert pmt_row.status == PaymentStatus.CANCELLED

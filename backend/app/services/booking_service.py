@@ -12,6 +12,7 @@ from uuid import UUID
 import zoneinfo
 
 from fastapi import HTTPException, status
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,7 +32,7 @@ from app.models.club_membership import ClubMembership
 from app.models.club_player_membership import PlayerMembershipStatus
 from app.models.court import Court, CourtStatus
 from app.models.user import User
-from sqlalchemy import select
+from app.permissions import Permission, membership_has_permission
 from app.repositories.booking_repository import BookingRepository
 from app.repositories.club_membership_repository import ClubMembershipRepository
 from app.repositories.club_player_membership_repository import ClubPlayerMembershipRepository
@@ -127,8 +128,10 @@ class BookingService:
             return timezone.utc
 
     def _serialize_booking(self, b: Booking) -> BookingResponse:
+        unloaded = sa_inspect(b).unloaded
+
         court_info = None
-        if b.court:
+        if "court" not in unloaded and b.court:
             court_info = BookingCourtInfo(
                 id=b.court.id,
                 name=b.court.name,
@@ -140,8 +143,9 @@ class BookingService:
             )
 
         player_info = None
-        if b.player:
-            profile = getattr(b.player, "player_profile", None)
+        if "player" not in unloaded and b.player:
+            player_unloaded = sa_inspect(b.player).unloaded
+            profile = b.player.player_profile if "player_profile" not in player_unloaded else None
             display_name = (
                 profile.display_name
                 if profile and profile.display_name
@@ -154,6 +158,10 @@ class BookingService:
                 first_name=profile.first_name if profile else None,
                 last_name=profile.last_name if profile else None,
             )
+
+        club_name = None
+        if "club" not in unloaded and b.club:
+            club_name = b.club.name
 
         return BookingResponse(
             id=b.id,
@@ -178,7 +186,7 @@ class BookingService:
             player_count=getattr(b, "player_count", None),
             court=court_info,
             player=player_info,
-            club_name=b.club.name if getattr(b, "club", None) else None,
+            club_name=club_name,
         )
 
 
@@ -973,7 +981,7 @@ class BookingService:
         Player cancels their own booking.
         Enforces 2-hour cutoff window before start time.
         """
-        booking = await self.booking_repo.get_by_id(booking_id)
+        booking = await self.booking_repo.lock_booking_for_update(booking_id)
         if not booking:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
 
@@ -1010,85 +1018,101 @@ class BookingService:
             cancelled_by_user_id=user_id,
             cancellation_reason=payload.cancellation_reason,
         )
-        # If booking had a paid transaction, mark it refunded; if free or pending, cancel it
-        from sqlalchemy import select
+        # If booking had paid transactions, mark refunded; if free or pending/processing, cancel
         from app.models.payment import Payment, PaymentStatus
-        stmt = select(Payment).where(Payment.booking_id == booking.id)
-        pmt = (await self.db.execute(stmt)).scalar_one_or_none()
-        if pmt and pmt.status == PaymentStatus.SUCCEEDED and pmt.amount > Decimal("0"):
-            pmt.status = PaymentStatus.REFUNDED
-            pmt.refunded_amount = pmt.amount
-            pmt.refund_reason = payload.cancellation_reason or "Booking cancelled by player"
-            pmt.refunded_at = now
+        stmt = (
+            select(Payment)
+            .where(
+                Payment.booking_id == booking.id,
+                Payment.status.in_([PaymentStatus.SUCCEEDED, PaymentStatus.PENDING, PaymentStatus.PROCESSING]),
+            )
+            .order_by(Payment.created_at.desc(), Payment.id.desc())
+        )
+        active_pmts = list((await self.db.execute(stmt)).scalars().all())
+        primary_pmt_id: UUID | None = None
+        primary_pmt_status: str | None = None
+        for idx, pmt in enumerate(active_pmts):
+            if pmt.status == PaymentStatus.SUCCEEDED and pmt.amount > Decimal("0"):
+                pmt.status = PaymentStatus.REFUNDED
+                pmt.refunded_amount = pmt.amount
+                pmt.refund_reason = payload.cancellation_reason or "Booking cancelled by player"
+                pmt.refunded_at = now
+            else:
+                pmt.status = PaymentStatus.CANCELLED
+                pmt.cancelled_at = now
             pmt.status_changed_by_user_id = user_id
             pmt.updated_at = now
-            await self.db.flush()
-        elif pmt and pmt.status in (PaymentStatus.PENDING, PaymentStatus.SUCCEEDED):
-            pmt.status = PaymentStatus.CANCELLED
-            pmt.cancelled_at = now
-            pmt.status_changed_by_user_id = user_id
-            pmt.updated_at = now
+            if idx == 0:
+                primary_pmt_id = pmt.id
+                primary_pmt_status = pmt.status.value
+        if active_pmts:
             await self.db.flush()
 
         resp = self._serialize_booking(updated)
+        court_name = resp.court.name if resp.court else "Court"
+        updated_id = updated.id
+        updated_club_id = updated.club_id
+        updated_court_id = updated.court_id
+        updated_start_at = updated.start_at
+        updated_end_at = updated.end_at
+        updated_status_val = updated.status.value
         await self.db.commit()
 
-        court_name = updated.court.name if updated.court else "Court"
         event_payload = {
-            "booking_id": str(updated.id),
-            "club_id": str(updated.club_id),
-            "court_id": str(updated.court_id),
+            "booking_id": str(updated_id),
+            "club_id": str(updated_club_id),
+            "court_id": str(updated_court_id),
             "court_name": court_name,
             "player_id": str(user_id),
-            "start_at": updated.start_at.isoformat(),
-            "end_at": updated.end_at.isoformat(),
-            "status": updated.status.value,
+            "start_at": updated_start_at.isoformat(),
+            "end_at": updated_end_at.isoformat(),
+            "status": updated_status_val,
         }
-        await dispatch_event(
-            event_type=EventType.BOOKING_CANCELLED,
-            data=event_payload,
-            club_id=updated.club_id,
-            user_id=user_id,
-        )
-        if pmt:
+        try:
             await dispatch_event(
-                event_type="payment.updated",
-                data={
-                    "payment_id": str(pmt.id),
-                    "booking_id": str(updated.id),
-                    "status": pmt.status.value,
-                    "club_id": str(updated.club_id),
-                    "player_id": str(user_id),
-                },
-                club_id=updated.club_id,
+                event_type=EventType.BOOKING_CANCELLED,
+                data=event_payload,
+                club_id=updated_club_id,
                 user_id=user_id,
             )
-        await dispatch_event(
-            event_type=EventType.COURT_AVAILABILITY_CHANGED,
-            data={
-                "court_id": str(updated.court_id),
-                "date": updated.start_at.date().isoformat(),
-            },
-            club_id=updated.club_id,
-        )
+            if primary_pmt_id is not None and primary_pmt_status is not None:
+                await dispatch_event(
+                    event_type="payment.updated",
+                    data={
+                        "payment_id": str(primary_pmt_id),
+                        "booking_id": str(updated_id),
+                        "status": primary_pmt_status,
+                        "club_id": str(updated_club_id),
+                        "player_id": str(user_id),
+                    },
+                    club_id=updated_club_id,
+                    user_id=user_id,
+                )
+            await dispatch_event(
+                event_type=EventType.COURT_AVAILABILITY_CHANGED,
+                data={
+                    "court_id": str(updated_court_id),
+                    "date": updated_start_at.date().isoformat(),
+                },
+                club_id=updated_club_id,
+            )
 
-        try:
-            start_time_str = updated.start_at.strftime("%d %b at %H:%M")
+            start_time_str = updated_start_at.strftime("%d %b at %H:%M")
             notif_svc = NotificationService(self.db)
             await notif_svc.create_notification(
                 user_id=user_id,
-                club_id=updated.club_id,
+                club_id=updated_club_id,
                 category="booking",
                 title="Booking Cancelled",
                 message=f"Your booking for {court_name} on {start_time_str} has been cancelled.",
-                data={"booking_id": str(updated.id)},
+                data={"booking_id": str(updated_id)},
             )
             await notif_svc.notify_club_staff(
-                club_id=updated.club_id,
+                club_id=updated_club_id,
                 category="booking",
                 title="Booking Cancelled",
                 message=f"Booking for {court_name} on {start_time_str} has been cancelled.",
-                data={"booking_id": str(updated.id)},
+                data={"booking_id": str(updated_id)},
             )
             await self.db.commit()
         except Exception:
@@ -1109,7 +1133,7 @@ class BookingService:
         Staff cancels a booking within their club.
         Overrides the 2-hour cancellation window restriction.
         """
-        booking = await self.booking_repo.get_by_id(booking_id, club_id=club_id)
+        booking = await self.booking_repo.lock_booking_for_update(booking_id, club_id=club_id)
         if not booking:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found in this club")
 
@@ -1128,73 +1152,88 @@ class BookingService:
             cancellation_reason=payload.cancellation_reason,
         )
 
-        # If booking had a paid transaction, mark it refunded; if free or pending, cancel it
-        from sqlalchemy import select
+        # If booking had paid transactions, mark refunded; if free or pending/processing, cancel
         from app.models.payment import Payment, PaymentStatus
-        stmt = select(Payment).where(Payment.booking_id == booking.id)
-        pmt = (await self.db.execute(stmt)).scalar_one_or_none()
-        if pmt and pmt.status == PaymentStatus.SUCCEEDED and pmt.amount > Decimal("0"):
-            pmt.status = PaymentStatus.REFUNDED
-            pmt.refunded_amount = pmt.amount
-            pmt.refund_reason = payload.cancellation_reason or "Booking cancelled by club staff"
-            pmt.refunded_at = now
+        stmt = (
+            select(Payment)
+            .where(
+                Payment.booking_id == booking.id,
+                Payment.status.in_([PaymentStatus.SUCCEEDED, PaymentStatus.PENDING, PaymentStatus.PROCESSING]),
+            )
+            .order_by(Payment.created_at.desc(), Payment.id.desc())
+        )
+        active_pmts = list((await self.db.execute(stmt)).scalars().all())
+        primary_pmt_id: UUID | None = None
+        primary_pmt_status: str | None = None
+        for idx, pmt in enumerate(active_pmts):
+            if pmt.status == PaymentStatus.SUCCEEDED and pmt.amount > Decimal("0"):
+                pmt.status = PaymentStatus.REFUNDED
+                pmt.refunded_amount = pmt.amount
+                pmt.refund_reason = payload.cancellation_reason or "Booking cancelled by club staff"
+                pmt.refunded_at = now
+            else:
+                pmt.status = PaymentStatus.CANCELLED
+                pmt.cancelled_at = now
             pmt.status_changed_by_user_id = staff_user_id
             pmt.updated_at = now
-            await self.db.flush()
-        elif pmt and pmt.status in (PaymentStatus.PENDING, PaymentStatus.SUCCEEDED):
-            pmt.status = PaymentStatus.CANCELLED
-            pmt.cancelled_at = now
-            pmt.status_changed_by_user_id = staff_user_id
-            pmt.updated_at = now
+            if idx == 0:
+                primary_pmt_id = pmt.id
+                primary_pmt_status = pmt.status.value
+        if active_pmts:
             await self.db.flush()
 
         resp = self._serialize_booking(updated)
+        court_name = resp.court.name if resp.court else "Court"
+        updated_id = updated.id
+        updated_court_id = updated.court_id
+        target_player_id = updated.player_id
+        updated_start_at = updated.start_at
+        updated_end_at = updated.end_at
+        updated_status_val = updated.status.value
         await self.db.commit()
 
-        court_name = updated.court.name if updated.court else "Court"
-        target_player_id = updated.player_id
         event_payload = {
-            "booking_id": str(updated.id),
+            "booking_id": str(updated_id),
             "club_id": str(club_id),
-            "court_id": str(updated.court_id),
+            "court_id": str(updated_court_id),
             "court_name": court_name,
             "player_id": str(target_player_id) if target_player_id else None,
-            "start_at": updated.start_at.isoformat(),
-            "end_at": updated.end_at.isoformat(),
-            "status": updated.status.value,
+            "start_at": updated_start_at.isoformat(),
+            "end_at": updated_end_at.isoformat(),
+            "status": updated_status_val,
             "cancellation_reason": payload.cancellation_reason,
         }
-        await dispatch_event(
-            event_type=EventType.BOOKING_CANCELLED,
-            data=event_payload,
-            club_id=club_id,
-            user_id=target_player_id,
-        )
-        if pmt and target_player_id:
+        try:
             await dispatch_event(
-                event_type="payment.updated",
-                data={
-                    "payment_id": str(pmt.id),
-                    "booking_id": str(updated.id),
-                    "status": pmt.status.value,
-                    "club_id": str(club_id),
-                    "player_id": str(target_player_id),
-                },
+                event_type=EventType.BOOKING_CANCELLED,
+                data=event_payload,
                 club_id=club_id,
                 user_id=target_player_id,
             )
-        await dispatch_event(
-            event_type=EventType.COURT_AVAILABILITY_CHANGED,
-            data={
-                "court_id": str(updated.court_id),
-                "date": updated.start_at.date().isoformat(),
-            },
-            club_id=club_id,
-        )
+            if primary_pmt_id is not None and primary_pmt_status is not None and target_player_id:
+                await dispatch_event(
+                    event_type="payment.updated",
+                    data={
+                        "payment_id": str(primary_pmt_id),
+                        "booking_id": str(updated_id),
+                        "status": primary_pmt_status,
+                        "club_id": str(club_id),
+                        "player_id": str(target_player_id),
+                    },
+                    club_id=club_id,
+                    user_id=target_player_id,
+                )
+            await dispatch_event(
+                event_type=EventType.COURT_AVAILABILITY_CHANGED,
+                data={
+                    "court_id": str(updated_court_id),
+                    "date": updated_start_at.date().isoformat(),
+                },
+                club_id=club_id,
+            )
 
-        if target_player_id:
-            try:
-                start_time_str = updated.start_at.strftime("%b %d at %I:%M %p")
+            if target_player_id:
+                start_time_str = updated_start_at.strftime("%b %d at %I:%M %p")
                 reason_msg = f" Reason: {payload.cancellation_reason}" if payload.cancellation_reason else ""
                 await NotificationService(self.db).create_notification(
                     user_id=target_player_id,
@@ -1202,29 +1241,32 @@ class BookingService:
                     category="booking",
                     title="Booking Cancelled by Club",
                     message=f"Your reservation for {court_name} on {start_time_str} was cancelled by club staff.{reason_msg}",
-                    data={"booking_id": str(updated.id)},
+                    data={"booking_id": str(updated_id)},
                 )
                 await self.db.commit()
-            except Exception:
-                pass
+        except Exception:
+            pass
 
         return resp
 
     # ─── Queries ──────────────────────────────────────────────────────────────
 
     async def get_booking(self, booking_id: UUID, user_id: UUID) -> BookingResponse:
-        """Get booking details for authorized player or staff."""
+        """Get booking details for authorized player, booking-permitted club staff, or platform owner."""
         booking = await self.booking_repo.get_by_id(booking_id)
         if not booking:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
 
-        # Caller can view if they are the player, creator, active club staff in booking.club_id, or platform owner
+        # Validate ownership/role strictly BEFORE accessing or serializing restricted booking data
         is_player_owner = (booking.player_id == user_id or booking.booked_by_user_id == user_id)
         if not is_player_owner:
             staff_membership = await self.club_membership_repo.get_by_user_and_club(
                 user_id=user_id, club_id=booking.club_id
             )
-            is_authorized_staff = bool(staff_membership and staff_membership.is_active)
+            is_authorized_staff = bool(
+                staff_membership
+                and membership_has_permission(staff_membership, Permission.MANAGE_BOOKINGS)
+            )
             if not is_authorized_staff:
                 user_obj = (
                     await self.db.execute(select(User).where(User.id == user_id))

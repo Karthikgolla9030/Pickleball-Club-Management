@@ -124,24 +124,22 @@ class SupportTicketService:
         self.db = db
 
     async def _broadcast_support_event(self, event_type: str, ticket: SupportTicket) -> None:
-        """Deliver post-commit support ticket event strictly to authorized parties (creator, platform admins, club staff)."""
-        event_payload = {
-            "type": event_type,
-            "data": {
-                "ticket_id": str(ticket.id),
-                "reference_number": ticket.reference_number,
-                "status": ticket.status,
-                "priority": ticket.priority,
-                "source_portal": ticket.source_portal,
-                "club_id": str(ticket.club_id) if ticket.club_id else None,
-            },
-        }
+        """Deliver post-commit support ticket event strictly to authorized parties via central dispatcher."""
         try:
-            if getattr(ticket, "requester_id", None):
-                await ws_manager.broadcast_to_user(ticket.requester_id, event_payload)
-            if getattr(ticket, "club_id", None):
-                await ws_manager.broadcast_to_club(f"{ticket.club_id}:staff", event_payload)
-            await ws_manager.broadcast_to_club("platform", event_payload)
+            from app.core.events import dispatch_event
+            await dispatch_event(
+                event_type=event_type,
+                data={
+                    "ticket_id": str(ticket.id),
+                    "reference_number": ticket.reference_number,
+                    "status": ticket.status,
+                    "priority": ticket.priority,
+                    "source_portal": ticket.source_portal,
+                    "club_id": str(ticket.club_id) if ticket.club_id else None,
+                },
+                club_id=getattr(ticket, "club_id", None),
+                user_id=getattr(ticket, "requester_id", None),
+            )
         except Exception as exc:
             logger.warning("Failed to broadcast support ticket event %s: %s", event_type, exc)
 

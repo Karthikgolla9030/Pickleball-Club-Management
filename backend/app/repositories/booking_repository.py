@@ -40,6 +40,20 @@ class BookingRepository:
         return result.scalar_one_or_none()
 
 
+    async def lock_booking_for_update(self, booking_id: UUID, club_id: UUID | None = None) -> Booking | None:
+        """
+        Acquire a row-level lock on the booking record (PostgreSQL FOR UPDATE)
+        and return the booking with eager relationships loaded.
+        """
+        stmt = select(Booking).where(Booking.id == booking_id)
+        if club_id is not None:
+            stmt = stmt.where(Booking.club_id == club_id)
+        stmt = stmt.with_for_update()
+        locked = (await self.db.execute(stmt)).scalar_one_or_none()
+        if not locked:
+            return None
+        return await self.get_by_id(booking_id, club_id=club_id)
+
     async def lock_court_for_update(self, court_id: UUID) -> Court | None:
         """
         Acquire a row-level lock on the court record for concurrency control.

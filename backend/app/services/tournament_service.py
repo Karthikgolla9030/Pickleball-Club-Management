@@ -394,13 +394,6 @@ class TournamentService:
                 club_id=target_club_id,
                 user_id=user_id,
             )
-            await ws_manager.broadcast_all({
-                "type": extra_event_type.value,
-                "data": serialize_for_event(extra_payload),
-                "club_id": str(target_club_id),
-                "user_id": str(user_id) if user_id else None,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            })
 
         await dispatch_event(
             event_type=EventType.TOURNAMENT_UPDATED,
@@ -408,12 +401,6 @@ class TournamentService:
             club_id=target_club_id,
             user_id=user_id,
         )
-        await ws_manager.broadcast_all({
-            "type": EventType.TOURNAMENT_UPDATED.value,
-            "data": serialize_for_event(updated_payload),
-            "club_id": str(target_club_id),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        })
 
     async def _auto_close_single_with_status(
         self, tournament: Tournament
@@ -1199,12 +1186,6 @@ class TournamentService:
                 },
                 club_id=club_id,
             )
-            await ws_manager.broadcast_all({
-                "type": EventType.TOURNAMENT_CANCELLED.value,
-                "data": serialize_for_event({"tournament_id": str(updated.id), "name": updated.name}),
-                "club_id": str(club_id),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            })
             registrations = await self.registration_repo.list_by_tournament(tournament_id)
             notif_service = NotificationService(self.db)
             for reg in registrations:

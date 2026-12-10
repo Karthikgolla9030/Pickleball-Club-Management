@@ -38,6 +38,22 @@ class EventRepository:
         await self.db.refresh(event)
         return event
 
+    async def lock_event_for_update(
+        self,
+        event_id: UUID,
+        club_id: UUID | None = None,
+    ) -> Event | None:
+        """
+        Acquire a row-level lock on an Event (PostgreSQL SELECT ... FOR UPDATE)
+        to serialize capacity checks, waitlist promotion, and cancellations.
+        """
+        stmt = select(Event).where(Event.id == event_id)
+        if club_id is not None:
+            stmt = stmt.where(Event.club_id == club_id)
+        stmt = stmt.with_for_update()
+        result = await self.db.execute(stmt)
+        return result.scalar_one_or_none()
+
     async def get_by_id(
         self,
         event_id: UUID,

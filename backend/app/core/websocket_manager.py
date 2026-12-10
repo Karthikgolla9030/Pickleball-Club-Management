@@ -1,11 +1,17 @@
 """
 Aught2 Pickleball — WebSocket Connection & Channel Manager
-Handles authenticated real-time connections, group channels, and event broadcasting
-between Player Side and Club Side.
+
+Delivery Semantics:
+    **Once per active authorized WebSocket connection** (`event_id` deduplicated
+    per socket). If the same authenticated user is connected from multiple tabs
+    or devices, each active session receives the event once. Overlapping channel
+    memberships (e.g., user + role-permission + club + platform) or cross-worker
+    Redis Pub/Sub relays never deliver the same `event_id` twice to one socket.
 """
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import json
 import logging
 from typing import Any
@@ -14,25 +20,36 @@ from uuid import UUID
 from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
+from app.core.redis_pubsub import RedisEventBridge, redis_bridge
+
 logger = logging.getLogger(__name__)
+
+_SEEN_EVENT_CACHE_SIZE = 256
 
 
 class WebSocketManager:
     """
-    Manages active WebSocket connections organized by user and club channels.
-    Supports targeted user delivery, club-wide broadcasting, and global broadcasts.
+    Manages local worker WebSocket connections organized by user and authorization
+    channels, with cross-worker distribution via an attached RedisEventBridge.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, bridge: RedisEventBridge | None = None) -> None:
         # user_id (str) -> set[WebSocket]
         self._user_connections: dict[str, set[WebSocket]] = {}
-        # club_id (str) -> set[WebSocket]
+        # channel_id (str) -> set[WebSocket]
         self._club_connections: dict[str, set[WebSocket]] = {}
-        # websocket -> set of club_ids subscribed to
+        # websocket -> set of channel_ids subscribed to
         self._socket_clubs: dict[WebSocket, set[str]] = {}
         # websocket -> user_id
         self._socket_user: dict[WebSocket, str] = {}
+        # websocket -> (insertion-order deque, fast lookup set) of recent event_ids
+        self._socket_seen_events: dict[WebSocket, tuple[deque[str], set[str]]] = {}
         self._lock = asyncio.Lock()
+        self._bridge: RedisEventBridge = bridge if bridge is not None else redis_bridge
+
+    def set_redis_bridge(self, bridge: RedisEventBridge) -> None:
+        """Bind a RedisEventBridge instance (useful in multi-worker tests or custom wiring)."""
+        self._bridge = bridge
 
     async def connect(
         self,
@@ -40,18 +57,17 @@ class WebSocketManager:
         user_id: str,
         club_ids: list[str] | None = None,
     ) -> None:
-        """Register an authenticated WebSocket connection."""
+        """Register an authenticated WebSocket connection and its server-authorized channels."""
         if getattr(websocket, "client_state", None) == WebSocketState.CONNECTING:
             await websocket.accept()
         async with self._lock:
-            # Register user connection
             if user_id not in self._user_connections:
                 self._user_connections[user_id] = set()
             self._user_connections[user_id].add(websocket)
             self._socket_user[websocket] = user_id
             self._socket_clubs[websocket] = set()
+            self._socket_seen_events[websocket] = (deque(maxlen=_SEEN_EVENT_CACHE_SIZE), set())
 
-            # Subscribe to initial club channels
             if club_ids:
                 for cid in club_ids:
                     cid_str = str(cid)
@@ -61,14 +77,14 @@ class WebSocketManager:
                     self._socket_clubs[websocket].add(cid_str)
 
         logger.info(
-            "WebSocket connected: user=%s, subscribed_clubs=%s (total user sockets: %d)",
+            "WebSocket connected: user=%s, channel_count=%d (total user sockets: %d)",
             user_id,
-            club_ids or [],
+            len(club_ids or []),
             len(self._user_connections.get(user_id, set())),
         )
 
     async def disconnect(self, websocket: WebSocket) -> None:
-        """Clean up disconnected WebSocket from all channels."""
+        """Clean up disconnected WebSocket from all user and club/permission channels."""
         async with self._lock:
             user_id = self._socket_user.pop(websocket, None)
             if user_id and user_id in self._user_connections:
@@ -83,10 +99,12 @@ class WebSocketManager:
                     if not self._club_connections[cid]:
                         del self._club_connections[cid]
 
+            self._socket_seen_events.pop(websocket, None)
+
         logger.info("WebSocket disconnected: user=%s", user_id)
 
     async def subscribe_club(self, websocket: WebSocket, club_id: str) -> None:
-        """Dynamically subscribe an existing connection to a club channel."""
+        """Subscribe an existing authenticated connection to an authorized channel."""
         cid_str = str(club_id)
         async with self._lock:
             if cid_str not in self._club_connections:
@@ -96,10 +114,10 @@ class WebSocketManager:
             if websocket in self._socket_clubs:
                 self._socket_clubs[websocket].add(cid_str)
 
-        logger.debug("Socket subscribed to club channel: %s", cid_str)
+        logger.debug("Socket subscribed to channel: %s", cid_str)
 
     async def unsubscribe_club(self, websocket: WebSocket, club_id: str) -> None:
-        """Unsubscribe an existing connection from a club channel."""
+        """Unsubscribe an existing connection from a channel."""
         cid_str = str(club_id)
         async with self._lock:
             if cid_str in self._club_connections:
@@ -110,84 +128,243 @@ class WebSocketManager:
             if websocket in self._socket_clubs:
                 self._socket_clubs[websocket].discard(cid_str)
 
-        logger.debug("Socket unsubscribed from club channel: %s", cid_str)
+        logger.debug("Socket unsubscribed from channel: %s", cid_str)
 
-    async def subscribe_user_to_club(self, user_id: str | UUID, club_id: str | UUID) -> None:
-        """Subscribe all active WebSocket connections of user_id to club_id channel."""
+    async def subscribe_user_to_club(
+        self,
+        user_id: str | UUID,
+        club_id: str | UUID,
+        *,
+        channels: list[str] | None = None,
+    ) -> None:
+        """Subscribe all active WebSocket connections of user_id to club/permission channels."""
         uid_str = str(user_id)
-        cid_str = str(club_id)
+        target_channels = [str(ch) for ch in channels] if channels else [str(club_id)]
         async with self._lock:
             sockets = set(self._user_connections.get(uid_str, set()))
             if not sockets:
                 return
-            if cid_str not in self._club_connections:
-                self._club_connections[cid_str] = set()
-            for ws in sockets:
-                self._club_connections[cid_str].add(ws)
-                if ws in self._socket_clubs:
-                    self._socket_clubs[ws].add(cid_str)
+            for ch in target_channels:
+                if ch not in self._club_connections:
+                    self._club_connections[ch] = set()
+                for ws in sockets:
+                    self._club_connections[ch].add(ws)
+                    if ws in self._socket_clubs:
+                        self._socket_clubs[ws].add(ch)
 
     async def unsubscribe_user_from_club(self, user_id: str | UUID, club_id: str | UUID) -> None:
-        """Unsubscribe all active WebSocket connections of user_id from club_id (including staff channel)."""
+        """Unsubscribe all active sockets of user_id from club_id, :staff, and :perm:* channels."""
         uid_str = str(user_id)
         cid_str = str(club_id)
-        staff_cid = f"{cid_str}:staff"
+        perm_prefix = f"{cid_str}:perm:"
+        staff_ch = f"{cid_str}:staff"
         async with self._lock:
             sockets = set(self._user_connections.get(uid_str, set()))
             if not sockets:
                 return
-            for ws in sockets:
-                for ch in (cid_str, staff_cid):
-                    if ch in self._club_connections:
-                        self._club_connections[ch].discard(ws)
+            matching_channels = [
+                ch
+                for ch in list(self._club_connections.keys())
+                if ch == cid_str or ch == staff_ch or ch.startswith(perm_prefix)
+            ]
+            for ch in matching_channels:
+                conns = self._club_connections.get(ch)
+                if not conns:
+                    continue
+                for ws in sockets:
+                    conns.discard(ws)
                     if ws in self._socket_clubs:
                         self._socket_clubs[ws].discard(ch)
-            for ch in (cid_str, staff_cid):
-                if ch in self._club_connections and not self._club_connections[ch]:
+                if not conns:
                     del self._club_connections[ch]
 
     async def evict_club(self, club_id: str | UUID) -> None:
-        """Evict all sockets from a suspended/inactive club's member and staff channels."""
+        """Evict all sockets from a suspended/inactive club's base, :staff, and :perm:* channels."""
         cid_str = str(club_id)
-        staff_cid = f"{cid_str}:staff"
+        staff_ch = f"{cid_str}:staff"
+        perm_prefix = f"{cid_str}:perm:"
         async with self._lock:
-            for ch in (cid_str, staff_cid):
+            matching_channels = [
+                ch
+                for ch in list(self._club_connections.keys())
+                if ch == cid_str or ch == staff_ch or ch.startswith(perm_prefix)
+            ]
+            for ch in matching_channels:
                 sockets = self._club_connections.pop(ch, set())
                 for ws in sockets:
                     if ws in self._socket_clubs:
                         self._socket_clubs[ws].discard(ch)
 
-    async def broadcast_to_user(
+    async def _send_to_sockets(
         self,
-        user_id: str | UUID,
+        sockets: set[WebSocket],
         event: dict[str, Any],
     ) -> int:
-        """Send an event to all active sockets belonging to a specific user."""
-        uid_str = str(user_id)
-        sockets = set()
-        async with self._lock:
-            if uid_str in self._user_connections:
-                sockets = set(self._user_connections[uid_str])
-
+        """
+        Send a JSON-serialized event at most once per active socket using event_id deduplication.
+        """
         if not sockets:
             return 0
 
+        event_id = str(event.get("event_id")) if event.get("event_id") else None
+        deliverable: list[WebSocket] = []
+
+        if event_id:
+            async with self._lock:
+                for ws in sockets:
+                    cache = self._socket_seen_events.get(ws)
+                    if cache is None:
+                        cache = (deque(maxlen=_SEEN_EVENT_CACHE_SIZE), set())
+                        self._socket_seen_events[ws] = cache
+                    order, seen_set = cache
+                    if event_id in seen_set:
+                        continue
+                    if len(order) >= _SEEN_EVENT_CACHE_SIZE:
+                        oldest = order.popleft()
+                        seen_set.discard(oldest)
+                    order.append(event_id)
+                    seen_set.add(event_id)
+                    deliverable.append(ws)
+        else:
+            deliverable = list(sockets)
+
+        if not deliverable:
+            return 0
+
         message_str = json.dumps(event)
-        dead_sockets = []
+        dead_sockets: list[WebSocket] = []
         sent_count = 0
 
-        for ws in sockets:
+        for ws in deliverable:
             try:
                 await ws.send_text(message_str)
                 sent_count += 1
             except Exception as exc:
-                logger.warning("Failed sending to socket for user %s: %s", uid_str, exc)
+                uid = self._socket_user.get(ws, "unknown")
+                logger.warning("Failed sending event to socket for user %s: %s", uid, type(exc).__name__)
                 dead_sockets.append(ws)
 
         for ws in dead_sockets:
             await self.disconnect(ws)
 
         return sent_count
+
+    async def broadcast_local_targets(
+        self,
+        *,
+        payload: dict[str, Any] | None = None,
+        target_users: list[str] | None = None,
+        target_channels: list[str] | None = None,
+        exclude_user_id: str | UUID | None = None,
+        broadcast_all: bool = False,
+        control: dict[str, Any] | None = None,
+    ) -> int:
+        """
+        Deliver an event to matching local sockets only (resolving union of targets
+        while deduplicating per socket) and apply optional channel control actions.
+        """
+        sent_count = 0
+        exclude_str = str(exclude_user_id) if exclude_user_id else None
+
+        if payload is not None:
+            candidate_sockets: set[WebSocket] = set()
+            async with self._lock:
+                if broadcast_all:
+                    for s_set in self._user_connections.values():
+                        candidate_sockets.update(s_set)
+                else:
+                    for uid in (target_users or []):
+                        candidate_sockets.update(self._user_connections.get(str(uid), set()))
+                    for ch in (target_channels or []):
+                        candidate_sockets.update(self._club_connections.get(str(ch), set()))
+
+                if exclude_str:
+                    candidate_sockets = {
+                        ws for ws in candidate_sockets if self._socket_user.get(ws) != exclude_str
+                    }
+
+            sent_count = await self._send_to_sockets(candidate_sockets, payload)
+
+        if control:
+            action = control.get("action")
+            ctrl_club = control.get("club_id")
+            ctrl_user = control.get("user_id")
+            if action == "evict_club" and ctrl_club:
+                await self.evict_club(ctrl_club)
+            elif action == "subscribe_user" and ctrl_user and ctrl_club:
+                await self.subscribe_user_to_club(
+                    ctrl_user,
+                    ctrl_club,
+                    channels=control.get("channels"),
+                )
+            elif action == "unsubscribe_user" and ctrl_user and ctrl_club:
+                await self.unsubscribe_user_from_club(ctrl_user, ctrl_club)
+
+        return sent_count
+
+    async def deliver_event(
+        self,
+        *,
+        payload: dict[str, Any] | None = None,
+        target_users: list[str] | None = None,
+        target_channels: list[str] | None = None,
+        exclude_user_id: str | UUID | None = None,
+        broadcast_all: bool = False,
+        control: dict[str, Any] | None = None,
+    ) -> int:
+        """
+        Deliver event/control locally AND publish across Redis Pub/Sub to peer workers.
+        """
+        local_sent = await self.broadcast_local_targets(
+            payload=payload,
+            target_users=target_users,
+            target_channels=target_channels,
+            exclude_user_id=exclude_user_id,
+            broadcast_all=broadcast_all,
+            control=control,
+        )
+
+        if self._bridge.is_running:
+            await self._bridge.publish(
+                {
+                    "origin_worker_id": self._bridge.worker_id,
+                    "payload": payload,
+                    "target_users": [str(u) for u in (target_users or [])],
+                    "target_channels": [str(c) for c in (target_channels or [])],
+                    "exclude_user_id": str(exclude_user_id) if exclude_user_id else None,
+                    "broadcast_all": bool(broadcast_all),
+                    "control": control,
+                }
+            )
+
+        return local_sent
+
+    async def handle_remote_envelope(self, envelope: dict[str, Any]) -> None:
+        """Handle an incoming Redis Pub/Sub envelope from another backend worker."""
+        origin = envelope.get("origin_worker_id")
+        if origin and origin == self._bridge.worker_id:
+            # Origin worker already delivered locally before/alongside publish
+            return
+
+        await self.broadcast_local_targets(
+            payload=envelope.get("payload"),
+            target_users=envelope.get("target_users"),
+            target_channels=envelope.get("target_channels"),
+            exclude_user_id=envelope.get("exclude_user_id"),
+            broadcast_all=bool(envelope.get("broadcast_all", False)),
+            control=envelope.get("control"),
+        )
+
+    async def broadcast_to_user(
+        self,
+        user_id: str | UUID,
+        event: dict[str, Any],
+    ) -> int:
+        """Deliver an event strictly to all local active sockets belonging to user_id."""
+        uid_str = str(user_id)
+        async with self._lock:
+            sockets = set(self._user_connections.get(uid_str, set()))
+        return await self._send_to_sockets(sockets, event)
 
     async def broadcast_to_club(
         self,
@@ -195,62 +372,22 @@ class WebSocketManager:
         event: dict[str, Any],
         exclude_user_id: str | UUID | None = None,
     ) -> int:
-        """Send an event to all users subscribed to a club channel."""
+        """Deliver an event to all local sockets subscribed to a channel."""
         cid_str = str(club_id)
         exclude_str = str(exclude_user_id) if exclude_user_id else None
-
-        sockets = set()
         async with self._lock:
-            if cid_str in self._club_connections:
-                sockets = set(self._club_connections[cid_str])
-
-        if not sockets:
-            return 0
-
-        message_str = json.dumps(event)
-        dead_sockets = []
-        sent_count = 0
-
-        for ws in sockets:
-            if exclude_str and self._socket_user.get(ws) == exclude_str:
-                continue
-            try:
-                await ws.send_text(message_str)
-                sent_count += 1
-            except Exception as exc:
-                logger.warning("Failed sending to club socket for club %s: %s", cid_str, exc)
-                dead_sockets.append(ws)
-
-        for ws in dead_sockets:
-            await self.disconnect(ws)
-
-        return sent_count
+            sockets = set(self._club_connections.get(cid_str, set()))
+            if exclude_str:
+                sockets = {ws for ws in sockets if self._socket_user.get(ws) != exclude_str}
+        return await self._send_to_sockets(sockets, event)
 
     async def broadcast_all(self, event: dict[str, Any]) -> int:
-        """Broadcast an event to all connected clients across the application."""
-        all_sockets = set()
+        """Broadcast an event to all connected local clients."""
         async with self._lock:
+            all_sockets: set[WebSocket] = set()
             for s_set in self._user_connections.values():
                 all_sockets.update(s_set)
-
-        if not all_sockets:
-            return 0
-
-        message_str = json.dumps(event)
-        dead_sockets = []
-        sent_count = 0
-
-        for ws in all_sockets:
-            try:
-                await ws.send_text(message_str)
-                sent_count += 1
-            except Exception as exc:
-                dead_sockets.append(ws)
-
-        for ws in dead_sockets:
-            await self.disconnect(ws)
-
-        return sent_count
+        return await self._send_to_sockets(all_sockets, event)
 
     def get_connected_user_count(self) -> int:
         return len(self._user_connections)

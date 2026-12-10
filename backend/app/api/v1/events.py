@@ -250,6 +250,7 @@ async def staff_register_player(
         user_id=payload.user_id,
         notes=payload.notes,
         is_staff=True,
+        waitlist_if_full=payload.waitlist_if_full,
     )
 
 
@@ -439,12 +440,14 @@ async def player_register_for_event(
     service = EventService(db)
     notes = payload.notes if payload else None
     accepted_ids = payload.accepted_policy_version_ids if payload else None
+    waitlist_if_full = payload.waitlist_if_full if payload else True
     return await service.register_player(
         event_id=event_id,
         user_id=current_user.id,
         notes=notes,
         is_staff=False,
         accepted_policy_version_ids=accepted_ids,
+        waitlist_if_full=waitlist_if_full,
     )
 
 

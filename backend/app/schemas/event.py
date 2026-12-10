@@ -131,11 +131,13 @@ class PlayerEventDetailResponse(EventDetailResponse):
 class StaffRegisterPlayerRequest(BaseModel):
     user_id: UUID
     notes: str | None = None
+    waitlist_if_full: bool = True
 
 
 class PlayerRegisterRequest(BaseModel):
     notes: str | None = None
     accepted_policy_version_ids: list[UUID] | None = None
+    waitlist_if_full: bool = True
 
 
 class EventRegistrationResponse(BaseModel):

@@ -13,12 +13,15 @@ Handles:
 """
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.club_player_membership import PlayerMembershipStatus
@@ -53,6 +56,36 @@ def _ensure_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+_SQLITE_EVENT_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _is_sqlite_session(db: AsyncSession) -> bool:
+    try:
+        bind = db.get_bind()
+        return bind is not None and bind.dialect.name == "sqlite"
+    except Exception:
+        return False
+
+
+@asynccontextmanager
+async def _sqlite_event_guard(db: AsyncSession, event_id: UUID):
+    """
+    PostgreSQL enforces serialization via `SELECT ... FOR UPDATE`.
+    SQLite ignores `FOR UPDATE`, so serialize same-event mutations in-process
+    only when running on SQLite.
+    """
+    if not _is_sqlite_session(db):
+        yield
+        return
+    key = str(event_id)
+    lock = _SQLITE_EVENT_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SQLITE_EVENT_LOCKS[key] = lock
+    async with lock:
+        yield
 
 
 class EventService:
@@ -231,7 +264,12 @@ class EventService:
         try:
             await dispatch_event(
                 event_type=WSEventType.EVENT_UPDATED,
-                data={"event_id": str(event.id), "title": event.title, "status": event.status.value},
+                data={
+                    "event_id": str(event.id),
+                    "title": event.title,
+                    "status": event.status.value,
+                    "visibility": event.visibility.value,
+                },
                 club_id=club_id,
             )
         except Exception:
@@ -290,7 +328,12 @@ class EventService:
             if target_status == EventStatus.PUBLISHED:
                 await dispatch_event(
                     event_type=WSEventType.EVENT_PUBLISHED,
-                    data={"event_id": str(event.id), "title": event.title, "status": event.status.value},
+                    data={
+                        "event_id": str(event.id),
+                        "title": event.title,
+                        "status": event.status.value,
+                        "visibility": event.visibility.value,
+                    },
                     club_id=club_id,
                 )
             elif target_status == EventStatus.CANCELLED:
@@ -312,7 +355,11 @@ class EventService:
 
                 await dispatch_event(
                     event_type=WSEventType.EVENT_CANCELLED,
-                    data={"event_id": str(event.id), "title": event.title},
+                    data={
+                        "event_id": str(event.id),
+                        "title": event.title,
+                        "visibility": event.visibility.value,
+                    },
                     club_id=club_id,
                 )
                 # Notify attendees
@@ -331,7 +378,12 @@ class EventService:
             else:
                 await dispatch_event(
                     event_type=WSEventType.EVENT_UPDATED,
-                    data={"event_id": str(event.id), "title": event.title, "status": event.status.value},
+                    data={
+                        "event_id": str(event.id),
+                        "title": event.title,
+                        "status": event.status.value,
+                        "visibility": event.visibility.value,
+                    },
                     club_id=club_id,
                 )
         except Exception:
@@ -350,21 +402,43 @@ class EventService:
         skip_payment_creation: bool = False,
         payment_collected: bool | None = None,
         accepted_policy_version_ids: list[UUID] | None = None,
+        waitlist_if_full: bool = True,
+    ) -> EventRegistrationResponse:
+        async with _sqlite_event_guard(self.db, event_id):
+            return await self._register_player_locked(
+                event_id=event_id,
+                user_id=user_id,
+                notes=notes,
+                is_staff=is_staff,
+                skip_payment_creation=skip_payment_creation,
+                payment_collected=payment_collected,
+                accepted_policy_version_ids=accepted_policy_version_ids,
+                waitlist_if_full=waitlist_if_full,
+            )
+
+    async def _register_player_locked(
+        self,
+        event_id: UUID,
+        user_id: UUID,
+        notes: str | None = None,
+        is_staff: bool = False,
+        skip_payment_creation: bool = False,
+        payment_collected: bool | None = None,
+        accepted_policy_version_ids: list[UUID] | None = None,
+        waitlist_if_full: bool = True,
     ) -> EventRegistrationResponse:
         """
-        Register a player for an event.
+        Register a player for an event atomically under an Event row-level lock.
         Enforces:
           - Event must be published
           - Registration window open
           - User eligibility based on visibility (public vs members_only vs private)
-          - Capacity constraints: becomes registered if spots available, otherwise waitlisted
-          - No duplicate active registration
+          - Atomic capacity check: becomes registered if spots available, otherwise
+            waitlisted (when waitlist_if_full=True) or HTTP 409 (when waitlist_if_full=False)
+          - No duplicate active registration (backed by DB partial unique index)
         """
         # Lock event row to serialize capacity checks and avoid race over-registration
-        ev_res = await self.db.execute(
-            select(Event).where(Event.id == event_id).with_for_update()
-        )
-        event = ev_res.scalar_one_or_none()
+        event = await self.event_repo.lock_event_for_update(event_id)
         if not event:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -447,14 +521,19 @@ class EventService:
                 detail=f"User already has an active registration ({existing.status.value}) for this event",
             )
 
-        # 5. Capacity Check & Initial Status
+        # 5. Capacity Check & Initial Status (under FOR UPDATE lock)
         counts = await self.event_repo.get_registration_counts(event_id)
         registered_count = counts["registered_count"]
 
         if event.capacity is None or registered_count < event.capacity:
             initial_status = EventRegistrationStatus.REGISTERED
-        else:
+        elif waitlist_if_full:
             initial_status = EventRegistrationStatus.WAITLISTED
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Event is at full capacity",
+            )
 
         from app.repositories.player_profile_repository import PlayerProfileRepository
         from app.repositories.user_repository import UserRepository
@@ -473,7 +552,14 @@ class EventService:
             registration_snapshot=snapshot,
         )
 
-        registration = await self.event_repo.create_registration(registration)
+        try:
+            registration = await self.event_repo.create_registration(registration)
+        except IntegrityError as exc:
+            await self.db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="User already has an active registration for this event",
+            ) from exc
         # Reload with user metadata
         full_reg = await self.event_repo.get_registration(registration.id)
         resp = self._to_registration_response(full_reg or registration)
@@ -599,10 +685,33 @@ class EventService:
         actor_user_id: UUID,
         is_staff: bool = False,
     ) -> EventRegistrationResponse:
+        async with _sqlite_event_guard(self.db, event_id):
+            return await self._cancel_registration_locked(
+                event_id=event_id,
+                registration_id=registration_id,
+                actor_user_id=actor_user_id,
+                is_staff=is_staff,
+            )
+
+    async def _cancel_registration_locked(
+        self,
+        event_id: UUID,
+        registration_id: UUID,
+        actor_user_id: UUID,
+        is_staff: bool = False,
+    ) -> EventRegistrationResponse:
         """
-        Cancel an active registration.
-        If a REGISTERED spot is freed up, deterministically promotes the earliest waitlisted player.
+        Cancel an active registration atomically under an Event row-level lock.
+        If a REGISTERED spot is freed up and capacity remains available, deterministically
+        promotes the earliest waitlisted player.
         """
+        locked_event = await self.event_repo.lock_event_for_update(event_id)
+        if not locked_event:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Event not found",
+            )
+
         registration = await self.event_repo.get_registration(
             registration_id, event_id=event_id
         )
@@ -632,11 +741,11 @@ class EventService:
         registration.cancelled_at = datetime.now(timezone.utc)
         await self.event_repo.update_registration(registration)
 
-        # Deterministic Auto-Promotion from waitlist
+        # Deterministic Auto-Promotion from waitlist (verified under lock & live capacity count)
         promoted_user = None
-        if was_registered:
-            event = await self.event_repo.get_by_id(event_id)
-            if event and event.capacity is not None:
+        if was_registered and locked_event.capacity is not None:
+            post_cancel_counts = await self.event_repo.get_registration_counts(event_id)
+            if post_cancel_counts.get("registered_count", 0) < locked_event.capacity:
                 next_waitlisted = await self.event_repo.get_next_waitlisted_registration(event_id)
                 if next_waitlisted:
                     next_waitlisted.status = EventRegistrationStatus.REGISTERED
@@ -754,8 +863,8 @@ class EventService:
                 detail="Status must be 'attended', 'no_show', or 'registered'",
             )
 
-        # Verify event belongs to club
-        event = await self.event_repo.get_by_id(event_id, club_id=club_id)
+        # Verify event belongs to club (serialized under row lock)
+        event = await self.event_repo.lock_event_for_update(event_id, club_id=club_id)
         if not event:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -793,8 +902,8 @@ class EventService:
         registration_id: UUID,
         club_id: UUID,
     ) -> EventRegistrationResponse:
-        """Staff manually promotes a waitlisted player to registered, verifying capacity."""
-        event = await self.event_repo.get_by_id(event_id, club_id=club_id)
+        """Staff manually promotes a waitlisted player to registered, verifying capacity under lock."""
+        event = await self.event_repo.lock_event_for_update(event_id, club_id=club_id)
         if not event:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

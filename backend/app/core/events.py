@@ -1,6 +1,9 @@
 """
-Aught2 Pickleball — Real-Time Event Dispatcher & Protocol
-Defines event types, payloads, and post-commit dispatch mechanisms.
+Aught2 Pickleball — Real-Time Event Dispatcher, Privacy Classification & Protocol
+
+Every real-time event passes through `classify_event` + `dispatch_event` so
+authorization, privacy scoping, platform sanitization, unique `event_id` tagging,
+and Redis cross-worker Pub/Sub distribution are enforced in ONE central place.
 """
 from __future__ import annotations
 
@@ -9,11 +12,20 @@ import logging
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from app.core.websocket_manager import ws_manager
+from app.core.websocket_manager import WebSocketManager, ws_manager
+from app.permissions import Permission
 
 logger = logging.getLogger(__name__)
+
+
+class EventPrivacy(str, Enum):
+    """Explicit event privacy classification enforced server-side before delivery."""
+    PUBLIC = "public"
+    CLUB_SCOPED = "club_scoped"
+    USER_PRIVATE = "user_private"
+    ROLE_RESTRICTED = "role_restricted"
 
 
 class EventType(str, Enum):
@@ -63,12 +75,14 @@ class EventType(str, Enum):
     # Events
     EVENT_PUBLISHED = "event.published"
     EVENT_UPDATED = "event.updated"
+    EVENT_CANCELLED = "event.cancelled"
     EVENT_REGISTRATION_CREATED = "event.registration.created"
     EVENT_REGISTRATION_CANCELLED = "event.registration.cancelled"
 
     # Lessons
     LESSON_PUBLISHED = "lesson.published"
     LESSON_UPDATED = "lesson.updated"
+    LESSON_CANCELLED = "lesson.cancelled"
     LESSON_REGISTRATION_CREATED = "lesson.registration.created"
     LESSON_REGISTRATION_CANCELLED = "lesson.registration.cancelled"
 
@@ -78,6 +92,8 @@ class EventType(str, Enum):
     PAYMENT_CANCELLED = "payment.cancelled"
     PAYMENT_EXPIRED = "payment.expired"
     PAYMENT_REFUNDED = "payment.refunded"
+    PAYMENT_UPDATED = "payment.updated"
+    PAYMENT_CREATED = "payment.created"
 
     # Notifications
     NOTIFICATION_CREATED = "notification.created"
@@ -86,6 +102,127 @@ class EventType(str, Enum):
     LEGAL_DOCUMENT_PUBLISHED = "legal.document.published"
     LEGAL_DOCUMENT_UPDATED = "legal.document.updated"
     LEGAL_ACCEPTANCE_UPDATED = "legal.acceptance.updated"
+
+    # Platform Banners & Promotional Ads
+    PLATFORM_BANNER_UPDATED = "platform.banner_updated"
+    PROMOTIONAL_AD_UPDATED = "promotional_ad.updated"
+
+
+# Explicit classification table:
+#   event_name -> (EventPrivacy, required_staff_permission | None, is_platform_relevant)
+_EXACT_PRIVACY_RULES: dict[str, tuple[EventPrivacy, Permission | None, bool]] = {
+    EventType.USER_REGISTERED.value: (EventPrivacy.USER_PRIVATE, None, True),
+    EventType.PLAYER_PROFILE_UPDATED.value: (EventPrivacy.USER_PRIVATE, Permission.MANAGE_MEMBERS, False),
+    EventType.LEGAL_ACCEPTANCE_UPDATED.value: (EventPrivacy.USER_PRIVATE, None, False),
+    EventType.NOTIFICATION_CREATED.value: (EventPrivacy.USER_PRIVATE, None, False),
+
+    EventType.BOOKING_CREATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_BOOKINGS, False),
+    EventType.BOOKING_UPDATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_BOOKINGS, False),
+    EventType.BOOKING_CANCELLED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_BOOKINGS, False),
+
+    EventType.PAYMENT_CONFIRMED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+    EventType.PAYMENT_FAILED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+    EventType.PAYMENT_CANCELLED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+    EventType.PAYMENT_EXPIRED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+    EventType.PAYMENT_REFUNDED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+    EventType.PAYMENT_UPDATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+    EventType.PAYMENT_CREATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_PAYMENTS, False),
+
+    EventType.PLAYER_MEMBERSHIP_UPDATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_MEMBERS, True),
+    EventType.MEMBERSHIP_APPROVED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_MEMBERS, True),
+    EventType.MEMBERSHIP_REVOKED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_MEMBERS, True),
+    EventType.CLUB_STAFF_UPDATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_ROLES, True),
+    EventType.CLUB_APPLICATION_SUBMITTED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True),
+    EventType.CLUB_APPLICATION_REVIEWED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True),
+
+    EventType.EVENT_REGISTRATION_CREATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_EVENTS, False),
+    EventType.EVENT_REGISTRATION_CANCELLED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_EVENTS, False),
+    EventType.LESSON_REGISTRATION_CREATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_LESSONS, False),
+    EventType.LESSON_REGISTRATION_CANCELLED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_LESSONS, False),
+    EventType.TOURNAMENT_REGISTRATION_CREATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_TOURNAMENTS, False),
+    EventType.TOURNAMENT_REGISTRATION_CANCELLED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_TOURNAMENTS, False),
+    EventType.LEAGUE_REGISTRATION_CREATED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_LEAGUES, False),
+    EventType.LEAGUE_REGISTRATION_CANCELLED.value: (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_LEAGUES, False),
+
+    EventType.COURT_AVAILABILITY_CHANGED.value: (EventPrivacy.CLUB_SCOPED, None, False),
+    EventType.CLUB_UPDATED.value: (EventPrivacy.PUBLIC, None, True),
+    EventType.CLUB_POLICY_PUBLISHED.value: (EventPrivacy.PUBLIC, None, False),
+    EventType.CLUB_POLICY_UPDATED.value: (EventPrivacy.CLUB_SCOPED, None, False),
+    EventType.CLUB_POLICY_ARCHIVED.value: (EventPrivacy.PUBLIC, None, False),
+
+    EventType.TOURNAMENT_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, False),
+    EventType.TOURNAMENT_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, False),
+    EventType.TOURNAMENT_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, False),
+    EventType.MATCH_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_MATCHES, False),
+
+    EventType.LEAGUE_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
+    EventType.LEAGUE_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
+    EventType.LEAGUE_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
+    EventType.LEAGUE_STANDINGS_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
+
+    EventType.EVENT_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_EVENTS, False),
+    EventType.EVENT_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_EVENTS, False),
+    EventType.EVENT_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_EVENTS, False),
+
+    EventType.LESSON_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LESSONS, False),
+    EventType.LESSON_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LESSONS, False),
+    EventType.LESSON_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LESSONS, False),
+    EventType.MEMBERSHIP_PLAN_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_MEMBERSHIPS, False),
+
+    EventType.LEGAL_DOCUMENT_PUBLISHED.value: (EventPrivacy.PUBLIC, None, True),
+    EventType.LEGAL_DOCUMENT_UPDATED.value: (EventPrivacy.PUBLIC, None, True),
+    EventType.PLATFORM_BANNER_UPDATED.value: (EventPrivacy.PUBLIC, None, True),
+}
+
+
+def classify_event(
+    event_name: str,
+    data: dict[str, Any] | None = None,
+    club_id: UUID | str | None = None,
+    user_id: UUID | str | None = None,
+) -> tuple[EventPrivacy, Permission | None, bool]:
+    """
+    Determine the authoritative (EventPrivacy, required_permission, is_platform_relevant)
+    tuple for an outgoing event. Fails closed on private or unknown events.
+    """
+    cleaned = data or {}
+
+    if event_name == EventType.PROMOTIONAL_AD_UPDATED.value:
+        if cleaned.get("is_global") or club_id is None:
+            return (EventPrivacy.PUBLIC, None, True)
+        return (EventPrivacy.CLUB_SCOPED, None, True)
+
+    if event_name.startswith("support_ticket."):
+        return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True)
+
+    if event_name in _EXACT_PRIVACY_RULES:
+        privacy, perm, platform_rel = _EXACT_PRIVACY_RULES[event_name]
+        # Never expose private events/tournaments to non-staff club channels
+        if str(cleaned.get("visibility") or "").lower() == "private" and perm is not None:
+            return (EventPrivacy.ROLE_RESTRICTED, perm, platform_rel)
+        return (privacy, perm, platform_rel)
+
+    # Prefix fallbacks for dynamically named sensitive namespaces
+    if event_name.startswith(("payment.", "booking.")):
+        perm = Permission.MANAGE_PAYMENTS if event_name.startswith("payment.") else Permission.MANAGE_BOOKINGS
+        return (EventPrivacy.ROLE_RESTRICTED, perm, False)
+    if event_name.startswith(("player.membership.", "membership.", "club.membership_request.")):
+        return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_MEMBERS, True)
+    if event_name.startswith("club.staff."):
+        return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_ROLES, True)
+    if event_name.startswith("club_application."):
+        return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True)
+    if event_name.startswith("user."):
+        return (EventPrivacy.USER_PRIVATE, None, True)
+    if event_name.startswith(("notification.", "player.profile.")):
+        return (EventPrivacy.USER_PRIVATE, None, False)
+
+    # Fail closed for unrecognized events
+    if user_id and not club_id:
+        return (EventPrivacy.USER_PRIVATE, None, False)
+    if club_id:
+        return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, False)
+    return (EventPrivacy.USER_PRIVATE, None, False)
 
 
 def serialize_for_event(obj: Any) -> Any:
@@ -101,138 +238,134 @@ def serialize_for_event(obj: Any) -> Any:
     return obj
 
 
+_SENSITIVE_PLATFORM_KEYS = ("payment_id", "payment_reference", "payment_status", "amount", "reference")
+
+
 async def dispatch_event(
     event_type: EventType | str,
     data: dict[str, Any] | None = None,
     club_id: UUID | str | None = None,
     user_id: UUID | str | None = None,
     exclude_user_id: UUID | str | None = None,
+    manager: WebSocketManager | None = None,
 ) -> None:
     """
-    Dispatch an event to connected clients.
-    - If user_id is provided, delivers directly to that user's private channel.
-    - If club_id is provided, broadcasts to all clients subscribed to that club.
-    - If neither is provided, broadcasts globally.
+    Classify, wrap, deduplicate-tag, and deliver an event strictly to authorized
+    recipients locally and across peer workers via Redis Pub/Sub.
     """
+    target_manager = manager if manager is not None else ws_manager
     event_name = event_type.value if isinstance(event_type, EventType) else str(event_type)
     cleaned_data = serialize_for_event(data or {})
+    event_id = str(uuid4())
+    club_str = str(club_id) if club_id else None
+    user_str = str(user_id) if user_id else None
+    exclude_str = str(exclude_user_id) if exclude_user_id else None
+
+    privacy, required_perm, is_platform_relevant = classify_event(
+        event_name, cleaned_data, club_id=club_str, user_id=user_str
+    )
 
     payload = {
+        "event_id": event_id,
         "type": event_name,
+        "privacy": privacy.value,
         "data": cleaned_data,
-        "club_id": str(club_id) if club_id else None,
-        "user_id": str(user_id) if user_id else None,
+        "club_id": club_str,
+        "user_id": user_str,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-    # Never forward payment.* transaction streams or payment references to Platform Admin sockets
-    is_platform_relevant = (
-        event_name.startswith(
-            (
-                "player.membership.",
-                "membership.",
-                "club.staff.",
-                "club_application.",
-                "user.",
-            )
-        )
-        or event_name == EventType.CLUB_UPDATED.value
-    )
-
     def _build_platform_payload() -> dict[str, Any]:
         sanitized_data = {
-            k: v
-            for k, v in cleaned_data.items()
-            if k not in ("payment_id", "payment_reference", "payment_status", "amount", "reference")
+            k: v for k, v in cleaned_data.items() if k not in _SENSITIVE_PLATFORM_KEYS
         }
-        return {
-            **payload,
-            "data": sanitized_data,
-        }
+        return {**payload, "data": sanitized_data}
+
+    # Determine optional server-side channel membership sync controls
+    control: dict[str, Any] | None = None
+    if club_str and event_name == EventType.CLUB_UPDATED.value and cleaned_data.get("is_active") is False:
+        control = {"action": "evict_club", "club_id": club_str}
+    elif club_str and user_str:
+        if event_name == EventType.MEMBERSHIP_APPROVED.value or (
+            event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
+            and str(cleaned_data.get("status") or "").lower() == "active"
+        ):
+            control = {"action": "subscribe_user", "user_id": user_str, "club_id": club_str}
+        elif event_name == EventType.CLUB_STAFF_UPDATED.value and cleaned_data.get("is_active") is True:
+            control = {
+                "action": "subscribe_user",
+                "user_id": user_str,
+                "club_id": club_str,
+                "channels": [club_str],
+            }
+        elif (
+            event_name == EventType.MEMBERSHIP_REVOKED.value
+            or (
+                event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
+                and str(cleaned_data.get("status") or "").lower() in ("suspended", "expired", "inactive")
+            )
+            or (event_name == EventType.CLUB_STAFF_UPDATED.value and cleaned_data.get("is_active") is False)
+        ):
+            control = {"action": "unsubscribe_user", "user_id": user_str, "club_id": club_str}
 
     try:
-        if user_id and not club_id:
-            # Deliver solely to target user
-            await ws_manager.broadcast_to_user(user_id, payload)
-            if is_platform_relevant:
-                await ws_manager.broadcast_to_club(
-                    "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
-                )
-        elif club_id:
-            if event_name in (
-                EventType.CLUB_POLICY_PUBLISHED.value,
-                EventType.CLUB_POLICY_ARCHIVED.value,
-                EventType.CLUB_UPDATED.value,
+        target_users: list[str] = [user_str] if (user_str and user_str != exclude_str) else []
+        target_channels: list[str] = []
+        broadcast_all = False
+
+        if privacy == EventPrivacy.USER_PRIVATE:
+            # Never broadcast private user notifications/profile events onto club channels.
+            if (
+                event_name == EventType.PLAYER_PROFILE_UPDATED.value
+                and club_str
+                and required_perm is not None
             ):
-                # Public club policy lifecycle & club status/profile updates affect browsing players too
-                await ws_manager.broadcast_all(payload)
-                if is_platform_relevant:
-                    await ws_manager.broadcast_to_club(
-                        "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
-                    )
-                if event_name == EventType.CLUB_UPDATED.value and cleaned_data.get("is_active") is False:
-                    await ws_manager.evict_club(club_id)
-            else:
-                # Privacy-sensitive club events (bookings, payments, individual memberships, staff)
-                # route ONLY to the club's :staff channel + the specific target user_id (not peer players).
-                is_staff_scoped = (
-                    event_name.startswith(
-                        (
-                            "payment.",
-                            "booking.",
-                            "club.staff.",
-                            "player.membership.",
-                            "club.membership_request.",
-                        )
-                    )
-                    or event_name in (EventType.MEMBERSHIP_APPROVED.value, EventType.MEMBERSHIP_REVOKED.value)
-                )
-                target_channel = f"{club_id}:staff" if is_staff_scoped else club_id
-                # Avoid duplicate delivery when target user also belongs to target_channel
-                effective_exclude = exclude_user_id or user_id
-                await ws_manager.broadcast_to_club(target_channel, payload, exclude_user_id=effective_exclude)
-                # Also deliver directly to the target user
-                if user_id and (not exclude_user_id or str(user_id) != str(exclude_user_id)):
-                    await ws_manager.broadcast_to_user(user_id, payload)
-                # Deliver non-financial club, staff, application & membership lifecycle updates to Platform Admin sockets
-                if is_platform_relevant:
-                    await ws_manager.broadcast_to_club(
-                        "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
-                    )
-                # Keep server-side WebSocket club channel subscriptions synchronized in real time
-                if user_id:
-                    if event_name == EventType.MEMBERSHIP_APPROVED.value or (
-                        event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
-                        and str(cleaned_data.get("status") or "").lower() == "active"
-                    ):
-                        await ws_manager.subscribe_user_to_club(user_id, club_id)
-                    elif event_name == EventType.CLUB_STAFF_UPDATED.value and cleaned_data.get("is_active") is True:
-                        await ws_manager.subscribe_user_to_club(user_id, club_id)
-                        await ws_manager.subscribe_user_to_club(user_id, f"{club_id}:staff")
-                    elif event_name == EventType.MEMBERSHIP_REVOKED.value or (
-                        event_name == EventType.PLAYER_MEMBERSHIP_UPDATED.value
-                        and str(cleaned_data.get("status") or "").lower() in ("suspended", "expired", "inactive")
-                    ) or (
-                        event_name == EventType.CLUB_STAFF_UPDATED.value
-                        and cleaned_data.get("is_active") is False
-                    ):
-                        await ws_manager.unsubscribe_user_from_club(user_id, club_id)
-        elif is_platform_relevant:
-            await ws_manager.broadcast_to_club(
-                "platform", _build_platform_payload(), exclude_user_id=exclude_user_id
+                target_channels.append(f"{club_str}:perm:{required_perm.value}")
+                target_channels.append(f"{club_str}:staff")
+
+        elif privacy == EventPrivacy.ROLE_RESTRICTED:
+            if club_str:
+                if required_perm is not None:
+                    target_channels.append(f"{club_str}:perm:{required_perm.value}")
+                target_channels.append(f"{club_str}:staff")
+
+        elif privacy == EventPrivacy.CLUB_SCOPED:
+            if club_str:
+                target_channels.append(club_str)
+
+        elif privacy == EventPrivacy.PUBLIC:
+            broadcast_all = True
+
+        # Deliver primary authorized stream (and apply channel controls atomically)
+        if target_users or target_channels or broadcast_all or control:
+            await target_manager.deliver_event(
+                payload=payload if (target_users or target_channels or broadcast_all) else None,
+                target_users=target_users,
+                target_channels=target_channels,
+                exclude_user_id=exclude_str,
+                broadcast_all=broadcast_all,
+                control=control,
             )
-        else:
-            # Broadcast to all
-            await ws_manager.broadcast_all(payload)
+
+        # Deliver sanitized platform stream to platform admin sockets when permitted
+        # Using the same event_id prevents double delivery if a socket is in both sets.
+        if is_platform_relevant and not broadcast_all:
+            await target_manager.deliver_event(
+                payload=_build_platform_payload(),
+                target_channels=["platform"],
+                exclude_user_id=exclude_str,
+            )
 
         logger.debug(
-            "Dispatched event: type=%s club=%s user=%s",
+            "Dispatched event: id=%s type=%s privacy=%s club=%s user=%s",
+            event_id[:8],
             event_name,
-            club_id,
-            user_id,
+            privacy.value,
+            club_str,
+            user_str,
         )
     except Exception as exc:
-        logger.error("Failed to dispatch event %s: %s", event_name, exc, exc_info=True)
+        logger.error("Failed to dispatch event %s: %s", event_name, type(exc).__name__)
 
 
 def dispatch_event_background(
@@ -255,7 +388,6 @@ def dispatch_event_background(
             )
         )
     except RuntimeError:
-        # If no loop is running, run synchronously with asyncio.run
         asyncio.run(
             dispatch_event(
                 event_type=event_type,

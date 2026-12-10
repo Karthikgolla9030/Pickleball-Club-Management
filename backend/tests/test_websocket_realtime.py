@@ -181,7 +181,7 @@ def test_websocket_auth_handshake():
         async def __aexit__(self, exc_type, exc_val, exc_tb):
             pass
 
-    with patch("app.api.v1.websocket.AsyncSessionLocal", side_effect=MockSessionContext):
+    with patch("app.api.v1.websocket.app_db.AsyncSessionLocal", side_effect=MockSessionContext):
         with patch("app.api.v1.websocket._get_user_authorized_clubs", new=AsyncMock(return_value=["club-1", "club-2"])):
             with client.websocket_connect(f"/api/v1/ws?token={valid_token}") as websocket:
                 # First message received is connection.established

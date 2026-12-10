@@ -218,10 +218,11 @@ class PlatformBannerService:
 
     async def _broadcast_banner_update(self, banner_type: str) -> None:
         try:
-            await ws_manager.broadcast_all({
-                "type": "platform.banner_updated",
-                "data": {"banner_type": banner_type},
-            })
+            from app.core.events import EventType, dispatch_event
+            await dispatch_event(
+                event_type=EventType.PLATFORM_BANNER_UPDATED,
+                data={"banner_type": banner_type},
+            )
         except Exception as exc:
             logger.debug("WebSocket banner broadcast skipped: %s", exc)
 

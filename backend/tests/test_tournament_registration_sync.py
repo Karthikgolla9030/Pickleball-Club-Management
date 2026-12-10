@@ -227,10 +227,7 @@ async def test_websocket_broadcasts_global_and_contains_consistent_counts(
     p2_mem = await create_player_membership(db_session, p2, club)
     await db_session.commit()
 
-    with patch("app.services.tournament_service.ws_manager") as mock_ws:
-        mock_ws.broadcast_all = AsyncMock()
-        mock_ws.broadcast_to_club = AsyncMock()
-
+    with patch("app.core.websocket_manager.ws_manager.deliver_event", new_callable=AsyncMock) as mock_deliver:
         reg_res = await async_client.post(
             f"/api/v1/tournaments/{tournament.id}/register",
             json={
@@ -241,9 +238,8 @@ async def test_websocket_broadcasts_global_and_contains_consistent_counts(
         )
         assert reg_res.status_code == 201
 
-        # Assert broadcast_all was called for global player synchronization
-        assert mock_ws.broadcast_all.called
-        calls = [c.args[0] for c in mock_ws.broadcast_all.call_args_list]
+        assert mock_deliver.called
+        calls = [c.kwargs["payload"] for c in mock_deliver.call_args_list if c.kwargs.get("payload")]
         event_types = [call["type"] for call in calls]
         assert "tournament.registration.created" in event_types
 
@@ -318,10 +314,7 @@ async def test_cancel_registration_updates_counts_and_broadcasts(
     )
     assert reg_res.status_code == 201
 
-    with patch("app.services.tournament_service.ws_manager") as mock_ws:
-        mock_ws.broadcast_all = AsyncMock()
-        mock_ws.broadcast_to_club = AsyncMock()
-
+    with patch("app.core.websocket_manager.ws_manager.deliver_event", new_callable=AsyncMock) as mock_deliver:
         # Cancel Player 1
         cancel_res = await async_client.delete(
             f"/api/v1/tournaments/{tournament.id}/register",
@@ -329,9 +322,8 @@ async def test_cancel_registration_updates_counts_and_broadcasts(
         )
         assert cancel_res.status_code == 200
 
-        # Assert broadcast_all was called
-        assert mock_ws.broadcast_all.called
-        calls = [c.args[0] for c in mock_ws.broadcast_all.call_args_list]
+        assert mock_deliver.called
+        calls = [c.kwargs["payload"] for c in mock_deliver.call_args_list if c.kwargs.get("payload")]
         event_types = [call["type"] for call in calls]
         assert "tournament.registration.cancelled" in event_types
 

@@ -782,18 +782,12 @@ class ClubAssetService:
 
     async def _broadcast_ad_update(self, club_id: UUID | None = None, *, is_global: bool = False) -> None:
         try:
-            from app.core.websocket_manager import ws_manager
-            payload = {
-                "type": "promotional_ad.updated",
-                "club_id": str(club_id) if club_id else None,
-                "is_global": is_global,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-            if is_global or club_id is None:
-                await ws_manager.broadcast_all(payload)
-            else:
-                await ws_manager.broadcast_to_club(str(club_id), payload)
-                await ws_manager.broadcast_to_club("platform", payload)
+            from app.core.events import EventType, dispatch_event
+            await dispatch_event(
+                event_type=EventType.PROMOTIONAL_AD_UPDATED,
+                data={"is_global": is_global, "club_id": str(club_id) if club_id else None},
+                club_id=None if is_global else club_id,
+            )
         except Exception:
             pass
 
