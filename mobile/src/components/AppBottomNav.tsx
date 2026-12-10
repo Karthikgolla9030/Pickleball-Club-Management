@@ -15,6 +15,7 @@ import React, { useState } from 'react';
 import {
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
   TouchableWithoutFeedback,
@@ -51,6 +52,7 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
   const { memberships } = useAuth();
   const { activeMembership, role } = useActiveClub();
   const [showQuickCreate, setShowQuickCreate] = useState(false);
+  const [showPlayerQuickCreate, setShowPlayerQuickCreate] = useState(false);
 
   // Strict check: player if requested mode is player, or if account has no staff membership
   const isPlayer = mode === 'player' || memberships.length === 0 || !activeMembership;
@@ -112,19 +114,77 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
     }, 150);
   };
 
+  const handlePlayerQuickAction = (route: string) => {
+    setShowPlayerQuickCreate(false);
+    const cleanTarget = route.replace(/\/$/, '') || '/';
+    if (normalizedPath === cleanTarget) return;
+    setTimeout(() => {
+      router.push(route as any);
+    }, 120);
+  };
+
   // ─── 1. PLAYER BOTTOM NAVIGATION ──────────────────────────────────────────
   if (isPlayer) {
+    const playerQuickOptions = [
+      {
+        key: 'book-court',
+        title: 'Book a Court',
+        desc: 'Reserve a court time slot for your game.',
+        route: '/player/book-court-club',
+        iconBg: '#EBF7EE',
+        icon: <CalendarDays size={20} color="#1B7A43" />,
+        testID: 'player-quick-create-book-court',
+      },
+      {
+        key: 'tournament',
+        title: 'Tournament',
+        desc: 'Discover tournaments and register to compete.',
+        route: '/player/tournaments',
+        iconBg: '#FFF5E5',
+        icon: <Trophy size={20} color="#B5690E" />,
+        testID: 'player-quick-create-tournament',
+      },
+      {
+        key: 'league',
+        title: 'League',
+        desc: 'Explore leagues and join a competition.',
+        route: '/player/leagues',
+        iconBg: '#EEF2FF',
+        icon: <Medal size={20} color="#4F46E5" />,
+        testID: 'player-quick-create-league',
+      },
+      {
+        key: 'event',
+        title: 'Event',
+        desc: 'Discover club events and register to participate.',
+        route: '/player/events',
+        iconBg: '#FDEEF2',
+        icon: <CalendarHeart size={20} color="#C23855" />,
+        testID: 'player-quick-create-event',
+      },
+      {
+        key: 'lesson',
+        title: 'Lesson & Coaching',
+        desc: 'Find coaches and book a coaching session.',
+        route: '/player/lessons',
+        iconBg: '#F0EBFB',
+        icon: <GraduationCap size={20} color="#6B3FB5" />,
+        testID: 'player-quick-create-lesson',
+      },
+    ];
+
     return (
-      <View
-        style={[
-          styles.container,
-          {
-            paddingBottom: Math.max(insets.bottom, 12),
-            height: 68 + Math.max(insets.bottom, 12),
-          },
-        ]}
-      >
-        <View style={styles.navRow}>
+      <>
+        <View
+          style={[
+            styles.container,
+            {
+              paddingBottom: Math.max(insets.bottom, 12),
+              height: 68 + Math.max(insets.bottom, 12),
+            },
+          ]}
+        >
+          <View style={styles.navRow}>
           {/* 1. Home */}
           <Pressable
             onPress={() => handleNavigate('/player/')}
@@ -181,14 +241,15 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
             />
           </Pressable>
 
-          {/* 3. Center Floating Book Button → Club Selection first */}
+          {/* 3. Center Floating Quick Create (+) Button */}
           <View style={styles.centerFabSlot}>
             <TouchableOpacity
-              onPress={() => handleNavigate('/player/book-court-club')}
+              onPress={() => setShowPlayerQuickCreate(true)}
               style={styles.centerFabButton}
               activeOpacity={0.88}
-              accessibilityLabel="Book Court"
+              accessibilityLabel="Quick Create"
               accessibilityRole="button"
+              testID="player-bottom-nav-quick-create"
             >
               <Plus size={24} color="#FFFFFF" strokeWidth={2.6} />
             </TouchableOpacity>
@@ -253,6 +314,85 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
           </Pressable>
         </View>
       </View>
+
+      {/* Player Quick Create Bottom Sheet Modal */}
+      <Modal
+        visible={showPlayerQuickCreate}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowPlayerQuickCreate(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setShowPlayerQuickCreate(false)}
+            accessibilityLabel="Dismiss Quick Create"
+            testID="player-quick-create-backdrop"
+          />
+          <View
+            style={[
+              styles.sheetContainer,
+              styles.playerSheetContainer,
+              { paddingBottom: Math.max(insets.bottom + 16, 24) },
+            ]}
+            testID="player-quick-create-sheet"
+          >
+            {/* Fixed Header */}
+            <View style={styles.sheetHeader}>
+              <View style={[styles.sheetTitleGroup, styles.playerSheetTitleGroup]}>
+                <View style={styles.sheetIconPill}>
+                  <Sparkles size={16} color="#176F5B" />
+                </View>
+                <View style={styles.playerSheetHeaderTextCol}>
+                  <AppText style={styles.sheetTitle}>Quick Create</AppText>
+                  <AppText style={styles.sheetSubtitle}>
+                    What would you like to do today?
+                  </AppText>
+                </View>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowPlayerQuickCreate(false)}
+                style={styles.closeBtn}
+                hitSlop={8}
+                accessibilityLabel="Close Quick Create"
+                accessibilityRole="button"
+                testID="player-quick-create-close"
+              >
+                <X size={20} color="#667773" />
+              </TouchableOpacity>
+            </View>
+
+            {/* Scrollable Option Cards */}
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              bounces={false}
+              contentContainerStyle={styles.optionsList}
+            >
+              {playerQuickOptions.map((option) => (
+                <TouchableOpacity
+                  key={option.key}
+                  style={styles.optionRow}
+                  onPress={() => handlePlayerQuickAction(option.route)}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${option.title} — ${option.desc}`}
+                  testID={option.testID}
+                >
+                  <View style={[styles.optionIconContainer, { backgroundColor: option.iconBg }]}>
+                    {option.icon}
+                  </View>
+                  <View style={styles.optionTextContainer}>
+                    <AppText style={styles.optionTitle}>{option.title}</AppText>
+                    <AppText style={styles.optionDesc}>{option.desc}</AppText>
+                  </View>
+                  <Plus size={18} color="#176F5B" style={styles.playerOptionPlusIcon} />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </>
     );
   }
 
@@ -687,10 +827,16 @@ const styles = StyleSheet.create({
     paddingTop: 20,
     maxHeight: '85%',
   },
+  playerSheetContainer: {
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+  },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     paddingBottom: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#EEF4F1',
@@ -699,6 +845,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+  },
+  playerSheetTitleGroup: {
+    flex: 1,
+    minWidth: 0,
+  },
+  playerSheetHeaderTextCol: {
+    flex: 1,
+    minWidth: 0,
   },
   sheetIconPill: {
     width: 36,
@@ -751,7 +905,11 @@ const styles = StyleSheet.create({
   },
   optionTextContainer: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
+  },
+  playerOptionPlusIcon: {
+    flexShrink: 0,
   },
   optionTitle: {
     fontSize: 15,
