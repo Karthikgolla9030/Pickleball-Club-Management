@@ -2,24 +2,16 @@
  * Aught2 Pickleball — Player Notifications Screen
  *
  * Uses the backend Notification table as the single authoritative source.
- * No synthetic cards from activities or bookings — those produced fabricated
- * IDs that caused silent 404s on every mark-read / dismiss call.
- *
- * Features:
- *   - Category filter chips: All · Bookings · Memberships · Events & Lessons · Tournaments
- *   - Per-chip unread counts derived from the same backend list
- *   - Category icon + tag badge on every card (consistent with club side)
- *   - Relative timestamp
- *   - Unread green dot / read grey dot
- *   - Optional club-name badge (multi-club players)
- *   - Tap to mark read + navigate to relevant screen
- *   - Dismiss button (useDeleteNotification)
- *   - "Mark all read" shown only when there is at least one unread notification
- *   - Pull-to-refresh
- *   - Loading · Error · Empty states
+ * Designed for flicker-free rendering and clear mobile readability:
+ *   - Stable non-wrapping header with compact "Mark all read" action
+ *   - Fixed-height horizontal category filter chips (All, Bookings, Tournaments, Events & Lessons, Memberships)
+ *   - Accurately classified category badges (Payment, League, Tournament, Booking, Event, Lesson, Membership)
+ *   - Multi-line title wrapping (no awkward word truncation)
+ *   - Non-nested touch targets (card body Pressable + sibling dismiss button) inside React.memo rows
+ *   - Cache-preserving TanStack Query updates + pull-to-refresh without list flash
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { memo, useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -29,6 +21,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -39,7 +32,10 @@ import {
   CalendarHeart,
   CheckCheck,
   ChevronRight,
+  CreditCard,
   Crown,
+  GraduationCap,
+  Medal,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -48,16 +44,74 @@ import {
 
 import { AppText } from '@/components';
 import {
-  useNotifications,
-  useMarkNotificationRead,
-  useMarkAllNotificationsRead,
   useDeleteNotification,
+  useMarkAllNotificationsRead,
+  useMarkNotificationRead,
+  useNotifications,
 } from '@/hooks';
+import type { NotificationItem } from '@/services/api';
 import { normalizeAppRoute } from '@/utils';
 
 // --- Types ---
 
-type NotificationCategory = 'all' | 'bookings' | 'memberships' | 'events' | 'tournaments';
+type FilterTabKey = 'all' | 'bookings' | 'tournaments' | 'events' | 'memberships';
+type DisplayCategoryKey =
+  | 'booking'
+  | 'payment'
+  | 'league'
+  | 'tournament'
+  | 'event'
+  | 'lesson'
+  | 'membership'
+  | 'general';
+
+interface CategoryVisualMeta {
+  tagLabel: string;
+  tagColor: string;
+  tagBg: string;
+  iconBg: string;
+}
+
+interface NormalizedNotification {
+  id: string;
+  filterKey: FilterTabKey;
+  displayCat: DisplayCategoryKey;
+  meta: CategoryVisualMeta;
+  title: string;
+  message: string;
+  timestamp: string;
+  relativeTime: string;
+  isRead: boolean;
+  clubName: string | null;
+  route: string | null;
+}
+
+const CHIPS: { key: FilterTabKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'bookings', label: 'Bookings' },
+  { key: 'tournaments', label: 'Tournaments & Leagues' },
+  { key: 'events', label: 'Events & Lessons' },
+  { key: 'memberships', label: 'Memberships' },
+];
+
+const DISPLAY_META: Record<DisplayCategoryKey, CategoryVisualMeta> = {
+  booking:    { tagLabel: 'Booking',    tagColor: '#0369A1', tagBg: '#E0F2FE', iconBg: '#E0F2FE' },
+  payment:    { tagLabel: 'Payment',    tagColor: '#0F766E', tagBg: '#CCFBF1', iconBg: '#CCFBF1' },
+  league:     { tagLabel: 'League',     tagColor: '#5B21B6', tagBg: '#EDE9FE', iconBg: '#EDE9FE' },
+  tournament: { tagLabel: 'Tournament', tagColor: '#B45309', tagBg: '#FEF3C7', iconBg: '#FEF3C7' },
+  event:      { tagLabel: 'Event',      tagColor: '#C2410C', tagBg: '#FFEDD5', iconBg: '#FFEDD5' },
+  lesson:     { tagLabel: 'Lesson',     tagColor: '#0D9488', tagBg: '#CCFBF1', iconBg: '#CCFBF1' },
+  membership: { tagLabel: 'Membership', tagColor: '#15803D', tagBg: '#DCFCE7', iconBg: '#DCFCE7' },
+  general:    { tagLabel: 'General',    tagColor: '#6D28D9', tagBg: '#F3E8FF', iconBg: '#F3E8FF' },
+};
+
+const FILTER_EMPTY_LABELS: Record<FilterTabKey, string> = {
+  all: 'notifications',
+  bookings: 'booking notifications',
+  tournaments: 'tournament & league notifications',
+  events: 'event & lesson notifications',
+  memberships: 'membership notifications',
+};
 
 // --- Helpers ---
 
@@ -72,52 +126,79 @@ function formatRelativeTime(timeStr: string): string {
     if (diffMins < 1) return 'Just now';
     if (diffMins < 60) return `${diffMins}m ago`;
     if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays === 1) return 'Yesterday';
+    if (diffDays === 1) return '1d ago';
     if (diffDays < 7) return `${diffDays}d ago`;
-    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return `${months[d.getMonth()]} ${d.getDate()}`;
   } catch {
     return 'Recently';
   }
 }
 
-function classifyCategory(raw: string): NotificationCategory {
-  const c = (raw || '').toLowerCase();
-  if (c.includes('booking')) return 'bookings';
-  if (c.includes('tournament') || c.includes('league')) return 'tournaments';
-  if (c.includes('event') || c.includes('lesson')) return 'events';
-  if (c.includes('membership') || c.includes('member')) return 'memberships';
-  return 'all';
+function classifyNotification(item: NotificationItem): {
+  filterKey: FilterTabKey;
+  displayCat: DisplayCategoryKey;
+} {
+  const c = (item.category || '').toLowerCase();
+  const title = (item.title || '').toLowerCase();
+  const url = (item.action_url || '').toLowerCase();
+  const resource = (item.resource_type || '').toLowerCase();
+
+  // Distinguish League vs Tournament accurately even when backend stores category="tournament"
+  if (
+    c.includes('league') ||
+    resource.includes('league') ||
+    url.includes('league') ||
+    title.includes('league')
+  ) {
+    return { filterKey: 'tournaments', displayCat: 'league' };
+  }
+
+  if (c.includes('tournament') || resource.includes('tournament') || url.includes('tournament') || title.includes('tournament')) {
+    return { filterKey: 'tournaments', displayCat: 'tournament' };
+  }
+
+  if (c.includes('lesson') || c.includes('coach') || url.includes('lesson') || title.includes('lesson') || title.includes('coaching')) {
+    return { filterKey: 'events', displayCat: 'lesson' };
+  }
+
+  if (c.includes('event') || resource.includes('event') || url.includes('event')) {
+    return { filterKey: 'events', displayCat: 'event' };
+  }
+
+  if (c.includes('membership') || c.includes('member') || resource.includes('membership') || url.includes('membership')) {
+    return { filterKey: 'memberships', displayCat: 'membership' };
+  }
+
+  if (c.includes('booking') || resource.includes('booking') || url.includes('booking') || title.includes('court')) {
+    return { filterKey: 'bookings', displayCat: 'booking' };
+  }
+
+  if (c.includes('payment') || c.includes('billing') || url.includes('payment') || title.includes('payment') || title.includes('refund')) {
+    return { filterKey: 'all', displayCat: 'payment' };
+  }
+
+  return { filterKey: 'all', displayCat: 'general' };
 }
 
-interface CategoryMeta {
-  label: string;
-  tagLabel: string;
-  tagColor: string;
-  tagBg: string;
-  iconBg: string;
-}
-
-const CATEGORY_META: Record<string, CategoryMeta> = {
-  bookings:    { label: 'Bookings',        tagLabel: 'Booking',        tagColor: '#0284C7', tagBg: '#E0F2FE', iconBg: '#E0F2FE' },
-  memberships: { label: 'Memberships',     tagLabel: 'Membership',     tagColor: '#16A34A', tagBg: '#E8F5E9', iconBg: '#E8F5E9' },
-  events:      { label: 'Events & Lessons',tagLabel: 'Events/Lessons', tagColor: '#EA580C', tagBg: '#FFEDD5', iconBg: '#FFEDD5' },
-  tournaments: { label: 'Tournaments',     tagLabel: 'Tournament',     tagColor: '#D97706', tagBg: '#FEF3C7', iconBg: '#FEF3C7' },
-  general:     { label: 'General',         tagLabel: 'General',        tagColor: '#9333EA', tagBg: '#F3E8FF', iconBg: '#F3E8FF' },
-  all:         { label: 'All',             tagLabel: 'General',        tagColor: '#9333EA', tagBg: '#F3E8FF', iconBg: '#F3E8FF' },
-};
-
-function getCategoryMeta(cat: string): CategoryMeta {
-  return CATEGORY_META[cat] ?? CATEGORY_META.general;
-}
-
-function renderCategoryIcon(cat: string) {
+function renderCategoryIcon(cat: DisplayCategoryKey) {
   switch (cat) {
-    case 'bookings':    return <CalendarDays size={18} color="#0284C7" strokeWidth={2.2} />;
-    case 'memberships': return <Crown size={18} color="#16A34A" strokeWidth={2.2} />;
-    case 'events':      return <CalendarHeart size={18} color="#EA580C" strokeWidth={2.2} />;
-    case 'tournaments': return <Trophy size={18} color="#D97706" strokeWidth={2.2} />;
-    default:            return <Sparkles size={18} color="#9333EA" strokeWidth={2.2} />;
+    case 'booking':
+      return <CalendarDays size={19} color="#0369A1" strokeWidth={2.1} />;
+    case 'payment':
+      return <CreditCard size={19} color="#0F766E" strokeWidth={2.1} />;
+    case 'league':
+      return <Medal size={19} color="#5B21B6" strokeWidth={2.1} />;
+    case 'tournament':
+      return <Trophy size={19} color="#B45309" strokeWidth={2.1} />;
+    case 'event':
+      return <CalendarHeart size={19} color="#C2410C" strokeWidth={2.1} />;
+    case 'lesson':
+      return <GraduationCap size={19} color="#0D9488" strokeWidth={2.1} />;
+    case 'membership':
+      return <Crown size={19} color="#15803D" strokeWidth={2.1} />;
+    default:
+      return <Sparkles size={19} color="#6D28D9" strokeWidth={2.1} />;
   }
 }
 
@@ -125,219 +206,401 @@ function safeRoute(url: string | null | undefined): string | null {
   const normalized = normalizeAppRoute(url);
   if (!normalized) return null;
   if (normalized.startsWith('http://') || normalized.startsWith('https://')) return null;
-  if (normalized.startsWith('/player/') || normalized.startsWith('/club-portal/') || normalized === '/player' || normalized === '/club-portal') {
+  if (
+    normalized.startsWith('/player/') ||
+    normalized.startsWith('/club-portal/') ||
+    normalized === '/player' ||
+    normalized === '/club-portal'
+  ) {
     return normalized;
   }
   return null;
 }
+
+// --- Memoized Card Component ---
+
+interface NotificationCardRowProps {
+  item: NormalizedNotification;
+  isCompact: boolean;
+  onPress: (item: NormalizedNotification) => void;
+  onDismiss: (id: string) => void;
+}
+
+const NotificationCardRow = memo(function NotificationCardRow({
+  item,
+  isCompact,
+  onPress,
+  onDismiss,
+}: NotificationCardRowProps) {
+  return (
+    <View
+      style={[
+        styles.card,
+        isCompact && styles.cardCompact,
+        !item.isRead && styles.cardUnread,
+      ]}
+      testID={`notification-card-${item.id}`}
+    >
+      {/* Left Pastel Icon */}
+      <View
+        style={[
+          styles.cardIconBox,
+          isCompact && styles.cardIconBoxCompact,
+          { backgroundColor: item.meta.iconBg },
+        ]}
+      >
+        {renderCategoryIcon(item.displayCat)}
+      </View>
+
+      {/* Center + Header Actions */}
+      <View style={styles.cardBody}>
+        {/* Header Row: Title (pressable) left + Timestamp & Dismiss sibling right */}
+        <View style={styles.cardTopRow}>
+          <Pressable
+            style={styles.cardTitlePressable}
+            onPress={() => onPress(item)}
+            accessibilityLabel={`${item.title}: ${item.message}`}
+            accessibilityRole="button"
+          >
+            <View style={styles.titleLine}>
+              {!item.isRead && <View style={styles.unreadDotInline} />}
+              <AppText
+                style={[
+                  styles.cardTitle,
+                  isCompact && styles.cardTitleCompact,
+                  !item.isRead && styles.cardTitleUnread,
+                ]}
+              >
+                {item.title}
+              </AppText>
+            </View>
+          </Pressable>
+
+          <View style={styles.cardTopMeta}>
+            <AppText style={styles.cardTime}>{item.relativeTime}</AppText>
+            <TouchableOpacity
+              style={styles.dismissBtn}
+              onPress={() => onDismiss(item.id)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Dismiss notification"
+              accessibilityRole="button"
+              testID={`dismiss-notification-${item.id}`}
+            >
+              <Trash2 size={14} color="#94A3B8" strokeWidth={2} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Pressable body + footer row */}
+        <Pressable
+          style={styles.cardLowerPressable}
+          onPress={() => onPress(item)}
+          accessibilityLabel={`Open ${item.title}`}
+          accessibilityRole="button"
+        >
+          <AppText style={styles.cardMessage} numberOfLines={3}>
+            {item.message}
+          </AppText>
+
+          <View style={styles.cardFooterRow}>
+            <View style={styles.cardBadgeRow}>
+              <View style={[styles.tagBadge, { backgroundColor: item.meta.tagBg }]}>
+                <AppText style={[styles.tagText, { color: item.meta.tagColor }]}>
+                  {item.meta.tagLabel}
+                </AppText>
+              </View>
+              {item.clubName ? (
+                <View style={styles.clubBadge}>
+                  <AppText style={styles.clubBadgeText} numberOfLines={1}>
+                    {item.clubName}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+
+            {item.route ? (
+              <ChevronRight size={16} color="#94A3B8" strokeWidth={2} style={styles.rowChevron} />
+            ) : null}
+          </View>
+        </Pressable>
+      </View>
+    </View>
+  );
+});
 
 // --- Screen ---
 
 export default function PlayerNotificationsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [selectedCategory, setSelectedCategory] = useState<NotificationCategory>('all');
-  const [localReadIds, setLocalReadIds] = useState<Set<string>>(new Set());
-  const [localDeletedIds, setLocalDeletedIds] = useState<Set<string>>(new Set());
+  const { width: viewportWidth } = useWindowDimensions();
+  const isCompact = viewportWidth < 360;
+
+  const [selectedCategory, setSelectedCategory] = useState<FilterTabKey>('all');
+  const [localReadIds, setLocalReadIds] = useState<Set<string>>(() => new Set());
+  const [localDeletedIds, setLocalDeletedIds] = useState<Set<string>>(() => new Set());
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
 
   const { data: backendData, isLoading, isError, refetch } = useNotifications('all');
   const markRead = useMarkNotificationRead();
   const markAllRead = useMarkAllNotificationsRead();
   const deleteNotif = useDeleteNotification();
 
-  const allNotifications = useMemo(() => {
+  const isInitialLoading = isLoading && !backendData;
+
+  const allNotifications = useMemo<NormalizedNotification[]>(() => {
     if (!backendData?.items) return [];
     return backendData.items
       .filter((item) => !localDeletedIds.has(item.id))
       .map((item) => {
-        const cat = classifyCategory(item.category);
-        const metaKey = cat === 'all' ? 'general' : cat;
-        const meta = getCategoryMeta(metaKey);
+        const { filterKey, displayCat } = classifyNotification(item);
+        const meta = DISPLAY_META[displayCat];
         const isRead = item.is_read || localReadIds.has(item.id);
         const route = item.action_url
           ? safeRoute(item.action_url)
-          : cat === 'bookings'    ? '/player/bookings'
-          : cat === 'tournaments' ? '/player/tournaments'
-          : cat === 'events'      ? '/player/events'
-          : cat === 'memberships' ? '/player/clubs'
-          : null;
-        return { id: item.id, cat, meta, title: item.title, message: item.message,
-                 timestamp: item.created_at, isRead, clubName: item.club_name ?? null, route };
+          : displayCat === 'booking'
+            ? '/player/bookings'
+            : displayCat === 'league'
+              ? '/player/leagues'
+              : displayCat === 'tournament'
+                ? '/player/tournaments'
+                : displayCat === 'lesson'
+                  ? '/player/lessons'
+                  : displayCat === 'event'
+                    ? '/player/events'
+                    : displayCat === 'membership'
+                      ? '/player/clubs'
+                      : displayCat === 'payment'
+                        ? '/player/payments'
+                        : null;
+        return {
+          id: item.id,
+          filterKey,
+          displayCat,
+          meta,
+          title: item.title,
+          message: item.message,
+          timestamp: item.created_at,
+          relativeTime: formatRelativeTime(item.created_at),
+          isRead,
+          clubName: item.club_name ?? null,
+          route,
+        };
       });
   }, [backendData, localReadIds, localDeletedIds]);
 
   const chipCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: 0, bookings: 0, memberships: 0, events: 0, tournaments: 0 };
-    allNotifications.forEach((n) => {
+    const counts: Record<FilterTabKey, number> = {
+      all: 0,
+      bookings: 0,
+      tournaments: 0,
+      events: 0,
+      memberships: 0,
+    };
+    for (const n of allNotifications) {
       if (!n.isRead) {
         counts.all++;
-        if (n.cat !== 'all') counts[n.cat] = (counts[n.cat] || 0) + 1;
+        if (n.filterKey !== 'all') {
+          counts[n.filterKey]++;
+        }
       }
-    });
+    }
     return counts;
   }, [allNotifications]);
 
   const filteredNotifications = useMemo(() => {
     if (selectedCategory === 'all') return allNotifications;
-    return allNotifications.filter((n) => n.cat === selectedCategory);
+    return allNotifications.filter((n) => n.filterKey === selectedCategory);
   }, [allNotifications, selectedCategory]);
 
   const hasUnread = chipCounts.all > 0;
 
-  const handleMarkAllRead = () => {
+  const handleMarkAllRead = useCallback(() => {
     if (!hasUnread) return;
     markAllRead.mutate(undefined);
-    const unreadIds = new Set(allNotifications.filter((n) => !n.isRead).map((n) => n.id));
+    const unreadIds = allNotifications.filter((n) => !n.isRead).map((n) => n.id);
     setLocalReadIds((prev) => new Set([...prev, ...unreadIds]));
-  };
+  }, [hasUnread, markAllRead, allNotifications]);
 
-  const handlePressItem = (item: (typeof allNotifications)[0]) => {
-    if (!item.isRead) {
-      markRead.mutate(item.id);
-      setLocalReadIds((prev) => new Set([...prev, item.id]));
+  const handlePressItem = useCallback(
+    (item: NormalizedNotification) => {
+      if (!item.isRead) {
+        markRead.mutate(item.id);
+        setLocalReadIds((prev) => new Set([...prev, item.id]));
+      }
+      if (item.route) {
+        try {
+          router.push(item.route as any);
+        } catch {
+          /* route invalid, stay */
+        }
+      }
+    },
+    [markRead, router]
+  );
+
+  const handleDismiss = useCallback(
+    (id: string) => {
+      setLocalDeletedIds((prev) => new Set([...prev, id]));
+      deleteNotif.mutate(id);
+    },
+    [deleteNotif]
+  );
+
+  const handleRefresh = useCallback(async () => {
+    setIsManualRefreshing(true);
+    try {
+      await refetch();
+    } finally {
+      setIsManualRefreshing(false);
     }
-    if (item.route) {
-      try { router.push(item.route as any); } catch { /* route invalid, stay */ }
-    }
-  };
+  }, [refetch]);
 
-  const handleDismiss = (id: string) => {
-    setLocalDeletedIds((prev) => new Set([...prev, id]));
-    deleteNotif.mutate(id);
-  };
-
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/player/' as any);
-  };
+  }, [router]);
 
-  const CHIPS: { key: NotificationCategory; label: string }[] = [
-    { key: 'all',         label: 'All' },
-    { key: 'bookings',    label: 'Bookings' },
-    { key: 'memberships', label: 'Memberships' },
-    { key: 'events',      label: 'Events & Lessons' },
-    { key: 'tournaments', label: 'Tournaments' },
-  ];
+  const renderItem = useCallback(
+    ({ item }: { item: NormalizedNotification }) => (
+      <NotificationCardRow
+        item={item}
+        isCompact={isCompact}
+        onPress={handlePressItem}
+        onDismiss={handleDismiss}
+      />
+    ),
+    [isCompact, handlePressItem, handleDismiss]
+  );
 
   return (
     <View style={styles.container}>
+      {/* Fixed Top Header */}
       <View style={[styles.headerRow, { paddingTop: insets.top + 8 }]}>
-        <View style={styles.headerLeft}>
-          <TouchableOpacity style={styles.backButton} onPress={handleBack} activeOpacity={0.7}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} accessibilityLabel="Go back" accessibilityRole="button">
-            <ArrowLeft size={22} color="#0F2922" strokeWidth={2.3} />
-          </TouchableOpacity>
-          <AppText style={styles.headerTitle}>Notifications</AppText>
+        <View style={styles.headerInner}>
+          <View style={styles.headerLeft}>
+            <TouchableOpacity
+              style={styles.backButton}
+              onPress={handleBack}
+              activeOpacity={0.75}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Go back"
+              accessibilityRole="button"
+            >
+              <ArrowLeft size={20} color="#0F2E28" strokeWidth={2.2} />
+            </TouchableOpacity>
+            <AppText
+              style={[styles.headerTitle, isCompact && styles.headerTitleCompact]}
+              numberOfLines={1}
+            >
+              Notifications
+            </AppText>
+          </View>
+
+          {hasUnread ? (
+            <TouchableOpacity
+              style={[styles.markAllBtn, isCompact && styles.markAllBtnCompact]}
+              onPress={handleMarkAllRead}
+              activeOpacity={0.75}
+              accessibilityLabel="Mark all as read"
+              accessibilityRole="button"
+            >
+              <CheckCheck size={14} color="#0D5C46" strokeWidth={2.3} />
+              <AppText style={[styles.markAllText, isCompact && styles.markAllTextCompact]}>
+                Mark all read
+              </AppText>
+            </TouchableOpacity>
+          ) : null}
         </View>
-        {hasUnread && (
-          <TouchableOpacity style={styles.markAllBtn} onPress={handleMarkAllRead} activeOpacity={0.7}
-            accessibilityLabel="Mark all as read" accessibilityRole="button">
-            <CheckCheck size={16} color="#176B57" strokeWidth={2.2} style={{ marginRight: 4 }} />
-            <AppText style={styles.markAllText}>Mark all read</AppText>
-          </TouchableOpacity>
-        )}
       </View>
 
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.chipsScrollContent}
-        style={styles.chipsScrollView}
-      >
-        {CHIPS.map(({ key, label }) => {
-          const isActive = selectedCategory === key;
-          const count = chipCounts[key] ?? 0;
-          return (
-            <Pressable
-              key={key}
-              style={[styles.chip, isActive && styles.chipActive]}
-              onPress={() => setSelectedCategory(key)}
-              accessibilityRole="button"
-              accessibilityLabel={`${label}${count > 0 ? `, ${count} unread` : ''}`}
-            >
-              <AppText style={[styles.chipText, isActive && styles.chipTextActive]}>
-                {label}{count > 0 ? ` (${count})` : ''}
-              </AppText>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      {/* Non-flex Fixed-Height Filter Chips Bar (prevents RN-Web ScrollView/FlatList layout oscillation) */}
+      <View style={styles.chipsBarWrapper} testID="notifications-filter-bar">
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipsScrollContent}
+          style={styles.chipsScrollView}
+        >
+          {CHIPS.map(({ key, label }) => {
+            const isActive = selectedCategory === key;
+            const count = chipCounts[key] ?? 0;
+            return (
+              <Pressable
+                key={key}
+                style={[styles.chip, isActive ? styles.chipActive : styles.chipInactive]}
+                onPress={() => setSelectedCategory(key)}
+                accessibilityRole="button"
+                accessibilityLabel={`${label}${count > 0 ? `, ${count} unread` : ''}`}
+                testID={`notif-chip-${key}`}
+              >
+                <AppText style={[styles.chipText, isActive && styles.chipTextActive]} numberOfLines={1}>
+                  {label}
+                </AppText>
+                {count > 0 ? (
+                  <View style={[styles.chipCountPill, isActive ? styles.chipCountPillActive : styles.chipCountPillInactive]}>
+                    <AppText style={[styles.chipCountText, isActive && styles.chipCountTextActive]}>
+                      {count}
+                    </AppText>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
 
-      {isLoading && (
+      {/* Content */}
+      {isInitialLoading ? (
         <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#176B57" />
+          <ActivityIndicator size="large" color="#0D5C46" />
         </View>
-      )}
-
-      {isError && !isLoading && (
+      ) : isError ? (
         <View style={styles.centerContainer}>
           <View style={styles.emptyIconCircle}>
-            <RefreshCw size={26} color="#647570" strokeWidth={1.8} />
+            <RefreshCw size={26} color="#64748B" strokeWidth={1.8} />
           </View>
           <AppText style={styles.emptyTitle}>Could not load notifications</AppText>
           <AppText style={styles.emptySubtitle}>Check your connection and try again.</AppText>
-          <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()} activeOpacity={0.8}>
+          <TouchableOpacity style={styles.retryBtn} onPress={() => void refetch()} activeOpacity={0.8}>
             <AppText style={styles.retryBtnText}>Retry</AppText>
           </TouchableOpacity>
         </View>
-      )}
-
-      {!isLoading && !isError && (
+      ) : (
         <FlatList
           data={filteredNotifications}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 90 }]}
+          renderItem={renderItem}
+          removeClippedSubviews={false}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 24) + 84 },
+          ]}
           showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={isLoading} onRefresh={() => refetch()} tintColor="#114D3F" />}
-          renderItem={({ item }) => (
-            <TouchableOpacity style={[styles.card, !item.isRead && styles.cardUnread]}
-              onPress={() => handlePressItem(item)} activeOpacity={0.78}
-              accessibilityLabel={`${item.title}: ${item.message}`} accessibilityRole="button">
-              <View style={[styles.cardIconBox, { backgroundColor: item.meta.iconBg }]}>
-                {renderCategoryIcon(item.cat === 'all' ? 'general' : item.cat)}
-              </View>
-              <View style={styles.cardCenter}>
-                <AppText style={[styles.cardTitle, !item.isRead && styles.cardTitleUnread]} numberOfLines={1}>
-                  {item.title}
-                </AppText>
-                <AppText style={styles.cardMessage} numberOfLines={3}>{item.message}</AppText>
-                <View style={styles.cardBadgeRow}>
-                  <View style={[styles.tagBadge, { backgroundColor: item.meta.tagBg }]}>
-                    <AppText style={[styles.tagText, { color: item.meta.tagColor }]}>{item.meta.tagLabel}</AppText>
-                  </View>
-                  {item.clubName ? (
-                    <View style={styles.clubBadge}>
-                      <AppText style={styles.clubBadgeText} numberOfLines={1}>{item.clubName}</AppText>
-                    </View>
-                  ) : null}
-                </View>
-              </View>
-              <View style={styles.cardRight}>
-                <AppText style={styles.cardTime}>{formatRelativeTime(item.timestamp)}</AppText>
-                <View style={styles.cardRightBottom}>
-                  <View style={[styles.statusDot, { backgroundColor: item.isRead ? '#CBD5E1' : '#16A34A' }]} />
-                  <ChevronRight size={16} color="#A0AEC0" strokeWidth={2} />
-                </View>
-              </View>
-              <TouchableOpacity style={styles.dismissBtn} onPress={() => handleDismiss(item.id)}
-                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
-                accessibilityLabel="Dismiss notification" accessibilityRole="button">
-                <Trash2 size={14} color="#CBD5E1" strokeWidth={2} />
-              </TouchableOpacity>
-            </TouchableOpacity>
-          )}
+          refreshControl={
+            <RefreshControl
+              refreshing={isManualRefreshing}
+              onRefresh={handleRefresh}
+              tintColor="#0D5C46"
+              colors={['#0D5C46']}
+            />
+          }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <View style={styles.emptyIconCircle}>
-                <Bell size={28} color="#647570" strokeWidth={1.8} />
+                <Bell size={28} color="#64748B" strokeWidth={1.8} />
               </View>
               <AppText style={styles.emptyTitle}>
-                {selectedCategory === 'all' ? 'No Notifications' : `No ${getCategoryMeta(selectedCategory).label} Notifications`}
+                {selectedCategory === 'all'
+                  ? 'No Notifications'
+                  : `No ${CHIPS.find((c) => c.key === selectedCategory)?.label ?? 'Category'} Notifications`}
               </AppText>
               <AppText style={styles.emptySubtitle}>
                 {selectedCategory === 'all'
                   ? "You're all caught up! Court bookings, tournament alerts, and club announcements will appear here."
-                  : `You're all caught up on ${getCategoryMeta(selectedCategory).label.toLowerCase()}.`}
+                  : `You're all caught up on ${FILTER_EMPTY_LABELS[selectedCategory]}.`}
               </AppText>
             </View>
           }
@@ -348,53 +611,348 @@ export default function PlayerNotificationsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8FAF9' },
-  headerRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between',
-    gap: 8, paddingHorizontal: 16, paddingBottom: 10, backgroundColor: '#F8FAF9',
-    borderBottomWidth: 1, borderBottomColor: '#E2ECE7' },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', flex: 1, minWidth: 0 },
-  backButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#FFFFFF',
-    borderWidth: 1, borderColor: '#E2ECE7', alignItems: 'center', justifyContent: 'center', marginRight: 10 },
-  headerTitle: { fontSize: 22, fontWeight: '700', color: '#102B2A', letterSpacing: -0.3 },
-  markAllBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#E8F5E9',
-    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14 },
-  markAllText: { fontSize: 12.5, fontWeight: '600', color: '#176B57' },
-  chipsScrollView: { maxHeight: 52, marginBottom: 4 },
-  chipsScrollContent: { paddingHorizontal: 16, paddingVertical: 8, gap: 8, flexDirection: 'row', alignItems: 'center' },
-  chip: { height: 34, paddingHorizontal: 14, borderRadius: 17,
-    backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2ECE7', alignItems: 'center', justifyContent: 'center' },
-  chipActive: { backgroundColor: '#176B57', borderColor: '#176B57' },
-  chipText: { fontSize: 13, fontWeight: '600', color: '#63756E' },
-  chipTextActive: { color: '#FFFFFF' },
-  centerContainer: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 },
-  retryBtn: { marginTop: 16, backgroundColor: '#176B57', paddingHorizontal: 24,
-    height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  retryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
-  listContent: { paddingHorizontal: 16, paddingTop: 4, gap: 10 },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E8EDEA',
-    padding: 14, flexDirection: 'row', alignItems: 'flex-start',
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.03, shadowRadius: 3, elevation: 1 },
-  cardUnread: { borderColor: '#C6F6D5', backgroundColor: '#FAFCFB' },
-  cardIconBox: { width: 40, height: 40, borderRadius: 12, alignItems: 'center',
-    justifyContent: 'center', marginRight: 12, flexShrink: 0 },
-  cardCenter: { flex: 1, minWidth: 0, marginRight: 8 },
-  cardTitle: { fontSize: 14.5, fontWeight: '600', color: '#0F2922', marginBottom: 3 },
-  cardTitleUnread: { fontWeight: '700' },
-  cardMessage: { fontSize: 12.5, color: '#647570', lineHeight: 17, marginBottom: 6 },
-  cardBadgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  tagBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
-  tagText: { fontSize: 10.5, fontWeight: '600' },
-  clubBadge: { backgroundColor: '#E8F5E9', paddingHorizontal: 7, paddingVertical: 2,
-    borderRadius: 8, borderWidth: 1, borderColor: '#C6F6D5', maxWidth: 120 },
-  clubBadgeText: { fontSize: 10.5, fontWeight: '600', color: '#166534' },
-  cardRight: { alignItems: 'flex-end', justifyContent: 'space-between', minHeight: 46, flexShrink: 0 },
-  cardTime: { fontSize: 11.5, color: '#8C9BA5', marginBottom: 10 },
-  cardRightBottom: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  statusDot: { width: 7, height: 7, borderRadius: 3.5 },
-  dismissBtn: { padding: 6, marginLeft: 4, flexShrink: 0, alignSelf: 'flex-start' },
-  emptyContainer: { alignItems: 'center', justifyContent: 'center', paddingVertical: 60, paddingHorizontal: 32 },
-  emptyIconCircle: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#E8EDEA',
-    alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
-  emptyTitle: { fontSize: 17, fontWeight: '700', color: '#0F2922', marginBottom: 6, textAlign: 'center' },
-  emptySubtitle: { fontSize: 13, color: '#647570', textAlign: 'center', lineHeight: 19 },
+  container: {
+    flex: 1,
+    backgroundColor: '#F3F8F5',
+  },
+  headerRow: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    flexShrink: 0,
+  },
+  headerInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+    minHeight: 38,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+  },
+  backButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 10,
+    flexShrink: 0,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0F2E28',
+    letterSpacing: -0.3,
+    flexShrink: 1,
+  },
+  headerTitleCompact: {
+    fontSize: 18,
+  },
+  markAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#ECF7F1',
+    borderWidth: 1,
+    borderColor: '#CFE8DB',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 999,
+    flexShrink: 0,
+  },
+  markAllBtnCompact: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+  },
+  markAllText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0D5C46',
+  },
+  markAllTextCompact: {
+    fontSize: 11.5,
+  },
+
+  // Fixed-height non-flex filter bar container prevents RN-Web height flicker
+  chipsBarWrapper: {
+    backgroundColor: '#F3F8F5',
+    paddingTop: 12,
+    paddingBottom: 8,
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  chipsScrollView: {
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  chipsScrollContent: {
+    paddingHorizontal: 16,
+    gap: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    flexShrink: 0,
+  },
+  chipActive: {
+    backgroundColor: '#0D5C46',
+    borderWidth: 1,
+    borderColor: '#0D5C46',
+  },
+  chipInactive: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  chipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  chipTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  chipCountPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+  },
+  chipCountPillActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  chipCountPillInactive: {
+    backgroundColor: '#F1F5F9',
+  },
+  chipCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  chipCountTextActive: {
+    color: '#FFFFFF',
+  },
+
+  centerContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+  },
+  retryBtn: {
+    marginTop: 16,
+    backgroundColor: '#0D5C46',
+    paddingHorizontal: 24,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryBtnText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 14,
+  },
+
+  listContent: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    gap: 12,
+    width: '100%',
+    maxWidth: 680,
+    alignSelf: 'center',
+  },
+
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E6EFE9',
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    shadowColor: '#102B2A',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
+    elevation: 1,
+  },
+  cardCompact: {
+    padding: 12,
+    gap: 10,
+  },
+  cardUnread: {
+    borderColor: '#BCE3CE',
+    backgroundColor: '#F9FDFA',
+  },
+  cardIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    marginTop: 2,
+  },
+  cardIconBoxCompact: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+  },
+  cardBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  cardTitlePressable: {
+    flex: 1,
+    minWidth: 0,
+  },
+  titleLine: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+  },
+  unreadDotInline: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#16A34A',
+    marginTop: 6,
+    flexShrink: 0,
+  },
+  cardTitle: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#0F2922',
+    lineHeight: 20,
+  },
+  cardTitleCompact: {
+    fontSize: 13.5,
+    lineHeight: 18.5,
+  },
+  cardTitleUnread: {
+    fontWeight: '700',
+  },
+  cardTopMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
+    marginTop: 1,
+  },
+  cardTime: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#64748B',
+  },
+  dismissBtn: {
+    padding: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardLowerPressable: {
+    marginTop: 4,
+  },
+  cardMessage: {
+    fontSize: 13,
+    color: '#475569',
+    lineHeight: 18.5,
+  },
+  cardFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 10,
+  },
+  cardBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    alignItems: 'center',
+    flex: 1,
+    minWidth: 0,
+  },
+  tagBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  tagText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  clubBadge: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#C6F6D5',
+    maxWidth: 170,
+  },
+  clubBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#166534',
+  },
+  rowChevron: {
+    flexShrink: 0,
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    paddingHorizontal: 32,
+  },
+  emptyIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#E2ECE6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  emptyTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F2922',
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 19,
+  },
 });

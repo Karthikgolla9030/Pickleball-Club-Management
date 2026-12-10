@@ -34,6 +34,8 @@ export function useNotifications(
       }),
     enabled: isAuthenticated,
     staleTime: 30 * 1000,
+    placeholderData: (previousData) => previousData,
+    refetchOnWindowFocus: false,
   });
 }
 
@@ -48,6 +50,8 @@ export function useUnreadNotificationCount() {
     },
     enabled: isAuthenticated,
     staleTime: 30 * 1000,
+    placeholderData: (previousData) => previousData,
+    refetchOnWindowFocus: false,
   });
 }
 
