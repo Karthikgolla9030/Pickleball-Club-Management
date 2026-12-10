@@ -26,6 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Home,
   Calendar,
+  ChevronRight,
   Plus,
   CalendarHeart,
   User,
@@ -52,7 +53,7 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
   const { memberships } = useAuth();
   const { activeMembership, role } = useActiveClub();
   const [showQuickCreate, setShowQuickCreate] = useState(false);
-  const [showPlayerQuickCreate, setShowPlayerQuickCreate] = useState(false);
+  const [showPlayerQuickActions, setShowPlayerQuickActions] = useState(false);
 
   // Strict check: player if requested mode is player, or if account has no staff membership
   const isPlayer = mode === 'player' || memberships.length === 0 || !activeMembership;
@@ -115,7 +116,7 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
   };
 
   const handlePlayerQuickAction = (route: string) => {
-    setShowPlayerQuickCreate(false);
+    setShowPlayerQuickActions(false);
     const cleanTarget = route.replace(/\/$/, '') || '/';
     if (normalizedPath === cleanTarget) return;
     setTimeout(() => {
@@ -129,47 +130,47 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
       {
         key: 'book-court',
         title: 'Book a Court',
-        desc: 'Reserve a court time slot for your game.',
+        desc: 'Find courts and reserve a time slot.',
         route: '/player/book-court-club',
         iconBg: '#EBF7EE',
         icon: <CalendarDays size={20} color="#1B7A43" />,
-        testID: 'player-quick-create-book-court',
+        testID: 'player-quick-action-book-court',
       },
       {
         key: 'tournament',
-        title: 'Tournament',
+        title: 'Explore Tournaments',
         desc: 'Discover tournaments and register to compete.',
         route: '/player/tournaments',
         iconBg: '#FFF5E5',
         icon: <Trophy size={20} color="#B5690E" />,
-        testID: 'player-quick-create-tournament',
+        testID: 'player-quick-action-tournament',
       },
       {
         key: 'league',
-        title: 'League',
-        desc: 'Explore leagues and join a competition.',
+        title: 'Explore Leagues',
+        desc: 'Find leagues and join a competition.',
         route: '/player/leagues',
         iconBg: '#EEF2FF',
         icon: <Medal size={20} color="#4F46E5" />,
-        testID: 'player-quick-create-league',
+        testID: 'player-quick-action-league',
       },
       {
         key: 'event',
-        title: 'Event',
-        desc: 'Discover club events and register to participate.',
+        title: 'Discover Events',
+        desc: 'Find upcoming events and register to participate.',
         route: '/player/events',
         iconBg: '#FDEEF2',
         icon: <CalendarHeart size={20} color="#C23855" />,
-        testID: 'player-quick-create-event',
+        testID: 'player-quick-action-event',
       },
       {
         key: 'lesson',
-        title: 'Lesson & Coaching',
-        desc: 'Find coaches and book a coaching session.',
+        title: 'Find Lessons',
+        desc: 'Discover coaching sessions and book a lesson.',
         route: '/player/lessons',
         iconBg: '#F0EBFB',
         icon: <GraduationCap size={20} color="#6B3FB5" />,
-        testID: 'player-quick-create-lesson',
+        testID: 'player-quick-action-lesson',
       },
     ];
 
@@ -241,15 +242,15 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
             />
           </Pressable>
 
-          {/* 3. Center Floating Quick Create (+) Button */}
+          {/* 3. Center Floating Quick Actions (+) Button */}
           <View style={styles.centerFabSlot}>
             <TouchableOpacity
-              onPress={() => setShowPlayerQuickCreate(true)}
+              onPress={() => setShowPlayerQuickActions(true)}
               style={styles.centerFabButton}
               activeOpacity={0.88}
-              accessibilityLabel="Quick Create"
+              accessibilityLabel="Quick Actions"
               accessibilityRole="button"
-              testID="player-bottom-nav-quick-create"
+              testID="player-bottom-nav-quick-actions"
             >
               <Plus size={24} color="#FFFFFF" strokeWidth={2.6} />
             </TouchableOpacity>
@@ -315,19 +316,19 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
         </View>
       </View>
 
-      {/* Player Quick Create Bottom Sheet Modal */}
+      {/* Player Quick Actions Bottom Sheet Modal */}
       <Modal
-        visible={showPlayerQuickCreate}
+        visible={showPlayerQuickActions}
         transparent
         animationType="slide"
-        onRequestClose={() => setShowPlayerQuickCreate(false)}
+        onRequestClose={() => setShowPlayerQuickActions(false)}
       >
         <View style={styles.modalOverlay}>
           <Pressable
             style={StyleSheet.absoluteFill}
-            onPress={() => setShowPlayerQuickCreate(false)}
-            accessibilityLabel="Dismiss Quick Create"
-            testID="player-quick-create-backdrop"
+            onPress={() => setShowPlayerQuickActions(false)}
+            accessibilityLabel="Dismiss Quick Actions"
+            testID="player-quick-actions-backdrop"
           />
           <View
             style={[
@@ -335,7 +336,7 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
               styles.playerSheetContainer,
               { paddingBottom: Math.max(insets.bottom + 16, 24) },
             ]}
-            testID="player-quick-create-sheet"
+            testID="player-quick-actions-sheet"
           >
             {/* Fixed Header */}
             <View style={styles.sheetHeader}>
@@ -344,19 +345,19 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
                   <Sparkles size={16} color="#176F5B" />
                 </View>
                 <View style={styles.playerSheetHeaderTextCol}>
-                  <AppText style={styles.sheetTitle}>Quick Create</AppText>
+                  <AppText style={styles.sheetTitle}>Quick Actions</AppText>
                   <AppText style={styles.sheetSubtitle}>
-                    What would you like to do today?
+                    What would you like to do?
                   </AppText>
                 </View>
               </View>
               <TouchableOpacity
-                onPress={() => setShowPlayerQuickCreate(false)}
+                onPress={() => setShowPlayerQuickActions(false)}
                 style={styles.closeBtn}
                 hitSlop={8}
-                accessibilityLabel="Close Quick Create"
+                accessibilityLabel="Close Quick Actions"
                 accessibilityRole="button"
-                testID="player-quick-create-close"
+                testID="player-quick-actions-close"
               >
                 <X size={20} color="#667773" />
               </TouchableOpacity>
@@ -385,7 +386,7 @@ export function AppBottomNav({ mode = 'club' }: AppBottomNavProps) {
                     <AppText style={styles.optionTitle}>{option.title}</AppText>
                     <AppText style={styles.optionDesc}>{option.desc}</AppText>
                   </View>
-                  <Plus size={18} color="#176F5B" style={styles.playerOptionPlusIcon} />
+                  <ChevronRight size={18} color="#176F5B" style={styles.playerOptionPlusIcon} />
                 </TouchableOpacity>
               ))}
             </ScrollView>

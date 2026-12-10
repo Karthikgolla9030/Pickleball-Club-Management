@@ -29,6 +29,8 @@ export { FormField, InfoRow, InfoGrid } from './FormField';
 export { FormRow } from './FormRow';
 export type { FormRowProps } from './FormRow';
 export { AppHeader } from './AppHeader';
+export { NotificationsScreenView } from './NotificationsScreenView';
+export type { NotificationsScreenViewProps } from './NotificationsScreenView';
 export { PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from './PortalSectionHeader';
 export type { PortalSectionHeaderProps } from './PortalSectionHeader';
 export { AppDrawer } from './AppDrawer';
