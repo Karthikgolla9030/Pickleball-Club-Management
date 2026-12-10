@@ -41,6 +41,7 @@ export function ClubHeroCarousel({
       isTournamentDirector={isTournamentDirectorHome}
       resetKey={effectiveClubId}
       showClubAttribution={false}
+      cardWidthRatio={0.93}
     />
   );
 }
