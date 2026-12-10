@@ -235,6 +235,7 @@ export interface HomeNavigationBannersProps {
   resetKey?: string | number | null;
   showClubAttribution?: boolean;
   horizontalInset?: number;
+  cardWidthRatio?: number;
 }
 
 export function HomeNavigationBanners({
@@ -245,6 +246,7 @@ export function HomeNavigationBanners({
   resetKey,
   showClubAttribution = false,
   horizontalInset = 16,
+  cardWidthRatio = 0.88,
 }: HomeNavigationBannersProps) {
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
@@ -262,12 +264,15 @@ export function HomeNavigationBanners({
 
   const cardWidth =
     containerWidth < 640
-      ? Math.round(containerWidth * 0.88)
+      ? Math.round(containerWidth * cardWidthRatio)
       : Math.min(Math.floor((containerWidth - cardGap) / 2), 496);
+
+  const heightBaseWidth =
+    containerWidth < 640 ? Math.round(containerWidth * 0.88) : cardWidth;
 
   const cardHeight =
     containerWidth < 640
-      ? Math.round(Math.min(Math.max(cardWidth * 0.46, 134), 164))
+      ? Math.round(Math.min(Math.max(heightBaseWidth * 0.46, 134), 164))
       : Math.round(Math.min(Math.max(cardWidth * 0.43, 152), 188));
 
   const navItems = portal === 'club' ? CLUB_NAV_BANNERS : PLAYER_NAV_BANNERS;

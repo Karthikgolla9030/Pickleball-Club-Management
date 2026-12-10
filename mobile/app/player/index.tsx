@@ -494,6 +494,7 @@ export default function PlayerHomeScreen() {
             portal="player"
             ads={universalAds}
             showClubAttribution
+            cardWidthRatio={0.93}
           />
         </View>
 
