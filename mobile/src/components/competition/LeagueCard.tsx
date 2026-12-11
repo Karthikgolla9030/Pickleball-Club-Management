@@ -42,6 +42,7 @@ import { AppText } from '@/components/AppText';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import type { ClubBranding, LeagueStatus, LeagueSummary } from '@/types';
 import { formatDate } from '@/utils/formatters';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 import { resolveMediaUrl } from '@/utils';
 import { resolveLeagueBanner, BUILTIN_FALLBACKS } from '@/utils/imageResolution';
 import { useClubBranding, usePlatformBanners } from '@/hooks';
@@ -71,18 +72,28 @@ interface StatusConfig {
 
 export function getAuthoritativeStatusConfig(
   status: LeagueStatus | string,
-  regStatus?: string | null
+  regStatus?: string | null,
+  competitionStatus?: string | null
 ): StatusConfig {
+  const normComp = String(competitionStatus || '').toLowerCase();
   const norm = String(status || '').toLowerCase();
   const normReg = String(regStatus || '').toLowerCase();
 
-  if (norm === 'in_progress' || norm === 'live') {
+  if (normComp === 'cancelled' || norm === 'cancelled') {
     return {
-      label: 'Live / In Progress',
-      bg: '#DCFCE7',
-      text: '#15803D',
-      dotColor: '#16A34A',
-      icon: 'dot',
+      label: 'Cancelled',
+      bg: '#FEE2E2',
+      text: '#B91C1C',
+      icon: 'lock',
+    };
+  }
+
+  if (normComp === 'completed' || norm === 'completed') {
+    return {
+      label: 'Completed',
+      bg: '#F1F5F9',
+      text: '#475569',
+      icon: 'check',
     };
   }
 
@@ -96,16 +107,44 @@ export function getAuthoritativeStatusConfig(
     };
   }
 
-  if (norm === 'completed') {
+  if (normComp === 'in_progress' || norm === 'in_progress' || norm === 'live') {
     return {
-      label: 'Completed',
-      bg: '#F1F5F9',
-      text: '#475569',
-      icon: 'check',
+      label: 'In Progress',
+      bg: '#DCFCE7',
+      text: '#15803D',
+      dotColor: '#16A34A',
+      icon: 'dot',
     };
   }
 
-  if (norm === 'registration_open' || (norm === 'draft' && normReg === 'open') || normReg === 'open') {
+  if (normComp === 'postponed') {
+    return {
+      label: 'Postponed',
+      bg: '#FEF3C7',
+      text: '#B45309',
+      icon: 'clock',
+    };
+  }
+
+  if (normReg === 'full') {
+    return {
+      label: 'Full',
+      bg: '#FEF3C7',
+      text: '#B45309',
+      icon: 'lock',
+    };
+  }
+
+  if (normReg === 'not_open') {
+    return {
+      label: 'Not Open',
+      bg: '#E0F2FE',
+      text: '#0284C7',
+      icon: 'clock',
+    };
+  }
+
+  if (normReg === 'open' || norm === 'registration_open') {
     return {
       label: 'Open Registration',
       bg: '#DCFCE7',
@@ -114,7 +153,7 @@ export function getAuthoritativeStatusConfig(
     };
   }
 
-  if (norm === 'registration_closed' || normReg === 'closed') {
+  if (normReg === 'closed' || norm === 'registration_closed') {
     return {
       label: 'Registration Closed',
       bg: '#F1F5F9',
@@ -166,16 +205,17 @@ export function LeagueCard({
   const maxTeams = league.max_teams || 12;
   const formatLabel = (league.team_size ?? 2) === 1 ? 'Singles' : (league.category || 'Doubles');
 
-  const statusConfig = getAuthoritativeStatusConfig(league.status, league.registration_status);
-  const isLive = league.status === 'in_progress' || league.status === 'playoffs';
-  const isCompleted = league.status === 'completed';
-  const isOpenReg = league.status === 'registration_open' || league.registration_status === 'open';
-  const isClosedReg = league.status === 'registration_closed' || league.registration_status === 'closed';
-  const isUpcoming =
-    (league.status === 'draft' ||
-      (league.status as string) === 'upcoming' ||
-      (league.status as string) === 'scheduled') &&
-    !isOpenReg;
+  const lc = getLeagueLifecycle(league);
+  const statusConfig = getAuthoritativeStatusConfig(
+    league.status,
+    lc.registrationStatus,
+    lc.competitionStatus
+  );
+  const isLive = lc.isLive;
+  const isCompleted = lc.isCompleted;
+  const isOpenReg = lc.isRegOpen;
+  const isClosedReg = lc.isRegClosed;
+  const isUpcoming = lc.isUpcoming || lc.isPostponed || lc.isDraft;
   const isRegistered = Boolean(league.is_registered);
 
   // Match counts for progress bar

@@ -67,6 +67,7 @@ import {
   useTournamentRegistrations,
 } from '@/hooks';
 import { Colors, Radius, Spacing, Typography } from '@/theme';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import {
   TOURNAMENT_FORMAT_LABELS,
   type Tournament,
@@ -225,15 +226,16 @@ export default function ClubTournamentsScreen() {
     // 1. Format filter from sheet
     if (formatFilter && t.format !== formatFilter) return false;
 
-    // 2. Status tab filter
+    // 2. Status tab filter (authoritative dual lifecycle)
+    const lc = getTournamentLifecycle(t);
     if (statusTab === 'upcoming') {
-      if (!['draft', 'registration_open', 'registration_closed'].includes(t.status)) {
+      if (!lc.isUpcoming && !lc.isPostponed && !lc.isDraft) {
         return false;
       }
     } else if (statusTab === 'in_progress') {
-      if (t.status !== 'in_progress') return false;
+      if (!lc.isLive) return false;
     } else if (statusTab === 'completed') {
-      if (t.status !== 'completed') return false;
+      if (!lc.isCompleted) return false;
     }
 
     // 3. Search query filter
@@ -700,31 +702,20 @@ export default function ClubTournamentsScreen() {
             />
           }
           renderItem={({ item, index }) => {
-            const fc = (item.format_configuration as Record<string, any>) || {};
-            const isItemCompleted =
-              item.status === 'completed' ||
-              item.workflow_state === 'completed' ||
-              Boolean(fc.winner) ||
-              Boolean(fc.pool_play_state?.completed) ||
-              Boolean(fc.pool_play_state?.is_completed) ||
-              Boolean(fc.pool_play_state?.winner);
+            const lc = getTournamentLifecycle(item);
 
             return (
               <TournamentCard
-                tournament={
-                  isItemCompleted && item.status !== 'completed'
-                    ? { ...item, status: 'completed', status_label: 'COMPLETED', workflow_state: 'completed' }
-                    : item
-                }
+                tournament={item}
                 index={index}
                 clubBranding={branding}
-                actionLabel={isItemCompleted ? 'View Results' : 'Manage'}
+                actionLabel={lc.isCompleted ? 'View Results' : 'Manage'}
                 onPress={() => handleManage(item)}
                 onViewResultsPress={() => handleViewResults(item)}
                 onOptionsPress={() => handleOpenOptionsMenu(item)}
-                onPublishPress={item.status === 'draft' ? () => handlePublishTournament(item) : undefined}
+                onPublishPress={lc.isDraft ? () => handlePublishTournament(item) : undefined}
                 onCloseRegistrationPress={
-                  item.status === 'registration_open' ? () => handleConfirmCloseRegistration(item) : undefined
+                  lc.canCloseRegistration ? () => handleConfirmCloseRegistration(item) : undefined
                 }
               />
             );

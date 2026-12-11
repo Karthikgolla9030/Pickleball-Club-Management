@@ -11,7 +11,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -95,6 +95,11 @@ DEFAULT_TIEBREAKER_RULES = [
 
 class Tournament(Base):
     __tablename__ = "tournaments"
+    __table_args__ = (
+        Index("ix_tournaments_status_end_date", "status", "end_date"),
+        Index("ix_tournaments_status_start_date", "status", "start_date"),
+        Index("ix_tournaments_status_reg_close", "status", "registration_close_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -137,6 +142,23 @@ class Tournament(Base):
     is_competition_locked: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
+        nullable=False,
+    )
+    is_postponed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    postponed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    postponed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    registration_closed_manually: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
         nullable=False,
     )
 

@@ -37,6 +37,7 @@ import {
 import { QUERY_KEYS } from '@/constants';
 import type { PlayerRegistrationResponse } from '@/types';
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import {
   calculateAgeFromDob,
   composeFullName,
@@ -328,18 +329,20 @@ export function TournamentRegistrationModal({
   const validateStep1 = (): boolean => {
     const errs: RegistrationErrors = {};
 
-    // Check capacity and tournament status
+    // Check capacity and authoritative tournament lifecycle status
     if (activeTournament) {
-      const currentEntryCount = activeTournament.teams_count ?? activeTournament.participant_count;
-      if (
-        activeTournament.max_participants != null &&
-        currentEntryCount != null &&
-        currentEntryCount >= activeTournament.max_participants
-      ) {
+      const lc = getTournamentLifecycle(activeTournament);
+      if (lc.isFull) {
         errs.fullName = 'Tournament is at full capacity. Registrations are closed.';
-      }
-      if (activeTournament.status !== 'registration_open' && !('is_registration_open' in activeTournament && (activeTournament as any).is_registration_open)) {
-        errs.fullName = 'Tournament registration is currently closed.';
+      } else if (!lc.canRegister) {
+        errs.fullName =
+          lc.isCompleted
+            ? 'This tournament has already completed.'
+            : lc.isCancelled
+            ? 'This tournament has been cancelled.'
+            : lc.isLive
+            ? 'Tournament registration closed because play has started.'
+            : 'Tournament registration is currently closed.';
       }
     }
 

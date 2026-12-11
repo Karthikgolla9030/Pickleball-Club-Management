@@ -990,14 +990,16 @@ async def test_19_get_tournament_auto_closes_expired_registration_without_500(
     db_session.add(reg)
     await db_session.commit()
 
-    # 1 confirmed player (< min 4, odd) must NOT auto-close and must NOT 500
+    # Deadline has passed -> authoritative lifecycle closes registration cleanly without 500
     res = await async_client.get(
         f"/api/v1/tournaments/{tournament.id}",
         headers=make_auth_header(player.id),
     )
     assert res.status_code == 200, res.text
     data = res.json()
-    assert data["status"] == "registration_open"
+    assert data["status"] == "registration_closed"
+    assert data["registration_status"] == "closed"
+    assert data["competition_status"] == "upcoming"
     assert data["club_name"] == "Deadline Club"
     assert data["is_registered"] is True
 

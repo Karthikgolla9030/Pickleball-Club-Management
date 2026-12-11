@@ -31,6 +31,7 @@ import {
 
 import { AppText } from '@/components/AppText';
 import type { ClubBranding, TournamentStatus } from '@/types';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import { getTournamentRegistrationMetrics, parseTournamentConfig } from '@/utils/tournamentCapacity';
 import { resolveMediaUrl } from '@/utils';
 import { resolveTournamentBanner, getTournamentBuiltinFallback } from '@/utils/imageResolution';
@@ -99,22 +100,37 @@ function formatTournamentDateRange(startStr: string, endStr: string): string {
   return `${startFmt} – ${endFmt}`;
 }
 
-function getStatusBadgeStyle(status: string) {
-  switch (status.toLowerCase()) {
-    case 'in_progress':
-      return { bg: '#D4E5FC', text: '#1D4ED8', label: 'IN PROGRESS' };
-    case 'cancelled':
-      return { bg: '#FFD8D8', text: '#DC2626', label: 'CANCELLED' };
-    case 'completed':
-      return { bg: '#5A6F82', text: '#FFFFFF', label: 'COMPLETED' };
-    case 'registration_open':
-    case 'open':
-      return { bg: '#E3F3EA', text: '#18794E', label: 'REGISTRATION OPEN' };
-    case 'draft':
-      return { bg: '#FFF3D6', text: '#B45309', label: 'DRAFT' };
-    default:
-      return { bg: '#E2EAE6', text: '#475569', label: status.toUpperCase() };
+function getStatusBadgeStyle(status: string, registrationStatus?: string) {
+  const norm = status.toLowerCase();
+  const normReg = (registrationStatus || '').toLowerCase();
+  if (norm === 'postponed') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'POSTPONED' };
   }
+  if (norm === 'in_progress') {
+    return { bg: '#D4E5FC', text: '#1D4ED8', label: 'IN PROGRESS' };
+  }
+  if (norm === 'cancelled') {
+    return { bg: '#FFD8D8', text: '#DC2626', label: 'CANCELLED' };
+  }
+  if (norm === 'completed') {
+    return { bg: '#5A6F82', text: '#FFFFFF', label: 'COMPLETED' };
+  }
+  if (norm === 'registration_closed' || normReg === 'closed') {
+    return { bg: '#F1F5F9', text: '#475569', label: 'REGISTRATION CLOSED' };
+  }
+  if (normReg === 'not_open') {
+    return { bg: '#E0F2FE', text: '#0369A1', label: 'UPCOMING · NOT OPEN' };
+  }
+  if (normReg === 'full') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'FULL' };
+  }
+  if (norm === 'registration_open' || norm === 'open' || normReg === 'open') {
+    return { bg: '#E3F3EA', text: '#18794E', label: 'REGISTRATION OPEN' };
+  }
+  if (norm === 'draft') {
+    return { bg: '#FFF3D6', text: '#B45309', label: 'DRAFT' };
+  }
+  return { bg: '#E2EAE6', text: '#475569', label: status.toUpperCase() };
 }
 
 function getFormatBadgeStyle(format: string, label: string) {
@@ -150,20 +166,15 @@ export function TournamentCard({
   const winBy = tournament.scoring_rules?.win_by ?? 2;
   const dateRange = formatTournamentDateRange(tournament.start_date, tournament.end_date);
 
-  const statusLower = String(tournament.status).toLowerCase();
+  const lc = getTournamentLifecycle(tournament);
   const workflowLower = String(tournament.workflow_state || '').toLowerCase();
-  const isDraft = statusLower === 'draft';
-  const isRegistrationOpen = statusLower === 'registration_open' || statusLower === 'open';
+  const isDraft = lc.isDraft;
+  const isCompleted = lc.isCompleted;
+  const isCancelled = lc.isCancelled;
+  const isInProgress = lc.isLive;
+  const isClosed = !isCompleted && !isCancelled && !isInProgress && lc.isRegClosed;
+  const canCloseReg = lc.canCloseRegistration && !isCompleted && !isCancelled && !isInProgress;
   const fc = (tournament.format_configuration as Record<string, any>) || {};
-  const isCompleted =
-    statusLower === 'completed' ||
-    workflowLower === 'completed' ||
-    Boolean(fc.winner) ||
-    Boolean(fc.pool_play_state?.completed) ||
-    Boolean(fc.pool_play_state?.winner);
-  const isCancelled = statusLower === 'cancelled' || workflowLower === 'cancelled';
-  const isInProgress = !isCompleted && !isCancelled && (statusLower === 'in_progress' || workflowLower === 'in_progress');
-  const isClosed = !isCompleted && !isCancelled && !isInProgress && statusLower === 'registration_closed';
 
   const ppsMatchesCount = Array.isArray(fc.pool_play_state?.matches)
     ? fc.pool_play_state.matches.length
@@ -186,7 +197,20 @@ export function TournamentCard({
       fc.configuration_stage === 'configuration_saved');
   const isAwaitingFormatConfig = isClosed && !isStructureGenerated && !isConfigSaved;
 
-  const baseStatusBadge = isCompleted ? getStatusBadgeStyle('completed') : getStatusBadgeStyle(tournament.status);
+  const effectiveBadgeKey = lc.isCompleted
+    ? 'completed'
+    : lc.isCancelled
+    ? 'cancelled'
+    : lc.isLive
+    ? 'in_progress'
+    : lc.isPostponed
+    ? 'postponed'
+    : lc.isDraft
+    ? 'draft'
+    : lc.registrationStatus === 'closed'
+    ? 'registration_closed'
+    : 'registration_open';
+  const baseStatusBadge = getStatusBadgeStyle(effectiveBadgeKey, lc.registrationStatus);
   const statusBadge = isAwaitingFormatConfig
     ? {
         label: 'Awaiting Configuration',
@@ -353,7 +377,7 @@ export function TournamentCard({
             </TouchableOpacity>
           )}
 
-          {isRegistrationOpen && onCloseRegistrationPress && (
+          {canCloseReg && onCloseRegistrationPress && (
             <TouchableOpacity
               style={styles.bottomCloseRegBtn}
               onPress={(e) => {

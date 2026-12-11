@@ -16,9 +16,11 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     Numeric,
@@ -101,6 +103,11 @@ class League(Base):
     Separate domain from Tournaments.
     """
     __tablename__ = "leagues"
+    __table_args__ = (
+        Index("ix_leagues_status_end_date", "status", "end_date"),
+        Index("ix_leagues_status_start_date", "status", "start_date"),
+        Index("ix_leagues_status_reg_close", "status", "registration_close_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -187,6 +194,23 @@ class League(Base):
     end_date: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+    )
+    is_postponed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    postponed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    postponed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    registration_closed_manually: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
     )
 
     champion_team_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -284,6 +308,23 @@ class LeagueWeek(Base):
     end_date: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
+    )
+    is_postponed: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    postponed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    postponed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    registration_closed_manually: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
     )
 
     created_at: Mapped[datetime] = mapped_column(

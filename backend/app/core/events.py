@@ -54,6 +54,10 @@ class EventType(str, Enum):
     # Tournaments
     TOURNAMENT_PUBLISHED = "tournament.published"
     TOURNAMENT_UPDATED = "tournament.updated"
+    TOURNAMENT_REGISTRATION_CLOSED = "tournament.registration_closed"
+    TOURNAMENT_STARTED = "tournament.started"
+    TOURNAMENT_COMPLETED = "tournament.completed"
+    TOURNAMENT_POSTPONED = "tournament.postponed"
     TOURNAMENT_CANCELLED = "tournament.cancelled"
     TOURNAMENT_REGISTRATION_CREATED = "tournament.registration.created"
     TOURNAMENT_REGISTRATION_CANCELLED = "tournament.registration.cancelled"
@@ -62,6 +66,10 @@ class EventType(str, Enum):
     # Leagues
     LEAGUE_PUBLISHED = "league.published"
     LEAGUE_UPDATED = "league.updated"
+    LEAGUE_REGISTRATION_CLOSED = "league.registration_closed"
+    LEAGUE_STARTED = "league.started"
+    LEAGUE_COMPLETED = "league.completed"
+    LEAGUE_POSTPONED = "league.postponed"
     LEAGUE_CANCELLED = "league.cancelled"
     LEAGUE_REGISTRATION_CREATED = "league.registration.created"
     LEAGUE_REGISTRATION_CANCELLED = "league.registration.cancelled"
@@ -150,14 +158,22 @@ _EXACT_PRIVACY_RULES: dict[str, tuple[EventPrivacy, Permission | None, bool]] = 
     EventType.CLUB_POLICY_UPDATED.value: (EventPrivacy.CLUB_SCOPED, None, False),
     EventType.CLUB_POLICY_ARCHIVED.value: (EventPrivacy.PUBLIC, None, False),
 
-    EventType.TOURNAMENT_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, False),
-    EventType.TOURNAMENT_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, False),
-    EventType.TOURNAMENT_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, False),
+    EventType.TOURNAMENT_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
+    EventType.TOURNAMENT_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
+    EventType.TOURNAMENT_REGISTRATION_CLOSED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
+    EventType.TOURNAMENT_STARTED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
+    EventType.TOURNAMENT_COMPLETED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
+    EventType.TOURNAMENT_POSTPONED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
+    EventType.TOURNAMENT_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_TOURNAMENTS, True),
     EventType.MATCH_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_MATCHES, False),
 
-    EventType.LEAGUE_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
-    EventType.LEAGUE_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
-    EventType.LEAGUE_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
+    EventType.LEAGUE_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
+    EventType.LEAGUE_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
+    EventType.LEAGUE_REGISTRATION_CLOSED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
+    EventType.LEAGUE_STARTED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
+    EventType.LEAGUE_COMPLETED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
+    EventType.LEAGUE_POSTPONED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
+    EventType.LEAGUE_CANCELLED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, True),
     EventType.LEAGUE_STANDINGS_UPDATED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_LEAGUES, False),
 
     EventType.EVENT_PUBLISHED.value: (EventPrivacy.CLUB_SCOPED, Permission.MANAGE_EVENTS, False),

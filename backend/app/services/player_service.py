@@ -1227,9 +1227,27 @@ class PlayerService:
 
         norm_type = activity_type.lower().strip() if activity_type else "all"
 
+        # Reconcile overdue competition transitions before building Upcoming Activities
+        if norm_type in ("all", "tournament", "tournaments", "league", "leagues"):
+            try:
+                from app.services.competition_lifecycle import (
+                    reconcile_due_leagues,
+                    reconcile_due_tournaments,
+                )
+                if norm_type in ("all", "tournament", "tournaments"):
+                    await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
+                if norm_type in ("all", "league", "leagues"):
+                    await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
+            except Exception:
+                pass
+
         # ─── 2. TOURNAMENTS ──────────────────────────────────────────────────
         if norm_type in ("all", "tournament", "tournaments"):
             if include_public or user_club_ids:
+                from datetime import timedelta
+                from app.services.competition_lifecycle import compute_tournament_lifecycle
+
+                tz_window_start = now - timedelta(hours=26)
                 t_query = (
                     select(Tournament, Club)
                     .join(Club, Tournament.club_id == Club.id)
@@ -1240,7 +1258,7 @@ class PlayerService:
                             TournamentStatus.REGISTRATION_CLOSED,
                             TournamentStatus.IN_PROGRESS,
                         ]),
-                        Tournament.end_date >= now,
+                        Tournament.end_date >= tz_window_start,
                     )
                 )
                 if include_public:
@@ -1264,43 +1282,34 @@ class PlayerService:
                 tourney_objs = [tourney for tourney, _ in tourney_rows]
                 counts_map = await compute_tournaments_counts(self.db, tourney_objs)
                 for tourney, club in tourney_rows:
-                    if tourney.end_date and to_utc(tourney.end_date) < now:
-                        continue
                     if (
                         getattr(tourney, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE
                         and tourney.id not in user_tourney_ids
                     ):
                         continue
-                    t_open_at = to_utc(tourney.registration_open_at) if tourney.registration_open_at else None
-                    t_close_at = to_utc(tourney.registration_close_at) if tourney.registration_close_at else None
                     t_counts = counts_map.get(tourney.id)
+                    p_cnt = t_counts.participant_count if t_counts is not None else 0
+                    lc = compute_tournament_lifecycle(
+                        tourney,
+                        participant_count=p_cnt,
+                        club_timezone=club.timezone,
+                        now=now,
+                    )
+                    if lc.competition_status in ("completed", "cancelled", "draft"):
+                        continue
+
                     avail_spots = (
-                        max(0, tourney.max_participants - t_counts.participant_count)
+                        max(0, tourney.max_participants - p_cnt)
                         if (tourney.max_participants is not None and t_counts is not None)
                         else None
                     )
-                    reg_open = (
-                        tourney.status == TournamentStatus.REGISTRATION_OPEN
-                        and (t_open_at is None or t_open_at <= now)
-                        and (t_close_at is None or now <= t_close_at)
-                        and (avail_spots is None or avail_spots > 0)
-                    )
-
-                    if tourney.status == TournamentStatus.REGISTRATION_OPEN:
-                        if reg_open:
-                            st_label = "Registration Open"
-                        elif avail_spots is not None and avail_spots == 0:
-                            st_label = "Full"
-                        elif t_open_at is not None and now < t_open_at:
-                            st_label = "Opens Soon"
-                        else:
-                            st_label = "Registration Closed"
-                    elif tourney.status == TournamentStatus.IN_PROGRESS:
+                    reg_open = lc.is_registration_open
+                    if lc.competition_status == "in_progress":
                         st_label = "In Progress"
-                    elif tourney.status == TournamentStatus.REGISTRATION_CLOSED:
-                        st_label = "Registration Closed"
+                    elif lc.competition_status == "postponed":
+                        st_label = "Postponed"
                     else:
-                        st_label = "Upcoming"
+                        st_label = lc.registration_status_label
 
                     fee = float((tourney.format_configuration or {}).get("registration_fee", 0) or 0)
                     fmt_lbl = (
@@ -1326,8 +1335,12 @@ class PlayerService:
                             location=tourney.location_name or format_club_loc(club) or club.name,
                             price=fee if fee > 0 else 0.0,
                             currency="USD",
-                            status=tourney.status.value,
+                            status=lc.persisted_status,
                             status_label=st_label,
+                            competition_status=lc.competition_status,
+                            competition_status_label=lc.competition_status_label,
+                            registration_status=lc.registration_status,
+                            registration_status_label=lc.registration_status_label,
                             format_label=fmt_lbl,
                             is_registration_open=reg_open,
                             is_registered=tourney.id in user_tourney_ids,
@@ -1369,43 +1382,34 @@ class PlayerService:
                     lt_res = await self.db.execute(lt_stmt)
                     league_team_counts = {lid: int(cnt) for lid, cnt in lt_res.all() if lid is not None}
 
-                for lg, club in league_rows:
-                    if lg.end_date and to_utc(lg.end_date) < now:
-                        continue
+                from app.services.competition_lifecycle import compute_league_lifecycle
 
-                    l_open_at = to_utc(lg.registration_open_at) if lg.registration_open_at else None
-                    l_close_at = to_utc(lg.registration_close_at) if lg.registration_close_at else None
+                for lg, club in league_rows:
                     team_size = lg.team_size or 1
                     used_teams = league_team_counts.get(lg.id, 0)
+                    lc = compute_league_lifecycle(
+                        lg,
+                        teams_count=used_teams,
+                        club_timezone=club.timezone,
+                        now=now,
+                    )
+                    if lc.competition_status in ("completed", "cancelled", "draft"):
+                        continue
+
                     avail_spots = (
                         max(0, (lg.max_teams - used_teams) * team_size)
                         if lg.max_teams is not None
                         else None
                     )
-                    reg_open = (
-                        lg.status == LeagueStatus.REGISTRATION_OPEN
-                        and (l_open_at is None or l_open_at <= now)
-                        and (l_close_at is None or now <= l_close_at)
-                        and (avail_spots is None or avail_spots > 0)
-                    )
-
-                    if lg.status == LeagueStatus.REGISTRATION_OPEN:
-                        if reg_open:
-                            st_label = "Registration Open"
-                        elif avail_spots is not None and avail_spots == 0:
-                            st_label = "Full"
-                        elif l_open_at is not None and now < l_open_at:
-                            st_label = "Opens Soon"
-                        else:
-                            st_label = "Registration Closed"
-                    elif lg.status == LeagueStatus.IN_PROGRESS:
-                        st_label = "In Progress"
-                    elif lg.status == LeagueStatus.PLAYOFFS:
+                    reg_open = lc.is_registration_open
+                    if lc.persisted_status == LeagueStatus.PLAYOFFS.value:
                         st_label = "Playoffs"
-                    elif lg.status == LeagueStatus.REGISTRATION_CLOSED:
-                        st_label = "Registration Closed"
+                    elif lc.competition_status == "in_progress":
+                        st_label = "In Progress"
+                    elif lc.competition_status == "postponed":
+                        st_label = "Postponed"
                     else:
-                        st_label = "Upcoming"
+                        st_label = lc.registration_status_label
 
                     fee = float(lg.registration_fee or 0)
                     fmt_lbl = f"{lg.number_of_weeks} Weeks League"
@@ -1427,8 +1431,12 @@ class PlayerService:
                             location=format_club_loc(club) or club.name,
                             price=fee if fee > 0 else 0.0,
                             currency="USD",
-                            status=lg.status.value,
+                            status=lc.persisted_status,
                             status_label=st_label,
+                            competition_status=lc.competition_status,
+                            competition_status_label=lc.competition_status_label,
+                            registration_status=lc.registration_status,
+                            registration_status_label=lc.registration_status_label,
                             format_label=fmt_lbl,
                             is_registration_open=reg_open,
                             is_registered=lg.id in user_league_ids,

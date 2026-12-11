@@ -88,8 +88,13 @@ export function LeagueRegistrationDetailsModal({
   const team = regStatus?.team;
   const isSingles = (league?.team_size ?? 2) === 1;
   const canCancel =
-    league?.status === 'registration_open' ||
-    league?.registration_status === 'open';
+    (league?.competition_status
+      ? ['upcoming', 'postponed'].includes(league.competition_status)
+      : true) &&
+    (league?.registration_status === 'open' ||
+      league?.registration_status === 'full' ||
+      (!league?.registration_status && league?.status === 'registration_open')) &&
+    Boolean(league?.is_registration_open ?? (league?.status === 'registration_open'));
 
   const feeAmount = league?.registration_fee ?? 0;
   const isFree = feeAmount === 0;

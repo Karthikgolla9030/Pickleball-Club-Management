@@ -45,6 +45,7 @@ import type {
   LeagueStatus,
   LeagueSummary,
 } from '@/types';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 
 type FilterTabKey = 'all' | 'registration_open' | 'live' | 'completed';
 
@@ -92,14 +93,12 @@ export default function ClubLeaguesScreen() {
     generateSchedule,
   } = useClubLeagues(clubId);
 
-  // Compute status counts dynamically matching Screen 1 in mockup
+  // Compute status counts dynamically using authoritative lifecycle
   const counts = useMemo(() => {
     const all = leagues?.length ?? 0;
-    const regOpen = leagues?.filter((l) => l.status === 'registration_open').length ?? 0;
-    const live = leagues?.filter(
-      (l) => l.status === 'in_progress' || l.status === 'playoffs'
-    ).length ?? 0;
-    const completed = leagues?.filter((l) => l.status === 'completed').length ?? 0;
+    const regOpen = leagues?.filter((l) => getLeagueLifecycle(l).isRegOpen).length ?? 0;
+    const live = leagues?.filter((l) => getLeagueLifecycle(l).isLive).length ?? 0;
+    const completed = leagues?.filter((l) => getLeagueLifecycle(l).isCompleted).length ?? 0;
 
     return { all, regOpen, live, completed };
   }, [leagues]);
@@ -110,13 +109,11 @@ export default function ClubLeaguesScreen() {
 
     switch (activeTab) {
       case 'registration_open':
-        return leagues.filter((l) => l.status === 'registration_open');
+        return leagues.filter((l) => getLeagueLifecycle(l).isRegOpen);
       case 'live':
-        return leagues.filter(
-          (l) => l.status === 'in_progress' || l.status === 'playoffs'
-        );
+        return leagues.filter((l) => getLeagueLifecycle(l).isLive);
       case 'completed':
-        return leagues.filter((l) => l.status === 'completed');
+        return leagues.filter((l) => getLeagueLifecycle(l).isCompleted);
       case 'all':
       default:
         return leagues;

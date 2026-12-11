@@ -222,6 +222,34 @@ async def _payment_reconciliation_loop(interval_seconds: int = 60) -> None:
             logger.warning("Periodic payment reconciliation loop error: %s", exc)
 
 
+async def _reconcile_competition_lifecycle_once() -> None:
+    """Catch up overdue tournament & league lifecycle transitions and broadcast updates."""
+    try:
+        from app.services.competition_lifecycle import process_due_competition_lifecycle
+
+        stats = await process_due_competition_lifecycle()
+        if stats.get("tournaments_transitioned") or stats.get("leagues_transitioned"):
+            logger.info(
+                "Competition lifecycle sweep: tournaments=%s leagues=%s",
+                stats.get("tournaments_transitioned", 0),
+                stats.get("leagues_transitioned", 0),
+            )
+    except Exception as exc:
+        logger.warning("Competition lifecycle sweep skipped: %s", exc)
+
+
+async def _competition_lifecycle_loop(interval_seconds: int = 30) -> None:
+    """Periodic background task processing due tournament and league transitions."""
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            await _reconcile_competition_lifecycle_once()
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning("Periodic competition lifecycle loop error: %s", exc)
+
+
 # ─── Lifespan ────────────────────────────────────────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -239,6 +267,7 @@ async def lifespan(app: FastAPI):
     )
     lifecycle_task = None
     reconcile_task = None
+    competition_lifecycle_task = None
     if settings.APP_ENV != "test":
         # Apply database migrations in a worker thread so the async event loop is not blocked
         await asyncio.to_thread(_run_db_migrations)
@@ -255,12 +284,15 @@ async def lifespan(app: FastAPI):
             socket_timeout=settings.REDIS_SOCKET_TIMEOUT_SECONDS,
             on_message=ws_manager.handle_remote_envelope,
         )
+        await _reconcile_competition_lifecycle_once()
         lifecycle_task = asyncio.create_task(_subscription_lifecycle_loop())
         reconcile_interval = max(15, int(getattr(settings, "PAYMENT_RECONCILIATION_INTERVAL_SECONDS", 60) or 60))
         reconcile_task = asyncio.create_task(_payment_reconciliation_loop(reconcile_interval))
+        comp_interval = max(10, int(getattr(settings, "COMPETITION_LIFECYCLE_INTERVAL_SECONDS", 30) or 30))
+        competition_lifecycle_task = asyncio.create_task(_competition_lifecycle_loop(comp_interval))
 
     yield
-    for task in (lifecycle_task, reconcile_task):
+    for task in (lifecycle_task, reconcile_task, competition_lifecycle_task):
         if task is not None:
             task.cancel()
             try:

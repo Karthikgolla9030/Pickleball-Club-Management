@@ -512,6 +512,16 @@ class AnalyticsService:
         club_id: UUID,
     ) -> CompetitionAnalyticsSummary:
         """Compute tournament and league metrics for the club."""
+        try:
+            from app.services.competition_lifecycle import (
+                reconcile_due_leagues,
+                reconcile_due_tournaments,
+            )
+            await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
+            await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
+        except Exception:
+            pass
+
         # Tournaments
         t_map: dict[Any, int] = {}
         try:

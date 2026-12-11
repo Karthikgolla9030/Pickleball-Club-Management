@@ -213,7 +213,7 @@ async def test_role_based_ws_channel_isolation_and_no_leakage(db_session: AsyncS
 
     # 5. Platform Admin receives player.membership.updated sanitized (no amount/payment_id) & zero bookings/payments
     plat_types = [e["type"] for e in ws_platform.events]
-    assert plat_types == ["player.membership.updated"]
+    assert plat_types == ["player.membership.updated", "tournament.published"]
     plat_data = ws_platform.events[0]["data"]
     assert "amount" not in plat_data and "payment_id" not in plat_data
 

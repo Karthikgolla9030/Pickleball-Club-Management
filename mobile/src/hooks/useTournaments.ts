@@ -35,6 +35,12 @@ export function syncTournamentCountInCaches(
     teams_count?: number | null;
     confirmed_players_count?: number | null;
     status?: TournamentStatus | string | null;
+    competition_status?: string | null;
+    competition_status_label?: string | null;
+    registration_status?: string | null;
+    registration_status_label?: string | null;
+    is_registration_open?: boolean;
+    is_postponed?: boolean;
     workflow_state?: string | null;
     workflow_state_label?: string | null;
     configuration_saved?: boolean;
@@ -59,6 +65,24 @@ export function syncTournamentCountInCaches(
     }
     if (patch.status) {
       next.status = patch.status;
+    }
+    if (patch.competition_status !== undefined) {
+      next.competition_status = patch.competition_status;
+    }
+    if (patch.competition_status_label !== undefined) {
+      next.competition_status_label = patch.competition_status_label;
+    }
+    if (patch.registration_status !== undefined) {
+      next.registration_status = patch.registration_status;
+    }
+    if (patch.registration_status_label !== undefined) {
+      next.registration_status_label = patch.registration_status_label;
+    }
+    if (patch.is_registration_open !== undefined) {
+      next.is_registration_open = patch.is_registration_open;
+    }
+    if (patch.is_postponed !== undefined) {
+      next.is_postponed = patch.is_postponed;
     }
     if (patch.workflow_state !== undefined) {
       next.workflow_state = patch.workflow_state;

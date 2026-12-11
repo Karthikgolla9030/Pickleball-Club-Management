@@ -34,6 +34,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { Colors, Radius, Spacing } from '@/theme';
 import type { Tournament } from '@/types';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 
 interface TournamentOptionsMenuModalProps {
   visible: boolean;
@@ -46,19 +47,27 @@ interface TournamentOptionsMenuModalProps {
   onCancelPress?: (tournament: Tournament) => void;
 }
 
-function getStatusBadgeDetails(status?: string) {
-  switch (status?.toLowerCase()) {
+function getStatusBadgeDetails(status?: string, registrationStatus?: string) {
+  const norm = status?.toLowerCase();
+  const normReg = (registrationStatus || '').toLowerCase();
+  if (norm === 'postponed') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'POSTPONED' };
+  }
+  switch (norm) {
     case 'in_progress':
       return { bg: '#D4E5FC', text: '#1D4ED8', label: 'IN PROGRESS' };
     case 'cancelled':
       return { bg: '#FFD8D8', text: '#DC2626', label: 'CANCELLED' };
     case 'completed':
       return { bg: '#5A6F82', text: '#FFFFFF', label: 'COMPLETED' };
-    case 'registration_open':
-    case 'open':
-      return { bg: '#E3F3EA', text: '#18794E', label: 'REGISTRATION OPEN' };
     case 'registration_closed':
       return { bg: '#F1F5F9', text: '#475569', label: 'REGISTRATION CLOSED' };
+    case 'registration_open':
+    case 'open':
+      if (normReg === 'closed') return { bg: '#F1F5F9', text: '#475569', label: 'REGISTRATION CLOSED' };
+      if (normReg === 'not_open') return { bg: '#E0F2FE', text: '#0369A1', label: 'UPCOMING · NOT OPEN' };
+      if (normReg === 'full') return { bg: '#FEF3C7', text: '#B45309', label: 'FULL' };
+      return { bg: '#E3F3EA', text: '#18794E', label: 'REGISTRATION OPEN' };
     case 'draft':
     default:
       return { bg: '#FFF3D6', text: '#B45309', label: 'DRAFT' };
@@ -78,11 +87,14 @@ export function TournamentOptionsMenuModal({
   const insets = useSafeAreaInsets();
   if (!tournament) return null;
 
-  const statusLower = String(tournament.status).toLowerCase();
-  const isDraft = statusLower === 'draft';
-  const isRegOpen = statusLower === 'registration_open' || statusLower === 'open';
-  const isCompleted = statusLower === 'completed';
-  const statusDetails = getStatusBadgeDetails(tournament.status);
+  const lc = getTournamentLifecycle(tournament);
+  const isDraft = lc.isDraft;
+  const isRegOpen = lc.canCloseRegistration && !lc.isCompleted && !lc.isCancelled && !lc.isLive;
+  const isCompleted = lc.isCompleted;
+  const statusDetails = getStatusBadgeDetails(
+    lc.isPostponed ? 'postponed' : lc.isCompleted ? 'completed' : tournament.status,
+    lc.registrationStatus
+  );
 
   return (
     <Modal

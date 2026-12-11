@@ -42,7 +42,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,6 +57,7 @@ from app.repositories.club_player_membership_repository import ClubPlayerMembers
 from app.schemas.league import (
     LeagueCreateRequest,
     LeagueMatchResponse,
+    LeaguePostponeRequest,
     LeagueRegistrationStatusResponse,
     LeagueResponse,
     LeagueScheduleGenerateRequest,
@@ -211,10 +212,25 @@ async def update_league_status(
     elif payload.status == LeagueStatus.CANCELLED:
         return await service.cancel_league(club_id, league_id)
     else:
-        league = await service._get_league_or_404(league_id, club_id=club_id)
-        league = await service.league_repo.update_league(league, status=payload.status)
-        await db.commit()
-        return await service.get_league(club_id, league_id)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Direct status override to '{payload.status.value}' is not permitted; use dedicated lifecycle actions.",
+        )
+
+
+@club_league_router.post(
+    "/{league_id}/postpone",
+    response_model=LeagueResponse,
+    summary="Postpone league schedule",
+)
+async def postpone_league(
+    club_id: uuid.UUID,
+    league_id: uuid.UUID,
+    payload: LeaguePostponeRequest,
+    db: AsyncSession = Depends(get_db),
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
+) -> LeagueResponse:
+    return await LeagueService(db).postpone_league(club_id, league_id, payload)
 
 
 @club_league_router.post(

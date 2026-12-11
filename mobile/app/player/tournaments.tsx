@@ -60,6 +60,7 @@ import {
 import { useAuth, useClubDiscovery, usePlayerTournaments, useTournamentFavorites } from '@/hooks';
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import type { TournamentDiscoveryItem, TournamentFormat } from '@/types';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 
 type StatusTabKey = 'all' | 'registration_open' | 'live' | 'completed';
 
@@ -120,41 +121,16 @@ export default function PlayerTournamentsScreen() {
     let totalPublished = 0;
 
     tournaments.forEach((t) => {
+      const lc = getTournamentLifecycle(t);
       // Draft tournaments must NEVER be visible or counted on player side
-      if (t.status === 'draft') return;
+      if (lc.isDraft) return;
       totalPublished++;
 
-      const now = new Date();
-      const regOpenAt = t.registration_open_at ? new Date(t.registration_open_at) : null;
-      const regCloseAt = t.registration_close_at ? new Date(t.registration_close_at) : null;
-
-      const isCancelled = t.status === 'cancelled';
-      const isLive = t.status === 'in_progress';
-      const isCompleted = t.status === 'completed';
-      const isRegClosed = t.status === 'registration_closed';
-
-      const isUpcoming =
-        !isCancelled &&
-        !isCompleted &&
-        !isLive &&
-        !isRegClosed &&
-        ((regOpenAt ? regOpenAt > now : false) ||
-          (!t.is_registration_open && t.status !== 'registration_open'));
-
-      const isRegOpen =
-        !isCancelled &&
-        !isCompleted &&
-        !isLive &&
-        !isRegClosed &&
-        !isUpcoming &&
-        (t.status === 'registration_open' || t.is_registration_open) &&
-        (regCloseAt ? regCloseAt >= now : true);
-
-      if (isCompleted && !isCancelled) {
+      if (lc.isCompleted && !lc.isCancelled) {
         completed++;
-      } else if (isLive && !isCancelled) {
+      } else if (lc.isLive && !lc.isCancelled) {
         live++;
-      } else if (isRegOpen && !isCancelled) {
+      } else if (lc.isRegOpen && !lc.isCancelled) {
         regOpen++;
       }
     });
@@ -189,42 +165,17 @@ export default function PlayerTournamentsScreen() {
   // Filter tournaments list
   const filteredTournaments = useMemo(() => {
     const results = tournaments.filter((t) => {
+      const lc = getTournamentLifecycle(t);
       // Draft tournaments are strictly forbidden on player side
-      if (t.status === 'draft') return false;
-
-      const now = new Date();
-      const regOpenAt = t.registration_open_at ? new Date(t.registration_open_at) : null;
-      const regCloseAt = t.registration_close_at ? new Date(t.registration_close_at) : null;
-
-      const isCancelled = t.status === 'cancelled';
-      const isLive = t.status === 'in_progress';
-      const isCompleted = t.status === 'completed';
-      const isRegClosed = t.status === 'registration_closed';
-
-      const isUpcoming =
-        !isCancelled &&
-        !isCompleted &&
-        !isLive &&
-        !isRegClosed &&
-        ((regOpenAt ? regOpenAt > now : false) ||
-          (!t.is_registration_open && t.status !== 'registration_open'));
-
-      const isRegOpen =
-        !isCancelled &&
-        !isCompleted &&
-        !isLive &&
-        !isRegClosed &&
-        !isUpcoming &&
-        (t.status === 'registration_open' || t.is_registration_open) &&
-        (regCloseAt ? regCloseAt >= now : true);
+      if (lc.isDraft) return false;
 
       // 1. Status Tab filter
       if (activeTab === 'registration_open') {
-        if (!isRegOpen) return false;
+        if (!lc.isRegOpen) return false;
       } else if (activeTab === 'live') {
-        if (!isLive) return false;
+        if (!lc.isLive) return false;
       } else if (activeTab === 'completed') {
-        if (!isCompleted || isCancelled) return false;
+        if (!lc.isCompleted || lc.isCancelled) return false;
       }
 
       // 2. Format filter
@@ -558,13 +509,10 @@ export default function PlayerTournamentsScreen() {
         }
         renderItem={({ item, index }) => {
           const handleTournamentAction = () => {
-            const isLive = item.status === 'in_progress';
-            const isCompleted = item.status === 'completed';
-            const isCancelled = item.status === 'cancelled';
-            const isRegClosed = item.status === 'registration_closed';
+            const lc = getTournamentLifecycle(item);
 
             // 1. Live or completed tournaments always navigate to the tournament details screen
-            if (isLive || isCompleted) {
+            if (lc.isLive || lc.isCompleted) {
               router.push({
                 pathname: '/player/tournament-details' as any,
                 params: { id: item.id },
@@ -573,7 +521,7 @@ export default function PlayerTournamentsScreen() {
             }
 
             // 2. If tournament is cancelled, inform the player
-            if (isCancelled) {
+            if (lc.isCancelled) {
               Alert.alert(
                 'Tournament Cancelled',
                 `"${item.name}" was cancelled by the tournament organizers.`
@@ -588,24 +536,26 @@ export default function PlayerTournamentsScreen() {
               return;
             }
 
-            // 4. If registration is closed and player did not register
-            if (isRegClosed) {
+            // 4. If registration is closed or tournament is full
+            if (lc.isRegClosed || lc.isFull) {
               Alert.alert(
-                'Registration Closed',
-                'Registration for this tournament has closed. Draw and match schedules are being prepared. Check back when the tournament goes live!'
+                lc.isFull ? 'Tournament Full' : 'Registration Closed',
+                lc.isFull
+                  ? 'This tournament has reached maximum capacity.'
+                  : 'Registration for this tournament has closed. Check back when the tournament goes live!'
               );
               return;
             }
 
             // 5. If registration is open, open the 3-step registration flow.
-            if (item.status === 'registration_open' || item.is_registration_open) {
+            if (lc.canRegister) {
               setRegisteringTournament(item);
               return;
             }
 
-            // 6. Upcoming tournament
+            // 6. Upcoming / postponed tournament before opening window
             Alert.alert(
-              'Registration Opens Soon',
+              lc.isPostponed ? 'Tournament Postponed' : 'Registration Opens Soon',
               item.registration_open_at
                 ? `Registration opens on ${new Date(item.registration_open_at).toLocaleDateString(undefined, {
                     weekday: 'short',

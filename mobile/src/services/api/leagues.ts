@@ -95,6 +95,21 @@ export const leagueApi = {
     return apiClient.post<LeagueSummary>(`${clubLeagueBase(clubId)}/${leagueId}/cancel`, {});
   },
 
+  postponeLeague(
+    clubId: string,
+    leagueId: string,
+    payload: {
+      start_date: string;
+      end_date?: string | null;
+      registration_open_at?: string | null;
+      registration_close_at?: string | null;
+      reason?: string | null;
+      reopen_registration?: boolean;
+    }
+  ): Promise<LeagueSummary> {
+    return apiClient.post<LeagueSummary>(`${clubLeagueBase(clubId)}/${leagueId}/postpone`, payload);
+  },
+
   // ─── Teams (Staff) ──────────────────────────────────────────────────────────
 
   listTeams(clubId: string, leagueId: string): Promise<LeagueTeam[]> {

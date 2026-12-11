@@ -81,6 +81,7 @@ import {
 } from '@/hooks';
 import { useDrawerStore } from '@/navigation';
 import { formatCurrency, resolveMediaUrl } from '@/utils';
+import { getLeagueLifecycle, getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import { getTournamentRegistrationMetrics } from '@/utils/tournamentCapacity';
 
 export default function ClubHomeScreen() {
@@ -149,12 +150,17 @@ export default function ClubHomeScreen() {
   // TD-specific featured competition & metrics
   const featuredCompetition = useMemo(() => {
     if (!isTournamentDirector) return null;
-    const priorityStatuses = ['in_progress', 'registration_open', 'registration_closed', 'draft'];
-    const sorted = [...tdTournaments].sort((a, b) => {
-      const aRank = priorityStatuses.indexOf(a.status);
-      const bRank = priorityStatuses.indexOf(b.status);
-      return (aRank === -1 ? 99 : aRank) - (bRank === -1 ? 99 : bRank);
-    });
+    const rankOf = (t: (typeof tdTournaments)[number]) => {
+      const lc = getTournamentLifecycle(t);
+      if (lc.isLive) return 0;
+      if (lc.isRegOpen) return 1;
+      if (lc.isPostponed) return 2;
+      if (lc.isUpcoming) return 3;
+      if (lc.isDraft) return 4;
+      if (lc.isCompleted) return 5;
+      return 6;
+    };
+    const sorted = [...tdTournaments].sort((a, b) => rankOf(a) - rankOf(b));
     const first = sorted[0];
     if (!first) return null;
 
@@ -165,16 +171,11 @@ export default function ClubHomeScreen() {
     else if (first.format === 'round_robin') route = `/club-portal/round-robin?tournamentId=${first.id}`;
     else route = `/club-portal/tournament-details?tournamentId=${first.id}`;
 
+    const firstLc = getTournamentLifecycle(first);
     const statusLabel =
-      first.status === 'in_progress'
-        ? 'In Progress'
-        : first.status === 'registration_open'
-          ? 'Registration Open'
-          : first.status === 'registration_closed'
-            ? 'Registration Closed'
-            : first.status === 'completed'
-              ? 'Completed'
-              : 'Draft';
+      firstLc.isCompleted || firstLc.isCancelled || firstLc.isLive || firstLc.isPostponed || firstLc.isDraft
+        ? firstLc.competitionLabel
+        : firstLc.registrationLabel;
 
     const regMetrics = getTournamentRegistrationMetrics(first);
     const participantsLabel = regMetrics.maxCount != null
@@ -194,13 +195,11 @@ export default function ClubHomeScreen() {
     };
   }, [isTournamentDirector, tdTournaments]);
 
-  const tdLiveTournamentsCount = tdTournaments.filter((t) => t.status === 'in_progress').length;
+  const tdLiveTournamentsCount = tdTournaments.filter((t) => getTournamentLifecycle(t).isLive).length;
   const tdOpenRegCount =
-    tdTournaments.filter((t) => t.status === 'registration_open').length +
-    tdLeagues.filter((l) => l.status === 'registration_open').length;
-  const tdLiveLeaguesCount = tdLeagues.filter(
-    (l) => l.status === 'in_progress' || l.status === 'playoffs'
-  ).length;
+    tdTournaments.filter((t) => getTournamentLifecycle(t).isRegOpen).length +
+    tdLeagues.filter((l) => getLeagueLifecycle(l).isRegOpen).length;
+  const tdLiveLeaguesCount = tdLeagues.filter((l) => getLeagueLifecycle(l).isLive).length;
 
   // Compute counts directly from server-aggregated dashboard data
   const totalPlayers = dashboard?.memberships?.total_players ?? 0;

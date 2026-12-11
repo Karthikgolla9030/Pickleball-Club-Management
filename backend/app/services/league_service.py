@@ -46,6 +46,7 @@ from app.services.tournament_service import _validate_individual_skill_rating
 from app.schemas.league import (
     LeagueCreateRequest,
     LeagueMatchResponse,
+    LeaguePostponeRequest,
     LeagueRegistrationStatusResponse,
     LeagueResponse,
     LeagueSnapshotResponse,
@@ -69,6 +70,13 @@ from app.services.competition.league_engine import (
     LeagueStandingRow,
 )
 from app.services.competition.score_validator import ScoreValidationError, validate_score
+from app.services.competition_lifecycle import (
+    compute_league_lifecycle,
+    normalize_utc,
+    reconcile_due_leagues,
+    resolve_boundary_instant,
+    resolve_club_timezone,
+)
 
 
 def _merge_league_skill_config(
@@ -368,6 +376,9 @@ class LeagueService:
         teams_count: int | None = None,
         total_matches: int = 0,
         completed_matches: int = 0,
+        unfinished_matches: int | None = None,
+        reg_total_matches: int = 0,
+        playoff_total_matches: int = 0,
         is_registered: bool = False,
         my_team_id: uuid.UUID | None = None,
         my_team_name: str | None = None,
@@ -398,6 +409,27 @@ class LeagueService:
             from app.services.platform_banner_service import resolve_platform_default
             resolved_banner = resolve_platform_default("default_league_banner")
 
+        eff_unfinished = (
+            unfinished_matches
+            if unfinished_matches is not None
+            else max(0, total_matches - completed_matches)
+        )
+        playoffs_pending = bool(
+            (league.playoff_team_count or 0) > 0
+            and reg_total_matches > 0
+            and playoff_total_matches == 0
+        )
+        lc = compute_league_lifecycle(
+            league,
+            teams_count=teams_count,
+            total_matches=total_matches,
+            completed_matches=completed_matches,
+            unfinished_matches=eff_unfinished,
+            playoffs_pending=playoffs_pending,
+            club_timezone=club.timezone if club else None,
+        )
+        resolved_status = LeagueStatus(lc.persisted_status)
+
         skill_mode, skill_str, min_s, max_s, _, _, _, _ = _extract_league_skill_config(league)
         return LeagueResponse(
             id=league.id,
@@ -408,8 +440,21 @@ class LeagueService:
             description=league.description,
             banner_image_url=league.banner_image_url,
             resolved_banner_url=resolved_banner,
-            status=league.status,
-            status_display=league.status.display_label,
+            status=resolved_status,
+            status_display=resolved_status.display_label,
+            competition_status=lc.competition_status,
+            competition_status_label=lc.competition_status_label,
+            registration_status=lc.registration_status,
+            registration_status_label=lc.registration_status_label,
+            is_registration_open=lc.is_registration_open,
+            is_postponed=lc.is_postponed,
+            postponed_reason=getattr(league, "postponed_reason", None),
+            can_register=lc.can_register,
+            can_close_registration=lc.can_close_registration,
+            can_reopen_registration=lc.can_reopen_registration,
+            is_finalized=lc.is_finalized,
+            has_unfinished_matches=lc.has_unfinished_matches,
+            club_timezone=lc.club_timezone,
             number_of_weeks=league.number_of_weeks,
             current_week=league.current_week,
             team_size=league.team_size,
@@ -445,6 +490,10 @@ class LeagueService:
         current_user: User | None = None,
         allow_public_discovery: bool = False,
     ) -> LeagueResponse:
+        try:
+            await reconcile_due_leagues(self.db, league_ids=[league_id], emit_events=True)
+        except Exception:
+            pass
         league = await self.league_repo.get_league(league_id, club_id=club_id)
         if not league:
             raise HTTPException(
@@ -523,12 +572,19 @@ class LeagueService:
             league,
             total_matches=m_counts.get("total", 0),
             completed_matches=m_counts.get("completed", 0),
+            unfinished_matches=m_counts.get("unfinished", 0),
+            reg_total_matches=m_counts.get("reg_total", 0),
+            playoff_total_matches=m_counts.get("playoff_total", 0),
             is_registered=is_reg,
             my_team_id=my_tid,
             my_team_name=my_tname,
         )
 
     async def list_club_leagues(self, club_id: uuid.UUID) -> list[LeagueResponse]:
+        try:
+            await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
+        except Exception:
+            pass
         leagues = await self.league_repo.list_leagues_by_club(club_id)
         l_ids = [l.id for l in leagues]
         counts = await self.league_repo.get_team_counts_for_leagues(l_ids)
@@ -539,6 +595,9 @@ class LeagueService:
                 teams_count=counts.get(l.id, 0),
                 total_matches=m_counts.get(l.id, {}).get("total", 0),
                 completed_matches=m_counts.get(l.id, {}).get("completed", 0),
+                unfinished_matches=m_counts.get(l.id, {}).get("unfinished", 0),
+                reg_total_matches=m_counts.get(l.id, {}).get("reg_total", 0),
+                playoff_total_matches=m_counts.get(l.id, {}).get("playoff_total", 0),
             )
             for l in leagues
         ]
@@ -574,6 +633,11 @@ class LeagueService:
             if club_id and club_id not in active_club_ids:
                 return []
 
+        try:
+            await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
+        except Exception:
+            pass
+
         leagues = await self.league_repo.list_public_leagues(
             club_id=club_id,
             search=search,
@@ -597,12 +661,40 @@ class LeagueService:
                 teams_count=counts.get(l.id, 0),
                 total_matches=m_counts.get(l.id, {}).get("total", 0),
                 completed_matches=m_counts.get(l.id, {}).get("completed", 0),
+                unfinished_matches=m_counts.get(l.id, {}).get("unfinished", 0),
+                reg_total_matches=m_counts.get(l.id, {}).get("reg_total", 0),
+                playoff_total_matches=m_counts.get(l.id, {}).get("playoff_total", 0),
                 is_registered=l.id in user_teams,
                 my_team_id=user_teams[l.id].id if l.id in user_teams else None,
                 my_team_name=user_teams[l.id].name if l.id in user_teams else None,
             )
             for l in leagues
         ]
+
+    async def _dispatch_league_lifecycle_event(
+        self,
+        league_resp: LeagueResponse,
+        *,
+        extra_event_type: EventType | None = None,
+    ) -> None:
+        event_data = serialize_for_event({
+            "id": str(league_resp.id),
+            "league_id": str(league_resp.id),
+            "club_id": str(league_resp.club_id),
+            "name": league_resp.name,
+            "status": league_resp.status.value,
+            "competition_status": league_resp.competition_status,
+            "competition_status_label": league_resp.competition_status_label,
+            "registration_status": league_resp.registration_status,
+            "registration_status_label": league_resp.registration_status_label,
+            "is_registration_open": league_resp.is_registration_open,
+            "is_postponed": league_resp.is_postponed,
+            "is_finalized": league_resp.is_finalized,
+            "teams_count": league_resp.teams_count,
+        })
+        if extra_event_type is not None:
+            await dispatch_event(extra_event_type, data=event_data, club_id=league_resp.club_id)
+        await dispatch_event(EventType.LEAGUE_UPDATED, data=event_data, club_id=league_resp.club_id)
 
     async def update_league(
         self,
@@ -611,7 +703,41 @@ class LeagueService:
         payload: LeagueUpdateRequest,
     ) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
-        self._assert_status(league, [LeagueStatus.DRAFT, LeagueStatus.REGISTRATION_OPEN], "update league")
+        lc_now = compute_league_lifecycle(
+            league,
+            club_timezone=getattr(getattr(league, "club", None), "timezone", None),
+        )
+        if lc_now.competition_status in ("completed", "cancelled", "in_progress") or league.status in (
+            LeagueStatus.IN_PROGRESS,
+            LeagueStatus.PLAYOFFS,
+            LeagueStatus.COMPLETED,
+            LeagueStatus.CANCELLED,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot update league when competition status is '{lc_now.competition_status}'.",
+            )
+        self._assert_status(
+            league,
+            [LeagueStatus.DRAFT, LeagueStatus.REGISTRATION_OPEN, LeagueStatus.REGISTRATION_CLOSED],
+            "update league",
+        )
+
+        # Partial date consistency validation
+        new_reg_open = normalize_utc(
+            payload.registration_open_at if payload.registration_open_at is not None else league.registration_open_at
+        )
+        new_reg_close = normalize_utc(
+            payload.registration_close_at if payload.registration_close_at is not None else league.registration_close_at
+        )
+        new_start = normalize_utc(payload.start_date if payload.start_date is not None else league.start_date)
+        new_end = normalize_utc(payload.end_date if payload.end_date is not None else league.end_date)
+        if new_reg_open and new_reg_close and new_reg_open > new_reg_close:
+            raise HTTPException(status_code=400, detail="registration_open_at must be before or equal to registration_close_at.")
+        if new_reg_close and new_start and new_reg_close > new_start:
+            raise HTTPException(status_code=400, detail="registration_close_at must be before or equal to start_date.")
+        if new_start and new_end and new_start > new_end:
+            raise HTTPException(status_code=400, detail="start_date must be before or equal to end_date.")
 
         updates: dict[str, Any] = {}
         if payload.name is not None:
@@ -682,26 +808,20 @@ class LeagueService:
 
         league = await self.league_repo.update_league(league, **updates)
         await self.db.commit()
-
+        resp = await self.get_league(club_id, league_id)
         try:
-            await dispatch_event(
-                EventType.LEAGUE_UPDATED,
-                data=serialize_for_event({
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "club_id": str(club_id),
-                    "status": league.status.value,
-                }),
-                club_id=club_id,
-            )
+            await self._dispatch_league_lifecycle_event(resp)
         except Exception:
             pass
-
-        return await self.get_league(club_id, league_id)
+        return resp
 
     async def open_registration(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
-        self._assert_status(league, [LeagueStatus.DRAFT], "open registration")
+        self._assert_status(
+            league,
+            [LeagueStatus.DRAFT, LeagueStatus.REGISTRATION_CLOSED],
+            "open registration",
+        )
         if not league.name or not league.name.strip():
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="League name is required before opening registration.")
         if (league.number_of_weeks or 0) < 2:
@@ -709,46 +829,82 @@ class LeagueService:
         if (league.max_teams or 0) < 2:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="League must allow at least 2 teams before opening registration.")
 
-        league = await self.league_repo.update_league(league, status=LeagueStatus.REGISTRATION_OPEN)
-        await self.db.commit()
+        now = datetime.now(timezone.utc)
+        club_tz, _ = resolve_club_timezone(getattr(league, "club", None))
+        reg_close_dt = resolve_boundary_instant(
+            league.registration_close_at, club_tz, end_of_day_if_date_only=True
+        )
+        start_dt = resolve_boundary_instant(
+            league.start_date, club_tz, end_of_day_if_date_only=False
+        )
+        end_dt = resolve_boundary_instant(
+            league.end_date, club_tz, end_of_day_if_date_only=True
+        )
+        if end_dt is not None and end_dt <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot open registration: league end date has already passed.",
+            )
+        if start_dt is not None and start_dt <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot open registration: league has already started.",
+            )
+        if reg_close_dt is not None and reg_close_dt <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot open registration: registration deadline has already passed.",
+            )
 
+        was_draft = league.status == LeagueStatus.DRAFT
+        if league.status == LeagueStatus.REGISTRATION_CLOSED:
+            completed_matches = await self.league_repo.count_completed_league_matches(league_id)
+            if completed_matches > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: league match results have already been recorded.",
+                )
+            teams_count = await self.league_repo.count_teams_by_league(league_id)
+            if league.max_teams is not None and teams_count >= league.max_teams:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: league has already reached full capacity.",
+                )
+
+        league = await self.league_repo.update_league(
+            league,
+            status=LeagueStatus.REGISTRATION_OPEN,
+            registration_closed_manually=False,
+        )
+        await self.db.commit()
+        resp = await self.get_league(club_id, league_id)
         try:
-            await dispatch_event(
-                EventType.LEAGUE_UPDATED,
-                data=serialize_for_event({
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "club_id": str(club_id),
-                    "status": LeagueStatus.REGISTRATION_OPEN.value,
-                }),
-                club_id=club_id,
+            await self._dispatch_league_lifecycle_event(
+                resp,
+                extra_event_type=EventType.LEAGUE_PUBLISHED if was_draft else None,
             )
         except Exception:
             pass
-
-        return await self.get_league(club_id, league_id)
+        return resp
 
     async def close_registration(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
         self._assert_status(league, [LeagueStatus.REGISTRATION_OPEN], "close registration")
-        league = await self.league_repo.update_league(league, status=LeagueStatus.REGISTRATION_CLOSED)
+        league = await self.league_repo.update_league(
+            league,
+            status=LeagueStatus.REGISTRATION_CLOSED,
+            registration_closed_manually=True,
+        )
         await self.db.commit()
-
+        resp = await self.get_league(club_id, league_id)
         try:
-            await dispatch_event(
-                EventType.LEAGUE_UPDATED,
-                data=serialize_for_event({
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "club_id": str(club_id),
-                    "status": LeagueStatus.REGISTRATION_CLOSED.value,
-                }),
-                club_id=club_id,
+            await self._dispatch_league_lifecycle_event(
+                resp,
+                extra_event_type=EventType.LEAGUE_REGISTRATION_CLOSED,
             )
         except Exception:
             pass
-
-        return await self.get_league(club_id, league_id)
+        return resp
 
     async def start_league(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
@@ -770,14 +926,13 @@ class LeagueService:
                 detail="Cannot start league: regular season schedule has not been generated yet. Please generate schedule first.",
             )
 
-        # Advance league status to IN_PROGRESS, current_week to 1
         await self.league_repo.update_league(
             league,
             status=LeagueStatus.IN_PROGRESS,
             current_week=1,
+            is_postponed=False,
         )
 
-        # Transition Week 1 to IN_PROGRESS if pending
         week1 = await self.league_repo.get_league_week_by_number(league_id, 1)
         if week1 and week1.status == LeagueWeekStatus.PENDING:
             await self.league_repo.update_league_week(
@@ -786,22 +941,15 @@ class LeagueService:
             )
 
         await self.db.commit()
-
+        resp = await self.get_league(club_id, league_id)
         try:
-            await dispatch_event(
-                EventType.LEAGUE_UPDATED,
-                data=serialize_for_event({
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "club_id": str(club_id),
-                    "status": LeagueStatus.IN_PROGRESS.value,
-                }),
-                club_id=club_id,
+            await self._dispatch_league_lifecycle_event(
+                resp,
+                extra_event_type=EventType.LEAGUE_STARTED,
             )
         except Exception:
             pass
-
-        return await self.get_league(club_id, league_id)
+        return resp
 
     async def complete_league(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
@@ -855,6 +1003,7 @@ class LeagueService:
             league,
             status=LeagueStatus.COMPLETED,
             champion_team_id=champion_id,
+            is_postponed=False,
         )
 
         # Mark all league weeks as completed
@@ -864,22 +1013,15 @@ class LeagueService:
                 await self.league_repo.update_league_week(w, status=LeagueWeekStatus.COMPLETED)
 
         await self.db.commit()
-
+        resp = await self.get_league(club_id, league_id)
         try:
-            await dispatch_event(
-                EventType.LEAGUE_UPDATED,
-                data=serialize_for_event({
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "club_id": str(club_id),
-                    "status": LeagueStatus.COMPLETED.value,
-                }),
-                club_id=club_id,
+            await self._dispatch_league_lifecycle_event(
+                resp,
+                extra_event_type=EventType.LEAGUE_COMPLETED,
             )
         except Exception:
             pass
-
-        return await self.get_league(club_id, league_id)
+        return resp
 
     async def cancel_league(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
@@ -888,7 +1030,9 @@ class LeagueService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot cancel a league that is already {league.status.value}.",
             )
-        league = await self.league_repo.update_league(league, status=LeagueStatus.CANCELLED)
+        league = await self.league_repo.update_league(
+            league, status=LeagueStatus.CANCELLED, is_postponed=False
+        )
 
         # Refund all canonical payments for this league
         from sqlalchemy import select
@@ -912,22 +1056,125 @@ class LeagueService:
         await self.db.flush()
 
         await self.db.commit()
-
+        resp = await self.get_league(club_id, league_id)
         try:
-            await dispatch_event(
-                EventType.LEAGUE_CANCELLED,
-                data=serialize_for_event({
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "club_id": str(club_id),
-                    "status": LeagueStatus.CANCELLED.value,
-                }),
-                club_id=club_id,
+            await self._dispatch_league_lifecycle_event(
+                resp,
+                extra_event_type=EventType.LEAGUE_CANCELLED,
             )
         except Exception:
             pass
+        return resp
 
-        return await self.get_league(club_id, league_id)
+    async def postpone_league(
+        self,
+        club_id: uuid.UUID,
+        league_id: uuid.UUID,
+        payload: LeaguePostponeRequest,
+    ) -> LeagueResponse:
+        """Postpone a league to a revised schedule without falsely auto-completing on old dates."""
+        league = await self._get_league_or_404(league_id, club_id=club_id)
+        if league.status in (LeagueStatus.COMPLETED, LeagueStatus.CANCELLED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot postpone a league in '{league.status.value}' state.",
+            )
+
+        now = datetime.now(timezone.utc)
+        new_start = normalize_utc(payload.start_date)
+        new_end = normalize_utc(payload.end_date) if payload.end_date is not None else normalize_utc(league.end_date)
+        new_reg_open = (
+            normalize_utc(payload.registration_open_at)
+            if payload.registration_open_at is not None
+            else normalize_utc(league.registration_open_at)
+        )
+        new_reg_close = (
+            normalize_utc(payload.registration_close_at)
+            if payload.registration_close_at is not None
+            else normalize_utc(league.registration_close_at)
+        )
+        assert new_start is not None
+
+        if new_end is not None and new_start > new_end:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Revised start_date must be before or equal to end_date.",
+            )
+        club_tz, _ = resolve_club_timezone(getattr(league, "club", None))
+        resolved_start = resolve_boundary_instant(new_start, club_tz, end_of_day_if_date_only=False)
+        resolved_end = (
+            resolve_boundary_instant(new_end, club_tz, end_of_day_if_date_only=True)
+            if new_end is not None
+            else None
+        )
+        if resolved_start and resolved_start <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Revised start_date must be in the future when postponing.",
+            )
+        if resolved_end and resolved_end <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Revised end_date must be in the future.",
+            )
+        if new_reg_open and new_reg_close and new_reg_open > new_reg_close:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="registration_open_at must be before or equal to registration_close_at.",
+            )
+        if new_reg_close and new_reg_close > new_start:
+            new_reg_close = new_start
+
+        next_status = league.status
+        next_manual_close = league.registration_closed_manually
+        if payload.reopen_registration:
+            completed_matches = await self.league_repo.count_completed_league_matches(league_id)
+            if completed_matches > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration when match results have already been recorded.",
+                )
+            resolved_reg_close = resolve_boundary_instant(
+                new_reg_close, club_tz, end_of_day_if_date_only=True
+            )
+            if resolved_reg_close and resolved_reg_close <= now:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: revised registration_close_at must be in the future.",
+                )
+            teams_count = await self.league_repo.count_teams_by_league(league_id)
+            if league.max_teams is not None and teams_count >= league.max_teams:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: league has reached full capacity.",
+                )
+            next_status = LeagueStatus.REGISTRATION_OPEN
+            next_manual_close = False
+        elif league.status in (LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS):
+            next_status = LeagueStatus.REGISTRATION_CLOSED
+
+        await self.league_repo.update_league(
+            league,
+            status=next_status,
+            start_date=new_start,
+            end_date=new_end,
+            registration_open_at=new_reg_open,
+            registration_close_at=new_reg_close,
+            is_postponed=True,
+            postponed_reason=(payload.reason.strip() if payload.reason and payload.reason.strip() else None),
+            postponed_at=now,
+            registration_closed_manually=next_manual_close,
+        )
+        await self.db.commit()
+        resp = await self.get_league(club_id, league_id)
+        try:
+            await self._dispatch_league_lifecycle_event(
+                resp,
+                extra_event_type=EventType.LEAGUE_POSTPONED,
+            )
+        except Exception:
+            pass
+        return resp
 
     # ─── Team Management ──────────────────────────────────────────────────────
 
@@ -1651,17 +1898,32 @@ class LeagueService:
 
         await self.db.commit()
         try:
+            score_evt_payload = {
+                "id": str(league_id),
+                "league_id": str(league_id),
+                "match_id": str(match_id),
+                "club_id": str(club_id),
+                "score_a": score_a,
+                "score_b": score_b,
+                "status": league.status.value,
+                "competition_status": "completed" if league.status == LeagueStatus.COMPLETED else "in_progress",
+                "registration_status": "closed" if league.status in (LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS, LeagueStatus.COMPLETED) else None,
+                "is_registration_open": False if league.status in (LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS, LeagueStatus.COMPLETED) else None,
+            }
             await dispatch_event(
                 event_type=EventType.LEAGUE_STANDINGS_UPDATED,
-                data={
-                    "id": str(league_id),
-                    "league_id": str(league_id),
-                    "match_id": str(match_id),
-                    "club_id": str(club_id),
-                    "score_a": score_a,
-                    "score_b": score_b,
-                    "status": league.status.value,
-                },
+                data=score_evt_payload,
+                club_id=club_id,
+            )
+            if league.status == LeagueStatus.COMPLETED:
+                await dispatch_event(
+                    event_type=EventType.LEAGUE_COMPLETED,
+                    data=score_evt_payload,
+                    club_id=club_id,
+                )
+            await dispatch_event(
+                event_type=EventType.LEAGUE_UPDATED,
+                data=score_evt_payload,
                 club_id=club_id,
             )
         except Exception:
@@ -1796,7 +2058,7 @@ class LeagueService:
         all_reg_matches = await self.league_repo.list_league_matches(
             league.id, stage=MatchStage.REGULAR_SEASON
         )
-        if all_reg_matches and all(m.status == MatchStatus.COMPLETED for m in all_reg_matches):
+        if (league.playoff_team_count or 0) >= 2 and all_reg_matches and all(m.status == MatchStatus.COMPLETED for m in all_reg_matches):
             # Auto-transition to playoffs!
             await self._generate_playoffs_internal(league)
 
@@ -2242,10 +2504,30 @@ class LeagueService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Club not found or inactive.",
             )
-        self._assert_status(league, [LeagueStatus.REGISTRATION_OPEN], "register for league")
+        now = datetime.now(timezone.utc)
+        current_teams = await self.league_repo.count_teams_by_league(league_id)
+        lc = compute_league_lifecycle(
+            league,
+            teams_count=current_teams,
+            club_timezone=club.timezone if club else None,
+            now=now,
+        )
+        if lc.competition_status == "cancelled":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This league has been cancelled.")
+        if lc.competition_status == "completed":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This league has already completed.")
+        if lc.competition_status == "in_progress":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Registration closed because league has already started.")
+        if lc.competition_status == "draft":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Registration for this league is not open.")
+        if lc.registration_status == "not_open":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Registration for this league is not open yet.")
+        if lc.registration_status == "full":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="League has reached maximum team capacity.")
+        if lc.registration_status != "open":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Registration for this league has closed.")
 
         # 1. Caller must have an active, non-expired player membership in this club
-        now = datetime.now(timezone.utc)
         caller_pm = await self.member_repo.get_by_user_and_club(
             user_id=user.id,
             club_id=league.club_id,
@@ -2264,25 +2546,6 @@ class LeagueService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="You must have an active player membership in this club to register.",
             )
-
-        # 1b. Validate registration dates and capacity
-        if league.registration_open_at and now < league.registration_open_at:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Registration for this league is not open yet.",
-            )
-        if league.registration_close_at and now > league.registration_close_at:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Registration for this league has closed.",
-            )
-        if league.max_teams:
-            current_teams = await self.league_repo.count_teams_by_league(league_id)
-            if current_teams >= league.max_teams:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="League has reached maximum team capacity.",
-                )
 
         # 2. Check caller not already registered
         caller_existing_team = await self.league_repo.find_player_team_in_league(
@@ -2863,7 +3126,27 @@ class LeagueService:
             for k in ("team_name", "partner_membership_id", "partner_name", "skill_rating", "partner_skill_rating")
         ):
             league = await self._get_league_or_404(league_id)
-            self._assert_status(league, [LeagueStatus.REGISTRATION_OPEN], "register for league")
+            current_teams = await self.league_repo.count_teams_by_league(league_id)
+            lc = compute_league_lifecycle(
+                league,
+                teams_count=current_teams,
+                club_timezone=league.club.timezone if getattr(league, "club", None) else None,
+            )
+            if lc.competition_status in ("completed", "cancelled", "in_progress"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Cannot register when league competition is '{lc.competition_status}'.",
+                )
+            if lc.registration_status == "full":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="League has reached maximum team capacity.",
+                )
+            if lc.registration_status != "open":
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"League registration is {lc.registration_status_label.lower()}.",
+                )
             caller_pm = await self.member_repo.get_by_user_and_club(
                 user_id=user.id,
                 club_id=league.club_id,
@@ -2879,13 +3162,6 @@ class LeagueService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"You are already registered for this league in team '{existing_team.name}'.",
                 )
-            if league.max_teams:
-                current_teams = await self.league_repo.count_teams_by_league(league_id)
-                if current_teams >= league.max_teams:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="League has reached maximum team capacity.",
-                    )
             return
 
         payload = build_league_register_payload_from_meta(m)
@@ -3056,7 +3332,15 @@ class LeagueService:
     ) -> dict[str, str]:
         """Allow a registered player to cancel their registration while registration is still open."""
         league = await self._get_league_or_404(league_id)
-        self._assert_status(league, [LeagueStatus.REGISTRATION_OPEN], "cancel registration")
+        lc = compute_league_lifecycle(
+            league,
+            club_timezone=league.club.timezone if getattr(league, "club", None) else None,
+        )
+        if lc.competition_status in ("in_progress", "completed", "cancelled") or lc.registration_status == "closed":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot cancel registration when league status is '{lc.competition_status}' / registration is '{lc.registration_status}'.",
+            )
 
         caller_pm = await self.member_repo.get_by_user_and_club(
             user_id=user.id,

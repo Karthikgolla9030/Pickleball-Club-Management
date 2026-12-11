@@ -41,6 +41,10 @@ class UpcomingActivityItem(BaseModel):
     currency: str = "USD"
     status: str
     status_label: str
+    competition_status: str | None = None
+    competition_status_label: str | None = None
+    registration_status: str | None = None
+    registration_status_label: str | None = None
     format_label: str | None = None
     is_registration_open: bool = False
     is_registered: bool = False

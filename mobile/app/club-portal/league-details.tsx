@@ -76,6 +76,7 @@ import {
   usePermission,
 } from '@/hooks';
 import { Colors, Radius, Spacing, Typography } from '@/theme';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 import {
   type CreateLeagueTeamPayload,
   type LeagueMatch,
@@ -119,10 +120,14 @@ function getStatusBannerConfig(
   status?: string | null,
   endDate?: string | null,
   daysLeftText?: string,
-  regCloseDateStr?: string
+  regCloseDateStr?: string,
+  registrationStatus?: string | null,
+  competitionStatus?: string | null
 ) {
+  const sComp = competitionStatus?.toLowerCase();
+  const sReg = registrationStatus?.toLowerCase();
   const s = status?.toLowerCase();
-  if (s === 'cancelled') {
+  if (sComp === 'cancelled' || s === 'cancelled') {
     return {
       bg: '#FEF2F2',
       border: '#FECACA',
@@ -133,7 +138,7 @@ function getStatusBannerConfig(
       subtext: 'Registration voided',
     };
   }
-  if (s === 'completed') {
+  if (sComp === 'completed' || s === 'completed') {
     return {
       bg: '#F1F5F9',
       border: '#CBD5E1',
@@ -142,17 +147,6 @@ function getStatusBannerConfig(
       subtextCol: '#64748B',
       label: 'Completed',
       subtext: endDate ? `Ended ${formatDate(endDate)}` : 'Season concluded',
-    };
-  }
-  if (s === 'in_progress') {
-    return {
-      bg: '#EFF6FF',
-      border: '#BFDBFE',
-      dot: '#2563EB',
-      text: '#1E40AF',
-      subtextCol: '#1D4ED8',
-      label: 'In Progress',
-      subtext: 'Regular season active',
     };
   }
   if (s === 'playoffs') {
@@ -166,7 +160,29 @@ function getStatusBannerConfig(
       subtext: 'Championship rounds',
     };
   }
-  if (s === 'draft') {
+  if (sComp === 'in_progress' || s === 'in_progress') {
+    return {
+      bg: '#EFF6FF',
+      border: '#BFDBFE',
+      dot: '#2563EB',
+      text: '#1E40AF',
+      subtextCol: '#1D4ED8',
+      label: 'In Progress',
+      subtext: 'Regular season active',
+    };
+  }
+  if (sComp === 'postponed') {
+    return {
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+      dot: '#D97706',
+      text: '#92400E',
+      subtextCol: '#B45309',
+      label: 'Postponed',
+      subtext: 'Revised schedule active',
+    };
+  }
+  if (sComp === 'draft' || s === 'draft') {
     return {
       bg: '#F8FAFC',
       border: '#E2E8F0',
@@ -177,7 +193,29 @@ function getStatusBannerConfig(
       subtext: 'Not published yet',
     };
   }
-  if (s && ['registration_closed', 'closed'].includes(s)) {
+  if (sReg === 'full') {
+    return {
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+      dot: '#D97706',
+      text: '#92400E',
+      subtextCol: '#B45309',
+      label: 'Full',
+      subtext: 'Capacity reached',
+    };
+  }
+  if (sReg === 'not_open') {
+    return {
+      bg: '#E0F2FE',
+      border: '#BAE6FD',
+      dot: '#0284C7',
+      text: '#0369A1',
+      subtextCol: '#0284C7',
+      label: 'Upcoming · Not Open',
+      subtext: 'Registration opens soon',
+    };
+  }
+  if (sReg === 'closed' || (s && ['registration_closed', 'closed'].includes(s))) {
     return {
       bg: '#FFFBEB',
       border: '#FDE68A',
@@ -832,13 +870,14 @@ export default function ClubLeagueDetailsScreen() {
   const hasPlayoffs = (league.playoff_team_count ?? 0) > 0;
   const playoffSpots = league.playoff_team_count || 4;
 
-  const isCancelled = league.status?.toLowerCase() === 'cancelled';
-  const isCompleted = league.status?.toLowerCase() === 'completed';
-  const isInProgress = league.status?.toLowerCase() === 'in_progress';
-  const isPlayoffs = league.status?.toLowerCase() === 'playoffs';
-  const isRegistrationOpen = ['registration_open', 'open'].includes(league.status?.toLowerCase());
-  const isRegistrationClosed = ['registration_closed', 'closed'].includes(league.status?.toLowerCase());
-  const isDraft = league.status?.toLowerCase() === 'draft';
+  const leagueLc = getLeagueLifecycle(league);
+  const isCancelled = leagueLc.isCancelled;
+  const isCompleted = leagueLc.isCompleted;
+  const isInProgress = leagueLc.isLive && !leagueLc.isPlayoffs;
+  const isPlayoffs = leagueLc.isPlayoffs && !leagueLc.isCompleted;
+  const isRegistrationOpen = leagueLc.isRegOpen || leagueLc.isFull;
+  const isRegistrationClosed = !isCompleted && !isCancelled && !leagueLc.isLive && leagueLc.isRegClosed;
+  const isDraft = leagueLc.isDraft;
 
   // Tab definitions (Exact required order: Overview & Rules, Players/Teams, Schedule, Standings, Playoffs, Results)
   const clubTabs: { key: TabKey; label: string }[] = [
@@ -879,7 +918,9 @@ export default function ClubLeagueDetailsScreen() {
     league.status,
     league.end_date,
     daysLeftText,
-    regCloseDateStr
+    regCloseDateStr,
+    leagueLc.registrationStatus,
+    leagueLc.competitionStatus
   );
 
   // Filtered matches for Matches tab
@@ -1021,7 +1062,7 @@ export default function ClubLeagueDetailsScreen() {
           {/* ─── COMPACT MANAGEMENT ACTIONS (OVERVIEW & TEAMS TABS) ─── */}
           {(activeTab === 'overview' || activeTab === 'teams') && canManageLeague && (
             <View style={styles.managementActionsRow}>
-              {league.status === 'registration_open' ? (
+              {leagueLc.canCloseRegistration && !isCompleted && !isCancelled && !isInProgress && !isPlayoffs ? (
                 <TouchableOpacity
                   style={styles.closeRegBtn}
                   onPress={handleConfirmCloseRegistration}
@@ -1030,7 +1071,7 @@ export default function ClubLeagueDetailsScreen() {
                 >
                   <AppText style={styles.closeRegBtnText}>Close Registration</AppText>
                 </TouchableOpacity>
-              ) : league.status === 'draft' ? (
+              ) : isDraft ? (
                 <TouchableOpacity
                   style={styles.closeRegBtn}
                   onPress={handlePublishLeague}
@@ -1039,7 +1080,7 @@ export default function ClubLeagueDetailsScreen() {
                 >
                   <AppText style={styles.closeRegBtnText}>Open Registration</AppText>
                 </TouchableOpacity>
-              ) : league.status === 'registration_closed' ? (
+              ) : isRegistrationClosed && !isCompleted && !isCancelled ? (
                 <TouchableOpacity
                   style={styles.closeRegBtn}
                   onPress={handleConfirmStartLeague}

@@ -45,6 +45,7 @@ import { AppText } from '@/components/AppText';
 import { Shadows } from '@/theme';
 import type { ClubBranding, TournamentDiscoveryItem, TournamentFormat } from '@/types';
 import { getTournamentRegistrationMetrics, parseTournamentConfig } from '@/utils/tournamentCapacity';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import { resolveMediaUrl } from '@/utils';
 import { resolveTournamentBanner, getTournamentBuiltinFallback } from '@/utils/imageResolution';
 import { useClubBranding, usePlatformBanners } from '@/hooks';
@@ -122,40 +123,18 @@ export function PlayerTournamentCard({
   const parsed = useMemo(() => parseTournamentConfig(tournament), [tournament]);
   const entryLabel = parsed?.capacity?.entryLabel ? `${parsed.capacity.entryLabel.toLowerCase()} ` : '';
 
-  // Primary Status Categories
-  const isCancelled = status === 'cancelled';
-  const isCompleted = status === 'completed';
-  const isLive = status === 'in_progress';
-  const isRegClosed = status === 'registration_closed';
-
-  const now = new Date();
-  const regOpenAt = tournament.registration_open_at ? new Date(tournament.registration_open_at) : null;
-  const regCloseAt = tournament.registration_close_at ? new Date(tournament.registration_close_at) : null;
-
-  // Upcoming: Published by club, but opening time is in the future
-  const isUpcoming =
-    !isCancelled &&
-    !isCompleted &&
-    !isLive &&
-    !isRegClosed &&
-    status !== 'draft' &&
-    ((regOpenAt ? regOpenAt > now : false) ||
-      (!tournament.is_registration_open && status !== 'registration_open'));
-
-  // Registration open: Published, registration enabled, opening time reached, deadline not passed
-  const isRegOpen =
-    !isCancelled &&
-    !isCompleted &&
-    !isLive &&
-    !isRegClosed &&
-    !isUpcoming &&
-    (status === 'registration_open' || tournament.is_registration_open) &&
-    (regCloseAt ? regCloseAt >= now : true);
-
+  // Authoritative dual lifecycle status resolved by backend
+  const lc = getTournamentLifecycle(tournament);
   const regMetrics = getTournamentRegistrationMetrics(tournament);
   const maxCap = tournament.max_participants || 16;
   const currentCount = regMetrics.registeredCount;
-  const isFull = maxCap > 0 && currentCount >= maxCap;
+  const isCancelled = lc.isCancelled;
+  const isCompleted = lc.isCompleted;
+  const isLive = lc.isLive;
+  const isRegClosed = lc.isRegClosed && !isCompleted && !isCancelled && !isLive;
+  const isUpcoming = (lc.isUpcoming || lc.isPostponed) && lc.isRegNotOpen;
+  const isRegOpen = lc.isRegOpen || lc.isFull;
+  const isFull = lc.isFull;
 
   const { branding: fetchedClubBranding } = useClubBranding(clubBranding ? null : tournament.club_id);
   const { banners: platformBanners } = usePlatformBanners();
@@ -173,35 +152,11 @@ export function PlayerTournamentCard({
 
   // Status Badge rendered on the top-left of the banner image
   const renderStatusBadge = () => {
-    if (isRegOpen) {
-      return (
-        <View style={styles.statusBadgeRegOpen}>
-          <UserPlus size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.4} />
-          <AppText style={styles.statusBadgeTextWhite}>Registration Open</AppText>
-        </View>
-      );
-    }
-    if (isLive) {
-      return (
-        <View style={styles.statusBadgeLive}>
-          <Radio size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.4} />
-          <AppText style={styles.statusBadgeTextWhite}>Live · In Progress</AppText>
-        </View>
-      );
-    }
     if (isCompleted) {
       return (
         <View style={styles.statusBadgeCompleted}>
           <Trophy size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.2} />
           <AppText style={styles.statusBadgeTextWhite}>Completed</AppText>
-        </View>
-      );
-    }
-    if (isUpcoming) {
-      return (
-        <View style={styles.statusBadgeUpcoming}>
-          <Clock size={11} color="#92400E" style={{ marginRight: 4 }} strokeWidth={2.4} />
-          <AppText style={styles.statusBadgeTextUpcoming}>Upcoming</AppText>
         </View>
       );
     }
@@ -213,11 +168,51 @@ export function PlayerTournamentCard({
         </View>
       );
     }
+    if (isLive) {
+      return (
+        <View style={styles.statusBadgeLive}>
+          <Radio size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.4} />
+          <AppText style={styles.statusBadgeTextWhite}>In Progress</AppText>
+        </View>
+      );
+    }
+    if (lc.isPostponed) {
+      return (
+        <View style={styles.statusBadgeUpcoming}>
+          <Clock size={11} color="#92400E" style={{ marginRight: 4 }} strokeWidth={2.4} />
+          <AppText style={styles.statusBadgeTextUpcoming}>Postponed</AppText>
+        </View>
+      );
+    }
+    if (isRegOpen && !isFull) {
+      return (
+        <View style={styles.statusBadgeRegOpen}>
+          <UserPlus size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.4} />
+          <AppText style={styles.statusBadgeTextWhite}>Registration Open</AppText>
+        </View>
+      );
+    }
+    if (isFull) {
+      return (
+        <View style={styles.statusBadgeUpcoming}>
+          <Lock size={11} color="#92400E" style={{ marginRight: 4 }} strokeWidth={2.4} />
+          <AppText style={styles.statusBadgeTextUpcoming}>Full</AppText>
+        </View>
+      );
+    }
+    if (isUpcoming) {
+      return (
+        <View style={styles.statusBadgeUpcoming}>
+          <Clock size={11} color="#92400E" style={{ marginRight: 4 }} strokeWidth={2.4} />
+          <AppText style={styles.statusBadgeTextUpcoming}>Upcoming · Not Open</AppText>
+        </View>
+      );
+    }
     if (isRegClosed) {
       return (
         <View style={styles.statusBadgeClosed}>
           <Lock size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.4} />
-          <AppText style={styles.statusBadgeTextWhite}>Closed</AppText>
+          <AppText style={styles.statusBadgeTextWhite}>Registration Closed</AppText>
         </View>
       );
     }

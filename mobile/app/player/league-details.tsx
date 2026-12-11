@@ -65,6 +65,7 @@ import {
 import { Colors, Radius, Shadows, Spacing } from '@/theme';
 import type { LeagueMatch, LeagueSummary, LeagueWeek } from '@/types';
 import { formatDate } from '@/utils/formatters';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 import { getCourtDisplayLabel } from '@/utils';
 
 type TabKey = 'overview' | 'players' | 'teams' | 'schedule' | 'standings' | 'playoffs' | 'results';
@@ -179,14 +180,11 @@ export default function PlayerLeagueDetailsScreen() {
   const playersOrTeamsTabKey: TabKey = isSingles ? 'players' : 'teams';
   const playersOrTeamsTabLabel = isSingles ? 'Players' : 'Teams';
 
-  const isLive = league?.status === 'in_progress';
-  const isCompleted = league?.status === 'completed';
-  const isOpenReg =
-    league?.status === 'registration_open' ||
-    league?.registration_status === 'open';
-  const isClosedReg =
-    league?.status === 'registration_closed' ||
-    league?.registration_status === 'closed';
+  const leagueLc = getLeagueLifecycle(league);
+  const isLive = leagueLc.isLive;
+  const isCompleted = leagueLc.isCompleted;
+  const isOpenReg = leagueLc.isRegOpen;
+  const isClosedReg = leagueLc.isRegClosed;
 
   // Registration state from backend
   const isRegistered = Boolean(league?.is_registered || regStatus?.is_registered);
@@ -294,7 +292,11 @@ export default function PlayerLeagueDetailsScreen() {
       ? Math.min(100, Math.round((participantCount / maxTeamsCount) * 100))
       : 0;
 
-  const statusBadge = getLeagueStatusBadgeDetails(league?.status);
+  const statusBadge = getLeagueStatusBadgeDetails(
+    league?.status,
+    leagueLc.registrationStatus,
+    leagueLc.competitionStatus
+  );
   const subtitleText = `${totalWeeks} Wks | ${league?.max_teams || 8} ${isSingles ? 'Players' : 'Teams'} | ${isSingles ? 'Singles' : (league?.category || 'Doubles')} | ${hasPlayoffs ? `Top ${league?.playoff_team_count || 4} Playoffs` : 'Regular Season'}`;
 
   const regCloseDateStr = league?.registration_close_at
@@ -302,12 +304,18 @@ export default function PlayerLeagueDetailsScreen() {
     : (league?.start_date ? formatDate(league.start_date) : 'TBA');
 
   let daysLeftText = '';
-  if (league?.status === 'registration_closed' || league?.registration_status === 'closed') {
-    daysLeftText = 'Registration closed';
-  } else if (league?.status === 'cancelled') {
-    daysLeftText = 'Registration cancelled';
-  } else if (league?.status === 'completed') {
+  if (leagueLc.isCancelled) {
+    daysLeftText = 'League cancelled';
+  } else if (leagueLc.isCompleted) {
     daysLeftText = 'League completed';
+  } else if (leagueLc.isLive) {
+    daysLeftText = leagueLc.isPlayoffs ? 'Playoffs active' : 'Season in progress';
+  } else if (leagueLc.isFull) {
+    daysLeftText = 'Capacity full';
+  } else if (leagueLc.isRegNotOpen) {
+    daysLeftText = 'Registration opens soon';
+  } else if (leagueLc.isRegClosed) {
+    daysLeftText = 'Registration closed';
   } else if (league?.registration_close_at) {
     const diffTime = new Date(league.registration_close_at).getTime() - Date.now();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -458,7 +466,7 @@ export default function PlayerLeagueDetailsScreen() {
               {/* Right Col: Registration Closes */}
               <View style={styles.regStatCol}>
                 <AppText style={styles.regStatLabel}>
-                  {league.status === 'registration_closed' || league.registration_status === 'closed'
+                  {leagueLc.isRegClosed || leagueLc.isCompleted || leagueLc.isCancelled
                     ? 'Registration Closed'
                     : 'Registration Closes'}
                 </AppText>
@@ -467,10 +475,10 @@ export default function PlayerLeagueDetailsScreen() {
                   <AppText
                     style={[
                       styles.regStatDaysLeft,
-                      (league.status === 'registration_closed' ||
-                        league.registration_status === 'closed' ||
-                        league.status === 'cancelled' ||
-                        league.status === 'completed') &&
+                      (leagueLc.isRegClosed ||
+                        leagueLc.isCancelled ||
+                        leagueLc.isCompleted ||
+                        leagueLc.isFull) &&
                         styles.regStatClosedText,
                     ]}
                   >

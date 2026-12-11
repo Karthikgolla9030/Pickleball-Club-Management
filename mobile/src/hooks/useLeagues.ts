@@ -4,7 +4,7 @@
  * leagues, weeks, matches, scores, standings, snapshots, and playoffs.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { leagueApi } from '@/services/api';
 import { QUERY_KEYS } from '@/constants';
 import type {
@@ -714,6 +714,60 @@ export function usePlayerLeagueRegistrationStatus(leagueId: string | null) {
   });
 }
 
+export function syncLeagueLifecycleInCaches(
+  queryClient: QueryClient,
+  leagueId: string,
+  patch: {
+    status?: LeagueStatus | string | null;
+    competition_status?: string | null;
+    competition_status_label?: string | null;
+    registration_status?: string | null;
+    registration_status_label?: string | null;
+    is_registration_open?: boolean;
+    is_postponed?: boolean;
+    is_finalized?: boolean;
+    teams_count?: number | null;
+  }
+) {
+  const applyPatch = <T extends Record<string, any>>(item: T): T => {
+    if (!item || item.id !== leagueId) return item;
+    const next: Record<string, any> = { ...item };
+    if (patch.status) next.status = patch.status;
+    if (patch.competition_status !== undefined) next.competition_status = patch.competition_status;
+    if (patch.competition_status_label !== undefined)
+      next.competition_status_label = patch.competition_status_label;
+    if (patch.registration_status !== undefined) next.registration_status = patch.registration_status;
+    if (patch.registration_status_label !== undefined)
+      next.registration_status_label = patch.registration_status_label;
+    if (patch.is_registration_open !== undefined)
+      next.is_registration_open = patch.is_registration_open;
+    if (patch.is_postponed !== undefined) next.is_postponed = patch.is_postponed;
+    if (patch.is_finalized !== undefined) next.is_finalized = patch.is_finalized;
+    if (patch.teams_count !== undefined && patch.teams_count !== null) {
+      next.teams_count = patch.teams_count;
+      next.current_teams_count = patch.teams_count;
+    }
+    return next as T;
+  };
+
+  queryClient.setQueryData<LeagueSummary>(QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId), (old) =>
+    old ? applyPatch(old) : old
+  );
+  queryClient.setQueriesData<LeagueSummary[]>(
+    { queryKey: QUERY_KEYS.PLAYER_LEAGUES },
+    (old) => (Array.isArray(old) ? old.map((lg) => applyPatch(lg)) : old)
+  );
+  queryClient.setQueriesData<any>({ queryKey: ['clubs'] }, (old: any) => {
+    if (Array.isArray(old)) {
+      return old.map((item) => (item && item.id === leagueId ? applyPatch(item) : item));
+    }
+    if (old && typeof old === 'object' && old.id === leagueId) {
+      return applyPatch(old);
+    }
+    return old;
+  });
+}
+
 export function invalidateLeagueSyncQueries(
   queryClient: ReturnType<typeof useQueryClient>,
   leagueId?: string | null,
@@ -725,17 +779,27 @@ export function invalidateLeagueSyncQueries(
     queryClient.invalidateQueries({ queryKey: ['leagues', leagueId, 'teams'] });
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_DETAIL(leagueId) });
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_STANDINGS(leagueId) });
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_WEEKS(leagueId) });
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_MATCHES(leagueId) });
+    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUE_PLAYOFFS(leagueId) });
     if (clubId) {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_DETAIL(clubId, leagueId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_TEAMS(clubId, leagueId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_STANDINGS(clubId, leagueId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_WEEKS(clubId, leagueId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_MATCHES(clubId, leagueId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUE_PLAYOFFS(clubId, leagueId) });
     }
   }
   if (clubId) {
     queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CLUB_LEAGUES(clubId) });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'dashboard'] });
+    queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'analytics'] });
     queryClient.invalidateQueries({ queryKey: ['clubs', clubId, 'payments'] });
   }
   queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLAYER_LEAGUES });
+  queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
+  queryClient.invalidateQueries({ queryKey: ['clubs'] });
   queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
   queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
   queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });

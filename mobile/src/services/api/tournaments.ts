@@ -112,6 +112,27 @@ export const tournamentApi = {
   },
 
   /**
+   * Postpone tournament to revised dates.
+   */
+  postponeTournament(
+    clubId: string,
+    tournamentId: string,
+    payload: {
+      start_date: string;
+      end_date: string;
+      registration_open_at?: string | null;
+      registration_close_at?: string | null;
+      reason?: string | null;
+      reopen_registration?: boolean;
+    }
+  ): Promise<Tournament> {
+    return apiClient.post<Tournament>(
+      `${API_ENDPOINTS.CLUB_TOURNAMENTS(clubId)}/${tournamentId}/postpone`,
+      payload
+    );
+  },
+
+  /**
    * List all registrations/participants for a tournament.
    */
   listRegistrations(

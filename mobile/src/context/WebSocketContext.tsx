@@ -13,6 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { API_ENDPOINTS } from '@/constants';
 import { invalidateAllTournamentQueries, syncTournamentCountInCaches } from '@/hooks/useTournaments';
+import { invalidateLeagueSyncQueries, syncLeagueLifecycleInCaches } from '@/hooks/useLeagues';
 import { useAuthStore } from '@/store';
 import { getValidAccessToken } from '@/services/api';
 import { WebSocketClient, type WebSocketEvent } from '@/services/websocket/WebSocketClient';
@@ -133,6 +134,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
             eventData.teams_count !== undefined ||
             eventData.confirmed_players_count !== undefined ||
             eventData.status !== undefined ||
+            eventData.competition_status !== undefined ||
+            eventData.registration_status !== undefined ||
+            eventData.is_registration_open !== undefined ||
+            eventData.is_postponed !== undefined ||
             eventData.workflow_state !== undefined ||
             eventData.configuration_saved !== undefined ||
             eventData.structure_generated !== undefined
@@ -142,6 +147,12 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
               teams_count: eventData.teams_count,
               confirmed_players_count: eventData.confirmed_players_count,
               status: eventData.status,
+              competition_status: eventData.competition_status,
+              competition_status_label: eventData.competition_status_label,
+              registration_status: eventData.registration_status,
+              registration_status_label: eventData.registration_status_label,
+              is_registration_open: eventData.is_registration_open,
+              is_postponed: eventData.is_postponed,
               workflow_state: eventData.workflow_state,
               workflow_state_label: eventData.workflow_state_label,
               configuration_saved: eventData.configuration_saved,
@@ -173,22 +184,48 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
       // ─── Leagues ────────────────────────────────────────────────────────────
       else if (eventType.startsWith('league.')) {
-        const eventClubId = (event as any)?.club_id || (event.data as any)?.club_id || clubId;
-        queryClient.invalidateQueries({ queryKey: ['leagues'] });
-        queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
-        queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
-        queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
-        queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-        queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
+        const eventData = (event.data as Record<string, any>) || {};
+        const targetLeagueId = eventData.league_id || eventData.id;
+        const eventClubId = (event as any)?.club_id || eventData.club_id || clubId;
+
+        if (targetLeagueId) {
+          const lId = String(targetLeagueId);
+          if (
+            eventData.status !== undefined ||
+            eventData.competition_status !== undefined ||
+            eventData.registration_status !== undefined ||
+            eventData.is_registration_open !== undefined ||
+            eventData.is_postponed !== undefined ||
+            eventData.is_finalized !== undefined ||
+            eventData.teams_count !== undefined
+          ) {
+            syncLeagueLifecycleInCaches(queryClient, lId, {
+              status: eventData.status,
+              competition_status: eventData.competition_status,
+              competition_status_label: eventData.competition_status_label,
+              registration_status: eventData.registration_status,
+              registration_status_label: eventData.registration_status_label,
+              is_registration_open: eventData.is_registration_open,
+              is_postponed: eventData.is_postponed,
+              is_finalized: eventData.is_finalized,
+              teams_count: eventData.teams_count,
+            });
+          }
+          invalidateLeagueSyncQueries(
+            queryClient,
+            lId,
+            eventClubId ? String(eventClubId) : null
+          );
+        } else {
+          invalidateLeagueSyncQueries(
+            queryClient,
+            null,
+            eventClubId ? String(eventClubId) : null
+          );
+        }
         queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
         queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
         queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
-        if (eventClubId) {
-          const cidStr = String(eventClubId);
-          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'leagues'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'dashboard'] });
-          queryClient.invalidateQueries({ queryKey: ['clubs', cidStr, 'analytics'] });
-        }
       }
 
       // ─── Events ────────────────────────────────────────────────────────────
@@ -485,9 +522,11 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
       queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
       queryClient.invalidateQueries({ queryKey: ['events'] });
       queryClient.invalidateQueries({ queryKey: ['lessons'] });
       queryClient.invalidateQueries({ queryKey: ['leagues'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
       queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
@@ -510,6 +549,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'subscriptions'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'members'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'payments'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'tournaments'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'leagues'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'dashboard'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'analytics'] });
       }
@@ -576,6 +617,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ['platform', 'banners'] });
           queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
           queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
+          queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
+          queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
+          queryClient.invalidateQueries({ queryKey: ['tournaments'] });
+          queryClient.invalidateQueries({ queryKey: ['leagues'] });
           queryClient.invalidateQueries({ queryKey: ['bookings'] });
           queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
         }

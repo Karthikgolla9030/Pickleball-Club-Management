@@ -174,25 +174,41 @@ function getStatusBadgeTheme(item: UpcomingActivityItem) {
   if (item.is_registered) {
     return { bg: '#DCFCE7', text: '#15803D', label: 'Registered' };
   }
+  const comp = (item.competition_status || '').toLowerCase();
+  const reg = (item.registration_status || '').toLowerCase();
   const st = (item.status || '').toLowerCase();
   const lbl = (item.status_label || '').toLowerCase();
-  if (st === 'in_progress' || st === 'playoffs' || lbl.includes('progress') || lbl.includes('playoff')) {
+  if (comp === 'completed' || st === 'completed') {
+    return { bg: '#F1F5F9', text: '#475569', label: item.status_label || 'Completed' };
+  }
+  if (comp === 'cancelled' || st === 'cancelled') {
+    return { bg: '#FEE2E2', text: '#B91C1C', label: item.status_label || 'Cancelled' };
+  }
+  if (comp === 'in_progress' || st === 'in_progress' || st === 'playoffs' || lbl.includes('progress') || lbl.includes('playoff')) {
     return { bg: '#CCFBF1', text: '#0F766E', label: item.status_label };
   }
-  if (lbl === 'full' || lbl.includes('waitlist') || lbl.includes('opens soon')) {
+  if (comp === 'postponed' || reg === 'full' || reg === 'not_open' || lbl === 'full' || lbl.includes('waitlist') || lbl.includes('opens soon')) {
     return { bg: '#FEF3C7', text: '#B45309', label: item.status_label };
   }
-  if (st === 'registration_closed' || st === 'completed' || lbl.includes('closed')) {
+  if (reg === 'closed' || st === 'registration_closed' || lbl.includes('closed')) {
     return { bg: '#F1F5F9', text: '#475569', label: item.status_label };
   }
   return { bg: '#E0F2FE', text: '#0369A1', label: item.status_label };
 }
 
 function shouldShowAvailableSpots(item: UpcomingActivityItem): boolean {
+  if (!item.is_registration_open) return false;
   if (item.available_spots == null || item.available_spots <= 0) return false;
+  const comp = (item.competition_status || '').toLowerCase();
+  const reg = (item.registration_status || '').toLowerCase();
   const st = (item.status || '').toLowerCase();
   const lbl = (item.status_label || '').toLowerCase();
   if (
+    comp === 'in_progress' ||
+    comp === 'completed' ||
+    comp === 'cancelled' ||
+    reg === 'closed' ||
+    reg === 'not_open' ||
     st === 'registration_closed' ||
     st === 'in_progress' ||
     st === 'playoffs' ||

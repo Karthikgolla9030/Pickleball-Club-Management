@@ -285,13 +285,21 @@ class LeagueRepository:
                 Match.league_id,
                 func.count(Match.id).label("total"),
                 func.count(case((Match.status == MatchStatus.COMPLETED, 1))).label("completed"),
+                func.count(case((Match.stage == MatchStage.REGULAR_SEASON, 1))).label("reg_total"),
+                func.count(case((Match.stage == MatchStage.PLAYOFFS, 1))).label("playoff_total"),
             )
             .where(Match.league_id.in_(league_ids))
             .group_by(Match.league_id)
         )
         result = await self.db.execute(stmt)
         return {
-            row[0]: {"total": row[1] or 0, "completed": row[2] or 0}
+            row[0]: {
+                "total": int(row[1] or 0),
+                "completed": int(row[2] or 0),
+                "unfinished": max(0, int(row[1] or 0) - int(row[2] or 0)),
+                "reg_total": int(row[3] or 0),
+                "playoff_total": int(row[4] or 0),
+            }
             for row in result.all()
             if row[0] is not None
         }
@@ -301,14 +309,24 @@ class LeagueRepository:
             select(
                 func.count(Match.id).label("total"),
                 func.count(case((Match.status == MatchStatus.COMPLETED, 1))).label("completed"),
+                func.count(case((Match.stage == MatchStage.REGULAR_SEASON, 1))).label("reg_total"),
+                func.count(case((Match.stage == MatchStage.PLAYOFFS, 1))).label("playoff_total"),
             )
             .where(Match.league_id == league_id)
         )
         result = await self.db.execute(stmt)
         row = result.first()
         if row:
-            return {"total": row[0] or 0, "completed": row[1] or 0}
-        return {"total": 0, "completed": 0}
+            total = int(row[0] or 0)
+            completed = int(row[1] or 0)
+            return {
+                "total": total,
+                "completed": completed,
+                "unfinished": max(0, total - completed),
+                "reg_total": int(row[2] or 0),
+                "playoff_total": int(row[3] or 0),
+            }
+        return {"total": 0, "completed": 0, "unfinished": 0, "reg_total": 0, "playoff_total": 0}
 
     async def get_user_teams_for_leagues(
         self, user_id: uuid.UUID, league_ids: list[uuid.UUID]

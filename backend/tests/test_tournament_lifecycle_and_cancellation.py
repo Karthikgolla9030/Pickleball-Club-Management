@@ -272,15 +272,15 @@ async def test_workflow_test_c_cancellation_flow(
 
 
 @pytest.mark.asyncio
-async def test_workflow_test_e_zero_registration_tournament_never_auto_completes(
+async def test_workflow_test_e_past_end_date_tournament_completes_while_cancelled_stays_cancelled(
     async_client: AsyncClient, db_session: AsyncSession
 ):
-    """Test E: A tournament with 0 registrations whose event date has passed NEVER becomes COMPLETED."""
+    """Test E: A published/closed tournament whose end_date has passed transitions to COMPLETED, while CANCELLED stays CANCELLED."""
     club = await create_club(db_session)
     staff = await create_staff(db_session, club)
     past = datetime.now(timezone.utc) - timedelta(days=10)
 
-    # Create tournament in the past with 0 registrations
+    # Create published/closed tournament in the past
     t_past = Tournament(
         club_id=club.id,
         created_by_user_id=staff.id,
@@ -294,25 +294,48 @@ async def test_workflow_test_e_zero_registration_tournament_never_auto_completes
         min_participants=4,
         max_participants=8,
     )
-    db_session.add(t_past)
+    t_cancelled_past = Tournament(
+        club_id=club.id,
+        created_by_user_id=staff.id,
+        name="Cancelled Past Tourney",
+        format=TournamentFormat.POOL_PLAY,
+        status=TournamentStatus.CANCELLED,
+        start_date=past,
+        end_date=past + timedelta(days=1),
+        registration_open_at=past - timedelta(days=5),
+        registration_close_at=past - timedelta(days=2),
+        min_participants=4,
+        max_participants=8,
+    )
+    db_session.add_all([t_past, t_cancelled_past])
     await db_session.commit()
 
     staff_headers = make_auth_header(staff.id)
 
-    # Query details
+    # Query details -> past published tournament reconciles to completed
     res = await async_client.get(
         f"/api/v1/clubs/{club.id}/tournaments/{t_past.id}",
         headers=staff_headers,
     )
     assert res.status_code == 200
     data = res.json()
-    assert data["status"] == "registration_closed"
-    assert data["status"] != "completed"
+    assert data["status"] == "completed"
+    assert data["competition_status"] == "completed"
+    assert data["registration_status"] == "closed"
+    assert data["is_registration_open"] is False
 
-    # Club can still cancel it
+    # Already completed tournament cannot be cancelled
     c_res = await async_client.post(
         f"/api/v1/clubs/{club.id}/tournaments/{t_past.id}/cancel",
         headers=staff_headers,
     )
-    assert c_res.status_code == 200
-    assert c_res.json()["status"] == "cancelled"
+    assert c_res.status_code == 400
+
+    # Cancelled past tournament NEVER becomes completed
+    res_can = await async_client.get(
+        f"/api/v1/clubs/{club.id}/tournaments/{t_cancelled_past.id}",
+        headers=staff_headers,
+    )
+    assert res_can.status_code == 200
+    assert res_can.json()["status"] == "cancelled"
+    assert res_can.json()["competition_status"] == "cancelled"

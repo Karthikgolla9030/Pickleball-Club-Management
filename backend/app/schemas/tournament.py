@@ -317,6 +317,15 @@ class TournamentUpdate(BaseModel):
         return self
 
 
+class TournamentPostponeRequest(BaseModel):
+    start_date: datetime
+    end_date: datetime
+    registration_open_at: datetime | None = None
+    registration_close_at: datetime | None = None
+    reason: str | None = Field(default=None, max_length=1000)
+    reopen_registration: bool = False
+
+
 class ClosureEligibilityResponse(BaseModel):
     can_close: bool
     confirmed_count: int
@@ -341,6 +350,17 @@ class TournamentResponse(BaseModel):
     resolved_banner_url: str | None = None
     status: TournamentStatus
     status_label: str
+    competition_status: str = "upcoming"
+    competition_status_label: str = "Upcoming"
+    registration_status: str = "not_open"
+    registration_status_label: str = "Registration Not Open"
+    is_registration_open: bool = False
+    is_postponed: bool = False
+    postponed_reason: str | None = None
+    can_register: bool = False
+    can_close_registration: bool = False
+    can_reopen_registration: bool = False
+    club_timezone: str = "UTC"
     workflow_state: str | None = None
     workflow_state_label: str | None = None
     configuration_saved: bool = False
@@ -386,6 +406,14 @@ class TournamentDiscoveryResponse(BaseModel):
     format_label: str
     status: TournamentStatus
     status_label: str
+    competition_status: str = "upcoming"
+    competition_status_label: str = "Upcoming"
+    registration_status: str = "not_open"
+    registration_status_label: str = "Registration Not Open"
+    is_postponed: bool = False
+    postponed_reason: str | None = None
+    can_register: bool = False
+    club_timezone: str = "UTC"
     workflow_state: str | None = None
     workflow_state_label: str | None = None
     start_date: datetime

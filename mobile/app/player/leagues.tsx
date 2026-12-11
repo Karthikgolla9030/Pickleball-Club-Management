@@ -43,6 +43,7 @@ import {
 } from '@/components/league-registration';
 import { usePlayerLeagues } from '@/hooks';
 import { Colors, Radius, Spacing } from '@/theme';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 import type { LeagueSummary } from '@/types';
 
 type StatusTabKey = 'all' | 'registration_open' | 'live' | 'completed';
@@ -111,13 +112,14 @@ export default function PlayerLeaguesScreen() {
     let total = 0;
 
     (leagues || []).forEach((l) => {
-      if (l.status === 'draft') return;
+      const lc = getLeagueLifecycle(l);
+      if (lc.isDraft) return;
       total++;
-      if (l.status === 'registration_open' || l.registration_status === 'open') {
+      if (lc.isRegOpen) {
         regOpen++;
-      } else if (l.status === 'in_progress' || l.status === 'playoffs') {
+      } else if (lc.isLive) {
         live++;
-      } else if (l.status === 'completed') {
+      } else if (lc.isCompleted && !lc.isCancelled) {
         completed++;
       }
     });
@@ -130,15 +132,16 @@ export default function PlayerLeaguesScreen() {
     if (!leagues) return [];
 
     return leagues.filter((l) => {
-      if (l.status === 'draft') return false;
+      const lc = getLeagueLifecycle(l);
+      if (lc.isDraft) return false;
 
       // 1. Tab filter
       if (activeTab === 'registration_open') {
-        if (l.status !== 'registration_open' && l.registration_status !== 'open') return false;
+        if (!lc.isRegOpen) return false;
       } else if (activeTab === 'live') {
-        if (l.status !== 'in_progress' && l.status !== 'playoffs') return false;
+        if (!lc.isLive) return false;
       } else if (activeTab === 'completed') {
-        if (l.status !== 'completed') return false;
+        if (!lc.isCompleted || lc.isCancelled) return false;
       }
 
       // 2. Format filter

@@ -798,10 +798,23 @@ class ClubService:
             upcoming_count=upcoming_bookings,
         )
 
-        # 3. Competitions
-        upcoming_tournaments = (
-            await self.db.scalar(
-                select(func.count(Tournament.id)).where(
+        # 3. Competitions (reconcile overdue dates first for authoritative dashboard counts)
+        try:
+            from app.services.competition_lifecycle import (
+                compute_league_lifecycle,
+                compute_tournament_lifecycle,
+                reconcile_due_leagues,
+                reconcile_due_tournaments,
+            )
+            await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
+            await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
+        except Exception:
+            compute_tournament_lifecycle = None  # type: ignore[assignment]
+            compute_league_lifecycle = None  # type: ignore[assignment]
+
+        t_rows = (
+            await self.db.execute(
+                select(Tournament).where(
                     Tournament.club_id == club_id,
                     Tournament.status.in_([
                         TournamentStatus.REGISTRATION_OPEN,
@@ -810,10 +823,21 @@ class ClubService:
                     ]),
                 )
             )
-        ) or 0
-        upcoming_leagues = (
-            await self.db.scalar(
-                select(func.count(League.id)).where(
+        ).scalars().all()
+        if compute_tournament_lifecycle is not None:
+            club_tz = club.timezone if club else "UTC"
+            upcoming_tournaments = sum(
+                1
+                for t in t_rows
+                if compute_tournament_lifecycle(t, club_timezone=club_tz, now=now).competition_status
+                in ("upcoming", "in_progress", "postponed")
+            )
+        else:
+            upcoming_tournaments = len(t_rows)
+
+        l_rows = (
+            await self.db.execute(
+                select(League).where(
                     League.club_id == club_id,
                     League.status.in_([
                         LeagueStatus.REGISTRATION_OPEN,
@@ -823,7 +847,17 @@ class ClubService:
                     ]),
                 )
             )
-        ) or 0
+        ).scalars().all()
+        if compute_league_lifecycle is not None:
+            club_tz = club.timezone if club else "UTC"
+            upcoming_leagues = sum(
+                1
+                for lg in l_rows
+                if compute_league_lifecycle(lg, club_timezone=club_tz, now=now).competition_status
+                in ("upcoming", "in_progress", "postponed")
+            )
+        else:
+            upcoming_leagues = len(l_rows)
         competitions_summary = DashboardCompetitionsSummary(
             upcoming_tournaments=upcoming_tournaments,
             upcoming_leagues=upcoming_leagues,

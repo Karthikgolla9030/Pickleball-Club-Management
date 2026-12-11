@@ -109,8 +109,16 @@ from app.schemas.tournament import (
     ClosureEligibilityResponse,
     TournamentCreate,
     TournamentDiscoveryResponse,
+    TournamentPostponeRequest,
     TournamentResponse,
     TournamentUpdate,
+)
+from app.services.competition_lifecycle import (
+    compute_tournament_lifecycle,
+    normalize_utc,
+    reconcile_due_tournaments,
+    resolve_boundary_instant,
+    resolve_club_timezone,
 )
 from app.schemas.tournament_registration import (
     EligiblePartnerResponse,
@@ -218,11 +226,15 @@ def _build_tournament_response(
         if not resolved_banner:
             resolved_banner = resolve_platform_default("default_tournament_banner")
 
-    status_lbl = (
-        t.status.display_label
-        if hasattr(t.status, "display_label")
-        else str(getattr(t.status, "value", t.status)).replace("_", " ").title()
+    completed_matches_cnt = workflow_meta.matches_count if workflow_meta and workflow_meta.workflow_state == "completed" else 0
+    lc = compute_tournament_lifecycle(
+        t,
+        participant_count=count,
+        completed_matches=completed_matches_cnt,
+        club_timezone=club.timezone if club else None,
     )
+    resolved_status = TournamentStatus(lc.persisted_status)
+    status_lbl = resolved_status.display_label
     format_lbl = (
         t.format.display_label
         if hasattr(t.format, "display_label")
@@ -235,8 +247,12 @@ def _build_tournament_response(
     )
 
     cfg_dict = t.format_configuration if isinstance(t.format_configuration, dict) else {}
-    workflow_state = workflow_meta.workflow_state if workflow_meta else None
-    workflow_state_label = workflow_meta.workflow_state_label if workflow_meta else None
+    workflow_state = "completed" if resolved_status == TournamentStatus.COMPLETED else (
+        workflow_meta.workflow_state if workflow_meta else None
+    )
+    workflow_state_label = "Completed" if resolved_status == TournamentStatus.COMPLETED else (
+        workflow_meta.workflow_state_label if workflow_meta else None
+    )
     configuration_saved = (
         workflow_meta.configuration_saved
         if workflow_meta
@@ -275,8 +291,19 @@ def _build_tournament_response(
         description=t.description,
         banner_image_url=custom_banner,
         resolved_banner_url=resolved_banner,
-        status=t.status,
+        status=resolved_status,
         status_label=status_lbl,
+        competition_status=lc.competition_status,
+        competition_status_label=lc.competition_status_label,
+        registration_status=lc.registration_status,
+        registration_status_label=lc.registration_status_label,
+        is_registration_open=lc.is_registration_open,
+        is_postponed=lc.is_postponed,
+        postponed_reason=getattr(t, "postponed_reason", None),
+        can_register=lc.can_register,
+        can_close_registration=lc.can_close_registration,
+        can_reopen_registration=lc.can_reopen_registration,
+        club_timezone=lc.club_timezone,
         workflow_state=workflow_state,
         workflow_state_label=workflow_state_label,
         configuration_saved=configuration_saved,
@@ -368,16 +395,30 @@ class TournamentService:
     ) -> None:
         """Emit authoritative tournament count and status updates over WS & event dispatcher."""
         target_club_id = club_id or tournament.club_id
-        status_val = (
-            tournament.status.value
-            if hasattr(tournament.status, "value")
-            else str(tournament.status)
+        lc = compute_tournament_lifecycle(
+            tournament,
+            participant_count=counts.participant_count,
+            club_timezone=getattr(getattr(tournament, "club", None), "timezone", None),
+        )
+        vis_val = (
+            tournament.visibility.value
+            if isinstance(tournament.visibility, TournamentVisibility)
+            else str(getattr(tournament, "visibility", "public") or "public").lower()
         )
         workflow_meta = await compute_tournament_workflow_meta(self.db, tournament, counts)
         updated_payload = {
             "tournament_id": str(tournament.id),
+            "id": str(tournament.id),
+            "club_id": str(target_club_id),
             "name": tournament.name,
-            "status": status_val,
+            "visibility": vis_val,
+            "status": lc.persisted_status,
+            "competition_status": lc.competition_status,
+            "competition_status_label": lc.competition_status_label,
+            "registration_status": lc.registration_status,
+            "registration_status_label": lc.registration_status_label,
+            "is_registration_open": lc.is_registration_open,
+            "is_postponed": lc.is_postponed,
             "workflow_state": workflow_meta.workflow_state,
             "workflow_state_label": workflow_meta.workflow_state_label,
             "configuration_saved": workflow_meta.configuration_saved,
@@ -405,83 +446,52 @@ class TournamentService:
     async def _auto_close_single_with_status(
         self, tournament: Tournament
     ) -> tuple[Tournament, bool]:
-        """
-        Attempt deadline auto-close for a single tournament and report whether a rollback occurred.
-        Checks closure eligibility upfront so expected ineligible deadlines never rollback the session.
-        """
-        if tournament.status == TournamentStatus.REGISTRATION_OPEN and tournament.registration_close_at:
-            now = datetime.now(timezone.utc)
-            reg_close = (
-                tournament.registration_close_at.replace(tzinfo=timezone.utc)
-                if tournament.registration_close_at.tzinfo is None
-                else tournament.registration_close_at
+        """Reconcile any overdue lifecycle transition for a single tournament safely."""
+        try:
+            await reconcile_due_tournaments(
+                self.db,
+                tournament_ids=[tournament.id],
+                emit_events=True,
             )
-            if reg_close <= now:
-                t_id = tournament.id
-                c_id = tournament.club_id
-                try:
-                    pre_counts = await compute_tournament_counts(self.db, tournament)
-                    pre_meta = await compute_tournament_workflow_meta(self.db, tournament, pre_counts)
-                    if not pre_meta.closure_eligibility.can_close:
-                        return tournament, False
-                except Exception as exc:
-                    logger.warning(f"Pre-check for auto-close failed on tournament {t_id}: {exc}")
-                    return tournament, False
-
-                rolled_back = False
-                try:
-                    await self.close_registration(c_id, t_id)
-                except HTTPException as exc:
-                    logger.info(f"Auto-close skipped for tournament {t_id}: {exc.detail}")
-                except Exception as e:
-                    logger.warning(f"Auto-close registration failed for tournament {t_id}: {e}")
-                    rolled_back = True
-                    try:
-                        await self.db.rollback()
-                    except Exception:
-                        pass
-                refreshed = await self.tournament_repo.get_by_id(t_id, c_id)
-                if refreshed:
-                    return refreshed, rolled_back
-                return tournament, rolled_back
-        return tournament, False
+        except Exception as exc:
+            logger.warning("Lifecycle reconciliation failed for tournament %s: %s", tournament.id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+            refreshed = await self.tournament_repo.get_by_id(tournament.id, tournament.club_id)
+            return (refreshed or tournament), True
+        refreshed = await self.tournament_repo.get_by_id(tournament.id, tournament.club_id)
+        return (refreshed or tournament), False
 
     async def _auto_close_registration_if_deadline_passed(
         self, tournament: Tournament
     ) -> Tournament:
-        """If tournament is in registration_open and registration_close_at has passed, close registration."""
+        """If tournament deadline/start/end has passed, reconcile lifecycle state."""
         updated, _ = await self._auto_close_single_with_status(tournament)
         return updated
 
     async def _auto_close_expired_registrations_batch(
         self, tournaments: list[Tournament]
     ) -> list[Tournament]:
-        """Auto-close eligible expired tournaments in a batch without leaving expired ORM state on rollback."""
+        """Reconcile overdue lifecycle transitions for a batch of tournaments."""
         if not tournaments:
             return []
-        identity_pairs = [(t.id, t.club_id) for t in tournaments]
-        any_rolled_back = False
-        results: list[Tournament] = []
-        for idx, t in enumerate(tournaments):
-            if any_rolled_back:
-                tid, cid = identity_pairs[idx]
-                fresh = await self.tournament_repo.get_by_id(tid, cid)
-                if fresh is None:
-                    continue
-                t = fresh
-            updated_t, rolled_back = await self._auto_close_single_with_status(t)
-            if rolled_back:
-                any_rolled_back = True
-            results.append(updated_t)
-
-        if any_rolled_back:
-            rehydrated: list[Tournament] = []
-            for tid, cid in identity_pairs:
-                fresh = await self.tournament_repo.get_by_id(tid, cid)
-                if fresh is not None:
-                    rehydrated.append(fresh)
-            return rehydrated
-        return results
+        t_ids = [t.id for t in tournaments]
+        try:
+            await reconcile_due_tournaments(self.db, tournament_ids=t_ids, emit_events=True)
+        except Exception as exc:
+            logger.warning("Batch tournament lifecycle reconciliation failed: %s", exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
+        rehydrated: list[Tournament] = []
+        for t in tournaments:
+            fresh = await self.tournament_repo.get_by_id(t.id, t.club_id)
+            if fresh is not None:
+                rehydrated.append(fresh)
+        return rehydrated
 
     # ─── Club-Scoped Tournament Management ─────────────────────────────────────
 
@@ -489,10 +499,14 @@ class TournamentService:
         self, club_id: UUID, status_filter: TournamentStatus | None = None
     ) -> list[TournamentResponse]:
         """List all tournaments for a club."""
+        try:
+            await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
+        except Exception as exc:
+            logger.warning("Club tournament reconciliation skipped for %s: %s", club_id, exc)
         tournaments = await self.tournament_repo.list_by_club(
             club_id=club_id, status=status_filter
         )
-        updated_tournaments = await self._auto_close_expired_registrations_batch(tournaments)
+        updated_tournaments = tournaments
         needs_commit = False
         for updated_t in updated_tournaments:
             # Reconcile completion status from format_configuration (e.g. Pool Play / Scramble)
@@ -835,7 +849,11 @@ class TournamentService:
                 detail="Tournament not found in this club",
             )
 
-        current_status = tournament.status
+        lc_now = compute_tournament_lifecycle(
+            tournament,
+            club_timezone=getattr(getattr(tournament, "club", None), "timezone", None),
+        )
+        current_status = TournamentStatus(lc_now.persisted_status)
 
         # 1. State-based edit restrictions
         if current_status in (TournamentStatus.COMPLETED, TournamentStatus.CANCELLED):
@@ -998,7 +1016,43 @@ class TournamentService:
                 detail=f"Cannot open registration: tournament is currently '{tournament.status.value}', must be 'draft' or 'registration_closed'",
             )
 
+        now = datetime.now(timezone.utc)
+        club_tz, _ = resolve_club_timezone(getattr(tournament, "club", None))
+        reg_close_dt = resolve_boundary_instant(
+            tournament.registration_close_at, club_tz, end_of_day_if_date_only=True
+        )
+        start_dt = resolve_boundary_instant(
+            tournament.start_date, club_tz, end_of_day_if_date_only=False
+        )
+        end_dt = resolve_boundary_instant(
+            tournament.end_date, club_tz, end_of_day_if_date_only=True
+        )
+        if end_dt is not None and end_dt <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot open registration: tournament end date has already passed. Postpone or update schedule first.",
+            )
+        if start_dt is not None and start_dt <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot open registration: tournament has already started.",
+            )
+        if reg_close_dt is not None and reg_close_dt <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot open registration: registration deadline has already passed. Update the deadline first.",
+            )
+
         if tournament.status == TournamentStatus.REGISTRATION_CLOSED:
+            pre_counts = await compute_tournament_counts(self.db, tournament)
+            if (
+                tournament.max_participants is not None
+                and pre_counts.participant_count >= tournament.max_participants
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: tournament is already at full capacity.",
+                )
             matches_count = await self.competition_repo.count_all_matches(tournament_id)
             if matches_count > 0:
                 completed_count = await self.competition_repo.count_completed_matches(tournament_id)
@@ -1034,7 +1088,9 @@ class TournamentService:
             await self.tournament_repo.update(tournament, format_configuration=config)
 
         updated = await self.tournament_repo.update(
-            tournament, status=TournamentStatus.REGISTRATION_OPEN
+            tournament,
+            status=TournamentStatus.REGISTRATION_OPEN,
+            registration_closed_manually=False,
         )
         await self.db.commit()
         counts = await compute_tournament_counts(self.db, updated)
@@ -1051,8 +1107,13 @@ class TournamentService:
                 event_type=EventType.TOURNAMENT_PUBLISHED,
                 data={
                     "tournament_id": str(updated.id),
+                    "id": str(updated.id),
                     "name": updated.name,
+                    "visibility": updated.visibility.value,
                     "status": updated.status.value,
+                    "competition_status": resp.competition_status,
+                    "registration_status": resp.registration_status,
+                    "is_registration_open": resp.is_registration_open,
                     "participant_count": counts.participant_count,
                     "teams_count": counts.teams_count,
                     "confirmed_players_count": counts.confirmed_players_count,
@@ -1100,6 +1161,7 @@ class TournamentService:
         updated = await self.tournament_repo.update(
             tournament,
             status=TournamentStatus.REGISTRATION_CLOSED,
+            registration_closed_manually=True,
             format_configuration=closed_config,
         )
 
@@ -1132,7 +1194,23 @@ class TournamentService:
             workflow_meta=workflow_meta,
         )
         try:
-            await self._broadcast_tournament_updated(target_t, counts, club_id=club_id)
+            await self._broadcast_tournament_updated(
+                target_t,
+                counts,
+                club_id=club_id,
+                extra_event_type=EventType.TOURNAMENT_REGISTRATION_CLOSED,
+                extra_payload={
+                    "tournament_id": str(target_t.id),
+                    "id": str(target_t.id),
+                    "club_id": str(club_id),
+                    "name": target_t.name,
+                    "visibility": target_t.visibility.value,
+                    "status": target_t.status.value,
+                    "competition_status": resp.competition_status,
+                    "registration_status": resp.registration_status,
+                    "is_registration_open": resp.is_registration_open,
+                },
+            )
         except Exception:
             pass
         return resp
@@ -1163,7 +1241,7 @@ class TournamentService:
             )
 
         updated = await self.tournament_repo.update(
-            tournament, status=TournamentStatus.CANCELLED
+            tournament, status=TournamentStatus.CANCELLED, is_postponed=False
         )
         await self.db.commit()
         counts = await compute_tournament_counts(self.db, updated)
@@ -1301,7 +1379,10 @@ class TournamentService:
 
         config["configuration_stage"] = "in_progress"
         updated = await self.tournament_repo.update(
-            tournament, status=TournamentStatus.IN_PROGRESS, format_configuration=config
+            tournament,
+            status=TournamentStatus.IN_PROGRESS,
+            is_postponed=False,
+            format_configuration=config,
         )
         await self.db.commit()
         counts = await compute_tournament_counts(self.db, updated)
@@ -1314,7 +1395,159 @@ class TournamentService:
             workflow_meta=workflow_meta,
         )
         try:
-            await self._broadcast_tournament_updated(updated, counts, club_id=club_id)
+            await self._broadcast_tournament_updated(
+                updated,
+                counts,
+                club_id=club_id,
+                extra_event_type=EventType.TOURNAMENT_STARTED,
+                extra_payload={
+                    "tournament_id": str(updated.id),
+                    "id": str(updated.id),
+                    "club_id": str(club_id),
+                    "name": updated.name,
+                    "visibility": updated.visibility.value,
+                    "status": updated.status.value,
+                    "competition_status": resp.competition_status,
+                    "registration_status": resp.registration_status,
+                    "is_registration_open": False,
+                },
+            )
+        except Exception:
+            pass
+        return resp
+
+    async def postpone_tournament(
+        self,
+        club_id: UUID,
+        tournament_id: UUID,
+        payload: TournamentPostponeRequest,
+    ) -> TournamentResponse:
+        """
+        Postpone a tournament to revised dates without cancelling it or letting old dates
+        trigger premature In Progress / Completed transitions.
+        """
+        tournament = await self.tournament_repo.get_by_id(
+            tournament_id=tournament_id, club_id=club_id
+        )
+        if not tournament:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tournament not found in this club",
+            )
+        if tournament.status in (TournamentStatus.COMPLETED, TournamentStatus.CANCELLED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot postpone tournament in '{tournament.status.value}' state",
+            )
+
+        now = datetime.now(timezone.utc)
+        new_start = normalize_utc(payload.start_date)
+        new_end = normalize_utc(payload.end_date)
+        new_reg_open = normalize_utc(payload.registration_open_at) or normalize_utc(
+            tournament.registration_open_at
+        )
+        new_reg_close = normalize_utc(payload.registration_close_at) or normalize_utc(
+            tournament.registration_close_at
+        )
+        assert new_start is not None and new_end is not None
+
+        if new_start > new_end:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Revised start_date must be before or equal to end_date",
+            )
+        club_tz, _ = resolve_club_timezone(getattr(tournament, "club", None))
+        resolved_end = resolve_boundary_instant(new_end, club_tz, end_of_day_if_date_only=True)
+        resolved_start = resolve_boundary_instant(new_start, club_tz, end_of_day_if_date_only=False)
+        if resolved_end and resolved_end <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Revised tournament end_date must be in the future",
+            )
+        if resolved_start and resolved_start <= now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Revised tournament start_date must be in the future when postponing",
+            )
+        if new_reg_open and new_reg_close and new_reg_open > new_reg_close:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="registration_open_at must be before or equal to registration_close_at",
+            )
+        if new_reg_close and new_reg_close > new_start:
+            new_reg_close = new_start
+
+        counts = await compute_tournament_counts(self.db, tournament)
+        next_status = tournament.status
+        next_manual_close = tournament.registration_closed_manually
+        if payload.reopen_registration:
+            completed_matches = await self.competition_repo.count_completed_matches(tournament_id)
+            if completed_matches > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration when matches have already been completed",
+                )
+            resolved_reg_close = resolve_boundary_instant(
+                new_reg_close, club_tz, end_of_day_if_date_only=True
+            )
+            if resolved_reg_close and resolved_reg_close <= now:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: revised registration_close_at must be in the future",
+                )
+            if (
+                tournament.max_participants is not None
+                and counts.participant_count >= tournament.max_participants
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot reopen registration: tournament is already at full capacity",
+                )
+            next_status = TournamentStatus.REGISTRATION_OPEN
+            next_manual_close = False
+        elif tournament.status == TournamentStatus.IN_PROGRESS:
+            next_status = TournamentStatus.REGISTRATION_CLOSED
+
+        updated = await self.tournament_repo.update(
+            tournament,
+            status=next_status,
+            start_date=new_start,
+            end_date=new_end,
+            registration_open_at=new_reg_open,
+            registration_close_at=new_reg_close,
+            is_postponed=True,
+            postponed_reason=(payload.reason.strip() if payload.reason and payload.reason.strip() else None),
+            postponed_at=now,
+            registration_closed_manually=next_manual_close,
+        )
+        await self.db.commit()
+        workflow_meta = await compute_tournament_workflow_meta(self.db, updated, counts)
+        resp = _build_tournament_response(
+            updated,
+            participant_count=counts.participant_count,
+            teams_count=counts.teams_count,
+            confirmed_players_count=counts.confirmed_players_count,
+            workflow_meta=workflow_meta,
+        )
+        try:
+            await self._broadcast_tournament_updated(
+                updated,
+                counts,
+                club_id=club_id,
+                extra_event_type=EventType.TOURNAMENT_POSTPONED,
+                extra_payload={
+                    "tournament_id": str(updated.id),
+                    "id": str(updated.id),
+                    "club_id": str(club_id),
+                    "name": updated.name,
+                    "visibility": updated.visibility.value,
+                    "status": updated.status.value,
+                    "competition_status": resp.competition_status,
+                    "registration_status": resp.registration_status,
+                    "is_postponed": True,
+                    "postponed_reason": updated.postponed_reason,
+                },
+            )
         except Exception:
             pass
         return resp
@@ -1496,6 +1729,11 @@ class TournamentService:
             if club_id and club_id not in user_active_club_ids:
                 return []
 
+        try:
+            await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
+        except Exception as exc:
+            logger.warning("Public tournament reconciliation skipped: %s", exc)
+
         tournaments = await self.tournament_repo.list_public_discoverable(
             club_id=club_id,
             search=search,
@@ -1510,19 +1748,24 @@ class TournamentService:
         if user_id and not club_id:
             tournaments = [t for t in tournaments if t.club_id in user_active_club_ids]
 
-        refreshed_tournaments = await self._auto_close_expired_registrations_batch(tournaments)
+        refreshed_tournaments = tournaments
         counts_map = await compute_tournaments_counts(self.db, refreshed_tournaments)
+        workflow_map = await compute_tournaments_workflow_meta(self.db, refreshed_tournaments, counts_map)
 
         responses: list[TournamentDiscoveryResponse] = []
         now = datetime.now(timezone.utc)
         for t in refreshed_tournaments:
             t_counts = counts_map[t.id]
-            reg_open = t.registration_open_at.replace(tzinfo=timezone.utc) if t.registration_open_at.tzinfo is None else t.registration_open_at
-            reg_close = t.registration_close_at.replace(tzinfo=timezone.utc) if t.registration_close_at.tzinfo is None else t.registration_close_at
-            is_open = (
-                t.status == TournamentStatus.REGISTRATION_OPEN
-                and reg_open <= now <= reg_close
+            wf_meta = workflow_map.get(t.id)
+            completed_cnt = wf_meta.matches_count if wf_meta and wf_meta.workflow_state == "completed" else 0
+            lc = compute_tournament_lifecycle(
+                t,
+                participant_count=t_counts.participant_count,
+                completed_matches=completed_cnt,
+                club_timezone=t.club.timezone if t.club else None,
+                now=now,
             )
+            resolved_status = TournamentStatus(lc.persisted_status)
 
             my_reg = None
             if user_id:
@@ -1549,8 +1792,18 @@ class TournamentService:
                     description=t.description,
                     format=t.format,
                     format_label=t.format.display_label,
-                    status=t.status,
-                    status_label=t.status.display_label,
+                    status=resolved_status,
+                    status_label=resolved_status.display_label,
+                    competition_status=lc.competition_status,
+                    competition_status_label=lc.competition_status_label,
+                    registration_status=lc.registration_status,
+                    registration_status_label=lc.registration_status_label,
+                    is_postponed=lc.is_postponed,
+                    postponed_reason=getattr(t, "postponed_reason", None),
+                    can_register=lc.can_register,
+                    club_timezone=lc.club_timezone,
+                    workflow_state=wf_meta.workflow_state if wf_meta else None,
+                    workflow_state_label=wf_meta.workflow_state_label if wf_meta else None,
                     start_date=t.start_date,
                     end_date=t.end_date,
                     registration_open_at=t.registration_open_at,
@@ -1562,7 +1815,7 @@ class TournamentService:
                     max_participants=t.max_participants,
                     format_configuration=t.format_configuration,
                     scoring_rules=t.scoring_rules,
-                    is_registration_open=is_open,
+                    is_registration_open=lc.is_registration_open,
                     is_registered=my_reg is not None,
                     my_registration_id=my_reg.id if my_reg else None,
                     my_registration_status=my_reg.status.value if my_reg else None,
@@ -1897,29 +2150,41 @@ class TournamentService:
                 ),
             )
 
-        if tournament.status != TournamentStatus.REGISTRATION_OPEN:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Tournament registration is not open (status: {tournament.status.value})",
-            )
-
         now = datetime.now(timezone.utc)
-        reg_close = tournament.registration_close_at
-        if reg_close and reg_close.tzinfo is None:
-            reg_close = reg_close.replace(tzinfo=timezone.utc)
-        reg_open = tournament.registration_open_at
-        if reg_open and reg_open.tzinfo is None:
-            reg_open = reg_open.replace(tzinfo=timezone.utc)
-
-        if reg_close and reg_close < now:
+        lc = compute_tournament_lifecycle(
+            tournament,
+            club_timezone=None,
+            now=now,
+        )
+        if lc.competition_status == "cancelled":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Tournament registration deadline has passed",
+                detail="Tournament registration is not open (status: cancelled)",
             )
-        if reg_open and reg_open > now:
+        if lc.competition_status == "completed":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tournament has already completed",
+            )
+        if lc.competition_status == "in_progress":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tournament registration closed because competition has started",
+            )
+        if lc.competition_status == "draft":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tournament registration is not open (status: draft)",
+            )
+        if lc.registration_status == "not_open":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Tournament registration has not started yet",
+            )
+        if lc.registration_status == "closed":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Tournament registration deadline has passed or registration is closed",
             )
 
         # Verify active ClubPlayerMembership in tournament's club
@@ -2890,14 +3155,15 @@ class TournamentService:
                 detail="Tournament not found",
             )
 
-        if tournament.status in (
-            TournamentStatus.IN_PROGRESS,
-            TournamentStatus.COMPLETED,
-            TournamentStatus.CANCELLED,
-        ):
+        lc_cancel = compute_tournament_lifecycle(
+            tournament,
+            club_timezone=getattr(getattr(tournament, "club", None), "timezone", None),
+            now=datetime.now(timezone.utc),
+        )
+        if lc_cancel.competition_status in ("in_progress", "completed", "cancelled"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Cannot cancel registration for tournament in '{tournament.status.value}' state",
+                detail=f"Cannot cancel registration for tournament in '{lc_cancel.competition_status}' state",
             )
 
         player_membership = await self.player_membership_repo.get_by_user_and_club(

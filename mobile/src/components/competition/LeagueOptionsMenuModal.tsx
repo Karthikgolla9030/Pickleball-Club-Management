@@ -37,6 +37,7 @@ import {
 import { AppText } from '@/components/AppText';
 import { Radius, Spacing } from '@/theme';
 import type { LeagueSummary } from '@/types';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 
 export interface LeagueOptionsMenuModalProps {
   visible: boolean;
@@ -56,26 +57,42 @@ export interface LeagueOptionsMenuModalProps {
   onCancelPress?: (league: LeagueSummary) => void;
 }
 
-export function getLeagueStatusBadgeDetails(status?: string) {
-  switch (status?.toLowerCase()) {
-    case 'in_progress':
-      return { bg: '#D4E5FC', text: '#1D4ED8', label: 'LIVE / IN PROGRESS' };
-    case 'playoffs':
-      return { bg: '#EAE4FC', text: '#7C3AED', label: 'PLAYOFFS' };
-    case 'cancelled':
-      return { bg: '#FFD8D8', text: '#DC2626', label: 'CANCELLED' };
-    case 'completed':
-      return { bg: '#5A6F82', text: '#FFFFFF', label: 'COMPLETED' };
-    case 'registration_open':
-    case 'open':
-      return { bg: '#E3F3EA', text: '#18794E', label: 'REGISTRATION OPEN' };
-    case 'registration_closed':
-    case 'closed':
-      return { bg: '#F1F5F9', text: '#475569', label: 'REGISTRATION CLOSED' };
-    case 'draft':
-    default:
-      return { bg: '#FFF3D6', text: '#B45309', label: 'DRAFT' };
+export function getLeagueStatusBadgeDetails(
+  status?: string,
+  registrationStatus?: string | null,
+  competitionStatus?: string | null
+) {
+  const normComp = (competitionStatus || '').toLowerCase();
+  const norm = status?.toLowerCase();
+  const normReg = (registrationStatus || '').toLowerCase();
+  if (normComp === 'cancelled' || norm === 'cancelled') {
+    return { bg: '#FFD8D8', text: '#DC2626', label: 'CANCELLED' };
   }
+  if (normComp === 'completed' || norm === 'completed') {
+    return { bg: '#5A6F82', text: '#FFFFFF', label: 'COMPLETED' };
+  }
+  if (norm === 'playoffs') {
+    return { bg: '#EAE4FC', text: '#7C3AED', label: 'PLAYOFFS' };
+  }
+  if (normComp === 'in_progress' || norm === 'in_progress') {
+    return { bg: '#D4E5FC', text: '#1D4ED8', label: 'LIVE / IN PROGRESS' };
+  }
+  if (normComp === 'postponed') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'POSTPONED' };
+  }
+  if (normReg === 'full') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'FULL' };
+  }
+  if (normReg === 'not_open') {
+    return { bg: '#E0F2FE', text: '#0369A1', label: 'UPCOMING · NOT OPEN' };
+  }
+  if (normReg === 'closed' || norm === 'registration_closed') {
+    return { bg: '#F1F5F9', text: '#475569', label: 'REGISTRATION CLOSED' };
+  }
+  if (normReg === 'open' || norm === 'registration_open' || norm === 'open') {
+    return { bg: '#E3F3EA', text: '#18794E', label: 'REGISTRATION OPEN' };
+  }
+  return { bg: '#FFF3D6', text: '#B45309', label: 'DRAFT' };
 }
 
 export function LeagueOptionsMenuModal({
@@ -98,16 +115,20 @@ export function LeagueOptionsMenuModal({
   const insets = useSafeAreaInsets();
   if (!league) return null;
 
-  const statusLower = String(league.status).toLowerCase();
-  const isDraft = statusLower === 'draft';
-  const isRegOpen = statusLower === 'registration_open' || statusLower === 'open';
-  const isRegClosed = statusLower === 'registration_closed' || statusLower === 'closed';
-  const isInProgress = statusLower === 'in_progress';
-  const isPlayoffs = statusLower === 'playoffs';
-  const isCompleted = statusLower === 'completed';
-  const isCancelled = statusLower === 'cancelled';
+  const lc = getLeagueLifecycle(league);
+  const isDraft = lc.isDraft;
+  const isRegOpen = lc.canCloseRegistration && !lc.isCompleted && !lc.isCancelled && !lc.isLive;
+  const isRegClosed = !lc.isCompleted && !lc.isCancelled && !lc.isLive && !lc.isDraft && lc.isRegClosed;
+  const isInProgress = lc.isLive && !lc.isPlayoffs;
+  const isPlayoffs = lc.isPlayoffs && !lc.isCompleted;
+  const isCompleted = lc.isCompleted;
+  const isCancelled = lc.isCancelled;
 
-  const statusDetails = getLeagueStatusBadgeDetails(league.status);
+  const statusDetails = getLeagueStatusBadgeDetails(
+    league.status,
+    lc.registrationStatus,
+    lc.competitionStatus
+  );
   const formatLabel = league.team_size === 1 ? 'Singles' : 'Doubles';
   const totalWeeks = league.number_of_weeks || 4;
   const teamCount = league.teams_count ?? 0;

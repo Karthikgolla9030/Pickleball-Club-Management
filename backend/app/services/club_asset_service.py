@@ -321,9 +321,14 @@ class ClubAssetService:
         now = datetime.now(timezone.utc)
 
         if norm_type == "tournament":
+            from sqlalchemy.orm import selectinload
+            from app.services.competition_lifecycle import compute_tournament_lifecycle
+
             rec = (
                 await self.db.execute(
-                    select(Tournament).where(
+                    select(Tournament)
+                    .options(selectinload(Tournament.club))
+                    .where(
                         Tournament.id == destination_id,
                         Tournament.club_id == club_id,
                     )
@@ -331,22 +336,26 @@ class ClubAssetService:
             ).scalar_one_or_none()
             if not rec:
                 return False, None, "This promoted tournament was not found at this club."
-            if rec.status not in (
-                TournamentStatus.REGISTRATION_OPEN,
-                TournamentStatus.REGISTRATION_CLOSED,
-                TournamentStatus.IN_PROGRESS,
-            ):
-                return False, rec.name, "This promoted tournament is no longer active or open."
-            if rec.end_date and self._to_utc(rec.end_date) < now:
-                return False, rec.name, "This promoted tournament has already ended."
+            lc = compute_tournament_lifecycle(
+                rec,
+                club_timezone=rec.club.timezone if getattr(rec, "club", None) else "UTC",
+                now=now,
+            )
+            if lc.competition_status in ("completed", "cancelled", "draft"):
+                return False, rec.name, "This promoted tournament is no longer active or has already ended."
             if getattr(rec, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE:
                 return False, rec.name, "This promoted tournament is private."
             return True, rec.name, None
 
         if norm_type == "league":
+            from sqlalchemy.orm import selectinload
+            from app.services.competition_lifecycle import compute_league_lifecycle
+
             rec = (
                 await self.db.execute(
-                    select(League).where(
+                    select(League)
+                    .options(selectinload(League.club))
+                    .where(
                         League.id == destination_id,
                         League.club_id == club_id,
                     )
@@ -354,15 +363,13 @@ class ClubAssetService:
             ).scalar_one_or_none()
             if not rec:
                 return False, None, "This promoted league was not found at this club."
-            if rec.status not in (
-                LeagueStatus.REGISTRATION_OPEN,
-                LeagueStatus.REGISTRATION_CLOSED,
-                LeagueStatus.IN_PROGRESS,
-                LeagueStatus.PLAYOFFS,
-            ):
-                return False, rec.name, "This promoted league is no longer active."
-            if rec.end_date and self._to_utc(rec.end_date) < now:
-                return False, rec.name, "This promoted league has already ended."
+            lc = compute_league_lifecycle(
+                rec,
+                club_timezone=rec.club.timezone if getattr(rec, "club", None) else "UTC",
+                now=now,
+            )
+            if lc.competition_status in ("completed", "cancelled", "draft"):
+                return False, rec.name, "This promoted league is no longer active or has already ended."
             return True, rec.name, None
 
         if norm_type == "event":
@@ -499,9 +506,13 @@ class ClubAssetService:
             )
 
         if norm_type == "tournament":
+            from sqlalchemy.orm import selectinload
+            from app.services.competition_lifecycle import compute_tournament_lifecycle
+
             rows = (
                 await self.db.execute(
                     select(Tournament)
+                    .options(selectinload(Tournament.club))
                     .where(
                         Tournament.club_id == club_id,
                         Tournament.status.in_([
@@ -513,23 +524,35 @@ class ClubAssetService:
                     .order_by(Tournament.start_date.asc())
                 )
             ).scalars().all()
-            return [
-                AdDestinationOptionResponse(
-                    id=t.id,
-                    destination_type="tournament",
-                    title=t.name,
-                    subtitle=t.location_name or (t.start_date.strftime("%b %d, %Y") if t.start_date else None),
-                    status_label=t.status.display_label,
-                    is_available=True,
+            options_out: list[AdDestinationOptionResponse] = []
+            for t in rows:
+                if getattr(t, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE:
+                    continue
+                lc = compute_tournament_lifecycle(
+                    t, club_timezone=t.club.timezone if getattr(t, "club", None) else "UTC"
                 )
-                for t in rows
-                if getattr(t, "visibility", TournamentVisibility.PUBLIC) != TournamentVisibility.PRIVATE
-            ]
+                if lc.competition_status in ("completed", "cancelled", "draft"):
+                    continue
+                options_out.append(
+                    AdDestinationOptionResponse(
+                        id=t.id,
+                        destination_type="tournament",
+                        title=t.name,
+                        subtitle=t.location_name or (t.start_date.strftime("%b %d, %Y") if t.start_date else None),
+                        status_label=lc.registration_status_label if lc.competition_status == "upcoming" else lc.competition_status_label,
+                        is_available=True,
+                    )
+                )
+            return options_out
 
         if norm_type == "league":
+            from sqlalchemy.orm import selectinload
+            from app.services.competition_lifecycle import compute_league_lifecycle
+
             rows = (
                 await self.db.execute(
                     select(League)
+                    .options(selectinload(League.club))
                     .where(
                         League.club_id == club_id,
                         League.status.in_([
@@ -542,17 +565,24 @@ class ClubAssetService:
                     .order_by(League.created_at.desc())
                 )
             ).scalars().all()
-            return [
-                AdDestinationOptionResponse(
-                    id=lg.id,
-                    destination_type="league",
-                    title=lg.name,
-                    subtitle=f"{lg.number_of_weeks} Weeks League",
-                    status_label=lg.status.display_label,
-                    is_available=True,
+            league_opts: list[AdDestinationOptionResponse] = []
+            for lg in rows:
+                lc = compute_league_lifecycle(
+                    lg, club_timezone=lg.club.timezone if getattr(lg, "club", None) else "UTC"
                 )
-                for lg in rows
-            ]
+                if lc.competition_status in ("completed", "cancelled", "draft"):
+                    continue
+                league_opts.append(
+                    AdDestinationOptionResponse(
+                        id=lg.id,
+                        destination_type="league",
+                        title=lg.name,
+                        subtitle=f"{lg.number_of_weeks} Weeks League",
+                        status_label=lc.registration_status_label if lc.competition_status == "upcoming" else lc.competition_status_label,
+                        is_available=True,
+                    )
+                )
+            return league_opts
 
         if norm_type == "event":
             rows = (

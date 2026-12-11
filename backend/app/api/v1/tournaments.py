@@ -37,6 +37,7 @@ from app.models.user import User
 from app.permissions import Permission, membership_has_permission
 from app.schemas.tournament import (
     TournamentCreate,
+    TournamentPostponeRequest,
     TournamentResponse,
     TournamentUpdate,
 )
@@ -257,6 +258,25 @@ async def start_tournament(
     """Start tournament — mark it as in_progress (live)."""
     return await TournamentService(db).start_tournament(
         club_id=club_id, tournament_id=tournament_id
+    )
+
+
+@club_tournaments_router.post(
+    "/{tournament_id}/postpone",
+    response_model=TournamentResponse,
+    summary="Postpone tournament schedule",
+    description="Postpones an active/upcoming tournament to revised dates without cancelling or falsely auto-completing.",
+)
+async def postpone_tournament(
+    club_id: UUID,
+    tournament_id: UUID,
+    payload: TournamentPostponeRequest,
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_TOURNAMENTS)),
+    db: AsyncSession = Depends(get_db),
+) -> TournamentResponse:
+    """Postpone a tournament to revised dates."""
+    return await TournamentService(db).postpone_tournament(
+        club_id=club_id, tournament_id=tournament_id, payload=payload
     )
 
 

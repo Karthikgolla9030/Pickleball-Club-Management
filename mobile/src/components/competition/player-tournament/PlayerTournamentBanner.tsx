@@ -15,6 +15,7 @@ import { Image, StyleSheet, View } from 'react-native';
 import { Calendar, MapPin, Trophy, Users } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import { formatDate } from '@/utils';
 import { resolveTournamentBanner, getTournamentBuiltinFallback } from '@/utils/imageResolution';
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
@@ -72,20 +73,31 @@ export function PlayerTournamentBanner({
     }
   };
 
-  // Status badge
+  // Status badge (using authoritative lifecycle)
+  const lc = getTournamentLifecycle(tournament as any);
   const getStatusBadge = () => {
-    switch (status) {
-      case 'completed':
-        return { label: 'COMPLETED', bg: 'rgba(255, 255, 255, 0.2)', border: 'rgba(255, 255, 255, 0.4)', isTrophy: true };
-      case 'in_progress':
-        return { label: 'LIVE NOW', bg: 'rgba(239, 68, 68, 0.3)', border: '#EF4444', isTrophy: false };
-      case 'registration_open':
-        return { label: 'REGISTRATION OPEN', bg: 'rgba(34, 197, 94, 0.25)', border: '#22C55E', isTrophy: false };
-      case 'upcoming':
-        return { label: 'UPCOMING', bg: 'rgba(59, 130, 246, 0.25)', border: '#3B82F6', isTrophy: false };
-      default:
-        return { label: (tournament.status_label || status).toUpperCase(), bg: 'rgba(255, 255, 255, 0.2)', border: 'rgba(255, 255, 255, 0.3)', isTrophy: false };
+    if (lc.isCompleted) {
+      return { label: 'COMPLETED', bg: 'rgba(255, 255, 255, 0.2)', border: 'rgba(255, 255, 255, 0.4)', isTrophy: true };
     }
+    if (lc.isCancelled) {
+      return { label: 'CANCELLED', bg: 'rgba(239, 68, 68, 0.3)', border: '#EF4444', isTrophy: false };
+    }
+    if (lc.isLive) {
+      return { label: 'LIVE NOW', bg: 'rgba(239, 68, 68, 0.3)', border: '#EF4444', isTrophy: false };
+    }
+    if (lc.isPostponed) {
+      return { label: 'POSTPONED', bg: 'rgba(245, 158, 11, 0.28)', border: '#F59E0B', isTrophy: false };
+    }
+    if (lc.isRegOpen) {
+      return { label: 'REGISTRATION OPEN', bg: 'rgba(34, 197, 94, 0.25)', border: '#22C55E', isTrophy: false };
+    }
+    if (lc.isFull) {
+      return { label: 'FULL', bg: 'rgba(245, 158, 11, 0.28)', border: '#F59E0B', isTrophy: false };
+    }
+    if (lc.isRegNotOpen) {
+      return { label: 'UPCOMING · NOT OPEN', bg: 'rgba(59, 130, 246, 0.25)', border: '#3B82F6', isTrophy: false };
+    }
+    return { label: 'REGISTRATION CLOSED', bg: 'rgba(255, 255, 255, 0.2)', border: 'rgba(255, 255, 255, 0.35)', isTrophy: false };
   };
 
   const formatBadge = getFormatBadge();

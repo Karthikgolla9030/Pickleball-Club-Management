@@ -1621,8 +1621,16 @@ class PaymentService:
             tournament = await self.tournament_repo.get_by_id(payload.activity_id)
             if not tournament or tournament.club_id != payload.club_id:
                 raise HTTPException(status_code=404, detail="Tournament not found in this club")
-            if tournament.status != TournamentStatus.REGISTRATION_OPEN:
-                raise HTTPException(status_code=400, detail=f"Tournament registration is {tournament.status.value}")
+            from app.services.competition_lifecycle import compute_tournament_lifecycle
+            lc = compute_tournament_lifecycle(
+                tournament,
+                club_timezone=tournament.club.timezone if getattr(tournament, "club", None) else None,
+            )
+            if lc.competition_status in ("completed", "cancelled", "in_progress", "draft") or lc.registration_status in ("not_open", "closed"):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Tournament registration is {lc.registration_status_label.lower()} ({lc.competition_status_label.lower()})",
+                )
 
             format_config = tournament.format_configuration or {}
             t_cat = str(format_config.get("category", "") or "")

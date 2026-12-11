@@ -2936,14 +2936,27 @@ class CompetitionService:
                 format_configuration=cfg,
             )
             try:
+                completed_payload = {
+                    "tournament_id": str(tournament.id),
+                    "id": str(tournament.id),
+                    "club_id": str(tournament.club_id),
+                    "status": TournamentStatus.COMPLETED.value,
+                    "competition_status": "completed",
+                    "competition_status_label": "Completed",
+                    "registration_status": "closed",
+                    "registration_status_label": "Registration Closed",
+                    "is_registration_open": False,
+                    "winner": winner_info,
+                    "podium": podium_info[:3],
+                }
+                await dispatch_event(
+                    event_type=EventType.TOURNAMENT_COMPLETED,
+                    data=completed_payload,
+                    club_id=tournament.club_id,
+                )
                 await dispatch_event(
                     event_type=EventType.TOURNAMENT_UPDATED,
-                    data={
-                        "tournament_id": str(tournament.id),
-                        "status": TournamentStatus.COMPLETED.value,
-                        "winner": winner_info,
-                        "podium": podium_info[:3],
-                    },
+                    data=completed_payload,
                     club_id=tournament.club_id,
                 )
             except Exception:

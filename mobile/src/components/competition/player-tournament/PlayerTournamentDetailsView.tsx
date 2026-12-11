@@ -25,6 +25,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/AppText';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import {
   usePlayerBracket,
   usePlayerChampionshipMatches,
@@ -401,10 +402,8 @@ export function PlayerTournamentDetailsView({
     return inReg || inTeam;
   }, [user, tournament, registrations, teams]);
 
-  const canRegister =
-    (status === 'registration_open' || status === 'published' || status === 'upcoming') &&
-    !isUserRegistered &&
-    Boolean(onRegister);
+  const lc = getTournamentLifecycle(tournament as any);
+  const canRegister = lc.canRegister && !isUserRegistered && Boolean(onRegister);
 
   return (
     <View style={[styles.screenWrapper, { paddingTop: insets.top, backgroundColor: '#FFFFFF' }]}>
@@ -456,7 +455,7 @@ export function PlayerTournamentDetailsView({
               tournament={tournament}
               teams={teams}
               registrations={registrations}
-              isBracketLocked={status === 'in_progress' || status === 'completed'}
+              isBracketLocked={lc.isLive || lc.isCompleted}
             />
           )}
 

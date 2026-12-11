@@ -126,6 +126,7 @@ class Settings(BaseSettings):
     PAYMENT_CHECKOUT_EXPIRY_MINUTES: int = 30
     PAYMENT_RECONCILIATION_INTERVAL_SECONDS: int = 60
     PAYMENT_RECONCILIATION_MAX_ATTEMPTS: int = 12
+    COMPETITION_LIFECYCLE_INTERVAL_SECONDS: int = 30
 
     # ─── Platform Owners (distinct from club staff roles) ─────────
     PLATFORM_OWNER_EMAILS: Union[list[str], str] = [

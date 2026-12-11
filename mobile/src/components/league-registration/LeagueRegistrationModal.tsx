@@ -34,6 +34,7 @@ import {
   usePlayerProfile,
 } from '@/hooks';
 import { Colors } from '@/theme';
+import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 import type { LeagueEligiblePartner, LeagueSummary, LeagueTeam } from '@/types';
 import {
   calculateAgeFromDob,
@@ -616,15 +617,24 @@ export function LeagueRegistrationModal({
       } else if (step === 2) {
         const ok = await validateStep2();
         if (!ok) return;
-        if (activeLeague.status !== 'registration_open' && activeLeague.registration_status !== 'open') {
-          setFormError('Registration has closed for this league.');
-          return;
-        }
-        if (isFull) {
+        const lc = getLeagueLifecycle(activeLeague);
+        if (lc.isFull || isFull) {
           setFormError(
             isSingles
               ? 'This league has reached maximum player capacity.'
               : 'This league has reached maximum team capacity.',
+          );
+          return;
+        }
+        if (!lc.canRegister) {
+          setFormError(
+            lc.isCompleted
+              ? 'This league has already completed.'
+              : lc.isCancelled
+              ? 'This league has been cancelled.'
+              : lc.isLive
+              ? 'Registration closed because the league has started.'
+              : 'Registration has closed for this league.'
           );
           return;
         }

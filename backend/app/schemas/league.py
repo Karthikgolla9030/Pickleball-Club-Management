@@ -61,6 +61,15 @@ class LeagueStatusUpdateRequest(BaseModel):
     status: LeagueStatus
 
 
+class LeaguePostponeRequest(BaseModel):
+    start_date: datetime
+    end_date: datetime | None = None
+    registration_open_at: datetime | None = None
+    registration_close_at: datetime | None = None
+    reason: str | None = Field(default=None, max_length=1000)
+    reopen_registration: bool = False
+
+
 class LeagueScheduleGenerateRequest(BaseModel):
     force: bool = False
 
@@ -78,6 +87,19 @@ class LeagueResponse(BaseModel):
     resolved_banner_url: str | None = None
     status: LeagueStatus
     status_display: str | None = None
+    competition_status: str = "upcoming"
+    competition_status_label: str = "Upcoming"
+    registration_status: str = "not_open"
+    registration_status_label: str = "Registration Not Open"
+    is_registration_open: bool = False
+    is_postponed: bool = False
+    postponed_reason: str | None = None
+    can_register: bool = False
+    can_close_registration: bool = False
+    can_reopen_registration: bool = False
+    is_finalized: bool = False
+    has_unfinished_matches: bool = False
+    club_timezone: str = "UTC"
     number_of_weeks: int
     current_week: int
     team_size: int
