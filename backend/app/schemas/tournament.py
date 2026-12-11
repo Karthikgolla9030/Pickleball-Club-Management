@@ -326,6 +326,14 @@ class TournamentPostponeRequest(BaseModel):
     reopen_registration: bool = False
 
 
+class MinimumOverrideRequest(BaseModel):
+    reason: str = Field(..., min_length=5, max_length=1000, description="Mandatory audit explanation for overriding minimum participation")
+
+
+class TournamentCancelRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=1000)
+
+
 class ClosureEligibilityResponse(BaseModel):
     can_close: bool
     confirmed_count: int
@@ -360,6 +368,24 @@ class TournamentResponse(BaseModel):
     can_register: bool = False
     can_close_registration: bool = False
     can_reopen_registration: bool = False
+    can_start: bool = False
+    can_view_results: bool = False
+    result_status: str = "not_available"
+    result_status_label: str = "Not Available"
+    outcome_reason: str | None = None
+    outcome_reason_label: str | None = None
+    outcome_reason_description: str | None = None
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
+    recorded_matches_count: int = 0
+    total_matches_count: int = 0
+    minimum_participants_required: int | None = None
+    is_minimum_participation_met: bool = False
+    minimum_override: bool = False
+    minimum_override_reason: str | None = None
+    original_start_date: datetime | None = None
+    original_end_date: datetime | None = None
+    cancellation_reason: str | None = None
     club_timezone: str = "UTC"
     workflow_state: str | None = None
     workflow_state_label: str | None = None
@@ -413,6 +439,21 @@ class TournamentDiscoveryResponse(BaseModel):
     is_postponed: bool = False
     postponed_reason: str | None = None
     can_register: bool = False
+    can_view_results: bool = False
+    result_status: str = "not_available"
+    result_status_label: str = "Not Available"
+    outcome_reason: str | None = None
+    outcome_reason_label: str | None = None
+    outcome_reason_description: str | None = None
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
+    recorded_matches_count: int = 0
+    total_matches_count: int = 0
+    minimum_participants_required: int | None = None
+    is_minimum_participation_met: bool = False
+    original_start_date: datetime | None = None
+    original_end_date: datetime | None = None
+    cancellation_reason: str | None = None
     club_timezone: str = "UTC"
     workflow_state: str | None = None
     workflow_state_label: str | None = None

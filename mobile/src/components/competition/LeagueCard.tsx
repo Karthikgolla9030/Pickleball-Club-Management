@@ -117,6 +117,24 @@ export function getAuthoritativeStatusConfig(
     };
   }
 
+  if (normComp === 'not_conducted' || norm === 'not_conducted') {
+    return {
+      label: 'Not Conducted',
+      bg: '#F1F5F9',
+      text: '#475569',
+      icon: 'lock',
+    };
+  }
+
+  if (normComp === 'results_pending' || norm === 'results_pending') {
+    return {
+      label: 'Results Pending',
+      bg: '#FEF3C7',
+      text: '#B45309',
+      icon: 'clock',
+    };
+  }
+
   if (normComp === 'postponed') {
     return {
       label: 'Postponed',
@@ -213,10 +231,13 @@ export function LeagueCard({
   );
   const isLive = lc.isLive;
   const isCompleted = lc.isCompleted;
+  const isNotConducted = lc.isNotConducted;
+  const isResultsPending = lc.isResultsPending;
   const isOpenReg = lc.isRegOpen;
   const isClosedReg = lc.isRegClosed;
   const isUpcoming = lc.isUpcoming || lc.isPostponed || lc.isDraft;
   const isRegistered = Boolean(league.is_registered);
+  const canViewResults = lc.canViewResults;
 
   // Match counts for progress bar
   const totalMatches = league.total_matches_count || (maxTeams * (maxTeams - 1) / 2) || 66;
@@ -265,7 +286,7 @@ export function LeagueCard({
   };
 
   const hasPrimaryAction =
-    Boolean(onOptionsPress) || isLive || isRegistered || isOpenReg || isCompleted;
+    Boolean(onOptionsPress) || isLive || isRegistered || isOpenReg || canViewResults;
 
   return (
     <TouchableOpacity
@@ -478,7 +499,7 @@ export function LeagueCard({
               hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             >
               <AppText style={styles.manageButtonText} numberOfLines={1}>
-                {actionLabel || (isLive ? 'Manage Live League' : isCompleted ? 'View Results' : 'Manage League')}
+                {actionLabel || (isLive ? 'Manage Live League' : canViewResults ? 'View Results' : 'Manage League')}
               </AppText>
             </TouchableOpacity>
           ) : isLive ? (
@@ -515,7 +536,7 @@ export function LeagueCard({
                 Register
               </AppText>
             </TouchableOpacity>
-          ) : isCompleted ? (
+          ) : canViewResults ? (
             <TouchableOpacity
               style={styles.resultsButton}
               onPress={onPress}

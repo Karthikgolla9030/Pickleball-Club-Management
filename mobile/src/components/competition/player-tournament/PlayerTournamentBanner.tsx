@@ -79,6 +79,12 @@ export function PlayerTournamentBanner({
     if (lc.isCompleted) {
       return { label: 'COMPLETED', bg: 'rgba(255, 255, 255, 0.2)', border: 'rgba(255, 255, 255, 0.4)', isTrophy: true };
     }
+    if (lc.isNotConducted) {
+      return { label: 'NOT CONDUCTED', bg: 'rgba(100, 116, 139, 0.42)', border: '#94A3B8', isTrophy: false };
+    }
+    if (lc.isResultsPending) {
+      return { label: 'RESULTS PENDING', bg: 'rgba(245, 158, 11, 0.28)', border: '#F59E0B', isTrophy: false };
+    }
     if (lc.isCancelled) {
       return { label: 'CANCELLED', bg: 'rgba(239, 68, 68, 0.3)', border: '#EF4444', isTrophy: false };
     }

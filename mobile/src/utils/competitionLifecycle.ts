@@ -12,23 +12,33 @@ export type CompetitionStatusKey =
   | 'draft'
   | 'upcoming'
   | 'in_progress'
+  | 'results_pending'
   | 'completed'
+  | 'not_conducted'
   | 'cancelled'
   | 'postponed';
 
 export type RegistrationStatusKey = 'not_open' | 'open' | 'closed' | 'full';
+export type ResultStatusKey = 'not_available' | 'pending' | 'finalized';
 
 export interface ResolvedLifecycle {
   competitionStatus: CompetitionStatusKey;
   competitionLabel: string;
   registrationStatus: RegistrationStatusKey;
   registrationLabel: string;
+  resultStatus: ResultStatusKey;
+  resultLabel: string;
+  outcomeReason?: string | null;
+  outcomeReasonLabel?: string | null;
+  outcomeReasonDescription?: string | null;
   isDraft: boolean;
   isUpcoming: boolean;
   isPostponed: boolean;
   isLive: boolean;
   isPlayoffs: boolean;
+  isResultsPending: boolean;
   isCompleted: boolean;
+  isNotConducted: boolean;
   isCancelled: boolean;
   isRegOpen: boolean;
   isRegClosed: boolean;
@@ -37,6 +47,8 @@ export interface ResolvedLifecycle {
   canRegister: boolean;
   canCloseRegistration: boolean;
   canReopenRegistration: boolean;
+  canStart: boolean;
+  canViewResults: boolean;
   isFinalized: boolean;
   hasUnfinishedMatches: boolean;
 }
@@ -45,9 +57,17 @@ const COMP_LABELS: Record<CompetitionStatusKey, string> = {
   draft: 'Draft',
   upcoming: 'Upcoming',
   in_progress: 'In Progress',
+  results_pending: 'Results Pending',
   completed: 'Completed',
+  not_conducted: 'Not Conducted',
   cancelled: 'Cancelled',
   postponed: 'Postponed',
+};
+
+const RESULT_LABELS: Record<ResultStatusKey, string> = {
+  not_available: 'Not Available',
+  pending: 'Pending',
+  finalized: 'Finalized',
 };
 
 const REG_LABELS: Record<RegistrationStatusKey, string> = {
@@ -62,9 +82,19 @@ function normalizeCompStatus(raw?: string | null): CompetitionStatusKey | null {
   if (s === 'draft') return 'draft';
   if (s === 'upcoming') return 'upcoming';
   if (s === 'in_progress' || s === 'live' || s === 'playoffs') return 'in_progress';
+  if (s === 'results_pending') return 'results_pending';
   if (s === 'completed') return 'completed';
+  if (s === 'not_conducted') return 'not_conducted';
   if (s === 'cancelled') return 'cancelled';
   if (s === 'postponed') return 'postponed';
+  return null;
+}
+
+function normalizeResultStatus(raw?: string | null): ResultStatusKey | null {
+  const s = String(raw || '').toLowerCase().trim();
+  if (s === 'finalized') return 'finalized';
+  if (s === 'pending') return 'pending';
+  if (s === 'not_available') return 'not_available';
   return null;
 }
 
@@ -86,12 +116,19 @@ export function getTournamentLifecycle(
       competitionLabel: 'Upcoming',
       registrationStatus: 'closed',
       registrationLabel: 'Registration Closed',
+      resultStatus: 'not_available',
+      resultLabel: 'Not Available',
+      outcomeReason: null,
+      outcomeReasonLabel: null,
+      outcomeReasonDescription: null,
       isDraft: false,
       isUpcoming: true,
       isPostponed: false,
       isLive: false,
       isPlayoffs: false,
+      isResultsPending: false,
       isCompleted: false,
+      isNotConducted: false,
       isCancelled: false,
       isRegOpen: false,
       isRegClosed: true,
@@ -100,26 +137,22 @@ export function getTournamentLifecycle(
       canRegister: false,
       canCloseRegistration: false,
       canReopenRegistration: false,
+      canStart: false,
+      canViewResults: false,
       isFinalized: false,
       hasUnfinishedMatches: false,
     };
   }
 
   const rawStatus = String(tournament.status || '').toLowerCase();
-  const fc = (tournament.format_configuration as Record<string, any>) || {};
-  const fallbackCompleted =
-    rawStatus === 'completed' ||
-    String((tournament as Record<string, any>).workflow_state || '').toLowerCase() === 'completed' ||
-    Boolean(fc.winner) ||
-    Boolean(fc.pool_play_state?.completed) ||
-    Boolean(fc.pool_play_state?.is_completed) ||
-    Boolean(fc.pool_play_state?.winner);
 
   let comp = normalizeCompStatus(tournament.competition_status);
   if (!comp) {
     if (rawStatus === 'cancelled') comp = 'cancelled';
+    else if (rawStatus === 'not_conducted') comp = 'not_conducted';
+    else if (rawStatus === 'results_pending') comp = 'results_pending';
     else if (rawStatus === 'draft') comp = 'draft';
-    else if (fallbackCompleted) comp = 'completed';
+    else if (rawStatus === 'completed') comp = 'completed';
     else if (rawStatus === 'in_progress') comp = 'in_progress';
     else if (tournament.is_postponed) comp = 'postponed';
     else comp = 'upcoming';
@@ -154,6 +187,8 @@ export function getTournamentLifecycle(
   }
 
   const isCompleted = comp === 'completed';
+  const isNotConducted = comp === 'not_conducted';
+  const isResultsPending = comp === 'results_pending';
   const isCancelled = comp === 'cancelled';
   const isLive = comp === 'in_progress';
   const isDraft = comp === 'draft';
@@ -162,19 +197,48 @@ export function getTournamentLifecycle(
   const isRegOpen = reg === 'open' && (isUpcoming || isPostponed);
   const isFull = reg === 'full' && (isUpcoming || isPostponed);
   const isRegNotOpen = reg === 'not_open';
-  const isRegClosed = reg === 'closed' || isCompleted || isCancelled || isLive;
+  const isRegClosed =
+    reg === 'closed' || isCompleted || isNotConducted || isResultsPending || isCancelled || isLive;
+
+  const backendResult = normalizeResultStatus((tournament as any).result_status);
+  const recordedCount =
+    typeof (tournament as any).recorded_matches_count === 'number'
+      ? (tournament as any).recorded_matches_count
+      : null;
+  const resultStatus: ResultStatusKey =
+    backendResult ||
+    (isCompleted && (recordedCount === null || recordedCount > 0)
+      ? 'finalized'
+      : isResultsPending || isLive
+      ? 'pending'
+      : 'not_available');
+  const hasAuthoritativeWinner =
+    (tournament as any).official_winner !== undefined
+      ? Boolean((tournament as any).official_winner)
+      : resultStatus === 'finalized';
+  const canViewResults =
+    typeof (tournament as any).can_view_results === 'boolean'
+      ? (tournament as any).can_view_results
+      : isCompleted && resultStatus === 'finalized' && (recordedCount === null || recordedCount > 0) && hasAuthoritativeWinner;
 
   return {
     competitionStatus: comp,
     competitionLabel: tournament.competition_status_label || COMP_LABELS[comp],
     registrationStatus: reg,
     registrationLabel: tournament.registration_status_label || REG_LABELS[reg],
+    resultStatus,
+    resultLabel: (tournament as any).result_status_label || RESULT_LABELS[resultStatus],
+    outcomeReason: (tournament as any).outcome_reason ?? null,
+    outcomeReasonLabel: (tournament as any).outcome_reason_label ?? null,
+    outcomeReasonDescription: (tournament as any).outcome_reason_description ?? null,
     isDraft,
     isUpcoming,
     isPostponed,
     isLive,
     isPlayoffs: false,
+    isResultsPending,
     isCompleted,
+    isNotConducted,
     isCancelled,
     isRegOpen,
     isRegClosed,
@@ -189,8 +253,10 @@ export function getTournamentLifecycle(
         ? tournament.can_close_registration
         : (isUpcoming || isPostponed) && (reg === 'open' || reg === 'full' || reg === 'not_open'),
     canReopenRegistration: Boolean(tournament.can_reopen_registration),
-    isFinalized: isCompleted || isCancelled,
-    hasUnfinishedMatches: isLive,
+    canStart: Boolean((tournament as any).can_start),
+    canViewResults,
+    isFinalized: isCompleted || isCancelled || isNotConducted,
+    hasUnfinishedMatches: isLive || isResultsPending,
   };
 }
 
@@ -203,12 +269,19 @@ export function getLeagueLifecycle(
       competitionLabel: 'Upcoming',
       registrationStatus: 'closed',
       registrationLabel: 'Registration Closed',
+      resultStatus: 'not_available',
+      resultLabel: 'Not Available',
+      outcomeReason: null,
+      outcomeReasonLabel: null,
+      outcomeReasonDescription: null,
       isDraft: false,
       isUpcoming: true,
       isPostponed: false,
       isLive: false,
       isPlayoffs: false,
+      isResultsPending: false,
       isCompleted: false,
+      isNotConducted: false,
       isCancelled: false,
       isRegOpen: false,
       isRegClosed: true,
@@ -217,6 +290,8 @@ export function getLeagueLifecycle(
       canRegister: false,
       canCloseRegistration: false,
       canReopenRegistration: false,
+      canStart: false,
+      canViewResults: false,
       isFinalized: false,
       hasUnfinishedMatches: false,
     };
@@ -228,6 +303,8 @@ export function getLeagueLifecycle(
   let comp = normalizeCompStatus(league.competition_status);
   if (!comp) {
     if (rawStatus === 'cancelled') comp = 'cancelled';
+    else if (rawStatus === 'not_conducted') comp = 'not_conducted';
+    else if (rawStatus === 'results_pending') comp = 'results_pending';
     else if (rawStatus === 'draft') comp = 'draft';
     else if (rawStatus === 'completed') comp = 'completed';
     else if (rawStatus === 'in_progress' || rawStatus === 'playoffs') comp = 'in_progress';
@@ -242,7 +319,14 @@ export function getLeagueLifecycle(
   let reg = normalizeRegStatus(league.registration_status);
   if (!reg) {
     if (comp === 'draft') reg = 'not_open';
-    else if (comp === 'completed' || comp === 'cancelled' || comp === 'in_progress' || rawStatus === 'registration_closed') {
+    else if (
+      comp === 'completed' ||
+      comp === 'not_conducted' ||
+      comp === 'results_pending' ||
+      comp === 'cancelled' ||
+      comp === 'in_progress' ||
+      rawStatus === 'registration_closed'
+    ) {
       reg = 'closed';
     } else if (capacityReached) {
       reg = 'full';
@@ -254,6 +338,8 @@ export function getLeagueLifecycle(
   }
 
   const isCompleted = comp === 'completed';
+  const isNotConducted = comp === 'not_conducted';
+  const isResultsPending = comp === 'results_pending';
   const isCancelled = comp === 'cancelled';
   const isLive = comp === 'in_progress';
   const isDraft = comp === 'draft';
@@ -262,7 +348,31 @@ export function getLeagueLifecycle(
   const isRegOpen = reg === 'open' && (isUpcoming || isPostponed);
   const isFull = reg === 'full' && (isUpcoming || isPostponed);
   const isRegNotOpen = reg === 'not_open';
-  const isRegClosed = reg === 'closed' || isCompleted || isCancelled || isLive;
+  const isRegClosed =
+    reg === 'closed' || isCompleted || isNotConducted || isResultsPending || isCancelled || isLive;
+
+  const backendResult = normalizeResultStatus((league as any).result_status);
+  const recordedCount =
+    typeof (league as any).recorded_matches_count === 'number'
+      ? (league as any).recorded_matches_count
+      : typeof (league as any).completed_matches_count === 'number'
+      ? (league as any).completed_matches_count
+      : null;
+  const resultStatus: ResultStatusKey =
+    backendResult ||
+    (isCompleted && (recordedCount === null || recordedCount > 0)
+      ? 'finalized'
+      : isResultsPending || isLive
+      ? 'pending'
+      : 'not_available');
+  const hasAuthoritativeWinner =
+    (league as any).official_winner !== undefined
+      ? Boolean((league as any).official_winner)
+      : resultStatus === 'finalized';
+  const canViewResults =
+    typeof (league as any).can_view_results === 'boolean'
+      ? (league as any).can_view_results
+      : isCompleted && resultStatus === 'finalized' && (recordedCount === null || recordedCount > 0) && hasAuthoritativeWinner;
 
   return {
     competitionStatus: comp,
@@ -270,12 +380,19 @@ export function getLeagueLifecycle(
       league.competition_status_label || (isPlayoffs && !isCompleted ? 'Playoffs' : COMP_LABELS[comp]),
     registrationStatus: reg,
     registrationLabel: league.registration_status_label || REG_LABELS[reg],
+    resultStatus,
+    resultLabel: (league as any).result_status_label || RESULT_LABELS[resultStatus],
+    outcomeReason: (league as any).outcome_reason ?? null,
+    outcomeReasonLabel: (league as any).outcome_reason_label ?? null,
+    outcomeReasonDescription: (league as any).outcome_reason_description ?? null,
     isDraft,
     isUpcoming,
     isPostponed,
     isLive,
     isPlayoffs,
+    isResultsPending,
     isCompleted,
+    isNotConducted,
     isCancelled,
     isRegOpen,
     isRegClosed,
@@ -288,8 +405,10 @@ export function getLeagueLifecycle(
         ? league.can_close_registration
         : (isUpcoming || isPostponed) && (reg === 'open' || reg === 'full' || reg === 'not_open'),
     canReopenRegistration: Boolean(league.can_reopen_registration),
+    canStart: Boolean((league as any).can_start),
+    canViewResults,
     isFinalized:
-      typeof league.is_finalized === 'boolean' ? league.is_finalized : isCompleted || isCancelled,
-    hasUnfinishedMatches: Boolean(league.has_unfinished_matches),
+      typeof league.is_finalized === 'boolean' ? league.is_finalized : isCompleted || isCancelled || isNotConducted,
+    hasUnfinishedMatches: Boolean(league.has_unfinished_matches) || isResultsPending,
   };
 }

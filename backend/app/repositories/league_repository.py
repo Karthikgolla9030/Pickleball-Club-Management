@@ -111,6 +111,7 @@ class LeagueRepository:
         club_id: uuid.UUID | None = None,
         search: str | None = None,
         status: LeagueStatus | None = None,
+        include_cancelled: bool = False,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[League]:
@@ -120,7 +121,6 @@ class LeagueRepository:
             .join(League.club)
             .where(
                 League.status != LeagueStatus.DRAFT,
-                League.status != LeagueStatus.CANCELLED,
                 Club.is_active == True,  # noqa: E712
             )
             .order_by(League.created_at.desc())
@@ -130,6 +130,8 @@ class LeagueRepository:
                 selectinload(League.club),
             )
         )
+        if not include_cancelled and status != LeagueStatus.CANCELLED:
+            stmt = stmt.where(League.status != LeagueStatus.CANCELLED)
         if club_id is not None:
             stmt = stmt.where(League.club_id == club_id)
         if status is not None:

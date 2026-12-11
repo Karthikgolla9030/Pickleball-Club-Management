@@ -898,8 +898,24 @@ export default function TournamentDetailsScreen() {
             <Card style={styles.overviewCard}>
               <AppText variant="heading3">Tournament Lifecycle</AppText>
               <AppText variant="bodySmall" color="secondary" style={styles.overviewDesc}>
-                Current Status: <AppText variant="bodySmall" color="primary">{tournament.status_label}</AppText>
+                Current Status: <AppText variant="bodySmall" color="primary">{tournament.competition_status_label || tournament.status_label}</AppText>
               </AppText>
+              {Boolean(tournament.outcome_reason_description) && (
+                <AppText variant="bodySmall" color="secondary" style={[styles.overviewDesc, { marginTop: 4 }]}>
+                  {tournament.outcome_reason_description}
+                </AppText>
+              )}
+              {tournament.is_minimum_participation_met === false &&
+                !tournament.minimum_override &&
+                tournament.status !== 'completed' &&
+                tournament.status !== 'not_conducted' &&
+                tournament.status !== 'cancelled' && (
+                  <AppText variant="bodySmall" style={{ color: '#B45309', marginTop: 6 }}>
+                    Minimum participation not reached ({tournament.participant_count}/
+                    {tournament.minimum_participants_required ?? tournament.min_participants ?? 2}).
+                    This tournament cannot be conducted under the current configuration.
+                  </AppText>
+                )}
 
               <View style={styles.lifecycleButtons}>
                 {tournament.status === 'draft' && (
@@ -929,7 +945,9 @@ export default function TournamentDetailsScreen() {
                     })}
                   />
                 )}
-                {tournament.status !== 'completed' && tournament.status !== 'cancelled' && (
+                {tournament.status !== 'completed' &&
+                  tournament.status !== 'not_conducted' &&
+                  tournament.status !== 'cancelled' && (
                   <Button
                     label="Cancel Tournament"
                     variant="ghost"

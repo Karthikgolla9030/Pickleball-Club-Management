@@ -106,6 +106,12 @@ function getStatusBadgeStyle(status: string, registrationStatus?: string) {
   if (norm === 'postponed') {
     return { bg: '#FEF3C7', text: '#B45309', label: 'POSTPONED' };
   }
+  if (norm === 'not_conducted') {
+    return { bg: '#F1F5F9', text: '#475569', label: 'NOT CONDUCTED' };
+  }
+  if (norm === 'results_pending') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'RESULTS PENDING' };
+  }
   if (norm === 'in_progress') {
     return { bg: '#D4E5FC', text: '#1D4ED8', label: 'IN PROGRESS' };
   }
@@ -170,10 +176,14 @@ export function TournamentCard({
   const workflowLower = String(tournament.workflow_state || '').toLowerCase();
   const isDraft = lc.isDraft;
   const isCompleted = lc.isCompleted;
+  const isNotConducted = lc.isNotConducted;
+  const isResultsPending = lc.isResultsPending;
   const isCancelled = lc.isCancelled;
   const isInProgress = lc.isLive;
-  const isClosed = !isCompleted && !isCancelled && !isInProgress && lc.isRegClosed;
-  const canCloseReg = lc.canCloseRegistration && !isCompleted && !isCancelled && !isInProgress;
+  const isClosed =
+    !isCompleted && !isNotConducted && !isResultsPending && !isCancelled && !isInProgress && lc.isRegClosed;
+  const canCloseReg =
+    lc.canCloseRegistration && !isCompleted && !isNotConducted && !isResultsPending && !isCancelled && !isInProgress;
   const fc = (tournament.format_configuration as Record<string, any>) || {};
 
   const ppsMatchesCount = Array.isArray(fc.pool_play_state?.matches)
@@ -199,6 +209,10 @@ export function TournamentCard({
 
   const effectiveBadgeKey = lc.isCompleted
     ? 'completed'
+    : lc.isNotConducted
+    ? 'not_conducted'
+    : lc.isResultsPending
+    ? 'results_pending'
     : lc.isCancelled
     ? 'cancelled'
     : lc.isLive
@@ -307,8 +321,8 @@ export function TournamentCard({
             </AppText>
           </View>
 
-          {/* View Results Action Button on banner — only when completed / results are available */}
-          {isCompleted && (
+          {/* View Results Action Button on banner — only when results are finalized & available */}
+          {lc.canViewResults && (
             <TouchableOpacity
               style={styles.manageBtn}
               onPress={(e) => {
@@ -353,6 +367,30 @@ export function TournamentCard({
             {regMetrics.playersBreakdownText ? ` • ${regMetrics.playersBreakdownText}` : ''}
           </AppText>
         </View>
+
+        {(lc.isNotConducted || lc.isResultsPending) && lc.outcomeReasonLabel ? (
+          <View style={styles.infoRow}>
+            <AppText
+              style={[
+                styles.infoText,
+                { color: lc.isResultsPending ? '#B45309' : '#475569', fontSize: 12 },
+              ]}
+              numberOfLines={2}
+            >
+              {lc.outcomeReasonDescription || lc.outcomeReasonLabel}
+            </AppText>
+          </View>
+        ) : !isCompleted &&
+          !isNotConducted &&
+          !isCancelled &&
+          (tournament as any).is_minimum_participation_met === false &&
+          (tournament as any).minimum_participants_required ? (
+          <View style={styles.infoRow}>
+            <AppText style={[styles.infoText, { color: '#B45309', fontSize: 12 }]} numberOfLines={1}>
+              Minimum {(tournament as any).minimum_participants_required} required to conduct
+            </AppText>
+          </View>
+        ) : null}
 
         {/* Row 3: Scoring Rules on left & Actions on bottom-right */}
         <View style={styles.scoringRow}>

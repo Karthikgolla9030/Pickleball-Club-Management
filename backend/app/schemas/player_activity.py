@@ -45,6 +45,11 @@ class UpcomingActivityItem(BaseModel):
     competition_status_label: str | None = None
     registration_status: str | None = None
     registration_status_label: str | None = None
+    result_status: str | None = None
+    outcome_reason: str | None = None
+    outcome_reason_label: str | None = None
+    outcome_reason_description: str | None = None
+    can_view_results: bool = False
     format_label: str | None = None
     is_registration_open: bool = False
     is_registered: bool = False

@@ -68,6 +68,12 @@ export function getLeagueStatusBadgeDetails(
   if (normComp === 'cancelled' || norm === 'cancelled') {
     return { bg: '#FFD8D8', text: '#DC2626', label: 'CANCELLED' };
   }
+  if (normComp === 'not_conducted' || norm === 'not_conducted') {
+    return { bg: '#F1F5F9', text: '#475569', label: 'NOT CONDUCTED' };
+  }
+  if (normComp === 'results_pending' || norm === 'results_pending') {
+    return { bg: '#FEF3C7', text: '#B45309', label: 'RESULTS PENDING' };
+  }
   if (normComp === 'completed' || norm === 'completed') {
     return { bg: '#5A6F82', text: '#FFFFFF', label: 'COMPLETED' };
   }
@@ -117,8 +123,21 @@ export function LeagueOptionsMenuModal({
 
   const lc = getLeagueLifecycle(league);
   const isDraft = lc.isDraft;
-  const isRegOpen = lc.canCloseRegistration && !lc.isCompleted && !lc.isCancelled && !lc.isLive;
-  const isRegClosed = !lc.isCompleted && !lc.isCancelled && !lc.isLive && !lc.isDraft && lc.isRegClosed;
+  const isRegOpen =
+    lc.canCloseRegistration &&
+    !lc.isCompleted &&
+    !lc.isNotConducted &&
+    !lc.isResultsPending &&
+    !lc.isCancelled &&
+    !lc.isLive;
+  const isRegClosed =
+    !lc.isCompleted &&
+    !lc.isNotConducted &&
+    !lc.isResultsPending &&
+    !lc.isCancelled &&
+    !lc.isLive &&
+    !lc.isDraft &&
+    lc.isRegClosed;
   const isInProgress = lc.isLive && !lc.isPlayoffs;
   const isPlayoffs = lc.isPlayoffs && !lc.isCompleted;
   const isCompleted = lc.isCompleted;

@@ -97,6 +97,12 @@ export interface ScrambleStandingRow {
 
 export interface ScrambleStandingsResponse {
   tournament_id: string;
+  result_status?: string;
+  results_available?: boolean;
+  recorded_matches_count?: number;
+  total_matches_count?: number;
+  official_winner?: Record<string, unknown> | null;
+  official_runner_up?: Record<string, unknown> | null;
   standings: ScrambleStandingRow[];
 }
 

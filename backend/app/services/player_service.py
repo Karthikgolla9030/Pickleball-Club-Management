@@ -1287,9 +1287,12 @@ class PlayerService:
                     t_query = t_query.where(Tournament.club_id == club_id)
                 t_res = await self.db.execute(t_query)
                 tourney_rows = t_res.all()
+                from app.core.competition_outcomes import get_outcome_reason_description, get_outcome_reason_label
                 from app.services.tournament_counting import compute_tournaments_counts
+                from app.services.tournament_workflow import compute_tournaments_workflow_meta
                 tourney_objs = [tourney for tourney, _ in tourney_rows]
                 counts_map = await compute_tournaments_counts(self.db, tourney_objs)
+                wf_map = await compute_tournaments_workflow_meta(self.db, tourney_objs, counts_map)
                 for tourney, club in tourney_rows:
                     if (
                         getattr(tourney, "visibility", TournamentVisibility.PUBLIC) == TournamentVisibility.PRIVATE
@@ -1297,14 +1300,19 @@ class PlayerService:
                     ):
                         continue
                     t_counts = counts_map.get(tourney.id)
+                    wf_meta = wf_map.get(tourney.id)
                     p_cnt = t_counts.participant_count if t_counts is not None else 0
+                    comp_cnt = wf_meta.completed_matches_count if wf_meta else 0
+                    tot_cnt = wf_meta.matches_count if wf_meta else 0
                     lc = compute_tournament_lifecycle(
                         tourney,
                         participant_count=p_cnt,
+                        completed_matches=comp_cnt,
+                        total_matches=tot_cnt,
                         club_timezone=club.timezone,
                         now=now,
                     )
-                    if lc.competition_status in ("completed", "cancelled", "draft"):
+                    if lc.competition_status in ("completed", "not_conducted", "results_pending", "cancelled", "draft"):
                         continue
 
                     avail_spots = (
@@ -1350,6 +1358,10 @@ class PlayerService:
                             competition_status_label=lc.competition_status_label,
                             registration_status=lc.registration_status,
                             registration_status_label=lc.registration_status_label,
+                            result_status=lc.result_status,
+                            outcome_reason=lc.outcome_reason,
+                            outcome_reason_label=get_outcome_reason_label(lc.outcome_reason),
+                            outcome_reason_description=get_outcome_reason_description(lc.outcome_reason),
                             format_label=fmt_lbl,
                             is_registration_open=reg_open,
                             is_registered=tourney.id in user_tourney_ids,
@@ -1391,18 +1403,34 @@ class PlayerService:
                     lt_res = await self.db.execute(lt_stmt)
                     league_team_counts = {lid: int(cnt) for lid, cnt in lt_res.all() if lid is not None}
 
+                from app.core.competition_outcomes import get_outcome_reason_description, get_outcome_reason_label
+                from app.repositories.league_repository import LeagueRepository
                 from app.services.competition_lifecycle import compute_league_lifecycle
+
+                m_counts_map: dict[UUID, dict[str, int]] = {}
+                if league_ids:
+                    m_counts_map = await LeagueRepository(self.db).get_match_counts_for_leagues(league_ids)
 
                 for lg, club in league_rows:
                     team_size = lg.team_size or 1
                     used_teams = league_team_counts.get(lg.id, 0)
+                    mc = m_counts_map.get(lg.id, {})
+                    playoffs_pending = bool(
+                        (lg.playoff_team_count or 0) > 0
+                        and mc.get("reg_total", 0) > 0
+                        and mc.get("playoff_total", 0) == 0
+                    )
                     lc = compute_league_lifecycle(
                         lg,
                         teams_count=used_teams,
+                        total_matches=mc.get("total", 0),
+                        completed_matches=mc.get("completed", 0),
+                        unfinished_matches=mc.get("unfinished", 0),
+                        playoffs_pending=playoffs_pending,
                         club_timezone=club.timezone,
                         now=now,
                     )
-                    if lc.competition_status in ("completed", "cancelled", "draft"):
+                    if lc.competition_status in ("completed", "not_conducted", "results_pending", "cancelled", "draft"):
                         continue
 
                     avail_spots = (
@@ -1446,6 +1474,10 @@ class PlayerService:
                             competition_status_label=lc.competition_status_label,
                             registration_status=lc.registration_status,
                             registration_status_label=lc.registration_status_label,
+                            result_status=lc.result_status,
+                            outcome_reason=lc.outcome_reason,
+                            outcome_reason_label=get_outcome_reason_label(lc.outcome_reason),
+                            outcome_reason_description=get_outcome_reason_description(lc.outcome_reason),
                             format_label=fmt_lbl,
                             is_registration_open=reg_open,
                             is_registered=lg.id in user_league_ids,
@@ -1844,15 +1876,23 @@ class PlayerService:
                 t_query = t_query.where(Tournament.club_id == club_id)
             t_res = await self.db.execute(t_query)
             for reg, t, club in t_res.all():
+                from app.core.competition_outcomes import get_outcome_reason_label
                 st_val = reg.status.value if hasattr(reg.status, "value") else str(reg.status)
                 st_label = reg.status.display_label if hasattr(reg.status, "display_label") else st_val.title()
                 if t.status == TournamentStatus.CANCELLED:
                     st_val = "cancelled"
                     st_label = "Cancelled"
+                elif t.status == TournamentStatus.NOT_CONDUCTED:
+                    st_val = "not_conducted"
+                    st_label = "Not Conducted"
+                elif t.status == TournamentStatus.RESULTS_PENDING:
+                    st_val = "results_pending"
+                    st_label = "Results Pending"
                 cfg = t.format_configuration or {}
                 fee = float(cfg.get("entry_fee", cfg.get("registration_fee", 0.0)) or 0.0)
                 pmt = pay_by_tourney.get(t.id)
                 img = t.banner_image_url or club.default_tournament_banner_url or club.cover_image_url
+                t_out_reason = getattr(t, "outcome_reason", None)
                 items.append(
                     PlayerBookingItem(
                         id=f"tournament_{reg.id}",
@@ -1877,6 +1917,10 @@ class PlayerService:
                             "category": cfg.get("category"),
                             "seed": reg.seed,
                             "notes": reg.notes,
+                            "tournament_status": t.status.value,
+                            "result_status": getattr(t, "result_status", None),
+                            "outcome_reason": t_out_reason,
+                            "outcome_reason_label": get_outcome_reason_label(t_out_reason),
                             **payment_meta(pmt),
                         },
                         created_at=reg.created_at or reg.registered_at,
@@ -1897,16 +1941,24 @@ class PlayerService:
                 l_query = l_query.where(League.club_id == club_id)
             l_res = await self.db.execute(l_query)
             for tm, team, lg, club in l_res.all():
+                from app.core.competition_outcomes import get_outcome_reason_label
                 raw_lg_status = lg.status.value if hasattr(lg.status, "value") else str(lg.status)
                 if lg.status == LeagueStatus.CANCELLED:
                     st_val = "cancelled"
                     st_label = "Cancelled"
+                elif lg.status == LeagueStatus.NOT_CONDUCTED:
+                    st_val = "not_conducted"
+                    st_label = "Not Conducted"
+                elif lg.status == LeagueStatus.RESULTS_PENDING:
+                    st_val = "results_pending"
+                    st_label = "Results Pending"
                 else:
                     st_val = "confirmed"
                     st_label = "Confirmed"
                 fee = float(lg.registration_fee or 0.0)
                 pmt = pay_by_league.get(lg.id)
                 img = lg.banner_image_url or club.default_league_banner_url or club.cover_image_url
+                l_out_reason = getattr(lg, "outcome_reason", None)
                 items.append(
                     PlayerBookingItem(
                         id=f"league_{tm.id}",
@@ -1930,6 +1982,9 @@ class PlayerService:
                             "team_id": str(team.id),
                             "number_of_weeks": lg.number_of_weeks,
                             "league_status": raw_lg_status,
+                            "result_status": getattr(lg, "result_status", None),
+                            "outcome_reason": l_out_reason,
+                            "outcome_reason_label": get_outcome_reason_label(l_out_reason),
                             **payment_meta(pmt),
                         },
                         created_at=tm.created_at,

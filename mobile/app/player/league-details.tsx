@@ -306,6 +306,10 @@ export default function PlayerLeagueDetailsScreen() {
   let daysLeftText = '';
   if (leagueLc.isCancelled) {
     daysLeftText = 'League cancelled';
+  } else if (leagueLc.isNotConducted) {
+    daysLeftText = 'Not conducted';
+  } else if (leagueLc.isResultsPending) {
+    daysLeftText = 'Results pending';
   } else if (leagueLc.isCompleted) {
     daysLeftText = 'League completed';
   } else if (leagueLc.isLive) {
@@ -915,12 +919,12 @@ export default function PlayerLeagueDetailsScreen() {
                 </View>
               </View>
 
-              {playoffs?.champion_team_name ? (
+              {leagueLc.canViewResults && (league?.official_winner?.display_name || league?.official_winner?.name || playoffs?.champion_team_name) ? (
                 <View style={styles.championBox}>
                   <Award size={28} color="#D97706" />
                   <AppText style={styles.championLabel}>Crowned Champions</AppText>
                   <AppText style={styles.championName}>
-                    {playoffs.champion_team_name}
+                    {league?.official_winner?.display_name || league?.official_winner?.name || playoffs?.champion_team_name}
                   </AppText>
                 </View>
               ) : null}
@@ -952,7 +956,7 @@ export default function PlayerLeagueDetailsScreen() {
         {activeTab === 'results' && (
           <View style={styles.tabPane}>
             <View style={styles.resultsCard}>
-              {isCompleted ? (
+              {isCompleted && leagueLc.canViewResults ? (
                 <>
                   <View style={styles.completedHeader}>
                     <Trophy size={32} color="#D97706" />
@@ -962,11 +966,11 @@ export default function PlayerLeagueDetailsScreen() {
                     </AppText>
                   </View>
 
-                  {playoffs?.champion_team_name && (
+                  {(league?.official_winner?.display_name || league?.official_winner?.name || playoffs?.champion_team_name) && (
                     <View style={styles.championBanner}>
                       <AppText style={styles.championBannerLabel}>CHAMPION</AppText>
                       <AppText style={styles.championBannerTeam}>
-                        {playoffs.champion_team_name}
+                        {league?.official_winner?.display_name || league?.official_winner?.name || playoffs?.champion_team_name}
                       </AppText>
                     </View>
                   )}
@@ -986,12 +990,22 @@ export default function PlayerLeagueDetailsScreen() {
                 </>
               ) : (
                 <View style={styles.inProgressResults}>
-                  <Clock size={32} color="#176B57" />
+                  <Clock size={32} color={leagueLc.isNotConducted ? '#64748B' : '#176B57'} />
                   <AppText style={styles.inProgressResultsTitle}>
-                    League is In Progress
+                    {leagueLc.isNotConducted
+                      ? 'League Not Conducted'
+                      : leagueLc.isResultsPending
+                      ? 'Results Pending'
+                      : leagueLc.isCancelled
+                      ? 'League Cancelled'
+                      : 'League is In Progress'}
                   </AppText>
                   <AppText style={styles.inProgressResultsText}>
-                    Final official results and championship placement will be recorded once regular season fixtures and championship playoffs are completed.
+                    {leagueLc.outcomeReasonDescription
+                      ? leagueLc.outcomeReasonDescription
+                      : leagueLc.isNotConducted
+                      ? 'Minimum teams were not met or the season never started.'
+                      : 'Final official results and championship placement will be recorded once regular season fixtures and championship playoffs are completed.'}
                   </AppText>
                 </View>
               )}

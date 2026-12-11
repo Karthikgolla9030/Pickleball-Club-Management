@@ -906,7 +906,9 @@ export type TournamentStatus =
   | 'registration_open'
   | 'registration_closed'
   | 'in_progress'
+  | 'results_pending'
   | 'completed'
+  | 'not_conducted'
   | 'cancelled';
 
 export const TOURNAMENT_STATUS_LABELS: Record<TournamentStatus, string> = {
@@ -914,7 +916,9 @@ export const TOURNAMENT_STATUS_LABELS: Record<TournamentStatus, string> = {
   registration_open: 'Registration Open',
   registration_closed: 'Registration Closed',
   in_progress: 'In Progress',
+  results_pending: 'Results Pending',
   completed: 'Completed',
+  not_conducted: 'Not Conducted',
   cancelled: 'Cancelled',
 } as const;
 
@@ -1023,6 +1027,19 @@ export interface TournamentConfigurationSavePayload {
   scheduling_mode?: string;
 }
 
+export interface OfficialPlacementSummary {
+  id?: string | null;
+  team_id?: string | null;
+  player_membership_id?: string | null;
+  name?: string | null;
+  display_name?: string | null;
+  type?: 'player' | 'team' | string;
+  members?: string[];
+  wins?: number;
+  losses?: number;
+  points_differential?: number;
+}
+
 export interface Tournament {
   id: string;
   club_id: string;
@@ -1044,6 +1061,24 @@ export interface Tournament {
   can_register?: boolean;
   can_close_registration?: boolean;
   can_reopen_registration?: boolean;
+  can_start?: boolean;
+  can_view_results?: boolean;
+  result_status?: 'not_available' | 'pending' | 'finalized' | string;
+  result_status_label?: string;
+  outcome_reason?: string | null;
+  outcome_reason_label?: string | null;
+  outcome_reason_description?: string | null;
+  official_winner?: OfficialPlacementSummary | null;
+  official_runner_up?: OfficialPlacementSummary | null;
+  recorded_matches_count?: number;
+  total_matches_count?: number;
+  minimum_participants_required?: number | null;
+  is_minimum_participation_met?: boolean;
+  minimum_override?: boolean;
+  minimum_override_reason?: string | null;
+  original_start_date?: string | null;
+  original_end_date?: string | null;
+  cancellation_reason?: string | null;
   club_timezone?: string;
   workflow_state?: string | null;
   workflow_state_label?: string | null;
@@ -1101,6 +1136,22 @@ export interface TournamentDiscoveryItem {
   can_register?: boolean;
   can_close_registration?: boolean;
   can_reopen_registration?: boolean;
+  can_start?: boolean;
+  can_view_results?: boolean;
+  result_status?: 'not_available' | 'pending' | 'finalized' | string;
+  result_status_label?: string;
+  outcome_reason?: string | null;
+  outcome_reason_label?: string | null;
+  outcome_reason_description?: string | null;
+  official_winner?: OfficialPlacementSummary | null;
+  official_runner_up?: OfficialPlacementSummary | null;
+  recorded_matches_count?: number;
+  total_matches_count?: number;
+  minimum_participants_required?: number | null;
+  is_minimum_participation_met?: boolean;
+  original_start_date?: string | null;
+  original_end_date?: string | null;
+  cancellation_reason?: string | null;
   club_timezone?: string;
   workflow_state?: string | null;
   workflow_state_label?: string | null;
@@ -1539,7 +1590,9 @@ export type LeagueStatus =
   | 'registration_closed'
   | 'in_progress'
   | 'playoffs'
+  | 'results_pending'
   | 'completed'
+  | 'not_conducted'
   | 'cancelled';
 
 export const LEAGUE_STATUS_LABELS: Record<LeagueStatus, string> = {
@@ -1548,7 +1601,9 @@ export const LEAGUE_STATUS_LABELS: Record<LeagueStatus, string> = {
   registration_closed: 'Registration Closed',
   in_progress: 'In Progress',
   playoffs: 'Playoffs',
+  results_pending: 'Results Pending',
   completed: 'Completed',
+  not_conducted: 'Not Conducted',
   cancelled: 'Cancelled',
 } as const;
 
@@ -1588,6 +1643,24 @@ export interface LeagueSummary {
   can_register?: boolean;
   can_close_registration?: boolean;
   can_reopen_registration?: boolean;
+  can_start?: boolean;
+  can_view_results?: boolean;
+  result_status?: 'not_available' | 'pending' | 'finalized' | string;
+  result_status_label?: string;
+  outcome_reason?: string | null;
+  outcome_reason_label?: string | null;
+  outcome_reason_description?: string | null;
+  official_winner?: OfficialPlacementSummary | null;
+  official_runner_up?: OfficialPlacementSummary | null;
+  recorded_matches_count?: number;
+  min_teams?: number | null;
+  minimum_teams_required?: number;
+  is_minimum_participation_met?: boolean;
+  minimum_override?: boolean;
+  minimum_override_reason?: string | null;
+  original_start_date?: string | null;
+  original_end_date?: string | null;
+  cancellation_reason?: string | null;
   is_finalized?: boolean;
   has_unfinished_matches?: boolean;
   club_timezone?: string;
@@ -1654,6 +1727,12 @@ export interface LeagueStandingsResponse {
   league_id: string;
   league_name: string;
   week_number: number | null;
+  result_status?: string;
+  results_available?: boolean;
+  recorded_matches_count?: number;
+  total_matches_count?: number;
+  official_winner?: OfficialPlacementSummary | null;
+  official_runner_up?: OfficialPlacementSummary | null;
   standings: LeagueStandingRow[];
 }
 

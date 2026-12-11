@@ -49,8 +49,20 @@ from app.services.tournament_counting import (
     compute_tournament_counts,
     resolve_tournament_registration_model,
 )
+from app.core.competition_outcomes import (
+    OutcomeReason,
+    ResultStatus,
+    get_outcome_reason_description,
+    get_outcome_reason_label,
+)
+from app.services.competition_lifecycle import compute_tournament_lifecycle
+from app.services.competition_results import (
+    resolve_authoritative_winners_for_display,
+    validate_and_resolve_tournament_results,
+)
 from app.services.tournament_workflow import (
     compute_tournament_workflow_meta,
+    get_format_minimum_participants,
     resolve_and_validate_courts,
     serialize_court_summary,
 )
@@ -917,7 +929,9 @@ class CompetitionService:
             return 3.5
         return round(sum(ratings) / len(ratings), 2)
 
-    async def _seed_teams_by_rating(self, tournament_id: uuid.UUID) -> list[Team]:
+    async def _seed_teams_by_rating(
+        self, tournament_id: uuid.UUID, *, commit: bool = True
+    ) -> list[Team]:
         """Sort teams by average skill rating descending and assign seeds 1..N."""
         teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
         if not teams:
@@ -944,10 +958,15 @@ class CompetitionService:
         for seed_num, (team, _) in enumerate(team_ratings, start=1):
             await self.competition_repo.update_team(team, seed=seed_num)
 
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
+        else:
+            await self.db.flush()
         return await self.competition_repo.list_teams_by_tournament(tournament_id)
 
-    async def finalize_registrations_and_seed(self, tournament: Tournament) -> list[Team]:
+    async def finalize_registrations_and_seed(
+        self, tournament: Tournament, *, commit: bool = True
+    ) -> list[Team]:
         """
         Ensure all confirmed registrations are mapped to teams (1 per team for Singles,
         2 per team for Doubles), and all teams are seeded by skill rating descending.
@@ -1004,10 +1023,13 @@ class CompetitionService:
                         team_id=new_team.id,
                         player_membership_id=r.player_membership_id,
                     )
-            await self.db.commit()
+            if commit:
+                await self.db.commit()
+            else:
+                await self.db.flush()
 
         # Seed all teams by rating descending
-        return await self._seed_teams_by_rating(tournament.id)
+        return await self._seed_teams_by_rating(tournament.id, commit=commit)
 
     # ─── Round Robin Generation ───────────────────────────────────────────────
 
@@ -1051,6 +1073,7 @@ class CompetitionService:
             teams = await self._auto_generate_teams_from_registrations(tournament)
 
         self._validate_teams_for_generation(tournament, teams)
+        await self._assert_minimum_participation_for_generation(tournament)
 
         team_ids = [t.id for t in teams]
         engine = RoundRobinEngine()
@@ -1140,6 +1163,7 @@ class CompetitionService:
 
         teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
         self._validate_teams_for_generation(tournament, teams)
+        await self._assert_minimum_participation_for_generation(tournament)
 
         team_ids = [t.id for t in teams]
         engine = RoundRobinEngine()
@@ -1196,6 +1220,22 @@ class CompetitionService:
                 f"across {rounds_count} rounds for {len(teams)} teams."
             ),
         )
+
+    async def _assert_minimum_participation_for_generation(self, tournament: Tournament) -> int:
+        """Enforce format/configured minimum participation (and physical minimum 2)."""
+        counts = await compute_tournament_counts(self.db, tournament)
+        min_req = get_format_minimum_participants(tournament)
+        if counts.participant_count < 2 or (not getattr(tournament, "minimum_override", False) and counts.participant_count < min_req):
+            req_val = max(2, min_req) if not getattr(tournament, "minimum_override", False) else 2
+            unit = "confirmed teams" if counts.is_doubles else "confirmed players"
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Minimum participation not reached ({counts.participant_count}/{req_val}). "
+                    f"Require at least {req_val} {unit} before generating matches or starting the tournament."
+                ),
+            )
+        return counts.participant_count
 
     def _validate_teams_for_generation(self, tournament, teams: list) -> None:
         if len(teams) < 2:
@@ -1515,6 +1555,8 @@ class CompetitionService:
             pool_teams_map[p.id] = tids
             total_teams += len(tids)
 
+        await self._assert_minimum_participation_for_generation(tournament)
+
         engine = PoolPlayEngine()
         slots = engine.generate_pool_matches(pool_teams_map)
 
@@ -1622,6 +1664,8 @@ class CompetitionService:
             pool_teams_map[p.id] = tids
             total_teams += len(tids)
 
+        await self._assert_minimum_participation_for_generation(tournament)
+
         engine = PoolPlayEngine()
         slots = engine.generate_pool_matches(pool_teams_map)
 
@@ -1705,6 +1749,32 @@ class CompetitionService:
         engine = PoolPlayEngine()
         all_results: list[PoolStandingsResponse] = []
 
+        all_tournament_matches = await self.competition_repo.list_matches_by_tournament(tournament_id)
+        counts_ps = await compute_tournament_counts(self.db, tournament)
+        completed_cnt = sum(
+            1
+            for m in all_tournament_matches
+            if m.status == MatchStatus.COMPLETED and m.score_a is not None and m.score_b is not None
+        )
+        total_cnt = len([m for m in all_tournament_matches if m.status != MatchStatus.CANCELLED])
+        lc = compute_tournament_lifecycle(
+            tournament,
+            participant_count=counts_ps.participant_count,
+            completed_matches=completed_cnt,
+            total_matches=total_cnt,
+            club_timezone=tournament.club.timezone if getattr(tournament, "club", None) else None,
+        )
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            tournament,
+            result_status=lc.result_status,
+            completed_matches=completed_cnt,
+        )
+        results_available = (
+            lc.result_status == ResultStatus.FINALIZED.value
+            and completed_cnt > 0
+            and official_winner is not None
+        )
+
         for p in pools:
             pt_list = await self.competition_repo.get_pool_teams(p.id)
             p_matches = await self.competition_repo.list_matches_by_pool(tournament_id, p.id)
@@ -1751,13 +1821,22 @@ class CompetitionService:
                     tournament_id=tournament_id,
                     pool_id=p.id,
                     pool_name=p.name,
+                    result_status=lc.result_status,
+                    results_available=results_available,
                     standings=pool_standing_rows,
                 )
             )
 
         if pool_id is not None:
             return all_results[0]
-        return AllPoolsStandingsResponse(tournament_id=tournament_id, pools=all_results)
+        return AllPoolsStandingsResponse(
+            tournament_id=tournament_id,
+            result_status=lc.result_status,
+            results_available=results_available,
+            official_winner=official_winner,
+            official_runner_up=official_runner_up,
+            pools=all_results,
+        )
 
     async def generate_championship(
         self,
@@ -1956,21 +2035,19 @@ class CompetitionService:
         tournament = await self._get_tournament_or_404(tournament_id, club_id)
         self._assert_pool_play(tournament)
 
-        pps = (tournament.format_configuration or {}).get("pool_play_state", {})
         if tournament.status != TournamentStatus.COMPLETED:
-            if pps.get("completed") or pps.get("is_completed") or pps.get("winner") or (tournament.format_configuration or {}).get("winner"):
-                return await self.end_pool_play_tournament(club_id, tournament_id)
-            else:
-                await self._evaluate_and_persist_tournament_completion(tournament)
-                await self.db.commit()
-                await self.db.refresh(tournament)
+            await self._evaluate_and_persist_tournament_completion(tournament)
+            await self.db.commit()
+            await self.db.refresh(tournament)
 
         return {
             "tournament_id": str(tournament.id),
             "status": tournament.status.value,
-            "pool_play_state": tournament.format_configuration.get("pool_play_state", {}),
-            "winner": (tournament.format_configuration or {}).get("winner"),
-            "podium": (tournament.format_configuration or {}).get("podium", []),
+            "result_status": getattr(tournament, "result_status", ResultStatus.NOT_AVAILABLE.value),
+            "pool_play_state": (tournament.format_configuration or {}).get("pool_play_state", {}),
+            "winner": getattr(tournament, "winner_summary", None) if tournament.status == TournamentStatus.COMPLETED else None,
+            "runner_up": getattr(tournament, "runner_up_summary", None) if tournament.status == TournamentStatus.COMPLETED else None,
+            "podium": (tournament.format_configuration or {}).get("podium", []) if tournament.status == TournamentStatus.COMPLETED else [],
         }
 
     async def end_pool_play_tournament(
@@ -1978,56 +2055,43 @@ class CompetitionService:
         club_id: uuid.UUID,
         tournament_id: uuid.UUID,
     ) -> dict[str, Any]:
-        """Explicitly end a Pool Play tournament and persist champion/podium."""
+        """Explicitly finalize a Pool Play tournament ONLY when authoritative matches & results are valid."""
         tournament = await self._get_tournament_or_404(tournament_id, club_id)
         self._assert_pool_play(tournament)
+        self._assert_not_completed_or_cancelled(tournament)
+
+        validation = await validate_and_resolve_tournament_results(
+            self.db,
+            tournament,
+            allow_early_scramble_end=True,
+        )
+        if not validation.is_valid or not validation.official_winner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    validation.validation_error
+                    or "Cannot finalize Pool Play tournament: required pool and championship match results are incomplete."
+                ),
+            )
 
         cfg = dict(tournament.format_configuration or {})
-        pps = cfg.get("pool_play_state", {})
-
-        # Extract winner & podium from payload, pool_play_state, or database
-        winner_info = cfg.get("winner") or pps.get("winner")
-        podium_info = list(cfg.get("podium", []))
-
-        if not winner_info and pps.get("championshipMatches"):
-            c_matches = pps.get("championshipMatches", [])
-            finals = [m for m in c_matches if m.get("roundName") in ("Finals", "Final")]
-            final_match = finals[0] if finals else (c_matches[-1] if c_matches else None)
-            if final_match and final_match.get("winner"):
-                w = final_match["winner"]
-                w_name = str(w.get("name") or "Champion")
-                w_id = str(w.get("id") or "")
-                winner_info = {
-                    "team_id": w_id,
-                    "name": w_name,
-                    "type": "team",
-                    "display_name": w_name,
-                }
-                runner_up = final_match.get("t2") if final_match.get("winner") == final_match.get("t1") else final_match.get("t1")
-                podium_info = [
-                    {"rank": 1, "team_id": w_id, "team_name": w_name, "finish": "Champion"}
-                ]
-                if runner_up:
-                    r_name = str(runner_up.get("name") or "Runner-Up")
-                    podium_info.append({
-                        "rank": 2, "team_id": str(runner_up.get("id") or ""), "team_name": r_name, "finish": "Runner-Up"
-                    })
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-        if winner_info:
-            cfg["winner"] = winner_info
-        if podium_info:
-            cfg["podium"] = podium_info[:3]
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        winner_info = validation.official_winner
+        runner_up_info = validation.official_runner_up
+        podium_info = list(validation.podium or [])
+        cfg["winner"] = winner_info
+        cfg["podium"] = podium_info[:3]
         cfg["final_results"] = {
             "winner": winner_info,
+            "runner_up": runner_up_info,
             "podium": podium_info[:3],
             "completed_at": now_iso,
         }
         cfg["completed_at"] = now_iso
-        if "pool_play_state" in cfg:
+        if "pool_play_state" in cfg and isinstance(cfg["pool_play_state"], dict):
             cfg["pool_play_state"]["completed"] = True
-            if winner_info:
-                cfg["pool_play_state"]["winner"] = winner_info
+            cfg["pool_play_state"]["winner"] = winner_info
 
         tournament.format_configuration = cfg
         tournament.status = TournamentStatus.COMPLETED
@@ -2035,6 +2099,12 @@ class CompetitionService:
         await self.tournament_repo.update(
             tournament,
             status=TournamentStatus.COMPLETED,
+            result_status=ResultStatus.FINALIZED.value,
+            outcome_reason=OutcomeReason.ALL_MATCHES_FINALIZED.value,
+            outcome_reason_message=None,
+            winner_summary=winner_info,
+            runner_up_summary=runner_up_info,
+            finalized_at=now_dt,
             format_configuration=cfg,
         )
 
@@ -2044,6 +2114,7 @@ class CompetitionService:
                 data={
                     "tournament_id": str(tournament.id),
                     "status": TournamentStatus.COMPLETED.value,
+                    "result_status": ResultStatus.FINALIZED.value,
                     "winner": winner_info,
                     "podium": podium_info[:3],
                 },
@@ -2622,7 +2693,26 @@ class CompetitionService:
         # This avoids loading all match relationships (teams, members, participants)
         # just to determine whether the tournament might be finished.
         status_only_matches = await self.competition_repo.list_match_statuses_by_tournament(tournament_id)
-        if not status_only_matches and not force_scramble_end and not force_pool_play_end:
+        if not status_only_matches or not any(m.status == MatchStatus.COMPLETED for m in status_only_matches):
+            if tournament.status == TournamentStatus.COMPLETED:
+                cfg = dict(tournament.format_configuration or {})
+                cfg.pop("winner", None)
+                cfg.pop("podium", None)
+                cfg.pop("final_results", None)
+                cfg.pop("completed_at", None)
+                tournament.format_configuration = cfg
+                tournament.status = TournamentStatus.IN_PROGRESS
+                flag_modified(tournament, "format_configuration")
+                await self.tournament_repo.update(
+                    tournament,
+                    status=TournamentStatus.IN_PROGRESS,
+                    result_status=ResultStatus.NOT_AVAILABLE.value,
+                    outcome_reason=None,
+                    winner_summary=None,
+                    runner_up_summary=None,
+                    finalized_at=None,
+                    format_configuration=cfg,
+                )
             return False
 
         playable_status = [m for m in status_only_matches if m.status != MatchStatus.CANCELLED]
@@ -2918,21 +3008,41 @@ class CompetitionService:
                     }
 
         if is_finished and winner_info:
+            validation = await validate_and_resolve_tournament_results(
+                self.db,
+                tournament,
+                all_matches=all_matches,
+                allow_early_scramble_end=force_scramble_end,
+            )
+            if not validation.is_valid or not validation.official_winner:
+                return False
+
+            now_dt = datetime.now(timezone.utc)
+            winner_info = validation.official_winner
+            runner_up_info = validation.official_runner_up
+            podium_info = list(validation.podium or podium_info)
             cfg = dict(tournament.format_configuration or {})
             cfg["winner"] = winner_info
             cfg["podium"] = podium_info[:3]
             cfg["final_results"] = {
                 "winner": winner_info,
+                "runner_up": runner_up_info,
                 "podium": podium_info[:3],
-                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "completed_at": now_dt.isoformat(),
             }
-            cfg["completed_at"] = datetime.now(timezone.utc).isoformat()
+            cfg["completed_at"] = now_dt.isoformat()
             tournament.format_configuration = cfg
             tournament.status = TournamentStatus.COMPLETED
             flag_modified(tournament, "format_configuration")
             await self.tournament_repo.update(
                 tournament,
                 status=TournamentStatus.COMPLETED,
+                result_status=ResultStatus.FINALIZED.value,
+                outcome_reason=OutcomeReason.ALL_MATCHES_FINALIZED.value,
+                outcome_reason_message=None,
+                winner_summary=winner_info,
+                runner_up_summary=runner_up_info,
+                finalized_at=now_dt,
                 format_configuration=cfg,
             )
             try:
@@ -2945,7 +3055,11 @@ class CompetitionService:
                     "competition_status_label": "Completed",
                     "registration_status": "closed",
                     "registration_status_label": "Registration Closed",
+                    "result_status": ResultStatus.FINALIZED.value,
+                    "outcome_reason": OutcomeReason.ALL_MATCHES_FINALIZED.value,
                     "is_registration_open": False,
+                    "official_winner": winner_info,
+                    "official_runner_up": runner_up_info,
                     "winner": winner_info,
                     "podium": podium_info[:3],
                 }
@@ -2971,9 +3085,15 @@ class CompetitionService:
             tournament.format_configuration = cfg
             tournament.status = TournamentStatus.IN_PROGRESS
             flag_modified(tournament, "format_configuration")
+            has_any_completed = any(m.status == MatchStatus.COMPLETED for m in playable_matches)
             await self.tournament_repo.update(
                 tournament,
                 status=TournamentStatus.IN_PROGRESS,
+                result_status=ResultStatus.PENDING.value if has_any_completed else ResultStatus.NOT_AVAILABLE.value,
+                outcome_reason=OutcomeReason.RESULTS_NOT_FINALIZED.value if has_any_completed else None,
+                winner_summary=None,
+                runner_up_summary=None,
+                finalized_at=None,
                 format_configuration=cfg,
             )
             try:
@@ -3036,6 +3156,31 @@ class CompetitionService:
             for m in matches
         ]
 
+        counts_st = await compute_tournament_counts(self.db, tournament)
+        completed_cnt = sum(
+            1
+            for m in matches
+            if m.status == MatchStatus.COMPLETED and m.score_a is not None and m.score_b is not None
+        )
+        total_cnt = len([m for m in matches if m.status != MatchStatus.CANCELLED])
+        lc = compute_tournament_lifecycle(
+            tournament,
+            participant_count=counts_st.participant_count,
+            completed_matches=completed_cnt,
+            total_matches=total_cnt,
+            club_timezone=tournament.club.timezone if getattr(tournament, "club", None) else None,
+        )
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            tournament,
+            result_status=lc.result_status,
+            completed_matches=completed_cnt,
+        )
+        results_available = (
+            lc.result_status == ResultStatus.FINALIZED.value
+            and completed_cnt > 0
+            and official_winner is not None
+        )
+
         if tournament.format == TournamentFormat.BRACKET:
             format_cfg = tournament.format_configuration or {}
             bracket_meta = format_cfg.get("bracket_data", {}).get("matches", {})
@@ -3051,6 +3196,12 @@ class CompetitionService:
             rows = engine.calculate_bracket_standings(team_dicts, match_dicts, bracket_format=bracket_format)
             return StandingsResponse(
                 tournament_id=tournament_id,
+                result_status=lc.result_status,
+                results_available=results_available,
+                recorded_matches_count=completed_cnt,
+                total_matches_count=total_cnt,
+                official_winner=official_winner,
+                official_runner_up=official_runner_up,
                 standings=[
                     StandingRow(
                         rank=r["rank"],
@@ -3090,6 +3241,12 @@ class CompetitionService:
 
         return StandingsResponse(
             tournament_id=tournament_id,
+            result_status=lc.result_status,
+            results_available=results_available,
+            recorded_matches_count=completed_cnt,
+            total_matches_count=total_cnt,
+            official_winner=official_winner,
+            official_runner_up=official_runner_up,
             standings=standing_rows,
         )
 
@@ -3218,6 +3375,31 @@ class CompetitionService:
             for m in matches
         ]
 
+        counts_st = await compute_tournament_counts(self.db, tournament)
+        completed_cnt = sum(
+            1
+            for m in matches
+            if m.status == MatchStatus.COMPLETED and m.score_a is not None and m.score_b is not None
+        )
+        total_cnt = len([m for m in matches if m.status != MatchStatus.CANCELLED])
+        lc = compute_tournament_lifecycle(
+            tournament,
+            participant_count=counts_st.participant_count,
+            completed_matches=completed_cnt,
+            total_matches=total_cnt,
+            club_timezone=tournament.club.timezone if getattr(tournament, "club", None) else None,
+        )
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            tournament,
+            result_status=lc.result_status,
+            completed_matches=completed_cnt,
+        )
+        results_available = (
+            lc.result_status == ResultStatus.FINALIZED.value
+            and completed_cnt > 0
+            and official_winner is not None
+        )
+
         if tournament and tournament.format == TournamentFormat.BRACKET:
             format_cfg = tournament.format_configuration or {}
             bracket_meta = format_cfg.get("bracket_data", {}).get("matches", {})
@@ -3225,10 +3407,20 @@ class CompetitionService:
                 meta = bracket_meta.get(str(m.id), {})
                 if meta.get("label"):
                     md["label"] = meta["label"]
+                if meta.get("bracket_section"):
+                    md["bracket_section"] = meta["bracket_section"]
+                md["bracket_round"] = m.bracket_round
             engine = BracketEngine()
-            rows = engine.calculate_bracket_standings(team_dicts, match_dicts)
+            bracket_format = format_cfg.get("bracket_format") or format_cfg.get("bracket_type") or "Single Elimination"
+            rows = engine.calculate_bracket_standings(team_dicts, match_dicts, bracket_format=bracket_format)
             return StandingsResponse(
                 tournament_id=tournament_id,
+                result_status=lc.result_status,
+                results_available=results_available,
+                recorded_matches_count=completed_cnt,
+                total_matches_count=total_cnt,
+                official_winner=official_winner,
+                official_runner_up=official_runner_up,
                 standings=[
                     StandingRow(
                         rank=r["rank"],
@@ -3252,6 +3444,12 @@ class CompetitionService:
 
         return StandingsResponse(
             tournament_id=tournament_id,
+            result_status=lc.result_status,
+            results_available=results_available,
+            recorded_matches_count=completed_cnt,
+            total_matches_count=total_cnt,
+            official_winner=official_winner,
+            official_runner_up=official_runner_up,
             standings=[
                 StandingRow(
                     rank=r.rank,
@@ -3339,6 +3537,8 @@ class CompetitionService:
                     "gender": gender,
                     "registered_at": r.registered_at.isoformat() if r.registered_at else "",
                 })
+
+        await self._assert_minimum_participation_for_generation(tournament)
 
         config = dict(tournament.format_configuration or {})
         rotation_rule = config.get("rotation_rule") or "Full Rotation (no repeating partners)"
@@ -3499,6 +3699,8 @@ class CompetitionService:
                     "gender": gender,
                     "registered_at": r.registered_at.isoformat() if r.registered_at else "",
                 })
+
+        await self._assert_minimum_participation_for_generation(tournament)
 
         config = dict(tournament.format_configuration or {})
         rotation_rule = config.get("rotation_rule") or "Full Rotation (no repeating partners)"
@@ -3776,8 +3978,39 @@ class CompetitionService:
             for s in calculated_standings
         ]
 
+        counts_sc = await compute_tournament_counts(self.db, tournament)
+        completed_cnt = sum(
+            1
+            for m in valid_matches
+            if m.status == MatchStatus.COMPLETED and m.score_a is not None and m.score_b is not None
+        )
+        total_cnt = len([m for m in valid_matches if m.status != MatchStatus.CANCELLED])
+        lc = compute_tournament_lifecycle(
+            tournament,
+            participant_count=counts_sc.participant_count,
+            completed_matches=completed_cnt,
+            total_matches=total_cnt,
+            club_timezone=tournament.club.timezone if getattr(tournament, "club", None) else None,
+        )
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            tournament,
+            result_status=lc.result_status,
+            completed_matches=completed_cnt,
+        )
+        results_available = (
+            lc.result_status == ResultStatus.FINALIZED.value
+            and completed_cnt > 0
+            and official_winner is not None
+        )
+
         return ScrambleStandingsResponse(
             tournament_id=tournament_id,
+            result_status=lc.result_status,
+            results_available=results_available,
+            recorded_matches_count=completed_cnt,
+            total_matches_count=total_cnt,
+            official_winner=official_winner,
+            official_runner_up=official_runner_up,
             standings=standing_rows,
         )
 
@@ -3843,7 +4076,7 @@ class CompetitionService:
         return await self.get_scramble_standings(None, tournament_id, current_user_id=current_user_id)
 
     async def finalize_scramble_registrations_and_seed(
-        self, tournament: Tournament
+        self, tournament: Tournament, *, commit: bool = True
     ) -> None:
         """Seed confirmed scramble players by skill rating (descending) and initialize round 1 setup."""
         self._assert_scramble(tournament)
@@ -3892,7 +4125,10 @@ class CompetitionService:
         config["round_status"] = "setup"
         flag_modified(tournament, "format_configuration")
         await self.tournament_repo.update(tournament, format_configuration=config)
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
+        else:
+            await self.db.flush()
 
     async def get_scramble_state(
         self,
@@ -4014,23 +4250,30 @@ class CompetitionService:
             is_final_round
             and round_games_total > 0
             and all_round_completed
-            and tournament.status not in (TournamentStatus.COMPLETED, TournamentStatus.CANCELLED)
+            and tournament.status not in (TournamentStatus.COMPLETED, TournamentStatus.CANCELLED, TournamentStatus.NOT_CONDUCTED)
         ):
-            await self._evaluate_and_persist_tournament_completion(tournament, force_scramble_end=True)
-            await self.db.commit()
-            tournament.status = TournamentStatus.COMPLETED
+            completed_now = await self._evaluate_and_persist_tournament_completion(
+                tournament, force_scramble_end=True
+            )
+            if completed_now:
+                await self.db.commit()
+                await self.db.refresh(tournament)
 
         standings_resp = await self.get_scramble_standings(club_id, tournament_id)
         standings = standings_resp.standings
-        current_leader = standings[0].display_name if standings else None
+        current_leader = (
+            standings[0].display_name
+            if (standings and games_completed > 0)
+            else None
+        )
 
         champion_id = None
         champion_name = None
         if (
-            (
-                tournament.status == TournamentStatus.COMPLETED
-                or (is_final_round and round_games_total > 0 and all_round_completed)
-            )
+            tournament.status == TournamentStatus.COMPLETED
+            and standings_resp.results_available
+            and standings_resp.official_winner
+            and games_completed > 0
             and standings
         ):
             champion_id = standings[0].player_membership_id
@@ -4656,12 +4899,27 @@ class CompetitionService:
     async def end_scramble_tournament(
         self, club_id: uuid.UUID, tournament_id: uuid.UUID
     ) -> ScrambleStateResponse:
-        """Explicitly end the Scramble tournament and crown the champion."""
+        """Explicitly end the Scramble tournament and finalize official winner only if valid matches were played."""
         tournament = await self._get_tournament_or_404(tournament_id, club_id)
         self._assert_scramble(tournament)
         if tournament.status == TournamentStatus.COMPLETED:
             return await self.get_scramble_state(club_id, tournament_id)
         self._assert_not_completed_or_cancelled(tournament)
+
+        validation = await validate_and_resolve_tournament_results(
+            self.db,
+            tournament,
+            allow_early_scramble_end=True,
+        )
+        completed_matches = await self.competition_repo.count_completed_matches(tournament_id)
+        if completed_matches <= 0 or not validation.official_winner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    validation.validation_error
+                    or "Cannot end tournament or publish official results before at least one valid match score is recorded."
+                ),
+            )
 
         config = dict(tournament.format_configuration or {})
         config["round_status"] = "completed"
@@ -4670,7 +4928,14 @@ class CompetitionService:
             tournament,
             format_configuration=config,
         )
-        await self._evaluate_and_persist_tournament_completion(tournament, force_scramble_end=True)
+        completed_now = await self._evaluate_and_persist_tournament_completion(
+            tournament, force_scramble_end=True
+        )
+        if not completed_now:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=validation.validation_error or "Tournament completion requirements are not satisfied yet.",
+            )
         await self.db.commit()
 
         try:
@@ -4735,6 +5000,8 @@ class CompetitionService:
 
         # Sort teams by seed ascending (Seed 1, 2, ...)
         teams.sort(key=lambda t: t.seed if t.seed is not None else 9999)
+
+        await self._assert_minimum_participation_for_generation(tournament)
 
         team_dicts = [
             {
@@ -5106,6 +5373,12 @@ class CompetitionService:
             teams_count=effective_teams_count,
             matches=matches_dicts,
         )
+        has_verified_champion = (
+            tournament.status == TournamentStatus.COMPLETED
+            and getattr(tournament, "result_status", None) == ResultStatus.FINALIZED.value
+            and summary.matches_played > 0
+            and summary.champion_team_id is not None
+        )
 
         return BracketSummaryResponse(
             tournament_id=tournament_id,
@@ -5117,8 +5390,8 @@ class CompetitionService:
             matches_played=summary.matches_played,
             matches_remaining=summary.matches_remaining,
             current_round=summary.current_round,
-            champion_team_id=summary.champion_team_id,
-            champion_team_name=summary.champion_team_name,
+            champion_team_id=summary.champion_team_id if has_verified_champion else None,
+            champion_team_name=summary.champion_team_name if has_verified_champion else None,
         )
 
     # ─── Competition Customization & Lock (Phase 6) ───────────────────────────

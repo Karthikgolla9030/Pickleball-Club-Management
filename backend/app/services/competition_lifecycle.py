@@ -21,13 +21,23 @@ from sqlalchemy.exc import NoInspectionAvailable
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.competition_outcomes import (
+    OutcomeReason,
+    ResultStatus,
+    get_outcome_reason_description,
+    get_outcome_reason_label,
+)
 from app.core.events import EventType, dispatch_event, serialize_for_event
 from app.models.club import Club
 from app.models.competition import Match, MatchStage, MatchStatus, Team
 from app.models.league import League, LeagueStatus, LeagueWeek, LeagueWeekStatus
+from app.models.platform_audit_log import PlatformAuditLog
 from app.models.tournament import Tournament, TournamentFormat, TournamentStatus, TournamentVisibility
 from app.services.tournament_counting import compute_tournaments_counts
-from app.services.tournament_workflow import compute_tournaments_closure_eligibility
+from app.services.tournament_workflow import (
+    compute_tournaments_closure_eligibility,
+    get_format_minimum_participants,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +55,9 @@ COMPETITION_STATUS_LABELS: dict[str, str] = {
     "draft": "Draft",
     "upcoming": "Upcoming",
     "in_progress": "In Progress",
+    "results_pending": "Results Pending",
     "completed": "Completed",
+    "not_conducted": "Not Conducted",
     "cancelled": "Cancelled",
     "postponed": "Postponed",
 }
@@ -68,6 +80,15 @@ class ComputedLifecycle:
     is_finalized: bool
     has_unfinished_matches: bool
     club_timezone: str
+    result_status: str = ResultStatus.NOT_AVAILABLE.value
+    result_status_label: str = "Not Available"
+    outcome_reason: str | None = None
+    outcome_reason_label: str | None = None
+    outcome_reason_description: str | None = None
+    can_start: bool = False
+    can_view_results: bool = False
+    minimum_required: int = 2
+    is_minimum_met: bool = False
 
 
 def _safe_loaded_attr(obj: Any, attr_name: str, default: Any = None) -> Any:
@@ -167,12 +188,33 @@ def resolve_boundary_instant(
     return dt_utc
 
 
-def tournament_has_recorded_completion(tournament: Tournament) -> bool:
-    """Return True if format_configuration already records completion or a winner."""
+def _build_outcome_fields(
+    code: str | None,
+    *,
+    custom_msg: str | None = None,
+) -> dict[str, str | None]:
+    return {
+        "outcome_reason": code,
+        "outcome_reason_label": get_outcome_reason_label(code),
+        "outcome_reason_description": get_outcome_reason_description(code, custom_msg),
+    }
+
+
+def tournament_has_recorded_completion(tournament: Tournament, *, completed_matches: int = 0) -> bool:
+    """
+    Return True ONLY if finalized completion metadata is backed by real completed matches.
+    Never treats stale JSON winner flags with 0 completed matches as completion.
+    """
+    if completed_matches <= 0:
+        return False
+    persisted_rs = str(getattr(tournament, "result_status", None) or "").lower()
+    if persisted_rs == ResultStatus.FINALIZED.value:
+        return True
     cfg = tournament.format_configuration if isinstance(tournament.format_configuration, dict) else {}
     pps = cfg.get("pool_play_state") if isinstance(cfg.get("pool_play_state"), dict) else {}
     return bool(
-        cfg.get("winner")
+        getattr(tournament, "winner_summary", None)
+        or cfg.get("winner")
         or pps.get("completed")
         or pps.get("is_completed")
         or pps.get("winner")
@@ -183,13 +225,17 @@ def compute_tournament_lifecycle(
     tournament: Tournament,
     *,
     participant_count: int = 0,
+    total_matches: int = 0,
     completed_matches: int = 0,
+    unfinished_matches: int | None = None,
+    minimum_required: int | None = None,
     club_timezone: str | None = None,
     now: datetime | None = None,
 ) -> ComputedLifecycle:
     """
-    Compute independent competition_status and registration_status for a Tournament
-    using server clock, club timezone, capacity, manual overrides, and schedule.
+    Compute independent registration_status, competition_status, result_status, and
+    outcome_reason for a Tournament using server clock, club timezone, participation rules,
+    and actual match/finalization state. Never marks Completed from end_date alone.
     """
     current_now = normalize_utc(now) or datetime.now(timezone.utc)
     loaded_club = _safe_loaded_attr(tournament, "club", None)
@@ -209,14 +255,30 @@ def compute_tournament_lifecycle(
         tournament.end_date, club_tz, end_of_day_if_date_only=True
     )
 
+    min_req = minimum_required if minimum_required is not None else get_format_minimum_participants(tournament)
+    min_override = bool(getattr(tournament, "minimum_override", False))
+    min_met = (participant_count >= min_req) or min_override
     is_full = bool(
         tournament.max_participants is not None and participant_count >= tournament.max_participants
     )
     is_postponed = bool(getattr(tournament, "is_postponed", False))
     manually_closed = bool(getattr(tournament, "registration_closed_manually", False))
     raw_status = tournament.status
+    eff_unfinished = (
+        unfinished_matches
+        if unfinished_matches is not None
+        else max(0, total_matches - completed_matches)
+    )
+    has_unfinished = eff_unfinished > 0
+    persisted_rs = str(getattr(tournament, "result_status", None) or ResultStatus.NOT_AVAILABLE.value).lower()
+    persisted_reason = getattr(tournament, "outcome_reason", None)
+    custom_reason_msg = getattr(tournament, "outcome_reason_message", None) or getattr(tournament, "cancellation_reason", None)
 
     if raw_status == TournamentStatus.CANCELLED:
+        out = _build_outcome_fields(
+            persisted_reason or OutcomeReason.ORGANIZER_CANCELLED.value,
+            custom_msg=custom_reason_msg,
+        )
         return ComputedLifecycle(
             persisted_status=TournamentStatus.CANCELLED.value,
             competition_status="cancelled",
@@ -228,12 +290,20 @@ def compute_tournament_lifecycle(
             can_register=False,
             can_close_registration=False,
             can_reopen_registration=False,
-            is_finalized=True,
+            is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if raw_status == TournamentStatus.DRAFT:
+        out = _build_outcome_fields(None)
         return ComputedLifecycle(
             persisted_status=TournamentStatus.DRAFT.value,
             competition_status="draft",
@@ -248,17 +318,26 @@ def compute_tournament_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
-    if (
-        raw_status == TournamentStatus.COMPLETED
-        or tournament_has_recorded_completion(tournament)
-        or (end_at is not None and current_now >= end_at)
-    ):
+    if raw_status == TournamentStatus.NOT_CONDUCTED:
+        reason_code = persisted_reason or (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if not min_met
+            else OutcomeReason.COMPETITION_NOT_STARTED.value
+        )
+        out = _build_outcome_fields(reason_code, custom_msg=custom_reason_msg)
         return ComputedLifecycle(
-            persisted_status=TournamentStatus.COMPLETED.value,
-            competition_status="completed",
-            competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+            persisted_status=TournamentStatus.NOT_CONDUCTED.value,
+            competition_status="not_conducted",
+            competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
             registration_status="closed",
             registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
             is_registration_open=False,
@@ -266,14 +345,236 @@ def compute_tournament_lifecycle(
             can_register=False,
             can_close_registration=False,
             can_reopen_registration=False,
-            is_finalized=True,
+            is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
-    if raw_status == TournamentStatus.IN_PROGRESS or (
-        start_at is not None and current_now >= start_at
-    ):
+    # Guard against stale/corrupt COMPLETED records lacking actual match results
+    if raw_status == TournamentStatus.COMPLETED:
+        if completed_matches > 0 and not has_unfinished:
+            out = _build_outcome_fields(OutcomeReason.ALL_MATCHES_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=TournamentStatus.COMPLETED.value,
+                competition_status="completed",
+                competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=True,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.FINALIZED.value,
+                result_status_label=ResultStatus.FINALIZED.display_label,
+                can_start=False,
+                can_view_results=True,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+        if completed_matches > 0 and has_unfinished:
+            out = _build_outcome_fields(OutcomeReason.RESULTS_NOT_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=TournamentStatus.RESULTS_PENDING.value,
+                competition_status="results_pending",
+                competition_status_label=COMPETITION_STATUS_LABELS["results_pending"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=False,
+                has_unfinished_matches=True,
+                club_timezone=tz_name,
+                result_status=ResultStatus.PENDING.value,
+                result_status_label=ResultStatus.PENDING.display_label,
+                can_start=False,
+                can_view_results=False,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+        # 0 completed matches on a COMPLETED record -> must be Not Conducted!
+        reason_code = (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if not min_met
+            else OutcomeReason.COMPETITION_NOT_STARTED.value
+        )
+        out = _build_outcome_fields(reason_code)
+        return ComputedLifecycle(
+            persisted_status=TournamentStatus.NOT_CONDUCTED.value,
+            competition_status="not_conducted",
+            competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=False,
+            club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    if raw_status == TournamentStatus.RESULTS_PENDING:
+        if completed_matches > 0 and not has_unfinished and persisted_rs == ResultStatus.FINALIZED.value:
+            out = _build_outcome_fields(OutcomeReason.ALL_MATCHES_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=TournamentStatus.COMPLETED.value,
+                competition_status="completed",
+                competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=True,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.FINALIZED.value,
+                result_status_label=ResultStatus.FINALIZED.display_label,
+                can_start=False,
+                can_view_results=True,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+        out = _build_outcome_fields(OutcomeReason.RESULTS_NOT_FINALIZED.value)
+        return ComputedLifecycle(
+            persisted_status=TournamentStatus.RESULTS_PENDING.value,
+            competition_status="results_pending",
+            competition_status_label=COMPETITION_STATUS_LABELS["results_pending"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=has_unfinished,
+            club_timezone=tz_name,
+            result_status=ResultStatus.PENDING.value,
+            result_status_label=ResultStatus.PENDING.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    if raw_status == TournamentStatus.IN_PROGRESS:
+        # Genuinely started competition
+        if (
+            completed_matches > 0
+            and not has_unfinished
+            and (persisted_rs == ResultStatus.FINALIZED.value or tournament_has_recorded_completion(tournament, completed_matches=completed_matches))
+        ):
+            out = _build_outcome_fields(OutcomeReason.ALL_MATCHES_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=TournamentStatus.COMPLETED.value,
+                competition_status="completed",
+                competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=True,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.FINALIZED.value,
+                result_status_label=ResultStatus.FINALIZED.display_label,
+                can_start=False,
+                can_view_results=True,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+
+        if total_matches == 0 and completed_matches == 0 and end_at is not None and current_now >= end_at:
+            reason_code = (
+                OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+                if not min_met
+                else OutcomeReason.COMPETITION_NOT_STARTED.value
+            )
+            out = _build_outcome_fields(reason_code)
+            return ComputedLifecycle(
+                persisted_status=TournamentStatus.NOT_CONDUCTED.value,
+                competition_status="not_conducted",
+                competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=False,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.NOT_AVAILABLE.value,
+                result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+                can_start=False,
+                can_view_results=False,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+
+        if end_at is not None and current_now >= end_at:
+            out = _build_outcome_fields(OutcomeReason.RESULTS_NOT_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=TournamentStatus.RESULTS_PENDING.value,
+                competition_status="results_pending",
+                competition_status_label=COMPETITION_STATUS_LABELS["results_pending"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=False,
+                has_unfinished_matches=has_unfinished,
+                club_timezone=tz_name,
+                result_status=ResultStatus.PENDING.value,
+                result_status_label=ResultStatus.PENDING.display_label,
+                can_start=False,
+                can_view_results=False,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+
+        rs = ResultStatus.PENDING.value if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.value
+        rs_lbl = ResultStatus.PENDING.display_label if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.display_label
+        out = _build_outcome_fields(None)
         return ComputedLifecycle(
             persisted_status=TournamentStatus.IN_PROGRESS.value,
             competition_status="in_progress",
@@ -286,16 +587,99 @@ def compute_tournament_lifecycle(
             can_close_registration=False,
             can_reopen_registration=False,
             is_finalized=False,
-            has_unfinished_matches=True,
+            has_unfinished_matches=has_unfinished or total_matches > completed_matches,
             club_timezone=tz_name,
+            result_status=rs,
+            result_status_label=rs_lbl,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    # Unstarted states: REGISTRATION_OPEN / REGISTRATION_CLOSED (using revised dates if postponed)
+    if end_at is not None and current_now >= end_at:
+        reason_code = (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if not min_met
+            else OutcomeReason.COMPETITION_NOT_STARTED.value
+        )
+        out = _build_outcome_fields(reason_code)
+        return ComputedLifecycle(
+            persisted_status=TournamentStatus.NOT_CONDUCTED.value,
+            competition_status="not_conducted",
+            competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=False,
+            club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    # Only auto-transition to IN_PROGRESS on start_at if minimum is met AND schedule/matches exist
+    if (
+        start_at is not None
+        and current_now >= start_at
+        and min_met
+        and total_matches > 0
+    ):
+        rs = ResultStatus.PENDING.value if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.value
+        rs_lbl = ResultStatus.PENDING.display_label if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.display_label
+        out = _build_outcome_fields(None)
+        return ComputedLifecycle(
+            persisted_status=TournamentStatus.IN_PROGRESS.value,
+            competition_status="in_progress",
+            competition_status_label=COMPETITION_STATUS_LABELS["in_progress"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=total_matches > completed_matches,
+            club_timezone=tz_name,
+            result_status=rs,
+            result_status_label=rs_lbl,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     comp_status = "postponed" if is_postponed else "upcoming"
     comp_label = COMPETITION_STATUS_LABELS[comp_status]
     deadline_passed = bool(reg_close is not None and current_now >= reg_close)
     before_open = bool(reg_open is not None and current_now < reg_open)
+    start_passed = bool(start_at is not None and current_now >= start_at)
 
-    if raw_status == TournamentStatus.REGISTRATION_CLOSED or manually_closed or deadline_passed:
+    reason_code: str | None = (
+        OutcomeReason.ORGANIZER_POSTPONED.value
+        if is_postponed
+        else (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if (deadline_passed or manually_closed or raw_status == TournamentStatus.REGISTRATION_CLOSED) and not min_met
+            else None
+        )
+    )
+    out = _build_outcome_fields(reason_code, custom_msg=custom_reason_msg if is_postponed else None)
+
+    if raw_status == TournamentStatus.REGISTRATION_CLOSED or manually_closed or deadline_passed or start_passed:
         can_reopen = (
             completed_matches == 0
             and not deadline_passed
@@ -316,6 +700,13 @@ def compute_tournament_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=min_met and total_matches > 0,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if before_open:
@@ -333,6 +724,13 @@ def compute_tournament_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if is_full:
@@ -350,6 +748,13 @@ def compute_tournament_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     return ComputedLifecycle(
@@ -366,6 +771,13 @@ def compute_tournament_lifecycle(
         is_finalized=False,
         has_unfinished_matches=False,
         club_timezone=tz_name,
+        result_status=ResultStatus.NOT_AVAILABLE.value,
+        result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+        can_start=False,
+        can_view_results=False,
+        minimum_required=min_req,
+        is_minimum_met=min_met,
+        **out,
     )
 
 
@@ -382,9 +794,8 @@ def compute_league_lifecycle(
     now: datetime | None = None,
 ) -> ComputedLifecycle:
     """
-    Compute independent competition_status and registration_status for a League.
-    Preserves match/playoff finalization checks when distinguishing scheduled end date
-    from finalized champion results.
+    Compute independent registration_status, competition_status, result_status, and
+    outcome_reason for a League. Never marks Completed without finalized match results.
     """
     current_now = normalize_utc(now) or datetime.now(timezone.utc)
     loaded_club = _safe_loaded_attr(league, "club", None)
@@ -409,13 +820,23 @@ def compute_league_lifecycle(
             end_source = max(week_ends)
     end_at = resolve_boundary_instant(end_source, club_tz, end_of_day_if_date_only=True)
 
+    min_req = max(2, int(getattr(league, "min_teams", None) or 2))
+    min_override = bool(getattr(league, "minimum_override", False))
+    min_met = (teams_count >= min_req) or min_override
     is_full = bool(league.max_teams is not None and teams_count >= league.max_teams)
     is_postponed = bool(getattr(league, "is_postponed", False))
     manually_closed = bool(getattr(league, "registration_closed_manually", False))
     raw_status = league.status
     has_unfinished = unfinished_matches > 0 or playoffs_pending
+    persisted_rs = str(getattr(league, "result_status", None) or ResultStatus.NOT_AVAILABLE.value).lower()
+    persisted_reason = getattr(league, "outcome_reason", None)
+    custom_reason_msg = getattr(league, "outcome_reason_message", None) or getattr(league, "cancellation_reason", None)
 
     if raw_status == LeagueStatus.CANCELLED:
+        out = _build_outcome_fields(
+            persisted_reason or OutcomeReason.ORGANIZER_CANCELLED.value,
+            custom_msg=custom_reason_msg,
+        )
         return ComputedLifecycle(
             persisted_status=LeagueStatus.CANCELLED.value,
             competition_status="cancelled",
@@ -427,12 +848,20 @@ def compute_league_lifecycle(
             can_register=False,
             can_close_registration=False,
             can_reopen_registration=False,
-            is_finalized=True,
+            is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if raw_status == LeagueStatus.DRAFT:
+        out = _build_outcome_fields(None)
         return ComputedLifecycle(
             persisted_status=LeagueStatus.DRAFT.value,
             competition_status="draft",
@@ -447,13 +876,104 @@ def compute_league_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    if raw_status == LeagueStatus.NOT_CONDUCTED:
+        reason_code = persisted_reason or (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if not min_met
+            else OutcomeReason.COMPETITION_NOT_STARTED.value
+        )
+        out = _build_outcome_fields(reason_code, custom_msg=custom_reason_msg)
+        return ComputedLifecycle(
+            persisted_status=LeagueStatus.NOT_CONDUCTED.value,
+            competition_status="not_conducted",
+            competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=False,
+            club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if raw_status == LeagueStatus.COMPLETED:
+        if completed_matches > 0 and not has_unfinished:
+            out = _build_outcome_fields(OutcomeReason.ALL_MATCHES_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=LeagueStatus.COMPLETED.value,
+                competition_status="completed",
+                competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=True,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.FINALIZED.value,
+                result_status_label=ResultStatus.FINALIZED.display_label,
+                can_start=False,
+                can_view_results=True,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+        if completed_matches > 0 and has_unfinished:
+            out = _build_outcome_fields(OutcomeReason.RESULTS_NOT_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=LeagueStatus.RESULTS_PENDING.value,
+                competition_status="results_pending",
+                competition_status_label=COMPETITION_STATUS_LABELS["results_pending"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=False,
+                has_unfinished_matches=True,
+                club_timezone=tz_name,
+                result_status=ResultStatus.PENDING.value,
+                result_status_label=ResultStatus.PENDING.display_label,
+                can_start=False,
+                can_view_results=False,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+        reason_code = (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if not min_met
+            else OutcomeReason.COMPETITION_NOT_STARTED.value
+        )
+        out = _build_outcome_fields(reason_code)
         return ComputedLifecycle(
-            persisted_status=LeagueStatus.COMPLETED.value,
-            competition_status="completed",
-            competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+            persisted_status=LeagueStatus.NOT_CONDUCTED.value,
+            competition_status="not_conducted",
+            competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
             registration_status="closed",
             registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
             is_registration_open=False,
@@ -461,45 +981,48 @@ def compute_league_lifecycle(
             can_register=False,
             can_close_registration=False,
             can_reopen_registration=False,
-            is_finalized=True,
+            is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
-    if end_at is not None and current_now >= end_at:
-        # Scheduled league end date has passed: registration MUST be closed and UI shows Completed.
-        # Keep DB status IN_PROGRESS/PLAYOFFS only if unfinished scheduled matches/playoffs await final scoring.
-        can_auto_finalize = not has_unfinished
-        persisted = (
-            LeagueStatus.COMPLETED.value
-            if can_auto_finalize
-            else (
-                raw_status.value
-                if raw_status in (LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS)
-                else LeagueStatus.IN_PROGRESS.value
+    if raw_status == LeagueStatus.RESULTS_PENDING:
+        if completed_matches > 0 and not has_unfinished and persisted_rs == ResultStatus.FINALIZED.value:
+            out = _build_outcome_fields(OutcomeReason.ALL_MATCHES_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=LeagueStatus.COMPLETED.value,
+                competition_status="completed",
+                competition_status_label=COMPETITION_STATUS_LABELS["completed"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=True,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.FINALIZED.value,
+                result_status_label=ResultStatus.FINALIZED.display_label,
+                can_start=False,
+                can_view_results=True,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
             )
-        )
+        out = _build_outcome_fields(OutcomeReason.RESULTS_NOT_FINALIZED.value)
         return ComputedLifecycle(
-            persisted_status=persisted,
-            competition_status="completed",
-            competition_status_label=COMPETITION_STATUS_LABELS["completed"],
-            registration_status="closed",
-            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
-            is_registration_open=False,
-            is_postponed=False,
-            can_register=False,
-            can_close_registration=False,
-            can_reopen_registration=False,
-            is_finalized=can_auto_finalize,
-            has_unfinished_matches=has_unfinished,
-            club_timezone=tz_name,
-        )
-
-    if raw_status == LeagueStatus.PLAYOFFS:
-        return ComputedLifecycle(
-            persisted_status=LeagueStatus.PLAYOFFS.value,
-            competition_status="in_progress",
-            competition_status_label="Playoffs",
+            persisted_status=LeagueStatus.RESULTS_PENDING.value,
+            competition_status="results_pending",
+            competition_status_label=COMPETITION_STATUS_LABELS["results_pending"],
             registration_status="closed",
             registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
             is_registration_open=False,
@@ -510,11 +1033,137 @@ def compute_league_lifecycle(
             is_finalized=False,
             has_unfinished_matches=has_unfinished,
             club_timezone=tz_name,
+            result_status=ResultStatus.PENDING.value,
+            result_status_label=ResultStatus.PENDING.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
-    if raw_status == LeagueStatus.IN_PROGRESS or (
-        start_at is not None and current_now >= start_at
+    if raw_status in (LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS):
+        if total_matches == 0 and completed_matches == 0 and end_at is not None and current_now >= end_at:
+            reason_code = (
+                OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+                if not min_met
+                else OutcomeReason.COMPETITION_NOT_STARTED.value
+            )
+            out = _build_outcome_fields(reason_code)
+            return ComputedLifecycle(
+                persisted_status=LeagueStatus.NOT_CONDUCTED.value,
+                competition_status="not_conducted",
+                competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=False,
+                has_unfinished_matches=False,
+                club_timezone=tz_name,
+                result_status=ResultStatus.NOT_AVAILABLE.value,
+                result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+                can_start=False,
+                can_view_results=False,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+
+        if end_at is not None and current_now >= end_at:
+            out = _build_outcome_fields(OutcomeReason.RESULTS_NOT_FINALIZED.value)
+            return ComputedLifecycle(
+                persisted_status=LeagueStatus.RESULTS_PENDING.value,
+                competition_status="results_pending",
+                competition_status_label=COMPETITION_STATUS_LABELS["results_pending"],
+                registration_status="closed",
+                registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+                is_registration_open=False,
+                is_postponed=False,
+                can_register=False,
+                can_close_registration=False,
+                can_reopen_registration=False,
+                is_finalized=False,
+                has_unfinished_matches=has_unfinished,
+                club_timezone=tz_name,
+                result_status=ResultStatus.PENDING.value,
+                result_status_label=ResultStatus.PENDING.display_label,
+                can_start=False,
+                can_view_results=False,
+                minimum_required=min_req,
+                is_minimum_met=min_met,
+                **out,
+            )
+
+        rs = ResultStatus.PENDING.value if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.value
+        rs_lbl = ResultStatus.PENDING.display_label if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.display_label
+        out = _build_outcome_fields(None)
+        return ComputedLifecycle(
+            persisted_status=raw_status.value,
+            competition_status="in_progress",
+            competition_status_label="Playoffs" if raw_status == LeagueStatus.PLAYOFFS else COMPETITION_STATUS_LABELS["in_progress"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=has_unfinished,
+            club_timezone=tz_name,
+            result_status=rs,
+            result_status_label=rs_lbl,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    # Unstarted League states: REGISTRATION_OPEN / REGISTRATION_CLOSED (using revised dates if postponed)
+    if end_at is not None and current_now >= end_at:
+        reason_code = (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if not min_met
+            else OutcomeReason.COMPETITION_NOT_STARTED.value
+        )
+        out = _build_outcome_fields(reason_code)
+        return ComputedLifecycle(
+            persisted_status=LeagueStatus.NOT_CONDUCTED.value,
+            competition_status="not_conducted",
+            competition_status_label=COMPETITION_STATUS_LABELS["not_conducted"],
+            registration_status="closed",
+            registration_status_label=REGISTRATION_STATUS_LABELS["closed"],
+            is_registration_open=False,
+            is_postponed=False,
+            can_register=False,
+            can_close_registration=False,
+            can_reopen_registration=False,
+            is_finalized=False,
+            has_unfinished_matches=False,
+            club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
+        )
+
+    if (
+        start_at is not None
+        and current_now >= start_at
+        and min_met
+        and total_matches > 0
     ):
+        rs = ResultStatus.PENDING.value if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.value
+        rs_lbl = ResultStatus.PENDING.display_label if completed_matches > 0 else ResultStatus.NOT_AVAILABLE.display_label
+        out = _build_outcome_fields(None)
         return ComputedLifecycle(
             persisted_status=LeagueStatus.IN_PROGRESS.value,
             competition_status="in_progress",
@@ -529,14 +1178,33 @@ def compute_league_lifecycle(
             is_finalized=False,
             has_unfinished_matches=has_unfinished,
             club_timezone=tz_name,
+            result_status=rs,
+            result_status_label=rs_lbl,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     comp_status = "postponed" if is_postponed else "upcoming"
     comp_label = COMPETITION_STATUS_LABELS[comp_status]
     deadline_passed = bool(reg_close is not None and current_now >= reg_close)
     before_open = bool(reg_open is not None and current_now < reg_open)
+    start_passed = bool(start_at is not None and current_now >= start_at)
 
-    if raw_status == LeagueStatus.REGISTRATION_CLOSED or manually_closed or deadline_passed:
+    reason_code = (
+        OutcomeReason.ORGANIZER_POSTPONED.value
+        if is_postponed
+        else (
+            OutcomeReason.MINIMUM_PARTICIPATION_NOT_MET.value
+            if (deadline_passed or manually_closed or raw_status == LeagueStatus.REGISTRATION_CLOSED) and not min_met
+            else None
+        )
+    )
+    out = _build_outcome_fields(reason_code, custom_msg=custom_reason_msg if is_postponed else None)
+
+    if raw_status == LeagueStatus.REGISTRATION_CLOSED or manually_closed or deadline_passed or start_passed:
         can_reopen = (
             completed_matches == 0
             and not deadline_passed
@@ -557,6 +1225,13 @@ def compute_league_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=min_met and total_matches > 0,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if before_open:
@@ -574,6 +1249,13 @@ def compute_league_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     if is_full:
@@ -591,6 +1273,13 @@ def compute_league_lifecycle(
             is_finalized=False,
             has_unfinished_matches=False,
             club_timezone=tz_name,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+            can_start=False,
+            can_view_results=False,
+            minimum_required=min_req,
+            is_minimum_met=min_met,
+            **out,
         )
 
     return ComputedLifecycle(
@@ -607,6 +1296,13 @@ def compute_league_lifecycle(
         is_finalized=False,
         has_unfinished_matches=False,
         club_timezone=tz_name,
+        result_status=ResultStatus.NOT_AVAILABLE.value,
+        result_status_label=ResultStatus.NOT_AVAILABLE.display_label,
+        can_start=False,
+        can_view_results=False,
+        minimum_required=min_req,
+        is_minimum_met=min_met,
+        **out,
     )
 
 
@@ -666,6 +1362,7 @@ async def reconcile_due_tournaments(
                 TournamentStatus.REGISTRATION_OPEN,
                 TournamentStatus.REGISTRATION_CLOSED,
                 TournamentStatus.IN_PROGRESS,
+                TournamentStatus.RESULTS_PENDING,
             ]),
             or_(
                 Tournament.end_date <= cutoff,
@@ -690,27 +1387,43 @@ async def reconcile_due_tournaments(
     eligibility_map = await compute_tournaments_closure_eligibility(db, candidates, counts_map)
 
     t_ids = [t.id for t in candidates]
-    completed_matches_res = await db.execute(
-        select(Match.tournament_id, func.count(Match.id))
-        .where(Match.tournament_id.in_(t_ids), Match.status == MatchStatus.COMPLETED)
-        .group_by(Match.tournament_id)
+    match_stats_res = await db.execute(
+        select(Match.tournament_id, Match.status, func.count(Match.id))
+        .where(Match.tournament_id.in_(t_ids), Match.status != MatchStatus.CANCELLED)
+        .group_by(Match.tournament_id, Match.status)
     )
-    completed_by_tid = {tid: int(cnt) for tid, cnt in completed_matches_res.all()}
+    total_by_tid: dict[UUID, int] = {}
+    completed_by_tid: dict[UUID, int] = {}
+    for tid, m_status, cnt in match_stats_res.all():
+        if tid is None:
+            continue
+        c = int(cnt)
+        total_by_tid[tid] = total_by_tid.get(tid, 0) + c
+        if m_status == MatchStatus.COMPLETED:
+            completed_by_tid[tid] = completed_by_tid.get(tid, 0) + c
 
     pending_outbox_ids: list[str] = []
     transitioned = 0
 
     for t in candidates:
         t_counts = counts_map[t.id]
+        t_total = total_by_tid.get(t.id, 0)
+        t_completed = completed_by_tid.get(t.id, 0)
         lc = compute_tournament_lifecycle(
             t,
             participant_count=t_counts.participant_count,
-            completed_matches=completed_by_tid.get(t.id, 0),
+            total_matches=t_total,
+            completed_matches=t_completed,
             club_timezone=t.club.timezone if t.club else "UTC",
             now=current_now,
         )
         target_status = TournamentStatus(lc.persisted_status)
         if target_status == t.status:
+            continue
+        # Never allow scheduler to overwrite terminal states or force completed without finalized results
+        if t.status in (TournamentStatus.CANCELLED, TournamentStatus.NOT_CONDUCTED, TournamentStatus.COMPLETED):
+            continue
+        if target_status == TournamentStatus.COMPLETED and t.result_status != ResultStatus.FINALIZED.value:
             continue
 
         old_status = t.status
@@ -729,22 +1442,61 @@ async def reconcile_due_tournaments(
                         TournamentFormat.ROUND_ROBIN,
                         TournamentFormat.POOL_PLAY,
                     ):
-                        await comp_svc.finalize_registrations_and_seed(t)
+                        await comp_svc.finalize_registrations_and_seed(t, commit=False)
                     elif t.format == TournamentFormat.SCRAMBLE:
-                        await comp_svc.finalize_scramble_registrations_and_seed(t)
+                        await comp_svc.finalize_scramble_registrations_and_seed(t, commit=False)
             except Exception as exc:
                 logger.warning("Lifecycle auto-seed skipped for tournament %s: %s", t.id, exc)
 
         t.status = target_status
-        if target_status in (TournamentStatus.IN_PROGRESS, TournamentStatus.COMPLETED):
+        t.outcome_reason = lc.outcome_reason
+        t.result_status = lc.result_status
+        if target_status in (TournamentStatus.IN_PROGRESS, TournamentStatus.COMPLETED, TournamentStatus.NOT_CONDUCTED, TournamentStatus.RESULTS_PENDING):
             t.is_postponed = False
         cfg = dict(t.format_configuration or {}) if isinstance(t.format_configuration, dict) else {}
-        if target_status == TournamentStatus.COMPLETED:
+        if target_status == TournamentStatus.NOT_CONDUCTED:
+            t.winner_summary = None
+            t.runner_up_summary = None
+            t.finalized_at = None
+            cfg.pop("winner", None)
+            cfg.pop("podium", None)
+            cfg.pop("final_results", None)
+            cfg.pop("completed_at", None)
+            cfg["configuration_stage"] = "not_conducted"
+            t.format_configuration = cfg
+        elif target_status == TournamentStatus.RESULTS_PENDING:
+            t.winner_summary = None
+            t.runner_up_summary = None
+            cfg["configuration_stage"] = "results_pending"
+            t.format_configuration = cfg
+        elif target_status == TournamentStatus.COMPLETED:
             cfg["configuration_stage"] = "completed"
             t.format_configuration = cfg
         elif target_status == TournamentStatus.IN_PROGRESS:
             cfg["configuration_stage"] = "in_progress"
             t.format_configuration = cfg
+
+        db.add(
+            PlatformAuditLog(
+                actor_email="system@scheduler.local",
+                actor_name="System Lifecycle Processor",
+                action=f"tournament.lifecycle_{target_status.value}",
+                entity_type="tournament",
+                entity_id=str(t.id),
+                entity_name=t.name,
+                outcome="success",
+                reason=lc.outcome_reason_description or f"Automatic transition {old_status.value} -> {target_status.value}",
+                details={
+                    "previous_status": old_status.value,
+                    "new_status": target_status.value,
+                    "outcome_reason": lc.outcome_reason,
+                    "result_status": lc.result_status,
+                    "participant_count": t_counts.participant_count,
+                    "completed_matches": t_completed,
+                    "total_matches": t_total,
+                },
+            )
+        )
 
         await db.flush()
         transitioned += 1
@@ -766,6 +1518,12 @@ async def reconcile_due_tournaments(
             "competition_status_label": lc.competition_status_label,
             "registration_status": lc.registration_status,
             "registration_status_label": lc.registration_status_label,
+            "result_status": lc.result_status,
+            "result_status_label": lc.result_status_label,
+            "outcome_reason": lc.outcome_reason,
+            "outcome_reason_label": lc.outcome_reason_label,
+            "outcome_reason_description": lc.outcome_reason_description,
+            "can_view_results": lc.can_view_results,
             "is_registration_open": lc.is_registration_open,
             "is_postponed": lc.is_postponed,
             "participant_count": t_counts.participant_count,
@@ -836,6 +1594,7 @@ async def reconcile_due_leagues(
                 LeagueStatus.REGISTRATION_CLOSED,
                 LeagueStatus.IN_PROGRESS,
                 LeagueStatus.PLAYOFFS,
+                LeagueStatus.RESULTS_PENDING,
             ]),
             or_(
                 League.end_date <= cutoff,
@@ -867,7 +1626,7 @@ async def reconcile_due_leagues(
 
     match_rows = await db.execute(
         select(Match.league_id, Match.stage, Match.status, func.count(Match.id))
-        .where(Match.league_id.in_(l_ids))
+        .where(Match.league_id.in_(l_ids), Match.status != MatchStatus.CANCELLED)
         .group_by(Match.league_id, Match.stage, Match.status)
     )
     match_stats: dict[UUID, dict[str, int]] = {}
@@ -911,11 +1670,26 @@ async def reconcile_due_leagues(
         target_status = LeagueStatus(lc.persisted_status)
         if target_status == lg.status:
             continue
+        if lg.status in (LeagueStatus.CANCELLED, LeagueStatus.NOT_CONDUCTED, LeagueStatus.COMPLETED):
+            continue
+        if target_status == LeagueStatus.COMPLETED and lg.result_status != ResultStatus.FINALIZED.value:
+            continue
 
         old_status = lg.status
         lg.status = target_status
-        if target_status in (LeagueStatus.IN_PROGRESS, LeagueStatus.COMPLETED):
+        lg.outcome_reason = lc.outcome_reason
+        lg.result_status = lc.result_status
+        if target_status in (LeagueStatus.IN_PROGRESS, LeagueStatus.COMPLETED, LeagueStatus.NOT_CONDUCTED, LeagueStatus.RESULTS_PENDING):
             lg.is_postponed = False
+        if target_status == LeagueStatus.NOT_CONDUCTED:
+            lg.champion_team_id = None
+            lg.winner_summary = None
+            lg.runner_up_summary = None
+            lg.finalized_at = None
+        elif target_status == LeagueStatus.RESULTS_PENDING:
+            lg.champion_team_id = None
+            lg.winner_summary = None
+            lg.runner_up_summary = None
         if target_status == LeagueStatus.IN_PROGRESS and lg.weeks:
             week1 = next((w for w in lg.weeks if w.week_number == 1), None)
             if week1 and week1.status == LeagueWeekStatus.PENDING:
@@ -924,6 +1698,28 @@ async def reconcile_due_leagues(
             for wk in lg.weeks:
                 if wk.status != LeagueWeekStatus.COMPLETED:
                     wk.status = LeagueWeekStatus.COMPLETED
+
+        db.add(
+            PlatformAuditLog(
+                actor_email="system@scheduler.local",
+                actor_name="System Lifecycle Processor",
+                action=f"league.lifecycle_{target_status.value}",
+                entity_type="league",
+                entity_id=str(lg.id),
+                entity_name=lg.name,
+                outcome="success",
+                reason=lc.outcome_reason_description or f"Automatic transition {old_status.value} -> {target_status.value}",
+                details={
+                    "previous_status": old_status.value,
+                    "new_status": target_status.value,
+                    "outcome_reason": lc.outcome_reason,
+                    "result_status": lc.result_status,
+                    "teams_count": teams_by_lid.get(lg.id, 0),
+                    "completed_matches": stats["completed"],
+                    "total_matches": stats["total"],
+                },
+            )
+        )
 
         await db.flush()
         transitioned += 1
@@ -939,6 +1735,12 @@ async def reconcile_due_leagues(
             "competition_status_label": lc.competition_status_label,
             "registration_status": lc.registration_status,
             "registration_status_label": lc.registration_status_label,
+            "result_status": lc.result_status,
+            "result_status_label": lc.result_status_label,
+            "outcome_reason": lc.outcome_reason,
+            "outcome_reason_label": lc.outcome_reason_label,
+            "outcome_reason_description": lc.outcome_reason_description,
+            "can_view_results": lc.can_view_results,
             "is_registration_open": lc.is_registration_open,
             "is_postponed": lc.is_postponed,
             "is_finalized": lc.is_finalized,

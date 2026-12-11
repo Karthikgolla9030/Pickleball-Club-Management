@@ -64,6 +64,13 @@ from app.schemas.league import (
     PlayerLeagueRegisterRequest,
     PlayoffSummaryResponse,
 )
+from app.core.competition_outcomes import (
+    OutcomeReason,
+    ResultStatus,
+    get_outcome_reason_description,
+    get_outcome_reason_label,
+)
+from app.schemas.tournament import MinimumOverrideRequest
 from app.services.competition.bracket_engine import BracketEngine
 from app.services.competition.league_engine import (
     LeagueConfigurationError,
@@ -78,6 +85,11 @@ from app.services.competition_lifecycle import (
     resolve_boundary_instant,
     resolve_club_timezone,
 )
+from app.services.competition_results import (
+    resolve_authoritative_winners_for_display,
+    validate_and_resolve_league_results,
+)
+from app.services.platform_audit_service import record_platform_audit_event
 
 
 def _merge_league_skill_config(
@@ -313,6 +325,12 @@ class LeagueService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Playoff team count must be at least 2.",
             )
+        min_teams = max(2, int(getattr(payload, "min_teams", None) or 2))
+        if payload.max_teams is not None and payload.max_teams < min_teams:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="max_teams must be greater than or equal to min_teams.",
+            )
 
         scoring_rules = _merge_league_skill_config(
             payload.scoring_rules,
@@ -331,6 +349,7 @@ class LeagueService:
             current_week=1,
             team_size=payload.team_size,
             playoff_team_count=payload.playoff_team_count,
+            min_teams=min_teams,
             max_teams=payload.max_teams,
             registration_fee=payload.registration_fee,
             registration_open_at=payload.registration_open_at,
@@ -431,6 +450,28 @@ class LeagueService:
         )
         resolved_status = LeagueStatus(lc.persisted_status)
 
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            league,
+            result_status=lc.result_status,
+            completed_matches=completed_matches,
+        )
+        can_view_results = (
+            lc.result_status == ResultStatus.FINALIZED.value
+            and lc.competition_status == "completed"
+            and completed_matches > 0
+            and official_winner is not None
+        )
+        if not can_view_results:
+            champion_team_dict = None
+        min_teams_req = max(2, int(getattr(league, "min_teams", None) or 2))
+        is_min_met = teams_count >= min_teams_req
+        outcome_reason_val = lc.outcome_reason
+        outcome_reason_lbl = get_outcome_reason_label(outcome_reason_val)
+        outcome_reason_desc = (
+            getattr(league, "outcome_reason_message", None)
+            or get_outcome_reason_description(outcome_reason_val)
+        )
+
         skill_mode, skill_str, min_s, max_s, _, _, _, _ = _extract_league_skill_config(league)
         return LeagueResponse(
             id=league.id,
@@ -453,6 +494,16 @@ class LeagueService:
             can_register=lc.can_register,
             can_close_registration=lc.can_close_registration,
             can_reopen_registration=lc.can_reopen_registration,
+            can_start=lc.can_start,
+            can_view_results=can_view_results,
+            result_status=lc.result_status,
+            result_status_label=lc.result_status_label,
+            outcome_reason=outcome_reason_val,
+            outcome_reason_label=outcome_reason_lbl,
+            outcome_reason_description=outcome_reason_desc,
+            official_winner=official_winner,
+            official_runner_up=official_runner_up,
+            recorded_matches_count=completed_matches,
             is_finalized=lc.is_finalized,
             has_unfinished_matches=lc.has_unfinished_matches,
             club_timezone=lc.club_timezone,
@@ -460,6 +511,14 @@ class LeagueService:
             current_week=league.current_week,
             team_size=league.team_size,
             playoff_team_count=league.playoff_team_count,
+            min_teams=min_teams_req,
+            minimum_teams_required=min_teams_req,
+            is_minimum_participation_met=is_min_met,
+            minimum_override=bool(getattr(league, "minimum_override", False)),
+            minimum_override_reason=getattr(league, "minimum_override_reason", None),
+            original_start_date=getattr(league, "original_start_date", None),
+            original_end_date=getattr(league, "original_end_date", None),
+            cancellation_reason=getattr(league, "cancellation_reason", None),
             max_teams=league.max_teams,
             registration_fee=float(league.registration_fee) if league.registration_fee is not None else None,
             registration_open_at=league.registration_open_at,
@@ -471,7 +530,7 @@ class LeagueService:
             max_skill_level=max_s,
             start_date=league.start_date,
             end_date=league.end_date,
-            champion_team_id=league.champion_team_id,
+            champion_team_id=league.champion_team_id if can_view_results else None,
             champion_team=champion_team_dict,
             teams_count=teams_count,
             weeks_count=league.number_of_weeks,
@@ -617,9 +676,11 @@ class LeagueService:
         club_id: uuid.UUID | None = None,
         search: str | None = None,
         status: LeagueStatus | None = None,
+        scope: str | None = None,
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[LeagueResponse]:
+        scope_norm = scope.strip().lower() if scope else None
         active_club_ids: set[uuid.UUID] = set()
         now = datetime.now(timezone.utc)
         if current_user:
@@ -651,10 +712,16 @@ class LeagueService:
             except Exception:
                 pass
 
+        include_cancelled = (
+            scope_norm == "my"
+            or (scope_norm is None and current_user is not None)
+            or status in (LeagueStatus.CANCELLED, LeagueStatus.COMPLETED, LeagueStatus.NOT_CONDUCTED)
+        )
         leagues = await self.league_repo.list_public_leagues(
             club_id=club_id,
             search=search,
             status=status,
+            include_cancelled=include_cancelled,
             limit=limit,
             offset=offset,
         )
@@ -668,8 +735,10 @@ class LeagueService:
         if current_user and l_ids:
             user_teams = await self.league_repo.get_user_teams_for_leagues(current_user.id, l_ids)
 
-        return [
-            await self._format_league_response(
+        formatted: list[LeagueResponse] = []
+        for l in leagues:
+            is_reg = l.id in user_teams
+            resp = await self._format_league_response(
                 l,
                 teams_count=counts.get(l.id, 0),
                 total_matches=m_counts.get(l.id, {}).get("total", 0),
@@ -677,12 +746,21 @@ class LeagueService:
                 unfinished_matches=m_counts.get(l.id, {}).get("unfinished", 0),
                 reg_total_matches=m_counts.get(l.id, {}).get("reg_total", 0),
                 playoff_total_matches=m_counts.get(l.id, {}).get("playoff_total", 0),
-                is_registered=l.id in user_teams,
-                my_team_id=user_teams[l.id].id if l.id in user_teams else None,
-                my_team_name=user_teams[l.id].name if l.id in user_teams else None,
+                is_registered=is_reg,
+                my_team_id=user_teams[l.id].id if is_reg else None,
+                my_team_name=user_teams[l.id].name if is_reg else None,
             )
-            for l in leagues
-        ]
+            if scope_norm == "my":
+                if not is_reg:
+                    continue
+            elif scope_norm == "discover":
+                if resp.competition_status in ("completed", "not_conducted", "cancelled"):
+                    continue
+            elif scope_norm is None and status is None:
+                if not is_reg and resp.competition_status in ("completed", "not_conducted", "cancelled"):
+                    continue
+            formatted.append(resp)
+        return formatted
 
     async def _dispatch_league_lifecycle_event(
         self,
@@ -763,6 +841,19 @@ class LeagueService:
             updates["playoff_team_count"] = payload.playoff_team_count
         if payload.team_size is not None:
             updates["team_size"] = payload.team_size
+        eff_min = (
+            max(2, int(payload.min_teams))
+            if getattr(payload, "min_teams", None) is not None
+            else max(2, int(getattr(league, "min_teams", None) or 2))
+        )
+        eff_max = payload.max_teams if payload.max_teams is not None else league.max_teams
+        if eff_max is not None and eff_max < eff_min:
+            raise HTTPException(
+                status_code=400,
+                detail="max_teams must be greater than or equal to min_teams.",
+            )
+        if getattr(payload, "min_teams", None) is not None:
+            updates["min_teams"] = eff_min
         if payload.max_teams is not None:
             updates["max_teams"] = payload.max_teams
         if payload.registration_fee is not None:
@@ -924,10 +1015,14 @@ class LeagueService:
         self._assert_status(league, [LeagueStatus.REGISTRATION_CLOSED], "start league")
 
         teams = await self.league_repo.list_teams_by_league(league_id)
-        if len(teams) < 2:
+        min_teams = max(2, int(getattr(league, "min_teams", None) or 2))
+        if len(teams) < 2 or (not getattr(league, "minimum_override", False) and len(teams) < min_teams):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"At least 2 teams required to start league (got {len(teams)}).",
+                detail=(
+                    f"At least {min_teams if not getattr(league, 'minimum_override', False) else 2} teams required to start league "
+                    f"(minimum participation not reached: {len(teams)}/{min_teams} teams)."
+                ),
             )
 
         reg_matches = await self.league_repo.list_league_matches(
@@ -964,58 +1059,41 @@ class LeagueService:
             pass
         return resp
 
-    async def complete_league(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
+    async def complete_league(
+        self,
+        club_id: uuid.UUID,
+        league_id: uuid.UUID,
+        *,
+        actor: User | None = None,
+    ) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
-        if league.status == LeagueStatus.COMPLETED:
+        if league.status == LeagueStatus.COMPLETED and getattr(league, "result_status", None) == ResultStatus.FINALIZED.value:
             return await self.get_league(club_id, league_id)
         self._assert_status(
             league,
-            [LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS],
+            [LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS, LeagueStatus.RESULTS_PENDING],
             "complete league",
         )
 
-        # 1. Check if playoffs are configured for this league
-        if league.playoff_team_count and league.playoff_team_count > 0:
-            playoff_matches = await self.league_repo.list_league_matches(
-                league_id, stage=MatchStage.PLAYOFFS
+        validation = await validate_and_resolve_league_results(self.db, league)
+        if not validation.is_valid or not validation.official_winner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=validation.validation_error or "League results cannot be finalized yet.",
             )
-            if not playoff_matches:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot complete league: playoff bracket has not been generated yet. Conclude regular season and generate playoffs first.",
-                )
-            unfinished_playoffs = [m for m in playoff_matches if m.status != MatchStatus.COMPLETED]
-            if unfinished_playoffs:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Cannot complete league: {len(unfinished_playoffs)} playoff match(es) remain unfinished.",
-                )
-            total_rounds = max(m.bracket_round or 0 for m in playoff_matches)
-            final_matches = [m for m in playoff_matches if m.bracket_round == total_rounds]
-            champion_id = final_matches[0].winner_team_id if final_matches else None
-        else:
-            # No playoffs configured: all regular season matches must be completed
-            reg_matches = await self.league_repo.list_league_matches(
-                league_id, stage=MatchStage.REGULAR_SEASON
-            )
-            if not reg_matches:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot complete league: no matches have been generated or played.",
-                )
-            unfinished_reg = [m for m in reg_matches if m.status != MatchStatus.COMPLETED]
-            if unfinished_reg:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Cannot complete league: {len(unfinished_reg)} regular season match(es) remain unfinished.",
-                )
-            standings_resp = await self.get_standings(club_id, league_id)
-            champion_id = standings_resp.standings[0].team_id if standings_resp.standings else None
 
+        now_dt = datetime.now(timezone.utc)
         await self.league_repo.update_league(
             league,
             status=LeagueStatus.COMPLETED,
-            champion_team_id=champion_id,
+            champion_team_id=validation.champion_team_id,
+            result_status=ResultStatus.FINALIZED.value,
+            outcome_reason=OutcomeReason.ALL_MATCHES_FINALIZED.value,
+            outcome_reason_message=None,
+            winner_summary=validation.official_winner,
+            runner_up_summary=validation.official_runner_up,
+            finalized_at=now_dt,
+            finalized_by_user_id=actor.id if actor else None,
             is_postponed=False,
         )
 
@@ -1024,6 +1102,23 @@ class LeagueService:
         for w in weeks:
             if w.status != LeagueWeekStatus.COMPLETED:
                 await self.league_repo.update_league_week(w, status=LeagueWeekStatus.COMPLETED)
+
+        if actor is not None:
+            await record_platform_audit_event(
+                self.db,
+                actor=actor,
+                action="league.results_finalized",
+                entity_type="league",
+                entity_id=league.id,
+                entity_name=league.name,
+                details={
+                    "club_id": str(club_id),
+                    "status": LeagueStatus.COMPLETED.value,
+                    "result_status": ResultStatus.FINALIZED.value,
+                    "official_winner": validation.official_winner,
+                    "official_runner_up": validation.official_runner_up,
+                },
+            )
 
         await self.db.commit()
         resp = await self.get_league(club_id, league_id)
@@ -1036,21 +1131,42 @@ class LeagueService:
             pass
         return resp
 
-    async def cancel_league(self, club_id: uuid.UUID, league_id: uuid.UUID) -> LeagueResponse:
+    async def cancel_league(
+        self,
+        club_id: uuid.UUID,
+        league_id: uuid.UUID,
+        *,
+        reason: str | None = None,
+        actor: User | None = None,
+    ) -> LeagueResponse:
         league = await self._get_league_or_404(league_id, club_id=club_id)
-        if league.status in (LeagueStatus.COMPLETED, LeagueStatus.CANCELLED):
+        if league.status in (LeagueStatus.COMPLETED, LeagueStatus.CANCELLED, LeagueStatus.NOT_CONDUCTED):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot cancel a league that is already {league.status.value}.",
             )
+        now_dt = datetime.now(timezone.utc)
+        clean_reason = reason.strip() if reason and reason.strip() else None
+        prev_status = league.status.value
         league = await self.league_repo.update_league(
-            league, status=LeagueStatus.CANCELLED, is_postponed=False
+            league,
+            status=LeagueStatus.CANCELLED,
+            is_postponed=False,
+            cancelled_at=now_dt,
+            cancelled_by_user_id=actor.id if actor else None,
+            cancellation_reason=clean_reason,
+            outcome_reason=OutcomeReason.ORGANIZER_CANCELLED.value,
+            outcome_reason_message=clean_reason,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            winner_summary=None,
+            runner_up_summary=None,
+            champion_team_id=None,
+            finalized_at=None,
         )
 
         # Refund all canonical payments for this league
         from sqlalchemy import select
         from app.models.payment import Payment, PaymentStatus
-        now_dt = datetime.now(timezone.utc)
         stmt = select(Payment).where(
             Payment.league_id == league_id,
             Payment.status.in_([PaymentStatus.SUCCEEDED, PaymentStatus.PENDING]),
@@ -1060,13 +1176,31 @@ class LeagueService:
             if pmt.status == PaymentStatus.SUCCEEDED:
                 pmt.status = PaymentStatus.REFUNDED
                 pmt.refunded_amount = pmt.amount
-                pmt.refund_reason = "League cancelled by club"
+                pmt.refund_reason = clean_reason or "League cancelled by club"
                 pmt.refunded_at = now_dt
             else:
                 pmt.status = PaymentStatus.CANCELLED
                 pmt.cancelled_at = now_dt
             pmt.updated_at = now_dt
         await self.db.flush()
+
+        if actor is not None:
+            await record_platform_audit_event(
+                self.db,
+                actor=actor,
+                action="league.cancelled",
+                entity_type="league",
+                entity_id=league.id,
+                entity_name=league.name,
+                reason=clean_reason,
+                details={
+                    "club_id": str(club_id),
+                    "before_status": prev_status,
+                    "status": LeagueStatus.CANCELLED.value,
+                    "outcome_reason": OutcomeReason.ORGANIZER_CANCELLED.value,
+                    "cancellation_reason": clean_reason,
+                },
+            )
 
         await self.db.commit()
         resp = await self.get_league(club_id, league_id)
@@ -1084,10 +1218,12 @@ class LeagueService:
         club_id: uuid.UUID,
         league_id: uuid.UUID,
         payload: LeaguePostponeRequest,
+        *,
+        actor: User | None = None,
     ) -> LeagueResponse:
         """Postpone a league to a revised schedule without falsely auto-completing on old dates."""
         league = await self._get_league_or_404(league_id, club_id=club_id)
-        if league.status in (LeagueStatus.COMPLETED, LeagueStatus.CANCELLED):
+        if league.status in (LeagueStatus.COMPLETED, LeagueStatus.CANCELLED, LeagueStatus.NOT_CONDUCTED):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot postpone a league in '{league.status.value}' state.",
@@ -1166,18 +1302,43 @@ class LeagueService:
         elif league.status in (LeagueStatus.IN_PROGRESS, LeagueStatus.PLAYOFFS):
             next_status = LeagueStatus.REGISTRATION_CLOSED
 
+        clean_postpone_reason = (
+            payload.reason.strip() if payload.reason and payload.reason.strip() else None
+        )
+        orig_start = getattr(league, "original_start_date", None) or league.start_date
+        orig_end = getattr(league, "original_end_date", None) or league.end_date
         await self.league_repo.update_league(
             league,
             status=next_status,
+            original_start_date=orig_start,
+            original_end_date=orig_end,
             start_date=new_start,
             end_date=new_end,
             registration_open_at=new_reg_open,
             registration_close_at=new_reg_close,
             is_postponed=True,
-            postponed_reason=(payload.reason.strip() if payload.reason and payload.reason.strip() else None),
+            postponed_reason=clean_postpone_reason,
             postponed_at=now,
+            outcome_reason=OutcomeReason.ORGANIZER_POSTPONED.value,
+            outcome_reason_message=clean_postpone_reason,
             registration_closed_manually=next_manual_close,
         )
+        if actor is not None:
+            await record_platform_audit_event(
+                self.db,
+                actor=actor,
+                action="league.postponed",
+                entity_type="league",
+                entity_id=league.id,
+                entity_name=league.name,
+                reason=clean_postpone_reason,
+                details={
+                    "club_id": str(club_id),
+                    "start_date": new_start.isoformat() if new_start else None,
+                    "end_date": new_end.isoformat() if new_end else None,
+                    "postponed_reason": clean_postpone_reason,
+                },
+            )
         await self.db.commit()
         resp = await self.get_league(club_id, league_id)
         try:
@@ -1185,6 +1346,60 @@ class LeagueService:
                 resp,
                 extra_event_type=EventType.LEAGUE_POSTPONED,
             )
+        except Exception:
+            pass
+        return resp
+
+    async def override_minimum_participation(
+        self,
+        club_id: uuid.UUID,
+        league_id: uuid.UUID,
+        payload: MinimumOverrideRequest,
+        *,
+        actor: User | None = None,
+    ) -> LeagueResponse:
+        """Explicitly approve starting/scheduling a league below configured minimum teams with mandatory audit reason."""
+        league = await self._get_league_or_404(league_id, club_id=club_id)
+        if league.status in (LeagueStatus.COMPLETED, LeagueStatus.CANCELLED, LeagueStatus.NOT_CONDUCTED):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot override minimum participation when league is '{league.status.value}'.",
+            )
+        teams = await self.league_repo.list_teams_by_league(league_id)
+        if len(teams) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot override below 2 teams; at least 2 teams are physically required to form a match.",
+            )
+        now_dt = datetime.now(timezone.utc)
+        reason_text = payload.reason.strip()
+        await self.league_repo.update_league(
+            league,
+            minimum_override=True,
+            minimum_override_reason=reason_text,
+            minimum_override_by_user_id=actor.id if actor else None,
+            minimum_override_at=now_dt,
+        )
+        if actor is not None:
+            await record_platform_audit_event(
+                self.db,
+                actor=actor,
+                action="league.minimum_override",
+                entity_type="league",
+                entity_id=league.id,
+                entity_name=league.name,
+                reason=reason_text,
+                details={
+                    "club_id": str(club_id),
+                    "minimum_override": True,
+                    "minimum_override_reason": reason_text,
+                    "teams_count": len(teams),
+                },
+            )
+        await self.db.commit()
+        resp = await self.get_league(club_id, league_id)
+        try:
+            await self._dispatch_league_lifecycle_event(resp)
         except Exception:
             pass
         return resp
@@ -1617,10 +1832,14 @@ class LeagueService:
             await self.league_repo.delete_league_matches_by_stage(league_id, MatchStage.REGULAR_SEASON)
 
         teams = await self.league_repo.list_teams_by_league(league_id)
-        if len(teams) < 2:
+        min_teams = max(2, int(getattr(league, "min_teams", None) or 2))
+        if len(teams) < 2 or (not getattr(league, "minimum_override", False) and len(teams) < min_teams):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"At least 2 teams required to generate schedule (got {len(teams)}).",
+                detail=(
+                    f"Minimum participation not reached ({len(teams)}/{min_teams} teams required). "
+                    "Register more teams or record an explicit minimum-participation override first."
+                ),
             )
 
         if league.playoff_team_count > len(teams):
@@ -2011,10 +2230,20 @@ class LeagueService:
                         await self.league_repo.update_match(next_m, team_a_id=winner_id)
                     else:
                         await self.league_repo.update_match(next_m, team_b_id=winner_id)
-            # If this is the final, update champion
+            # If this is the final, revalidate and update authoritative champion/summaries
             total_rounds = await self._get_playoff_total_rounds(league_id)
             if match.bracket_round == total_rounds:
-                await self.league_repo.update_league(league, champion_team_id=winner_id)
+                validation = await validate_and_resolve_league_results(self.db, league)
+                if validation.is_valid and validation.official_winner:
+                    await self.league_repo.update_league(
+                        league,
+                        champion_team_id=validation.champion_team_id or winner_id,
+                        winner_summary=validation.official_winner,
+                        runner_up_summary=validation.official_runner_up,
+                        result_status=ResultStatus.FINALIZED.value,
+                        outcome_reason=OutcomeReason.ALL_MATCHES_FINALIZED.value,
+                        finalized_at=datetime.now(timezone.utc),
+                    )
 
         await self.db.commit()
         try:
@@ -2094,20 +2323,26 @@ class LeagueService:
         # 2. Check if final match completed
         total_rounds = await self._get_playoff_total_rounds(league.id)
         if match.bracket_round == total_rounds:
-            # League is completed! Champion crowned!
-            await self.league_repo.update_league(
-                league,
-                champion_team_id=winner_id,
-                status=LeagueStatus.COMPLETED,
-            )
-            # Mark playoff week completed
-            playoff_week = await self.league_repo.get_league_week_by_number(
-                league.id, league.number_of_weeks
-            )
-            if playoff_week:
-                await self.league_repo.update_league_week(
-                    playoff_week, status=LeagueWeekStatus.COMPLETED
+            validation = await validate_and_resolve_league_results(self.db, league)
+            if validation.is_valid and validation.official_winner:
+                await self.league_repo.update_league(
+                    league,
+                    champion_team_id=validation.champion_team_id or winner_id,
+                    status=LeagueStatus.COMPLETED,
+                    result_status=ResultStatus.FINALIZED.value,
+                    outcome_reason=OutcomeReason.ALL_MATCHES_FINALIZED.value,
+                    outcome_reason_message=None,
+                    winner_summary=validation.official_winner,
+                    runner_up_summary=validation.official_runner_up,
+                    finalized_at=datetime.now(timezone.utc),
                 )
+                playoff_week = await self.league_repo.get_league_week_by_number(
+                    league.id, league.number_of_weeks
+                )
+                if playoff_week:
+                    await self.league_repo.update_league_week(
+                        playoff_week, status=LeagueWeekStatus.COMPLETED
+                    )
 
     async def _get_playoff_total_rounds(self, league_id: uuid.UUID) -> int:
         playoff_matches = await self.league_repo.list_league_matches(
@@ -2164,8 +2399,38 @@ class LeagueService:
     ) -> LeagueStandingsResponse:
         """
         Return current cumulative regular-season standings or snapshot for a specific week.
+        Authoritative official winners are included ONLY when league results are finalized.
         """
         league = await self._get_league_or_404(league_id, club_id=club_id)
+        all_counts = await self.league_repo.get_match_counts_for_leagues([league_id])
+        mc = all_counts.get(league_id, {})
+        total_matches = mc.get("total", 0)
+        completed_matches_cnt = mc.get("completed", 0)
+        teams_cnt = await self.league_repo.count_teams_by_league(league_id)
+        playoffs_pending = bool(
+            (league.playoff_team_count or 0) > 0
+            and mc.get("reg_total", 0) > 0
+            and mc.get("playoff_total", 0) == 0
+        )
+        lc = compute_league_lifecycle(
+            league,
+            teams_count=teams_cnt,
+            total_matches=total_matches,
+            completed_matches=completed_matches_cnt,
+            unfinished_matches=mc.get("unfinished", 0),
+            playoffs_pending=playoffs_pending,
+            club_timezone=league.club.timezone if getattr(league, "club", None) else None,
+        )
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            league,
+            result_status=lc.result_status,
+            completed_matches=completed_matches_cnt,
+        )
+        results_available = (
+            lc.result_status == ResultStatus.FINALIZED.value
+            and completed_matches_cnt > 0
+            and official_winner is not None
+        )
 
         if week_number is not None:
             # Return snapshot from database
@@ -2190,6 +2455,12 @@ class LeagueService:
                 league_id=league.id,
                 current_week=week_number,
                 is_playoffs_started=league.status in (LeagueStatus.PLAYOFFS, LeagueStatus.COMPLETED),
+                result_status=lc.result_status,
+                results_available=results_available,
+                recorded_matches_count=completed_matches_cnt,
+                total_matches_count=total_matches,
+                official_winner=official_winner,
+                official_runner_up=official_runner_up,
                 standings=rows,
             )
 
@@ -2240,6 +2511,12 @@ class LeagueService:
             league_id=league.id,
             current_week=league.current_week,
             is_playoffs_started=league.status in (LeagueStatus.PLAYOFFS, LeagueStatus.COMPLETED),
+            result_status=lc.result_status,
+            results_available=results_available,
+            recorded_matches_count=completed_matches_cnt,
+            total_matches_count=total_matches,
+            official_winner=official_winner,
+            official_runner_up=official_runner_up,
             standings=rows,
         )
 

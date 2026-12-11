@@ -231,6 +231,12 @@ class StandingRow(BaseModel):
 
 class StandingsResponse(BaseModel):
     tournament_id: uuid.UUID
+    result_status: str = "not_available"
+    results_available: bool = False
+    recorded_matches_count: int = 0
+    total_matches_count: int = 0
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
     standings: list[StandingRow]
 
 
@@ -301,11 +307,17 @@ class PoolStandingsResponse(BaseModel):
     tournament_id: uuid.UUID
     pool_id: uuid.UUID
     pool_name: str
+    result_status: str = "not_available"
+    results_available: bool = False
     standings: list[PoolStandingRow]
 
 
 class AllPoolsStandingsResponse(BaseModel):
     tournament_id: uuid.UUID
+    result_status: str = "not_available"
+    results_available: bool = False
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
     pools: list[PoolStandingsResponse]
 
 
@@ -361,6 +373,12 @@ class ScrambleStandingRow(BaseModel):
 
 class ScrambleStandingsResponse(BaseModel):
     tournament_id: uuid.UUID
+    result_status: str = "not_available"
+    results_available: bool = False
+    recorded_matches_count: int = 0
+    total_matches_count: int = 0
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
     standings: list[ScrambleStandingRow]
 
     model_config = {"from_attributes": True}
@@ -451,8 +469,12 @@ class BracketSummaryResponse(BaseModel):
     matches_played: int
     matches_remaining: int
     current_round: int | None = None
+    result_status: str = "not_available"
+    results_available: bool = False
     champion_team_id: uuid.UUID | None = None
     champion_team_name: str | None = None
+    runner_up_team_id: uuid.UUID | None = None
+    runner_up_team_name: str | None = None
 
 
 # ─── Post-Registration Workflow Schemas ────────────────────────────────────────

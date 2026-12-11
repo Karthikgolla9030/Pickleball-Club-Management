@@ -254,10 +254,15 @@ export function CompletedScrambleView({
     }));
   }, [standings]);
 
-  // Top 3 Podium finishers
-  const champion = resolvedStandings[0] || null;
-  const runnerUp = resolvedStandings[1] || null;
-  const thirdPlace = resolvedStandings[2] || null;
+  // Top 3 Podium finishers — strictly from finalized match results ONLY
+  const hasFinalizedResults =
+    (tournament.result_status
+      ? tournament.result_status === 'finalized'
+      : tournament.status === 'completed') &&
+    matches.some((m) => m.status === 'completed');
+  const champion = hasFinalizedResults ? resolvedStandings[0] || null : null;
+  const runnerUp = hasFinalizedResults ? resolvedStandings[1] || null : null;
+  const thirdPlace = hasFinalizedResults ? resolvedStandings[2] || null : null;
 
   const totalPlayersCount =
     (tournament as any).actual_registrations_count ||

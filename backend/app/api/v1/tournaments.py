@@ -36,6 +36,8 @@ from app.models.tournament import TournamentStatus
 from app.models.user import User
 from app.permissions import Permission, membership_has_permission
 from app.schemas.tournament import (
+    MinimumOverrideRequest,
+    TournamentCancelRequest,
     TournamentCreate,
     TournamentPostponeRequest,
     TournamentResponse,
@@ -217,9 +219,9 @@ async def close_registration(
     "/{tournament_id}/cancel",
     response_model=TournamentResponse,
     summary="Cancel tournament",
-    description="Cancels tournament from draft, registration_open, or registration_closed. Requires MANAGE_TOURNAMENTS permission.",
+    description="Cancels tournament with optional reason & audit log. Preserves registrations.",
     responses={
-        400: {"description": "Tournament already completed or cancelled"},
+        400: {"description": "Tournament already completed, not conducted, or cancelled"},
         401: {"description": "Not authenticated"},
         403: {"description": "Insufficient permissions"},
         404: {"description": "Tournament not found in this club"},
@@ -228,12 +230,17 @@ async def close_registration(
 async def cancel_tournament(
     club_id: UUID,
     tournament_id: UUID,
+    payload: TournamentCancelRequest | None = None,
+    current_user: User = Depends(get_current_user),
     _: ClubMembership = Depends(require_permission(Permission.MANAGE_TOURNAMENTS)),
     db: AsyncSession = Depends(get_db),
 ) -> TournamentResponse:
     """Cancel tournament."""
     return await TournamentService(db).cancel_tournament(
-        club_id=club_id, tournament_id=tournament_id
+        club_id=club_id,
+        tournament_id=tournament_id,
+        actor=current_user,
+        reason=payload.reason if payload else None,
     )
 
 
@@ -277,6 +284,50 @@ async def postpone_tournament(
     """Postpone a tournament to revised dates."""
     return await TournamentService(db).postpone_tournament(
         club_id=club_id, tournament_id=tournament_id, payload=payload
+    )
+
+
+@club_tournaments_router.post(
+    "/{tournament_id}/override-minimum",
+    response_model=TournamentResponse,
+    summary="Override minimum participation requirement",
+    description="Explicitly records an audited override allowing tournament matches/start below minimum participation.",
+)
+async def override_tournament_minimum(
+    club_id: UUID,
+    tournament_id: UUID,
+    payload: MinimumOverrideRequest,
+    current_user: User = Depends(get_current_user),
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_TOURNAMENTS)),
+    db: AsyncSession = Depends(get_db),
+) -> TournamentResponse:
+    """Record an audited minimum-participation override."""
+    return await TournamentService(db).override_minimum_participation(
+        club_id=club_id,
+        tournament_id=tournament_id,
+        actor=current_user,
+        reason=payload.reason,
+    )
+
+
+@club_tournaments_router.post(
+    "/{tournament_id}/finalize",
+    response_model=TournamentResponse,
+    summary="Finalize tournament results",
+    description="Validates format completion and scores, computes official winner & runner-up, and publishes finalized results.",
+)
+async def finalize_tournament_results(
+    club_id: UUID,
+    tournament_id: UUID,
+    current_user: User = Depends(get_current_user),
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_TOURNAMENTS)),
+    db: AsyncSession = Depends(get_db),
+) -> TournamentResponse:
+    """Validate and finalize tournament results."""
+    return await TournamentService(db).finalize_results(
+        club_id=club_id,
+        tournament_id=tournament_id,
+        actor=current_user,
     )
 
 

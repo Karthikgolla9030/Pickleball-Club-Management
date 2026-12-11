@@ -15,6 +15,7 @@ import { Award, Info, Medal, Trophy } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
 import { Card } from '@/components/Card';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import type { StandingRow, Tournament } from '@/types';
 
 export interface StandingsTableEntry {
@@ -43,6 +44,9 @@ export function PlayerTournamentStandingsTab({
   standings,
   customEntries,
 }: PlayerTournamentStandingsTabProps) {
+  const lc = getTournamentLifecycle(tournament);
+  const canShowOfficialPlacements = lc.canViewResults;
+
   // Normalize standings entries into uniform table rows
   const entries: StandingsTableEntry[] = useMemo(() => {
     if (customEntries && customEntries.length > 0) {
@@ -62,9 +66,13 @@ export function PlayerTournamentStandingsTab({
 
         let statusLabel = s.status_label;
         if (!statusLabel) {
-          if (rank === 1) statusLabel = 'Champion 🏆';
-          else if (rank === 2) statusLabel = 'Runner-Up 🥈';
-          else if (rank === 3) statusLabel = 'Semifinalist';
+          if (canShowOfficialPlacements && played > 0) {
+            if (rank === 1) statusLabel = 'Champion 🏆';
+            else if (rank === 2) statusLabel = 'Runner-Up 🥈';
+            else if (rank === 3) statusLabel = 'Semifinalist';
+          } else if (played === 0) {
+            statusLabel = lc.isNotConducted ? 'Not Conducted' : 'Scheduled';
+          }
         }
 
         return {
@@ -77,21 +85,27 @@ export function PlayerTournamentStandingsTab({
           pointsAgainst,
           diff,
           statusLabel,
-          isChampion: rank === 1,
-          isRunnerUp: rank === 2,
-          isThirdPlace: rank === 3,
+          isChampion: canShowOfficialPlacements && played > 0 && rank === 1,
+          isRunnerUp: canShowOfficialPlacements && played > 0 && rank === 2,
+          isThirdPlace: canShowOfficialPlacements && played > 0 && rank === 3,
         };
       });
     }
 
     return [];
-  }, [standings, customEntries]);
+  }, [standings, customEntries, canShowOfficialPlacements, lc.isNotConducted]);
 
-  const champion = entries.find((e) => e.isChampion) || (entries.length > 0 ? entries[0] : null);
-  const runnerUp = entries.find((e) => e.isRunnerUp) || (entries.length > 1 ? entries[1] : null);
-  const thirdPlace = entries.find((e) => e.isThirdPlace) || (entries.length > 2 ? entries[2] : null);
+  const champion = canShowOfficialPlacements
+    ? entries.find((e) => e.isChampion) || null
+    : null;
+  const runnerUp = canShowOfficialPlacements
+    ? entries.find((e) => e.isRunnerUp) || null
+    : null;
+  const thirdPlace = canShowOfficialPlacements
+    ? entries.find((e) => e.isThirdPlace) || null
+    : null;
 
-  const showPodium = Boolean(champion && (tournament.status === 'completed' || champion.wins > 0));
+  const showPodium = Boolean(champion && lc.canViewResults && champion.played > 0);
 
   return (
     <View style={styles.container}>
@@ -239,7 +253,7 @@ export function PlayerTournamentStandingsTab({
 
               {/* Table Rows */}
               {entries.map((item, idx) => {
-                const isChampion = item.rank === 1;
+                const isChampion = showPodium && item.rank === 1;
                 return (
                   <View
                     key={`${item.name}-${idx}`}

@@ -23,8 +23,9 @@ class LeagueCreateRequest(BaseModel):
     banner_image_url: str | None = Field(None, max_length=1000)
     number_of_weeks: int = Field(4, ge=2, le=52, description="Total duration (Weeks 1..N-1 Regular Season, Week N Playoffs)")
     team_size: int = Field(2, ge=1, le=4, description="Default 2 for doubles, 1 for singles")
-    playoff_team_count: int = Field(4, ge=2, le=32, description="Number of teams qualifying for playoffs")
+    playoff_team_count: int = Field(4, ge=0, le=32, description="Number of teams qualifying for playoffs")
     max_teams: int | None = Field(None, ge=2, le=64, description="Configured team capacity")
+    min_teams: int | None = Field(2, ge=2, le=64, description="Minimum confirmed teams required to run league")
     start_date: datetime | None = None
     end_date: datetime | None = None
     registration_open_at: datetime | None = None
@@ -43,8 +44,9 @@ class LeagueUpdateRequest(BaseModel):
     banner_image_url: str | None = Field(None, max_length=1000)
     number_of_weeks: int | None = Field(None, ge=2, le=52)
     team_size: int | None = Field(None, ge=1, le=4)
-    playoff_team_count: int | None = Field(None, ge=2, le=32)
+    playoff_team_count: int | None = Field(None, ge=0, le=32)
     max_teams: int | None = Field(None, ge=2, le=64)
+    min_teams: int | None = Field(None, ge=2, le=64)
     start_date: datetime | None = None
     end_date: datetime | None = None
     registration_open_at: datetime | None = None
@@ -97,6 +99,24 @@ class LeagueResponse(BaseModel):
     can_register: bool = False
     can_close_registration: bool = False
     can_reopen_registration: bool = False
+    can_start: bool = False
+    can_view_results: bool = False
+    result_status: str = "not_available"
+    result_status_label: str = "Not Available"
+    outcome_reason: str | None = None
+    outcome_reason_label: str | None = None
+    outcome_reason_description: str | None = None
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
+    recorded_matches_count: int = 0
+    min_teams: int | None = 2
+    minimum_teams_required: int = 2
+    is_minimum_participation_met: bool = False
+    minimum_override: bool = False
+    minimum_override_reason: str | None = None
+    original_start_date: datetime | None = None
+    original_end_date: datetime | None = None
+    cancellation_reason: str | None = None
     is_finalized: bool = False
     has_unfinished_matches: bool = False
     club_timezone: str = "UTC"
@@ -305,6 +325,12 @@ class LeagueStandingsResponse(BaseModel):
     league_id: uuid.UUID
     current_week: int
     is_playoffs_started: bool
+    result_status: str = "not_available"
+    results_available: bool = False
+    recorded_matches_count: int = 0
+    total_matches_count: int = 0
+    official_winner: dict | None = None
+    official_runner_up: dict | None = None
     standings: list[LeagueStandingRowResponse]
 
 

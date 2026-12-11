@@ -129,9 +129,13 @@ export function PlayerTournamentCard({
   const maxCap = tournament.max_participants || 16;
   const currentCount = regMetrics.registeredCount;
   const isCancelled = lc.isCancelled;
+  const isNotConducted = lc.isNotConducted;
+  const isResultsPending = lc.isResultsPending;
   const isCompleted = lc.isCompleted;
+  const canViewResults = lc.canViewResults;
   const isLive = lc.isLive;
-  const isRegClosed = lc.isRegClosed && !isCompleted && !isCancelled && !isLive;
+  const isRegClosed =
+    lc.isRegClosed && !isCompleted && !isNotConducted && !isResultsPending && !isCancelled && !isLive;
   const isUpcoming = (lc.isUpcoming || lc.isPostponed) && lc.isRegNotOpen;
   const isRegOpen = lc.isRegOpen || lc.isFull;
   const isFull = lc.isFull;
@@ -157,6 +161,22 @@ export function PlayerTournamentCard({
         <View style={styles.statusBadgeCompleted}>
           <Trophy size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.2} />
           <AppText style={styles.statusBadgeTextWhite}>Completed</AppText>
+        </View>
+      );
+    }
+    if (isNotConducted) {
+      return (
+        <View style={styles.statusBadgeClosed}>
+          <Lock size={11} color="#FFFFFF" style={{ marginRight: 4 }} strokeWidth={2.2} />
+          <AppText style={styles.statusBadgeTextWhite}>Not Conducted</AppText>
+        </View>
+      );
+    }
+    if (isResultsPending) {
+      return (
+        <View style={styles.statusBadgeUpcoming}>
+          <Clock size={11} color="#92400E" style={{ marginRight: 4 }} strokeWidth={2.2} />
+          <AppText style={styles.statusBadgeTextUpcoming}>Results Pending</AppText>
         </View>
       );
     }
@@ -221,7 +241,7 @@ export function PlayerTournamentCard({
 
   // Action button rendering matching tournament lifecycle
   const renderActionButton = () => {
-    if (isCompleted) {
+    if (isCompleted && canViewResults) {
       return (
         <TouchableOpacity
           style={styles.btnCompleted}
@@ -233,6 +253,32 @@ export function PlayerTournamentCard({
           <Trophy size={14} color="#064E3B" strokeWidth={2.2} style={{ marginRight: 6 }} />
           <AppText style={styles.btnCompletedText}>View Results</AppText>
           <ArrowRight size={14} color="#064E3B" strokeWidth={2.4} style={{ marginLeft: 6 }} />
+        </TouchableOpacity>
+      );
+    }
+
+    if (isNotConducted) {
+      return (
+        <View style={styles.btnClosed}>
+          <Lock size={14} color="#64748B" strokeWidth={2.2} style={{ marginRight: 6 }} />
+          <AppText style={styles.btnClosedText} numberOfLines={1}>
+            {lc.outcomeReasonLabel || 'Not Conducted'}
+          </AppText>
+        </View>
+      );
+    }
+
+    if (isResultsPending || (isCompleted && !canViewResults)) {
+      return (
+        <TouchableOpacity
+          style={styles.btnClosed}
+          onPress={onActionPress || onPress}
+          activeOpacity={0.82}
+        >
+          <Clock size={14} color="#92400E" strokeWidth={2.2} style={{ marginRight: 6 }} />
+          <AppText style={[styles.btnClosedText, { color: '#92400E' }]} numberOfLines={1}>
+            Results Pending
+          </AppText>
         </TouchableOpacity>
       );
     }

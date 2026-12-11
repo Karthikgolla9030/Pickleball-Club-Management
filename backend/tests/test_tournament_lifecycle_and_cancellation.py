@@ -312,15 +312,16 @@ async def test_workflow_test_e_past_end_date_tournament_completes_while_cancelle
 
     staff_headers = make_auth_header(staff.id)
 
-    # Query details -> past published tournament reconciles to completed
+    # Query details -> past zero-reg tournament with no matches reconciles to not_conducted
     res = await async_client.get(
         f"/api/v1/clubs/{club.id}/tournaments/{t_past.id}",
         headers=staff_headers,
     )
     assert res.status_code == 200
     data = res.json()
-    assert data["status"] == "completed"
-    assert data["competition_status"] == "completed"
+    assert data["status"] == "not_conducted"
+    assert data["competition_status"] == "not_conducted"
+    assert data["result_status"] == "not_available"
     assert data["registration_status"] == "closed"
     assert data["is_registration_open"] is False
 

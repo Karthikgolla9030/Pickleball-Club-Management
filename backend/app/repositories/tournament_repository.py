@@ -128,26 +128,35 @@ class TournamentRepository:
         start_date_to: datetime | None = None,
         limit: int | None = None,
         offset: int | None = None,
+        include_cancelled: bool = False,
+        include_private: bool = False,
     ) -> list[Tournament]:
         """
-        List all public tournaments belonging to active clubs.
-        Excludes private, draft, and cancelled tournaments.
-        Supports search, format, status, date, and pagination filtering.
+        List public tournaments (and optionally cancelled/private when filtering
+        for a player's own registered history in service layer).
+        Excludes draft tournaments and inactive clubs.
         """
+        from app.models.competition import Team, TeamMember
+
+        conditions = [
+            Tournament.status != TournamentStatus.DRAFT,
+            Club.is_active == True,  # noqa: E712
+        ]
+        if not include_private:
+            conditions.append(Tournament.visibility == TournamentVisibility.PUBLIC)
+        if not include_cancelled:
+            conditions.append(Tournament.status != TournamentStatus.CANCELLED)
+
         query = (
             select(Tournament)
             .join(Tournament.club)
-            .where(
-                Tournament.visibility == TournamentVisibility.PUBLIC,
-                Tournament.status != TournamentStatus.DRAFT,
-                Tournament.status != TournamentStatus.CANCELLED,
-                Club.is_active == True,  # noqa: E712
-            )
+            .where(*conditions)
             .options(
                 selectinload(Tournament.club),
                 selectinload(Tournament.registrations).selectinload(
                     TournamentRegistration.player_membership
                 ),
+                selectinload(Tournament.teams).selectinload(Team.members),
             )
             .order_by(Tournament.start_date.asc())
         )

@@ -91,8 +91,26 @@ export const leagueApi = {
     return apiClient.post<LeagueSummary>(`${clubLeagueBase(clubId)}/${leagueId}/complete`, {});
   },
 
-  cancelLeague(clubId: string, leagueId: string): Promise<LeagueSummary> {
-    return apiClient.post<LeagueSummary>(`${clubLeagueBase(clubId)}/${leagueId}/cancel`, {});
+  finalizeLeague(clubId: string, leagueId: string): Promise<LeagueSummary> {
+    return apiClient.post<LeagueSummary>(`${clubLeagueBase(clubId)}/${leagueId}/finalize`, {});
+  },
+
+  overrideMinimumParticipation(
+    clubId: string,
+    leagueId: string,
+    reason: string
+  ): Promise<LeagueSummary> {
+    return apiClient.post<LeagueSummary>(
+      `${clubLeagueBase(clubId)}/${leagueId}/override-minimum`,
+      { reason }
+    );
+  },
+
+  cancelLeague(clubId: string, leagueId: string, reason?: string): Promise<LeagueSummary> {
+    return apiClient.post<LeagueSummary>(
+      `${clubLeagueBase(clubId)}/${leagueId}/cancel`,
+      reason ? { reason } : {}
+    );
   },
 
   postponeLeague(

@@ -269,7 +269,12 @@ export function CompletedBracketView({
       eliminatedIn: string;
     }> = [];
 
-    if (finalMatch && finalMatch.winner_team) {
+    if (
+      finalMatch &&
+      finalMatch.status === 'completed' &&
+      finalMatch.winner_team &&
+      (tournament.result_status ? tournament.result_status === 'finalized' : tournament.status === 'completed')
+    ) {
       standings.push({
         rank: '1',
         name: finalMatch.winner_team.name,

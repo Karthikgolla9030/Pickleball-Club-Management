@@ -511,8 +511,8 @@ export default function PlayerTournamentsScreen() {
           const handleTournamentAction = () => {
             const lc = getTournamentLifecycle(item);
 
-            // 1. Live or completed tournaments always navigate to the tournament details screen
-            if (lc.isLive || lc.isCompleted) {
+            // 1. Live, completed, or finalized/ended tournaments navigate to the tournament details screen
+            if (lc.isLive || lc.isCompleted || lc.isNotConducted || lc.isResultsPending) {
               router.push({
                 pathname: '/player/tournament-details' as any,
                 params: { id: item.id },

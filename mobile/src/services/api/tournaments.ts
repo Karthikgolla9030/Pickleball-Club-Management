@@ -92,11 +92,35 @@ export const tournamentApi = {
   },
 
   /**
-   * Cancel tournament from DRAFT, REGISTRATION_OPEN, or REGISTRATION_CLOSED.
+   * Cancel tournament with optional audit reason.
    */
-  cancelTournament(clubId: string, tournamentId: string): Promise<Tournament> {
+  cancelTournament(clubId: string, tournamentId: string, reason?: string): Promise<Tournament> {
     return apiClient.post<Tournament>(
       `${API_ENDPOINTS.CLUB_TOURNAMENTS(clubId)}/${tournamentId}/cancel`,
+      reason ? { reason } : {}
+    );
+  },
+
+  /**
+   * Record an audited minimum-participation override allowing match generation/start below min_participants.
+   */
+  overrideMinimumParticipation(
+    clubId: string,
+    tournamentId: string,
+    reason: string
+  ): Promise<Tournament> {
+    return apiClient.post<Tournament>(
+      `${API_ENDPOINTS.CLUB_TOURNAMENTS(clubId)}/${tournamentId}/override-minimum`,
+      { reason }
+    );
+  },
+
+  /**
+   * Explicitly validate and finalize official tournament results.
+   */
+  finalizeResults(clubId: string, tournamentId: string): Promise<Tournament> {
+    return apiClient.post<Tournament>(
+      `${API_ENDPOINTS.CLUB_TOURNAMENTS(clubId)}/${tournamentId}/finalize`,
       {}
     );
   },
@@ -171,6 +195,7 @@ export const tournamentApi = {
           search?: string;
           format?: TournamentFormat;
           status?: TournamentStatus;
+          scope?: 'discover' | 'my';
           startDateFrom?: string;
           startDateTo?: string;
           limit?: number;
@@ -189,6 +214,7 @@ export const tournamentApi = {
     if (params?.search) query.append('search', params.search);
     if (params?.format) query.append('format', params.format);
     if (params?.status) query.append('status', params.status);
+    if (params?.scope) query.append('scope', params.scope);
     if (params?.startDateFrom) query.append('start_date_from', params.startDateFrom);
     if (params?.startDateTo) query.append('start_date_to', params.startDateTo);
     if (params?.limit) query.append('limit', String(params.limit));

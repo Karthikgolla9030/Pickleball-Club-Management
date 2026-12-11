@@ -171,6 +171,28 @@ function getStatusBannerConfig(
       subtext: 'Regular season active',
     };
   }
+  if (sComp === 'not_conducted' || s === 'not_conducted') {
+    return {
+      bg: '#F1F5F9',
+      border: '#CBD5E1',
+      dot: '#64748B',
+      text: '#334155',
+      subtextCol: '#475569',
+      label: 'Not Conducted',
+      subtext: 'Minimum not met or season did not start',
+    };
+  }
+  if (sComp === 'results_pending' || s === 'results_pending') {
+    return {
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+      dot: '#D97706',
+      text: '#92400E',
+      subtextCol: '#B45309',
+      label: 'Results Pending',
+      subtext: 'Matches awaiting finalization',
+    };
+  }
   if (sComp === 'postponed') {
     return {
       bg: '#FFFBEB',
@@ -1080,7 +1102,12 @@ export default function ClubLeagueDetailsScreen() {
                 >
                   <AppText style={styles.closeRegBtnText}>Open Registration</AppText>
                 </TouchableOpacity>
-              ) : isRegistrationClosed && !isCompleted && !isCancelled ? (
+              ) : isRegistrationClosed &&
+                !isCompleted &&
+                !isCancelled &&
+                !leagueLc.isNotConducted &&
+                !leagueLc.isResultsPending &&
+                (league?.is_minimum_participation_met !== false || Boolean(league?.minimum_override)) ? (
                 <TouchableOpacity
                   style={styles.closeRegBtn}
                   onPress={handleConfirmStartLeague}

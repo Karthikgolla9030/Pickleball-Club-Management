@@ -709,7 +709,7 @@ export default function ClubTournamentsScreen() {
                 tournament={item}
                 index={index}
                 clubBranding={branding}
-                actionLabel={lc.isCompleted ? 'View Results' : 'Manage'}
+                actionLabel={lc.canViewResults ? 'View Results' : 'Manage'}
                 onPress={() => handleManage(item)}
                 onViewResultsPress={() => handleViewResults(item)}
                 onOptionsPress={() => handleOpenOptionsMenu(item)}
@@ -780,7 +780,9 @@ export default function ClubTournamentsScreen() {
         onCloseRegistration={currentT?.status === 'registration_open' ? handleCloseRegistration : undefined}
         isCloseRegistrationPending={isCloseRegistrationPending}
         onCancelTournament={
-          currentT?.status !== 'cancelled' && currentT?.status !== 'completed'
+          currentT?.status !== 'cancelled' &&
+          currentT?.status !== 'completed' &&
+          currentT?.status !== 'not_conducted'
             ? handleCancelTournament
             : undefined
         }

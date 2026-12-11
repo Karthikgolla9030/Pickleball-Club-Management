@@ -152,9 +152,18 @@ async def test_date_only_timezone_and_dst_boundaries():
     )
     assert lc_az_late_night.competition_status == "in_progress"
 
-    # Dec 11 00:01 Phoenix == Dec 11 07:01 UTC -> final day ended -> completed!
-    lc_az_after_midnight = compute_tournament_lifecycle(
+    # Dec 11 00:01 Phoenix == Dec 11 07:01 UTC -> final day ended:
+    # without recorded match results -> not_conducted; with completed matches -> completed!
+    lc_az_after_midnight_no_matches = compute_tournament_lifecycle(
         t_az, now=datetime(2026, 12, 11, 7, 1, tzinfo=timezone.utc)
+    )
+    assert lc_az_after_midnight_no_matches.competition_status == "not_conducted"
+    assert lc_az_after_midnight_no_matches.persisted_status == "not_conducted"
+
+    t_az.result_status = "finalized"
+    t_az.winner_summary = {"team_id": "t1", "name": "Winners", "display_name": "Winners"}
+    lc_az_after_midnight = compute_tournament_lifecycle(
+        t_az, completed_matches=2, now=datetime(2026, 12, 11, 7, 1, tzinfo=timezone.utc)
     )
     assert lc_az_after_midnight.competition_status == "completed"
     assert lc_az_after_midnight.persisted_status == "completed"
@@ -181,10 +190,18 @@ async def test_date_only_timezone_and_dst_boundaries():
         ).competition_status
         == "in_progress"
     )
-    # 2026-03-09 00:01 EDT is 2026-03-09 04:01 UTC -> completed!
+    # 2026-03-09 00:01 EDT is 2026-03-09 04:01 UTC -> without matches: not_conducted; with matches: completed!
     assert (
         compute_tournament_lifecycle(
             t_ny, now=datetime(2026, 3, 9, 4, 1, tzinfo=timezone.utc)
+        ).competition_status
+        == "not_conducted"
+    )
+    t_ny.result_status = "finalized"
+    t_ny.winner_summary = {"team_id": "t1", "name": "Winners", "display_name": "Winners"}
+    assert (
+        compute_tournament_lifecycle(
+            t_ny, completed_matches=2, now=datetime(2026, 3, 9, 4, 1, tzinfo=timezone.utc)
         ).competition_status
         == "completed"
     )
@@ -292,9 +309,36 @@ async def test_tournament_full_lifecycle_across_all_formats(
     assert reopen_ok.status_code == 200
     assert reopen_ok.json()["registration_status"] == "open"
 
-    # 5. Start date arrives => In Progress + Registration Closed
+    # Register additional players (p2..p4) so format minimums (4 for scramble/pool_play, 2 for RR/bracket) are satisfied
+    p3 = await _mk_user(db_session, f"P3 {fmt.value}")
+    p4 = await _mk_user(db_session, f"P4 {fmt.value}")
+    await _mk_player(db_session, club, p3)
+    await _mk_player(db_session, club, p4)
+    for extra_p in (p2, p3, p4):
+        extra_reg = await async_client.post(
+            f"/api/v1/tournaments/{t.id}/register",
+            headers=_auth(extra_p.id),
+            json={},
+        )
+        assert extra_reg.status_code == 201
+
+    # 5a. Start date arrives WITHOUT matches generated -> must NOT auto-start with 0 matches!
     t.registration_close_at = now - timedelta(hours=2)
     t.start_date = now - timedelta(hours=1)
+    await db_session.commit()
+
+    r_no_match_start = await async_client.get(f"/api/v1/tournaments/{t.id}", headers=_auth(p1.id))
+    assert r_no_match_start.json()["status"] == "registration_closed"
+
+    # 5b. With minimum met & generated match present -> In Progress + Registration Closed
+    from app.models.competition import Match, MatchStatus
+    m_pending = Match(
+        tournament_id=t.id,
+        round_number=1,
+        match_number=1,
+        status=MatchStatus.PENDING,
+    )
+    db_session.add(m_pending)
     await db_session.commit()
 
     r_live = await async_client.get(f"/api/v1/tournaments/{t.id}", headers=_auth(p1.id))
@@ -306,7 +350,7 @@ async def test_tournament_full_lifecycle_across_all_formats(
     reg_started = await async_client.post(f"/api/v1/tournaments/{t.id}/register", headers=_auth(p2.id), json={})
     assert reg_started.status_code == 400
 
-    # 6. End date passes => Completed (via scheduler sweep + consistent across dashboards/upcoming)
+    # 6. End date passes with zero completed matches => Results Pending (because match exists yet unplayed), never Completed / fake Winner
     t.end_date = now - timedelta(minutes=1)
     await db_session.commit()
 
@@ -315,14 +359,28 @@ async def test_tournament_full_lifecycle_across_all_formats(
 
     r_done_club = await async_client.get(f"/api/v1/clubs/{club.id}/tournaments/{t.id}", headers=_auth(owner.id))
     r_done_player = await async_client.get(f"/api/v1/player/tournaments", headers=_auth(p1.id))
-    assert r_done_club.json()["status"] == "completed"
-    assert r_done_club.json()["competition_status"] == "completed"
+    assert r_done_club.json()["status"] == "results_pending"
+    assert r_done_club.json()["competition_status"] == "results_pending"
     assert r_done_club.json()["registration_status"] == "closed"
     assert r_done_club.json()["can_close_registration"] is False
+    assert r_done_club.json()["official_winner"] is None
+    assert r_done_club.json()["can_view_results"] is False
     matched = next(item for item in r_done_player.json() if item["id"] == str(t.id))
-    assert matched["status"] == "completed"
-    assert matched["competition_status"] == "completed"
+    assert matched["status"] == "results_pending"
+    assert matched["competition_status"] == "results_pending"
     assert matched["is_registration_open"] is False
+    assert matched["official_winner"] is None
+    assert matched["can_view_results"] is False
+
+    # And delete unplayed pending match -> now sweeps to not_conducted
+    await db_session.delete(m_pending)
+    t.status = TournamentStatus.REGISTRATION_CLOSED
+    await db_session.commit()
+    await process_due_competition_lifecycle(db_session, emit_events=False)
+    r_nc = await async_client.get(f"/api/v1/clubs/{club.id}/tournaments/{t.id}", headers=_auth(owner.id))
+    assert r_nc.json()["status"] == "not_conducted"
+    assert r_nc.json()["official_winner"] is None
+    assert r_nc.json()["can_view_results"] is False
 
     # Completed tournament is excluded from Player Upcoming Activities and Club Dashboard upcoming count
     upcoming = await async_client.get("/api/v1/player/upcoming-activities", headers=_auth(p1.id))
@@ -416,7 +474,12 @@ async def test_tournament_and_league_postpone_and_cancel_rules(
     assert lg.status == LeagueStatus.REGISTRATION_OPEN
     assert lg.is_postponed is True
 
-    # Revised start arrives (+10d + 1h) -> transitions to in_progress
+    # Revised start arrives (+10d + 1h) -> with override/minimum met AND match generated transitions to in_progress
+    from app.models.competition import Match, MatchStatus
+    t.minimum_override = True
+    t.minimum_override_reason = "Approved QA exhibition bracket"
+    db_session.add(Match(tournament_id=t.id, round_number=1, match_number=1, status=MatchStatus.PENDING))
+    await db_session.commit()
     await process_due_competition_lifecycle(
         db_session, now=now + timedelta(days=10, hours=1), emit_events=False
     )
@@ -434,7 +497,7 @@ async def test_league_end_date_with_unfinished_matches_preserves_matches(
 ):
     """
     When a League's end_date passes while scheduled matches remain unfinished:
-      - API reports competition_status='completed' & registration_status='closed' (never 'open'!)
+      - API reports competition_status='results_pending' & registration_status='closed' (never 'open' or fake 'completed'!)
       - Unfinished matches remain intact & is_finalized=False until scored/finalized.
     """
     owner = await _mk_user(db_session, "League Owner")
@@ -492,11 +555,13 @@ async def test_league_end_date_with_unfinished_matches_preserves_matches(
     res_club = await async_client.get(f"/api/v1/clubs/{club.id}/leagues/{lg.id}", headers=_auth(owner.id))
     assert res_club.status_code == 200
     body = res_club.json()
-    assert body["competition_status"] == "completed"
+    assert body["competition_status"] == "results_pending"
     assert body["registration_status"] == "closed"
     assert body["is_registration_open"] is False
     assert body["has_unfinished_matches"] is True
     assert body["is_finalized"] is False
+    assert body["can_view_results"] is False
+    assert body["official_winner"] is None
     assert body["total_matches_count"] == 1
 
     # Player cannot register
@@ -665,12 +730,13 @@ async def test_postgres_lifecycle_concurrent_workers():
             )
             assert c1 + c2 == 1
 
-        # Verify persisted COMPLETED state + real PostgreSQL pg_try_advisory_lock mutual exclusion across 2 sessions
+        # Verify persisted NOT_CONDUCTED state (0 played matches after end_date) + advisory lock mutual exclusion
         from sqlalchemy import text
         async with SessionFactory() as s_chk, SessionFactory() as s_lock_1, SessionFactory() as s_lock_2:
             refreshed = await s_chk.get(Tournament, test_tid)
             assert refreshed is not None
-            assert refreshed.status == TournamentStatus.COMPLETED
+            assert refreshed.status == TournamentStatus.NOT_CONDUCTED
+            assert refreshed.winner_summary is None
 
             lock_key = 987654321
             got_1 = await s_lock_1.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": lock_key})

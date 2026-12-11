@@ -47,7 +47,9 @@ class LeagueStatus(str, enum.Enum):
     REGISTRATION_CLOSED = "registration_closed"
     IN_PROGRESS = "in_progress"
     PLAYOFFS = "playoffs"
+    RESULTS_PENDING = "results_pending"
     COMPLETED = "completed"
+    NOT_CONDUCTED = "not_conducted"
     CANCELLED = "cancelled"
 
     @property
@@ -58,7 +60,9 @@ class LeagueStatus(str, enum.Enum):
             LeagueStatus.REGISTRATION_CLOSED: "Registration Closed",
             LeagueStatus.IN_PROGRESS: "In Progress",
             LeagueStatus.PLAYOFFS: "Playoffs",
+            LeagueStatus.RESULTS_PENDING: "Results Pending",
             LeagueStatus.COMPLETED: "Completed",
+            LeagueStatus.NOT_CONDUCTED: "Not Conducted",
             LeagueStatus.CANCELLED: "Cancelled",
         }
         return labels[self]
@@ -163,6 +167,11 @@ class League(Base):
         nullable=True,
         default=8,
     )
+    min_teams: Mapped[int | None] = mapped_column(
+        SmallInteger,
+        nullable=True,
+        default=2,
+    )
 
     registration_fee: Mapped[Decimal | None] = mapped_column(
         Numeric(10, 2),
@@ -216,6 +225,81 @@ class League(Base):
     champion_team_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("teams.id", ondelete="SET NULL", use_alter=True, name="fk_leagues_champion_team_id"),
+        nullable=True,
+    )
+
+    # ─── Authoritative Lifecycle Outcome, Result Validation & Audit Columns ──
+    outcome_reason: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+    )
+    outcome_reason_message: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    result_status: Mapped[str] = mapped_column(
+        String(32),
+        default="not_available",
+        server_default="not_available",
+        nullable=False,
+        index=True,
+    )
+    winner_summary: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    runner_up_summary: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finalized_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    cancellation_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    original_start_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    original_end_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    minimum_override: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    minimum_override_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    minimum_override_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    minimum_override_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
         nullable=True,
     )
 

@@ -42,8 +42,11 @@ WORKFLOW_STATE_LABELS: dict[str, str] = {
     "configuration_saved": "Configuration Saved — Ready to Generate",
     "structure_generated": "Schedule Generated — Ready to Start",
     "in_progress": "In Progress",
+    "results_pending": "Results Pending",
     "completed": "Completed",
+    "not_conducted": "Not Conducted",
     "cancelled": "Cancelled",
+    "postponed": "Postponed",
 }
 
 
@@ -81,6 +84,7 @@ class TournamentWorkflowSnapshot:
     configuration_saved_at: str | None
     structure_generated: bool
     matches_count: int
+    completed_matches_count: int
     closure_eligibility: ClosureEligibility
 
 
@@ -178,13 +182,14 @@ async def compute_tournaments_closure_eligibility(
                 f"{incomplete_count} incomplete doubles registration{'s' if incomplete_count != 1 else ''} "
                 "must be paired or removed before closing registration."
             )
-        elif confirmed_count < min_required:
+        elif confirmed_count < 2 or (confirmed_count < min_required and not bool(getattr(t, "minimum_override", False))):
+            req_val = max(2, min_required) if not bool(getattr(t, "minimum_override", False)) else 2
             unit_text = unit_label if confirmed_count == 1 else unit_plural
             blocking_reason = (
                 f"Only {confirmed_count} confirmed {unit_text}. "
-                f"At least {min_required} {unit_plural} are required to close registration."
+                f"At least {req_val} {unit_plural} are required to close registration."
             )
-        elif not is_even:
+        elif not is_even and confirmed_count > 0:
             blocking_reason = (
                 f"{confirmed_count} confirmed {unit_plural}. "
                 "An even number is required. Add or remove a registration before closing."
@@ -218,12 +223,19 @@ async def compute_tournaments_workflow_meta(
     eligibility_map = await compute_tournaments_closure_eligibility(db, tournaments, counts_map)
 
     match_stmt = (
-        select(Match.tournament_id, func.count(Match.id))
+        select(Match.tournament_id, Match.status, func.count(Match.id))
         .where(Match.tournament_id.in_(t_ids))
-        .group_by(Match.tournament_id)
+        .group_by(Match.tournament_id, Match.status)
     )
     match_res = await db.execute(match_stmt)
-    matches_by_tid: dict[UUID, int] = {tid: int(cnt) for tid, cnt in match_res.all()}
+    matches_by_tid: dict[UUID, int] = {}
+    completed_matches_by_tid: dict[UUID, int] = {}
+    for tid, m_status, cnt in match_res.all():
+        c = int(cnt)
+        if str(getattr(m_status, "value", m_status)) != "cancelled":
+            matches_by_tid[tid] = matches_by_tid.get(tid, 0) + c
+        if str(getattr(m_status, "value", m_status)) == "completed":
+            completed_matches_by_tid[tid] = completed_matches_by_tid.get(tid, 0) + c
 
     snapshots: dict[UUID, TournamentWorkflowSnapshot] = {}
     for t in tournaments:
@@ -232,6 +244,7 @@ async def compute_tournaments_workflow_meta(
         config_saved = bool(cfg.get("configuration_saved", False))
         config_saved_at = cfg.get("configuration_saved_at")
         matches_count = matches_by_tid.get(t.id, 0)
+        completed_matches_count = completed_matches_by_tid.get(t.id, 0)
         pps_matches_count = (
             len(pps.get("matches", []))
             if isinstance(pps.get("matches"), list)
@@ -247,10 +260,9 @@ async def compute_tournaments_workflow_meta(
         )
         is_effectively_completed = (
             t.status == TournamentStatus.COMPLETED
-            or bool(cfg.get("winner"))
-            or bool(pps.get("completed"))
-            or bool(pps.get("is_completed"))
-            or bool(pps.get("winner"))
+            and completed_matches_count > 0
+            and matches_count > 0
+            and completed_matches_count >= matches_count
         )
         effective_config_saved = (
             config_saved
@@ -264,6 +276,10 @@ async def compute_tournaments_workflow_meta(
             state = "draft"
         elif t.status == TournamentStatus.CANCELLED:
             state = "cancelled"
+        elif t.status == TournamentStatus.NOT_CONDUCTED:
+            state = "not_conducted"
+        elif t.status == TournamentStatus.RESULTS_PENDING:
+            state = "results_pending"
         elif is_effectively_completed:
             state = "completed"
         elif t.status == TournamentStatus.IN_PROGRESS:
@@ -284,6 +300,7 @@ async def compute_tournaments_workflow_meta(
             configuration_saved_at=config_saved_at if isinstance(config_saved_at, str) else None,
             structure_generated=structure_generated,
             matches_count=matches_count,
+            completed_matches_count=completed_matches_count,
             closure_eligibility=eligibility,
         )
 

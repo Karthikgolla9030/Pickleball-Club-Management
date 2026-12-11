@@ -726,6 +726,13 @@ export function syncLeagueLifecycleInCaches(
     is_registration_open?: boolean;
     is_postponed?: boolean;
     is_finalized?: boolean;
+    result_status?: string | null;
+    outcome_reason?: string | null;
+    outcome_reason_label?: string | null;
+    outcome_reason_description?: string | null;
+    official_winner?: any;
+    official_runner_up?: any;
+    can_view_results?: boolean;
     teams_count?: number | null;
   }
 ) {
@@ -743,6 +750,14 @@ export function syncLeagueLifecycleInCaches(
       next.is_registration_open = patch.is_registration_open;
     if (patch.is_postponed !== undefined) next.is_postponed = patch.is_postponed;
     if (patch.is_finalized !== undefined) next.is_finalized = patch.is_finalized;
+    if (patch.result_status !== undefined) next.result_status = patch.result_status;
+    if (patch.outcome_reason !== undefined) next.outcome_reason = patch.outcome_reason;
+    if (patch.outcome_reason_label !== undefined) next.outcome_reason_label = patch.outcome_reason_label;
+    if (patch.outcome_reason_description !== undefined)
+      next.outcome_reason_description = patch.outcome_reason_description;
+    if (patch.official_winner !== undefined) next.official_winner = patch.official_winner;
+    if (patch.official_runner_up !== undefined) next.official_runner_up = patch.official_runner_up;
+    if (patch.can_view_results !== undefined) next.can_view_results = patch.can_view_results;
     if (patch.teams_count !== undefined && patch.teams_count !== null) {
       next.teams_count = patch.teams_count;
       next.current_teams_count = patch.teams_count;

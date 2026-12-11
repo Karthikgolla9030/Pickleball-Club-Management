@@ -253,21 +253,26 @@ export function CompletedRoundRobinView({
     return [];
   }, [standings, teams, isSingles]);
 
-  // Results podium: Champion, Runner-Up, 3rd Place
+  // Results podium: Champion, Runner-Up, 3rd Place — strictly from finalized match results ONLY
   const resultsData = useMemo(() => {
-    const champion = resolvedStandings.length > 0 ? resolvedStandings[0] : null;
-    const runnerUp = resolvedStandings.length > 1 ? resolvedStandings[1] : null;
-    const thirdPlace = resolvedStandings.length > 2 ? resolvedStandings[2] : null;
+    const completedMatches = matches.filter((m) => m.status === 'completed').length;
+    const isFinalized =
+      (tournament.result_status
+        ? tournament.result_status === 'finalized'
+        : tournament.status === 'completed') && completedMatches > 0;
+    const champion = isFinalized && resolvedStandings.length > 0 ? resolvedStandings[0] : null;
+    const runnerUp = isFinalized && resolvedStandings.length > 1 ? resolvedStandings[1] : null;
+    const thirdPlace = isFinalized && resolvedStandings.length > 2 ? resolvedStandings[2] : null;
 
     return {
       champion,
       runnerUp,
       thirdPlace,
       totalMatches: matches.length,
-      completedMatches: matches.filter((m) => m.status === 'completed').length,
+      completedMatches,
       totalTeams: teams.length,
     };
-  }, [resolvedStandings, matches, teams]);
+  }, [resolvedStandings, matches, teams, tournament.result_status, tournament.status]);
 
   return (
     <View style={styles.root}>

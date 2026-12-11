@@ -18,6 +18,7 @@ import { AppText } from '@/components/AppText';
 import { Card } from '@/components/Card';
 import { getCourtDisplayLabel } from '@/utils';
 import { getBracketRoundName } from '@/utils/bracketLogic';
+import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 import type { Match, StandingRow, Tournament } from '@/types';
 
 export interface PlayerTournamentResultsTabProps {
@@ -34,7 +35,8 @@ export function PlayerTournamentResultsTab({
   standings = [],
 }: PlayerTournamentResultsTabProps) {
   const isBracket = tournament.format === 'bracket';
-  const isTournamentCompleted = tournament.status === 'completed';
+  const lc = getTournamentLifecycle(tournament);
+  const isTournamentCompleted = lc.isCompleted;
   const [bracketFilter, setBracketFilter] = useState<BracketFilter>('all');
 
   // Filter only completed matches
@@ -82,53 +84,86 @@ export function PlayerTournamentResultsTab({
     );
   }, [isBracket, matches, totalMainRounds]);
 
-  const isFinalCompleted = finalMatch?.status === 'completed';
+  const isFinalCompleted =
+    finalMatch?.status === 'completed' &&
+    finalMatch.score_a !== null &&
+    finalMatch.score_b !== null &&
+    Boolean(finalMatch.winner_team_id || finalMatch.winner_team || (finalMatch as any).winner_id);
 
-  // Champion & Runner-up resolution
+  // Champion & Runner-up resolution — strictly from finalized match results ONLY
   const { championName, runnerUpName, showCelebration } = useMemo(() => {
-    if (isBracket) {
-      if (isFinalCompleted && finalMatch) {
-        const isWinnerA =
-          finalMatch.winner_team_id === finalMatch.team_a_id ||
-          finalMatch.winner_side === 'side_a' ||
-          (finalMatch as any).winner_id === finalMatch.team_a_id;
-        const winner = isWinnerA
-          ? finalMatch.team_a?.name || (finalMatch as any).team_a_name
-          : finalMatch.team_b?.name || (finalMatch as any).team_b_name;
-        const runner = isWinnerA
-          ? finalMatch.team_b?.name || (finalMatch as any).team_b_name
-          : finalMatch.team_a?.name || (finalMatch as any).team_a_name;
-        return {
-          championName: winner || 'Champion',
-          runnerUpName: runner || null,
-          showCelebration: true,
-        };
-      }
+    const officialWinner =
+      tournament.official_winner?.display_name || tournament.official_winner?.name || null;
+    const officialRunnerUp =
+      tournament.official_runner_up?.display_name || tournament.official_runner_up?.name || null;
 
-      if (isTournamentCompleted && standings.length > 0) {
-        return {
-          championName: standings[0]?.team_name || standings[0]?.name || 'Champion',
-          runnerUpName: standings[1]?.team_name || standings[1]?.name || null,
-          showCelebration: true,
-        };
-      }
-
+    if (completedMatches.length === 0 || !lc.canViewResults) {
       return { championName: null, runnerUpName: null, showCelebration: false };
     }
 
-    // Round Robin, Scramble, Pool Play
-    if (isTournamentCompleted && standings.length > 0) {
-      const topEntry = standings[0];
-      const runnerEntry = standings.length > 1 ? standings[1] : null;
+    if (officialWinner && lc.canViewResults && completedMatches.length > 0) {
       return {
-        championName: topEntry?.team_name || topEntry?.player_name || topEntry?.name || 'Winner',
-        runnerUpName: runnerEntry?.team_name || runnerEntry?.player_name || runnerEntry?.name || null,
+        championName: officialWinner,
+        runnerUpName: officialRunnerUp,
         showCelebration: true,
       };
     }
 
+    if (isBracket && isFinalCompleted && finalMatch) {
+      const isWinnerA =
+        finalMatch.winner_team_id === finalMatch.team_a_id ||
+        finalMatch.winner_side === 'side_a' ||
+        (finalMatch as any).winner_id === finalMatch.team_a_id;
+      const winner = isWinnerA
+        ? finalMatch.team_a?.name || (finalMatch as any).team_a_name
+        : finalMatch.team_b?.name || (finalMatch as any).team_b_name;
+      const runner = isWinnerA
+        ? finalMatch.team_b?.name || (finalMatch as any).team_b_name
+        : finalMatch.team_a?.name || (finalMatch as any).team_a_name;
+      if (winner) {
+        return {
+          championName: winner,
+          runnerUpName: runner || null,
+          showCelebration: true,
+        };
+      }
+    }
+
+    // Round Robin, Scramble, Pool Play — ONLY when finalized AND at least 1 match actually played
+    if (lc.canViewResults && completedMatches.length > 0 && standings.length > 0) {
+      const topEntry = standings[0];
+      if ((topEntry?.matches_played ?? 0) > 0 || (topEntry?.wins ?? 0) > 0) {
+        const runnerEntry = standings.length > 1 ? standings[1] : null;
+        return {
+          championName:
+            topEntry?.team_name ||
+            topEntry?.player_name ||
+            topEntry?.display_name ||
+            topEntry?.name ||
+            'Champion',
+          runnerUpName: runnerEntry
+            ? runnerEntry?.team_name ||
+              runnerEntry?.player_name ||
+              runnerEntry?.display_name ||
+              runnerEntry?.name ||
+              null
+            : null,
+          showCelebration: true,
+        };
+      }
+    }
+
     return { championName: null, runnerUpName: null, showCelebration: false };
-  }, [isBracket, isFinalCompleted, finalMatch, isTournamentCompleted, standings]);
+  }, [
+    isBracket,
+    isFinalCompleted,
+    finalMatch,
+    completedMatches.length,
+    lc.canViewResults,
+    standings,
+    tournament.official_winner,
+    tournament.official_runner_up,
+  ]);
 
   // Check if consolation matches exist
   const hasConsolation = useMemo(() => {
@@ -316,10 +351,18 @@ export function PlayerTournamentResultsTab({
         <Card style={styles.emptyCard}>
           <Clock size={32} color="#94A3B8" />
           <AppText variant="body" bold style={styles.emptyTitle}>
-            No Results Yet
+            {lc.isNotConducted
+              ? 'Tournament Not Conducted'
+              : lc.isCancelled
+              ? 'Tournament Cancelled'
+              : 'No Results Yet'}
           </AppText>
           <AppText variant="caption" style={styles.emptySubtitle}>
-            {isBracket
+            {lc.outcomeReasonDescription
+              ? lc.outcomeReasonDescription
+              : lc.isNotConducted
+              ? 'Minimum participation was not reached or matches were never started.'
+              : isBracket
               ? 'Bracket tournament results will appear here as matches are completed.'
               : 'Tournament results will appear here as matches are completed.'}
           </AppText>

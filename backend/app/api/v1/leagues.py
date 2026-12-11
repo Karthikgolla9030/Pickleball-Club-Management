@@ -74,6 +74,7 @@ from app.schemas.league import (
     PlayerLeagueRegisterRequest,
     PlayoffSummaryResponse,
 )
+from app.schemas.tournament import MinimumOverrideRequest, TournamentCancelRequest
 from app.services.league_service import LeagueService
 
 
@@ -181,10 +182,17 @@ async def close_registration(
 async def cancel_league(
     club_id: uuid.UUID,
     league_id: uuid.UUID,
+    payload: TournamentCancelRequest | None = None,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
 ) -> LeagueResponse:
-    return await LeagueService(db).cancel_league(club_id, league_id)
+    return await LeagueService(db).cancel_league(
+        club_id,
+        league_id,
+        reason=payload.reason if payload else None,
+        actor=current_user,
+    )
 
 
 @club_league_router.post(
@@ -196,6 +204,7 @@ async def update_league_status(
     club_id: uuid.UUID,
     league_id: uuid.UUID,
     payload: LeagueStatusUpdateRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
 ) -> LeagueResponse:
@@ -208,9 +217,9 @@ async def update_league_status(
     elif payload.status == LeagueStatus.IN_PROGRESS:
         return await service.start_league(club_id, league_id)
     elif payload.status == LeagueStatus.COMPLETED:
-        return await service.complete_league(club_id, league_id)
+        return await service.complete_league(club_id, league_id, actor=current_user)
     elif payload.status == LeagueStatus.CANCELLED:
-        return await service.cancel_league(club_id, league_id)
+        return await service.cancel_league(club_id, league_id, actor=current_user)
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -227,10 +236,29 @@ async def postpone_league(
     club_id: uuid.UUID,
     league_id: uuid.UUID,
     payload: LeaguePostponeRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
 ) -> LeagueResponse:
-    return await LeagueService(db).postpone_league(club_id, league_id, payload)
+    return await LeagueService(db).postpone_league(club_id, league_id, payload, actor=current_user)
+
+
+@club_league_router.post(
+    "/{league_id}/override-minimum",
+    response_model=LeagueResponse,
+    summary="Override minimum teams requirement",
+)
+async def override_league_minimum(
+    club_id: uuid.UUID,
+    league_id: uuid.UUID,
+    payload: MinimumOverrideRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
+) -> LeagueResponse:
+    return await LeagueService(db).override_minimum_participation(
+        club_id, league_id, payload, actor=current_user
+    )
 
 
 @club_league_router.post(
@@ -255,10 +283,26 @@ async def start_league(
 async def complete_league(
     club_id: uuid.UUID,
     league_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
 ) -> LeagueResponse:
-    return await LeagueService(db).complete_league(club_id, league_id)
+    return await LeagueService(db).complete_league(club_id, league_id, actor=current_user)
+
+
+@club_league_router.post(
+    "/{league_id}/finalize",
+    response_model=LeagueResponse,
+    summary="Finalize league results",
+)
+async def finalize_league(
+    club_id: uuid.UUID,
+    league_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    _: ClubMembership = Depends(require_permission(Permission.MANAGE_LEAGUES)),
+) -> LeagueResponse:
+    return await LeagueService(db).complete_league(club_id, league_id, actor=current_user)
 
 
 # ─── Club Staff Team Operations ───────────────────────────────────────────────
@@ -560,6 +604,7 @@ async def player_list_leagues(
     club_id: uuid.UUID | None = Query(None, description="Optional club filter"),
     search: str | None = Query(None, description="Search term for league name, host club, or description"),
     status: LeagueStatus | None = Query(None, description="Filter by league status"),
+    scope: str | None = Query(None, description="Filter scope: discover or my"),
     limit: int | None = Query(None, ge=1, le=100, description="Maximum leagues to return"),
     offset: int | None = Query(None, ge=0, description="Offset for pagination"),
     current_user: User | None = Depends(get_optional_current_user),
@@ -570,6 +615,7 @@ async def player_list_leagues(
         club_id=club_id,
         search=search,
         status=status,
+        scope=scope,
         limit=limit,
         offset=offset,
     )

@@ -26,7 +26,9 @@ class TournamentStatus(str, enum.Enum):
     REGISTRATION_OPEN = "registration_open"
     REGISTRATION_CLOSED = "registration_closed"
     IN_PROGRESS = "in_progress"
+    RESULTS_PENDING = "results_pending"
     COMPLETED = "completed"
+    NOT_CONDUCTED = "not_conducted"
     CANCELLED = "cancelled"
 
     @property
@@ -36,7 +38,9 @@ class TournamentStatus(str, enum.Enum):
             TournamentStatus.REGISTRATION_OPEN: "Registration Open",
             TournamentStatus.REGISTRATION_CLOSED: "Registration Closed",
             TournamentStatus.IN_PROGRESS: "In Progress",
+            TournamentStatus.RESULTS_PENDING: "Results Pending",
             TournamentStatus.COMPLETED: "Completed",
+            TournamentStatus.NOT_CONDUCTED: "Not Conducted",
             TournamentStatus.CANCELLED: "Cancelled",
         }
         return labels[self]
@@ -206,6 +210,81 @@ class Tournament(Base):
         default=dict,
     )
 
+    # ─── Authoritative Lifecycle Outcome, Result Validation & Audit Columns ──
+    outcome_reason: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        index=True,
+    )
+    outcome_reason_message: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    result_status: Mapped[str] = mapped_column(
+        String(32),
+        default="not_available",
+        server_default="not_available",
+        nullable=False,
+        index=True,
+    )
+    winner_summary: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    runner_up_summary: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+    )
+    finalized_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    finalized_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cancelled_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    cancellation_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    original_start_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    original_end_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    minimum_override: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    minimum_override_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    minimum_override_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    minimum_override_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -220,7 +299,10 @@ class Tournament(Base):
 
     # ─── Relationships ──────────────────────────────────────────────────────────
     club: Mapped["Club"] = relationship("Club", back_populates="tournaments")  # noqa: F821
-    created_by: Mapped["User | None"] = relationship("User")  # noqa: F821
+    created_by: Mapped["User | None"] = relationship(  # noqa: F821
+        "User",
+        foreign_keys=[created_by_user_id],
+    )
     registrations: Mapped[list["TournamentRegistration"]] = relationship(  # noqa: F821
         "TournamentRegistration",
         back_populates="tournament",

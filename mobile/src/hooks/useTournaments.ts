@@ -41,6 +41,14 @@ export function syncTournamentCountInCaches(
     registration_status_label?: string | null;
     is_registration_open?: boolean;
     is_postponed?: boolean;
+    result_status?: string | null;
+    outcome_reason?: string | null;
+    outcome_reason_label?: string | null;
+    outcome_reason_description?: string | null;
+    official_winner?: any;
+    official_runner_up?: any;
+    can_view_results?: boolean;
+    recorded_matches_count?: number | null;
     workflow_state?: string | null;
     workflow_state_label?: string | null;
     configuration_saved?: boolean;
@@ -83,6 +91,30 @@ export function syncTournamentCountInCaches(
     }
     if (patch.is_postponed !== undefined) {
       next.is_postponed = patch.is_postponed;
+    }
+    if (patch.result_status !== undefined) {
+      next.result_status = patch.result_status;
+    }
+    if (patch.outcome_reason !== undefined) {
+      next.outcome_reason = patch.outcome_reason;
+    }
+    if (patch.outcome_reason_label !== undefined) {
+      next.outcome_reason_label = patch.outcome_reason_label;
+    }
+    if (patch.outcome_reason_description !== undefined) {
+      next.outcome_reason_description = patch.outcome_reason_description;
+    }
+    if (patch.official_winner !== undefined) {
+      next.official_winner = patch.official_winner;
+    }
+    if (patch.official_runner_up !== undefined) {
+      next.official_runner_up = patch.official_runner_up;
+    }
+    if (patch.can_view_results !== undefined) {
+      next.can_view_results = patch.can_view_results;
+    }
+    if (patch.recorded_matches_count !== undefined && patch.recorded_matches_count !== null) {
+      next.recorded_matches_count = patch.recorded_matches_count;
     }
     if (patch.workflow_state !== undefined) {
       next.workflow_state = patch.workflow_state;

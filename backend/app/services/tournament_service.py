@@ -128,9 +128,20 @@ from app.schemas.tournament_registration import (
     TournamentRegistrationResponse,
     UpdateRegistrationRequest,
 )
+from app.core.competition_outcomes import (
+    OutcomeReason,
+    ResultStatus,
+    get_outcome_reason_description,
+    get_outcome_reason_label,
+)
 from app.core.events import EventType, dispatch_event, serialize_for_event
 from app.core.websocket_manager import ws_manager
+from app.models.platform_audit_log import PlatformAuditLog
 from app.repositories.user_repository import UserRepository
+from app.services.competition_results import (
+    resolve_authoritative_winners_for_display,
+    validate_and_resolve_tournament_results,
+)
 from app.services.notification_service import NotificationService
 from app.services.tournament_counting import (
     TournamentCounts,
@@ -142,6 +153,7 @@ from app.services.tournament_workflow import (
     TournamentWorkflowSnapshot,
     compute_tournament_workflow_meta,
     compute_tournaments_workflow_meta,
+    get_format_minimum_participants,
 )
 
 
@@ -226,15 +238,24 @@ def _build_tournament_response(
         if not resolved_banner:
             resolved_banner = resolve_platform_default("default_tournament_banner")
 
-    completed_matches_cnt = workflow_meta.matches_count if workflow_meta and workflow_meta.workflow_state == "completed" else 0
+    total_matches_cnt = workflow_meta.matches_count if workflow_meta else 0
+    completed_matches_cnt = workflow_meta.completed_matches_count if workflow_meta else 0
+    min_req = get_format_minimum_participants(t)
     lc = compute_tournament_lifecycle(
         t,
         participant_count=count,
+        total_matches=total_matches_cnt,
         completed_matches=completed_matches_cnt,
+        minimum_required=min_req,
         club_timezone=club.timezone if club else None,
     )
     resolved_status = TournamentStatus(lc.persisted_status)
     status_lbl = resolved_status.display_label
+    official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+        t,
+        result_status=lc.result_status,
+        completed_matches=completed_matches_cnt,
+    )
     format_lbl = (
         t.format.display_label
         if hasattr(t.format, "display_label")
@@ -303,6 +324,24 @@ def _build_tournament_response(
         can_register=lc.can_register,
         can_close_registration=lc.can_close_registration,
         can_reopen_registration=lc.can_reopen_registration,
+        can_start=lc.can_start,
+        can_view_results=lc.can_view_results,
+        result_status=lc.result_status,
+        result_status_label=lc.result_status_label,
+        outcome_reason=lc.outcome_reason,
+        outcome_reason_label=lc.outcome_reason_label,
+        outcome_reason_description=lc.outcome_reason_description,
+        official_winner=official_winner,
+        official_runner_up=official_runner_up,
+        recorded_matches_count=completed_matches_cnt,
+        total_matches_count=total_matches_cnt,
+        minimum_participants_required=lc.minimum_required,
+        is_minimum_participation_met=lc.is_minimum_met,
+        minimum_override=bool(getattr(t, "minimum_override", False)),
+        minimum_override_reason=getattr(t, "minimum_override_reason", None),
+        original_start_date=getattr(t, "original_start_date", None),
+        original_end_date=getattr(t, "original_end_date", None),
+        cancellation_reason=getattr(t, "cancellation_reason", None),
         club_timezone=lc.club_timezone,
         workflow_state=workflow_state,
         workflow_state_label=workflow_state_label,
@@ -395,9 +434,12 @@ class TournamentService:
     ) -> None:
         """Emit authoritative tournament count and status updates over WS & event dispatcher."""
         target_club_id = club_id or tournament.club_id
+        workflow_meta = await compute_tournament_workflow_meta(self.db, tournament, counts)
         lc = compute_tournament_lifecycle(
             tournament,
             participant_count=counts.participant_count,
+            total_matches=workflow_meta.matches_count,
+            completed_matches=workflow_meta.completed_matches_count,
             club_timezone=getattr(getattr(tournament, "club", None), "timezone", None),
         )
         vis_val = (
@@ -405,7 +447,11 @@ class TournamentService:
             if isinstance(tournament.visibility, TournamentVisibility)
             else str(getattr(tournament, "visibility", "public") or "public").lower()
         )
-        workflow_meta = await compute_tournament_workflow_meta(self.db, tournament, counts)
+        official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+            tournament,
+            result_status=lc.result_status,
+            completed_matches=workflow_meta.completed_matches_count,
+        )
         updated_payload = {
             "tournament_id": str(tournament.id),
             "id": str(tournament.id),
@@ -417,6 +463,14 @@ class TournamentService:
             "competition_status_label": lc.competition_status_label,
             "registration_status": lc.registration_status,
             "registration_status_label": lc.registration_status_label,
+            "result_status": lc.result_status,
+            "result_status_label": lc.result_status_label,
+            "outcome_reason": lc.outcome_reason,
+            "outcome_reason_label": lc.outcome_reason_label,
+            "outcome_reason_description": lc.outcome_reason_description,
+            "can_view_results": lc.can_view_results,
+            "official_winner": official_winner,
+            "official_runner_up": official_runner_up,
             "is_registration_open": lc.is_registration_open,
             "is_postponed": lc.is_postponed,
             "workflow_state": workflow_meta.workflow_state,
@@ -427,6 +481,8 @@ class TournamentService:
             "participant_count": counts.participant_count,
             "teams_count": counts.teams_count,
             "confirmed_players_count": counts.confirmed_players_count,
+            "minimum_participants_required": lc.minimum_required,
+            "is_minimum_participation_met": lc.is_minimum_met,
         }
         if extra_event_type is not None and extra_payload is not None:
             await dispatch_event(
@@ -510,29 +566,8 @@ class TournamentService:
         tournaments = await self.tournament_repo.list_by_club(
             club_id=club_id, status=status_filter
         )
-        updated_tournaments = tournaments
-        needs_commit = False
-        for updated_t in updated_tournaments:
-            # Reconcile completion status from format_configuration (e.g. Pool Play / Scramble)
-            if updated_t.status != TournamentStatus.COMPLETED:
-                cfg = updated_t.format_configuration or {}
-                pps = cfg.get("pool_play_state", {})
-                if pps.get("completed") or pps.get("is_completed") or pps.get("winner") or cfg.get("winner"):
-                    updated_t.status = TournamentStatus.COMPLETED
-                    await self.tournament_repo.update(
-                        updated_t,
-                        status=TournamentStatus.COMPLETED,
-                    )
-                    needs_commit = True
-
-        if needs_commit and self.db.is_active:
-            try:
-                await self.db.commit()
-            except Exception:
-                pass
-
-        counts_map = await compute_tournaments_counts(self.db, updated_tournaments)
-        workflow_map = await compute_tournaments_workflow_meta(self.db, updated_tournaments, counts_map)
+        counts_map = await compute_tournaments_counts(self.db, tournaments)
+        workflow_map = await compute_tournaments_workflow_meta(self.db, tournaments, counts_map)
         return [
             _build_tournament_response(
                 t,
@@ -541,7 +576,7 @@ class TournamentService:
                 confirmed_players_count=counts_map[t.id].confirmed_players_count,
                 workflow_meta=workflow_map[t.id],
             )
-            for t in updated_tournaments
+            for t in tournaments
         ]
 
     async def get_club_tournament(
@@ -557,21 +592,6 @@ class TournamentService:
                 detail="Tournament not found in this club",
             )
         tournament = await self._auto_close_registration_if_deadline_passed(tournament)
-        if tournament.status != TournamentStatus.COMPLETED:
-            cfg = tournament.format_configuration or {}
-            pps = cfg.get("pool_play_state", {})
-            if pps.get("completed") or pps.get("is_completed") or pps.get("winner") or cfg.get("winner"):
-                tournament.status = TournamentStatus.COMPLETED
-                await self.tournament_repo.update(
-                    tournament,
-                    status=TournamentStatus.COMPLETED,
-                )
-                if self.db.is_active:
-                    try:
-                        await self.db.commit()
-                    except Exception:
-                        pass
-
         counts = await compute_tournament_counts(self.db, tournament)
         workflow_meta = await compute_tournament_workflow_meta(self.db, tournament, counts)
         return _build_tournament_response(
@@ -598,7 +618,43 @@ class TournamentService:
         tournament = await self._auto_close_registration_if_deadline_passed(tournament)
         now = datetime.now(timezone.utc)
         club_active = bool(getattr(tournament, "club", None) and tournament.club.is_active)
+
+        is_reg = False
+        reg_id = None
+        reg_status = None
+        is_staff = False
+        is_active_member = False
         if current_user_id:
+            existing = await self.registration_repo.get_by_tournament_and_user(
+                tournament_id=tournament.id, user_id=current_user_id
+            )
+            if existing and existing.status in (
+                RegistrationStatus.CONFIRMED,
+                RegistrationStatus.PENDING,
+                RegistrationStatus.WAITLISTED,
+                RegistrationStatus.CANCELLED,
+            ):
+                if existing.status in (
+                    RegistrationStatus.CONFIRMED,
+                    RegistrationStatus.PENDING,
+                    RegistrationStatus.WAITLISTED,
+                ):
+                    is_reg = True
+                    reg_id = existing.id
+                    reg_status = existing.status.value if hasattr(existing.status, "value") else str(existing.status)
+            if not is_reg:
+                player_mem = await self.player_membership_repo.get_by_user_and_club(
+                    user_id=current_user_id, club_id=tournament.club_id
+                )
+                if player_mem:
+                    pm_team = await self.competition_repo.get_player_team_in_tournament(
+                        tournament_id=tournament.id,
+                        player_membership_id=player_mem.id,
+                    )
+                    if pm_team is not None:
+                        is_reg = True
+                        reg_status = "confirmed"
+
             player_mem = await self.player_membership_repo.get_by_user_and_club(
                 user_id=current_user_id, club_id=tournament.club_id
             )
@@ -618,7 +674,7 @@ class TournamentService:
             is_staff = (staff_mem is not None and staff_mem.is_active) or (
                 tournament.created_by_user_id == current_user_id
             )
-            is_active_member = (club_active and has_valid_pm) or is_staff
+            is_active_member = (club_active and has_valid_pm) or is_staff or is_reg
             if not is_staff and (not club_active or tournament.status == TournamentStatus.DRAFT):
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -632,7 +688,7 @@ class TournamentService:
                         TournamentStatus.REGISTRATION_OPEN,
                         TournamentStatus.REGISTRATION_CLOSED,
                         TournamentStatus.IN_PROGRESS,
-                        TournamentStatus.COMPLETED,
+                        TournamentStatus.RESULTS_PENDING,
                     )
                     and club_active
                 )
@@ -651,21 +707,6 @@ class TournamentService:
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Tournament not found",
                 )
-        is_reg = False
-        reg_id = None
-        reg_status = None
-        if current_user_id:
-            existing = await self.registration_repo.get_by_tournament_and_user(
-                tournament_id=tournament.id, user_id=current_user_id
-            )
-            if existing and existing.status in (
-                RegistrationStatus.CONFIRMED,
-                RegistrationStatus.PENDING,
-                RegistrationStatus.WAITLISTED,
-            ):
-                is_reg = True
-                reg_id = existing.id
-                reg_status = existing.status.value if hasattr(existing.status, "value") else str(existing.status)
 
         # Authoritative format-aware counts directly from persisted DB records
         counts = await compute_tournament_counts(self.db, tournament)
@@ -1220,9 +1261,14 @@ class TournamentService:
         return resp
 
     async def cancel_tournament(
-        self, club_id: UUID, tournament_id: UUID
+        self,
+        club_id: UUID,
+        tournament_id: UUID,
+        *,
+        actor: User | None = None,
+        reason: str | None = None,
     ) -> TournamentResponse:
-        """Cancel a tournament from draft, registration_open, or registration_closed."""
+        """Cancel a tournament cleanly with audit trail and preserved registration history."""
         tournament = await self.tournament_repo.get_by_id(
             tournament_id=tournament_id, club_id=club_id
         )
@@ -1237,6 +1283,11 @@ class TournamentService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cannot cancel a completed tournament",
             )
+        if tournament.status == TournamentStatus.NOT_CONDUCTED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot cancel a tournament already marked Not Conducted",
+            )
 
         if tournament.status == TournamentStatus.CANCELLED:
             raise HTTPException(
@@ -1244,15 +1295,56 @@ class TournamentService:
                 detail="Tournament is already cancelled",
             )
 
+        now = datetime.now(timezone.utc)
+        clean_reason = reason.strip() if reason and reason.strip() else None
+        cfg = dict(tournament.format_configuration or {})
+        cfg.pop("winner", None)
+        cfg.pop("podium", None)
+        cfg.pop("final_results", None)
+        cfg.pop("completed_at", None)
+        cfg["configuration_stage"] = "cancelled"
+
         updated = await self.tournament_repo.update(
-            tournament, status=TournamentStatus.CANCELLED, is_postponed=False
+            tournament,
+            status=TournamentStatus.CANCELLED,
+            is_postponed=False,
+            outcome_reason=OutcomeReason.ORGANIZER_CANCELLED.value,
+            outcome_reason_message=clean_reason,
+            result_status=ResultStatus.NOT_AVAILABLE.value,
+            winner_summary=None,
+            runner_up_summary=None,
+            finalized_at=None,
+            cancelled_by_user_id=actor.id if actor else None,
+            cancelled_at=now,
+            cancellation_reason=clean_reason,
+            format_configuration=cfg,
+        )
+        self.db.add(
+            PlatformAuditLog(
+                actor_id=actor.id if actor else None,
+                actor_email=actor.email if actor else None,
+                actor_name=actor.full_name if actor else "Club Organizer",
+                action="tournament.cancelled",
+                entity_type="tournament",
+                entity_id=str(updated.id),
+                entity_name=updated.name,
+                outcome="success",
+                reason=clean_reason or "Organizer cancelled tournament",
+                details={
+                    "previous_status": tournament.status.value,
+                    "new_status": TournamentStatus.CANCELLED.value,
+                    "outcome_reason": OutcomeReason.ORGANIZER_CANCELLED.value,
+                },
+            )
         )
         counts = await compute_tournament_counts(self.db, updated)
+        workflow_meta = await compute_tournament_workflow_meta(self.db, updated, counts)
         resp = _build_tournament_response(
             updated,
             participant_count=counts.participant_count,
             teams_count=counts.teams_count,
             confirmed_players_count=counts.confirmed_players_count,
+            workflow_meta=workflow_meta,
         )
         from app.core.events import enqueue_outbox_event
         from app.services.outbox_relay import dispatch_outbox_events_for_ids
@@ -1263,8 +1355,13 @@ class TournamentService:
                 event_type=EventType.TOURNAMENT_CANCELLED,
                 data={
                     "tournament_id": str(updated.id),
+                    "id": str(updated.id),
                     "name": updated.name,
                     "status": updated.status.value,
+                    "competition_status": resp.competition_status,
+                    "result_status": resp.result_status,
+                    "outcome_reason": resp.outcome_reason,
+                    "outcome_reason_description": resp.outcome_reason_description,
                     "participant_count": counts.participant_count,
                     "teams_count": counts.teams_count,
                     "confirmed_players_count": counts.confirmed_players_count,
@@ -1299,6 +1396,178 @@ class TournamentService:
             pass
         return resp
 
+    async def override_minimum_participation(
+        self,
+        club_id: UUID,
+        tournament_id: UUID,
+        *,
+        actor: User,
+        reason: str,
+    ) -> TournamentResponse:
+        """Explicitly override minimum participation requirement with mandatory audit log."""
+        tournament = await self.tournament_repo.get_by_id(
+            tournament_id=tournament_id, club_id=club_id
+        )
+        if not tournament:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tournament not found in this club",
+            )
+        if tournament.status in (
+            TournamentStatus.COMPLETED,
+            TournamentStatus.CANCELLED,
+            TournamentStatus.NOT_CONDUCTED,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot override minimum participation in '{tournament.status.value}' status.",
+            )
+        clean_reason = reason.strip()
+        if len(clean_reason) < 5:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Override reason must be at least 5 characters.",
+            )
+        now = datetime.now(timezone.utc)
+        counts = await compute_tournament_counts(self.db, tournament)
+        min_req = get_format_minimum_participants(tournament)
+        updated = await self.tournament_repo.update(
+            tournament,
+            minimum_override=True,
+            minimum_override_reason=clean_reason,
+            minimum_override_by_user_id=actor.id,
+            minimum_override_at=now,
+        )
+        self.db.add(
+            PlatformAuditLog(
+                actor_id=actor.id,
+                actor_email=actor.email,
+                actor_name=actor.full_name,
+                action="tournament.minimum_override",
+                entity_type="tournament",
+                entity_id=str(updated.id),
+                entity_name=updated.name,
+                outcome="success",
+                reason=clean_reason,
+                details={
+                    "confirmed_count": counts.participant_count,
+                    "minimum_required": min_req,
+                },
+            )
+        )
+        await self.db.commit()
+        workflow_meta = await compute_tournament_workflow_meta(self.db, updated, counts)
+        resp = _build_tournament_response(
+            updated,
+            participant_count=counts.participant_count,
+            teams_count=counts.teams_count,
+            confirmed_players_count=counts.confirmed_players_count,
+            workflow_meta=workflow_meta,
+        )
+        try:
+            await self._broadcast_tournament_updated(updated, counts, club_id=club_id)
+        except Exception:
+            pass
+        return resp
+
+    async def finalize_results(
+        self,
+        club_id: UUID,
+        tournament_id: UUID,
+        *,
+        actor: User | None = None,
+    ) -> TournamentResponse:
+        """Explicitly validate format completion & scores and finalize official tournament results."""
+        tournament = await self.tournament_repo.get_by_id(
+            tournament_id=tournament_id, club_id=club_id
+        )
+        if not tournament:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Tournament not found in this club",
+            )
+        validation = await validate_and_resolve_tournament_results(self.db, tournament)
+        if not validation.is_valid or not validation.official_winner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=validation.validation_error or "Tournament results cannot be finalized yet.",
+            )
+
+        now = datetime.now(timezone.utc)
+        cfg = dict(tournament.format_configuration or {})
+        cfg["winner"] = validation.official_winner
+        cfg["podium"] = validation.podium[:3]
+        cfg["final_results"] = {
+            "winner": validation.official_winner,
+            "runner_up": validation.official_runner_up,
+            "podium": validation.podium[:3],
+            "completed_at": now.isoformat(),
+        }
+        cfg["completed_at"] = now.isoformat()
+        cfg["configuration_stage"] = "completed"
+
+        updated = await self.tournament_repo.update(
+            tournament,
+            status=TournamentStatus.COMPLETED,
+            is_postponed=False,
+            outcome_reason=OutcomeReason.ALL_MATCHES_FINALIZED.value,
+            outcome_reason_message=None,
+            result_status=ResultStatus.FINALIZED.value,
+            winner_summary=validation.official_winner,
+            runner_up_summary=validation.official_runner_up,
+            finalized_at=now,
+            finalized_by_user_id=actor.id if actor else None,
+            format_configuration=cfg,
+        )
+        self.db.add(
+            PlatformAuditLog(
+                actor_id=actor.id if actor else None,
+                actor_email=actor.email if actor else None,
+                actor_name=actor.full_name if actor else "Club Organizer",
+                action="tournament.results_finalized",
+                entity_type="tournament",
+                entity_id=str(updated.id),
+                entity_name=updated.name,
+                outcome="success",
+                reason="Official tournament results validated and finalized",
+                details={
+                    "winner": validation.official_winner,
+                    "runner_up": validation.official_runner_up,
+                },
+            )
+        )
+        await self.db.commit()
+        counts = await compute_tournament_counts(self.db, updated)
+        workflow_meta = await compute_tournament_workflow_meta(self.db, updated, counts)
+        resp = _build_tournament_response(
+            updated,
+            participant_count=counts.participant_count,
+            teams_count=counts.teams_count,
+            confirmed_players_count=counts.confirmed_players_count,
+            workflow_meta=workflow_meta,
+        )
+        try:
+            await self._broadcast_tournament_updated(
+                updated,
+                counts,
+                club_id=club_id,
+                extra_event_type=EventType.TOURNAMENT_COMPLETED,
+                extra_payload={
+                    "tournament_id": str(updated.id),
+                    "id": str(updated.id),
+                    "club_id": str(club_id),
+                    "status": TournamentStatus.COMPLETED.value,
+                    "competition_status": "completed",
+                    "result_status": ResultStatus.FINALIZED.value,
+                    "outcome_reason": OutcomeReason.ALL_MATCHES_FINALIZED.value,
+                    "official_winner": validation.official_winner,
+                    "official_runner_up": validation.official_runner_up,
+                },
+            )
+        except Exception:
+            pass
+        return resp
+
     async def start_tournament(
         self, club_id: UUID, tournament_id: UUID
     ) -> TournamentResponse:
@@ -1328,14 +1597,15 @@ class TournamentService:
         # Validate minimum confirmed participants (format-aware: teams for doubles, players for singles/scramble)
         pre_counts = await compute_tournament_counts(self.db, tournament)
         confirmed_count = pre_counts.participant_count
-        min_req = tournament.min_participants or 0
-        if min_req > 0 and confirmed_count < min_req:
+        min_req = get_format_minimum_participants(tournament)
+        if confirmed_count < 2 or (confirmed_count < min_req and not bool(getattr(tournament, "minimum_override", False))):
+            req_val = max(2, min_req) if not bool(getattr(tournament, "minimum_override", False)) else 2
             unit_lbl = "confirmed team(s)" if pre_counts.is_doubles else "confirmed participant(s)"
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     f"Cannot start tournament: only {confirmed_count} {unit_lbl}, "
-                    f"minimum required is {min_req}."
+                    f"minimum required is {req_val}."
                 ),
             )
 
@@ -1450,7 +1720,11 @@ class TournamentService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Tournament not found in this club",
             )
-        if tournament.status in (TournamentStatus.COMPLETED, TournamentStatus.CANCELLED):
+        if tournament.status in (
+            TournamentStatus.COMPLETED,
+            TournamentStatus.CANCELLED,
+            TournamentStatus.NOT_CONDUCTED,
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Cannot postpone tournament in '{tournament.status.value}' state",
@@ -1524,17 +1798,43 @@ class TournamentService:
         elif tournament.status == TournamentStatus.IN_PROGRESS:
             next_status = TournamentStatus.REGISTRATION_CLOSED
 
+        orig_start = tournament.original_start_date or tournament.start_date
+        orig_end = tournament.original_end_date or tournament.end_date
+        clean_postpone_reason = payload.reason.strip() if payload.reason and payload.reason.strip() else None
         updated = await self.tournament_repo.update(
             tournament,
             status=next_status,
             start_date=new_start,
             end_date=new_end,
+            original_start_date=orig_start,
+            original_end_date=orig_end,
             registration_open_at=new_reg_open,
             registration_close_at=new_reg_close,
             is_postponed=True,
-            postponed_reason=(payload.reason.strip() if payload.reason and payload.reason.strip() else None),
+            postponed_reason=clean_postpone_reason,
             postponed_at=now,
+            outcome_reason=OutcomeReason.ORGANIZER_POSTPONED.value,
+            outcome_reason_message=clean_postpone_reason,
             registration_closed_manually=next_manual_close,
+        )
+        self.db.add(
+            PlatformAuditLog(
+                actor_email="club@organizer.local",
+                actor_name="Club Organizer",
+                action="tournament.postponed",
+                entity_type="tournament",
+                entity_id=str(updated.id),
+                entity_name=updated.name,
+                outcome="success",
+                reason=clean_postpone_reason or "Organizer postponed tournament",
+                details={
+                    "original_start_date": orig_start.isoformat() if orig_start else None,
+                    "original_end_date": orig_end.isoformat() if orig_end else None,
+                    "revised_start_date": new_start.isoformat(),
+                    "revised_end_date": new_end.isoformat(),
+                    "outcome_reason": OutcomeReason.ORGANIZER_POSTPONED.value,
+                },
+            )
         )
         await self.db.commit()
         workflow_meta = await compute_tournament_workflow_meta(self.db, updated, counts)
@@ -1719,6 +2019,7 @@ class TournamentService:
         search: str | None = None,
         format: TournamentFormat | None = None,
         status: TournamentStatus | None = None,
+        scope: str | None = None,
         start_date_from: datetime | None = None,
         start_date_to: datetime | None = None,
         limit: int | None = None,
@@ -1726,7 +2027,10 @@ class TournamentService:
     ) -> list[TournamentDiscoveryResponse]:
         """List all discoverable public tournaments with caller's registration status.
         For authenticated players, only tournaments from clubs where the player holds an active membership are returned.
+        When scope='discover', hides completed/not_conducted/cancelled tournaments.
+        When scope='my', returns all tournaments the caller registered in (including completed/not_conducted/cancelled history).
         """
+        scope_norm = scope.strip().lower() if scope else None
         user_membership_ids: set[UUID] = set()
         user_active_club_ids: set[UUID] = set()
         if user_id:
@@ -1754,11 +2058,17 @@ class TournamentService:
             except Exception:
                 pass
 
+        include_cancelled = (
+            scope_norm == "my"
+            or (scope_norm is None and user_id is not None)
+            or status in (TournamentStatus.CANCELLED, TournamentStatus.COMPLETED, TournamentStatus.NOT_CONDUCTED)
+        )
         tournaments = await self.tournament_repo.list_public_discoverable(
             club_id=club_id,
             search=search,
             format=format,
             status=status,
+            include_cancelled=include_cancelled,
             start_date_from=start_date_from,
             start_date_to=start_date_to,
             limit=limit,
@@ -1772,22 +2082,29 @@ class TournamentService:
         counts_map = await compute_tournaments_counts(self.db, refreshed_tournaments)
         workflow_map = await compute_tournaments_workflow_meta(self.db, refreshed_tournaments, counts_map)
 
+        from app.services.image_resolution_service import normalize_tournament_format
+
         responses: list[TournamentDiscoveryResponse] = []
         now = datetime.now(timezone.utc)
         for t in refreshed_tournaments:
             t_counts = counts_map[t.id]
             wf_meta = workflow_map.get(t.id)
-            completed_cnt = wf_meta.matches_count if wf_meta and wf_meta.workflow_state == "completed" else 0
+            completed_cnt = wf_meta.completed_matches_count if wf_meta else 0
+            total_cnt = wf_meta.matches_count if wf_meta else 0
+            min_req = get_format_minimum_participants(t)
+            is_min_met = t_counts.participant_count >= min_req
             lc = compute_tournament_lifecycle(
                 t,
                 participant_count=t_counts.participant_count,
                 completed_matches=completed_cnt,
+                total_matches=total_cnt,
                 club_timezone=t.club.timezone if t.club else None,
                 now=now,
             )
             resolved_status = TournamentStatus(lc.persisted_status)
 
             my_reg = None
+            my_team_registered = False
             if user_id:
                 my_reg = next(
                     (
@@ -1801,6 +2118,65 @@ class TournamentService:
                     ),
                     None,
                 )
+                if my_reg is None:
+                    for team in (getattr(t, "teams", None) or []):
+                        for member in (getattr(team, "members", None) or []):
+                            if (
+                                member.user_id == user_id
+                                or (
+                                    member.player_membership_id is not None
+                                    and member.player_membership_id in user_membership_ids
+                                )
+                            ):
+                                my_team_registered = True
+                                break
+                        if my_team_registered:
+                            break
+
+            is_registered = my_reg is not None or my_team_registered
+
+            if scope_norm == "my":
+                if not is_registered:
+                    continue
+            elif scope_norm == "discover":
+                if lc.competition_status in ("completed", "not_conducted", "cancelled"):
+                    continue
+            elif scope_norm is None and status is None:
+                if not is_registered and lc.competition_status in ("completed", "not_conducted", "cancelled"):
+                    continue
+
+            custom_banner = getattr(t, "banner_image_url", None)
+            resolved_banner = custom_banner.strip() if (custom_banner and custom_banner.strip()) else None
+            fmt = normalize_tournament_format(getattr(t, "format", None))
+            if not resolved_banner and t.club:
+                if fmt == "round_robin" and t.club.default_tournament_round_robin_url:
+                    resolved_banner = t.club.default_tournament_round_robin_url.strip()
+                elif fmt == "scramble" and t.club.default_tournament_scramble_url:
+                    resolved_banner = t.club.default_tournament_scramble_url.strip()
+                elif fmt == "pool_play" and t.club.default_tournament_pool_play_url:
+                    resolved_banner = t.club.default_tournament_pool_play_url.strip()
+                elif fmt == "bracket" and t.club.default_tournament_bracket_url:
+                    resolved_banner = t.club.default_tournament_bracket_url.strip()
+                if not resolved_banner and t.club.default_tournament_banner_url:
+                    resolved_banner = t.club.default_tournament_banner_url.strip()
+
+            official_winner, official_runner_up = resolve_authoritative_winners_for_display(
+                t,
+                result_status=lc.result_status,
+                completed_matches=completed_cnt,
+            )
+            outcome_reason_val = lc.outcome_reason
+            outcome_reason_lbl = get_outcome_reason_label(outcome_reason_val)
+            outcome_reason_desc = (
+                getattr(t, "outcome_reason_message", None)
+                or get_outcome_reason_description(outcome_reason_val)
+            )
+            can_view_results = (
+                lc.result_status == ResultStatus.FINALIZED.value
+                and lc.competition_status == "completed"
+                and completed_cnt > 0
+                and official_winner is not None
+            )
 
             responses.append(
                 TournamentDiscoveryResponse(
@@ -1810,6 +2186,8 @@ class TournamentService:
                     club_slug=t.club.slug,
                     name=t.name,
                     description=t.description,
+                    banner_image_url=custom_banner,
+                    resolved_banner_url=resolved_banner,
                     format=t.format,
                     format_label=t.format.display_label,
                     status=resolved_status,
@@ -1821,6 +2199,21 @@ class TournamentService:
                     is_postponed=lc.is_postponed,
                     postponed_reason=getattr(t, "postponed_reason", None),
                     can_register=lc.can_register,
+                    can_view_results=can_view_results,
+                    result_status=lc.result_status,
+                    result_status_label=lc.result_status_label,
+                    outcome_reason=outcome_reason_val,
+                    outcome_reason_label=outcome_reason_lbl,
+                    outcome_reason_description=outcome_reason_desc,
+                    official_winner=official_winner,
+                    official_runner_up=official_runner_up,
+                    recorded_matches_count=completed_cnt,
+                    total_matches_count=total_cnt,
+                    minimum_participants_required=min_req,
+                    is_minimum_participation_met=is_min_met,
+                    original_start_date=getattr(t, "original_start_date", None),
+                    original_end_date=getattr(t, "original_end_date", None),
+                    cancellation_reason=getattr(t, "cancellation_reason", None),
                     club_timezone=lc.club_timezone,
                     workflow_state=wf_meta.workflow_state if wf_meta else None,
                     workflow_state_label=wf_meta.workflow_state_label if wf_meta else None,
@@ -1836,9 +2229,9 @@ class TournamentService:
                     format_configuration=t.format_configuration,
                     scoring_rules=t.scoring_rules,
                     is_registration_open=lc.is_registration_open,
-                    is_registered=my_reg is not None,
+                    is_registered=is_registered,
                     my_registration_id=my_reg.id if my_reg else None,
-                    my_registration_status=my_reg.status.value if my_reg else None,
+                    my_registration_status=my_reg.status.value if my_reg else ("confirmed" if my_team_registered else None),
                 )
             )
         return responses

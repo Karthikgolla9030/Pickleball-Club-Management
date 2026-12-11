@@ -145,7 +145,12 @@ export function CompletedPoolPlayView({
     if (championshipMatches.length > 0) {
       const sorted = [...championshipMatches].sort((a, b) => (b.bracket_round ?? 1) - (a.bracket_round ?? 1));
       const finalMatch = sorted[0];
-      if (finalMatch && finalMatch.winner_team) {
+      if (
+        finalMatch &&
+        finalMatch.status === 'completed' &&
+        finalMatch.winner_team &&
+        (tournament.result_status ? tournament.result_status === 'finalized' : tournament.status === 'completed')
+      ) {
         const champTeam = finalMatch.winner_team?.name || '';
         const runnerUpTeam =
           finalMatch.winner_team_id === finalMatch.team_a_id
