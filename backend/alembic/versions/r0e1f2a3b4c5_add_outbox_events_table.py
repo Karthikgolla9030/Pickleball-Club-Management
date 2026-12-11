@@ -20,54 +20,59 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "outbox_events",
-        sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
-        sa.Column("event_id", sa.String(length=64), nullable=False),
-        sa.Column("event_type", sa.String(length=128), nullable=False),
-        sa.Column("privacy", sa.String(length=32), nullable=False),
-        sa.Column("aggregate_type", sa.String(length=64), nullable=True),
-        sa.Column("aggregate_id", sa.String(length=64), nullable=True),
-        sa.Column("club_id", postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column("envelope", postgresql.JSON(astext_type=sa.Text()), nullable=False),
-        sa.Column("status", sa.String(length=24), nullable=False, server_default=sa.text("'pending'")),
-        sa.Column("attempts", sa.Integer(), nullable=False, server_default=sa.text("0")),
-        sa.Column("max_attempts", sa.Integer(), nullable=False, server_default=sa.text("12")),
-        sa.Column(
-            "next_attempt_at",
-            sa.DateTime(timezone=True),
-            nullable=False,
-            server_default=sa.text("CURRENT_TIMESTAMP"),
-        ),
-        sa.Column("last_error", sa.Text(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            nullable=False,
-            server_default=sa.text("CURRENT_TIMESTAMP"),
-        ),
-        sa.Column(
-            "updated_at",
-            sa.DateTime(timezone=True),
-            nullable=False,
-            server_default=sa.text("CURRENT_TIMESTAMP"),
-        ),
-        sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
-    )
-    op.create_index("ix_outbox_events_event_id", "outbox_events", ["event_id"], unique=True)
-    op.create_index("ix_outbox_events_event_type", "outbox_events", ["event_type"], unique=False)
-    op.create_index("ix_outbox_events_club_id", "outbox_events", ["club_id"], unique=False)
-    op.create_index("ix_outbox_events_user_id", "outbox_events", ["user_id"], unique=False)
-    op.create_index("ix_outbox_events_status", "outbox_events", ["status"], unique=False)
-    op.create_index(
-        "ix_outbox_events_status_next_attempt",
-        "outbox_events",
-        ["status", "next_attempt_at"],
-        unique=False,
-    )
-    op.create_index("ix_outbox_events_delivered_at", "outbox_events", ["delivered_at"], unique=False)
-    op.create_index("ix_outbox_events_created_at", "outbox_events", ["created_at"], unique=False)
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
+    if not insp.has_table("outbox_events"):
+        op.create_table(
+            "outbox_events",
+            sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
+            sa.Column("event_id", sa.String(length=64), nullable=False),
+            sa.Column("event_type", sa.String(length=128), nullable=False),
+            sa.Column("privacy", sa.String(length=32), nullable=False),
+            sa.Column("aggregate_type", sa.String(length=64), nullable=True),
+            sa.Column("aggregate_id", sa.String(length=64), nullable=True),
+            sa.Column("club_id", postgresql.UUID(as_uuid=True), nullable=True),
+            sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=True),
+            sa.Column("envelope", postgresql.JSON(astext_type=sa.Text()), nullable=False),
+            sa.Column("status", sa.String(length=24), nullable=False, server_default=sa.text("'pending'")),
+            sa.Column("attempts", sa.Integer(), nullable=False, server_default=sa.text("0")),
+            sa.Column("max_attempts", sa.Integer(), nullable=False, server_default=sa.text("12")),
+            sa.Column(
+                "next_attempt_at",
+                sa.DateTime(timezone=True),
+                nullable=False,
+                server_default=sa.text("CURRENT_TIMESTAMP"),
+            ),
+            sa.Column("last_error", sa.Text(), nullable=True),
+            sa.Column(
+                "created_at",
+                sa.DateTime(timezone=True),
+                nullable=False,
+                server_default=sa.text("CURRENT_TIMESTAMP"),
+            ),
+            sa.Column(
+                "updated_at",
+                sa.DateTime(timezone=True),
+                nullable=False,
+                server_default=sa.text("CURRENT_TIMESTAMP"),
+            ),
+            sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
+        )
+
+    existing_indexes = {idx["name"] for idx in insp.get_indexes("outbox_events")} if insp.has_table("outbox_events") else set()
+    index_specs = [
+        ("ix_outbox_events_event_id", ["event_id"], True),
+        ("ix_outbox_events_event_type", ["event_type"], False),
+        ("ix_outbox_events_club_id", ["club_id"], False),
+        ("ix_outbox_events_user_id", ["user_id"], False),
+        ("ix_outbox_events_status", ["status"], False),
+        ("ix_outbox_events_status_next_attempt", ["status", "next_attempt_at"], False),
+        ("ix_outbox_events_delivered_at", ["delivered_at"], False),
+        ("ix_outbox_events_created_at", ["created_at"], False),
+    ]
+    for idx_name, cols, is_unique in index_specs:
+        if idx_name not in existing_indexes:
+            op.create_index(idx_name, "outbox_events", cols, unique=is_unique)
 
 
 def downgrade() -> None:

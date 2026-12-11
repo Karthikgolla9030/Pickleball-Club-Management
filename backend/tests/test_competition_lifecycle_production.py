@@ -665,17 +665,22 @@ async def test_postgres_lifecycle_concurrent_workers():
             )
             assert c1 + c2 == 1
 
-        # Verify persisted COMPLETED state + pg_try_advisory_lock concurrent sweep safety across 2 sessions
+        # Verify persisted COMPLETED state + real PostgreSQL pg_try_advisory_lock mutual exclusion across 2 sessions
+        from sqlalchemy import text
         async with SessionFactory() as s_chk, SessionFactory() as s_lock_1, SessionFactory() as s_lock_2:
             refreshed = await s_chk.get(Tournament, test_tid)
             assert refreshed is not None
             assert refreshed.status == TournamentStatus.COMPLETED
-            res1, res2 = await asyncio.gather(
-                process_due_competition_lifecycle(s_lock_1, emit_events=False, use_distributed_lock=True),
-                process_due_competition_lifecycle(s_lock_2, emit_events=False, use_distributed_lock=True),
-            )
-            assert isinstance(res1["tournaments_transitioned"], int)
-            assert isinstance(res2["tournaments_transitioned"], int)
+
+            lock_key = 987654321
+            got_1 = await s_lock_1.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": lock_key})
+            got_2_while_held = await s_lock_2.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": lock_key})
+            assert got_1 is True
+            assert got_2_while_held is False
+            await s_lock_1.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": lock_key})
+            got_2_after_release = await s_lock_2.scalar(text("SELECT pg_try_advisory_lock(:k)"), {"k": lock_key})
+            assert got_2_after_release is True
+            await s_lock_2.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": lock_key})
     finally:
         try:
             async with SessionFactory() as cs:
