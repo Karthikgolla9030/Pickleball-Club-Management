@@ -622,17 +622,68 @@ async def test_postgres_lifecycle_concurrent_workers():
     if not pg_url:
         pytest.skip("TEST_POSTGRES_URL not set; skipping live PostgreSQL lifecycle worker test")
 
+    from sqlalchemy import delete
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from app.core.config import normalize_async_database_url
+    from app.services.competition_lifecycle import reconcile_due_tournaments
 
-    engine = create_async_engine(pg_url, pool_pre_ping=True)
+    normalized_url = normalize_async_database_url(pg_url)
+    engine = create_async_engine(normalized_url, pool_pre_ping=True)
     SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
+    test_club_id = None
+    test_tid = None
     try:
+        # Seed isolated test club + expired registration_open tournament scoped to test_club_id
+        now = datetime.now(timezone.utc)
+        async with SessionFactory() as seed_s:
+            c = Club(name=f"PG Lifecycle Club {uuid4().hex[:6]}", slug=f"pg-lc-{uuid4().hex[:8]}", timezone="UTC", is_active=True)
+            seed_s.add(c)
+            await seed_s.flush()
+            t = Tournament(
+                club_id=c.id,
+                name="PG Overdue Lifecycle Tournament",
+                format=TournamentFormat.BRACKET,
+                visibility=TournamentVisibility.PUBLIC,
+                status=TournamentStatus.REGISTRATION_OPEN,
+                registration_open_at=now - timedelta(days=10),
+                registration_close_at=now - timedelta(days=5),
+                start_date=now - timedelta(days=3),
+                end_date=now - timedelta(days=1),
+                min_participants=4,
+                max_participants=8,
+            )
+            seed_s.add(t)
+            await seed_s.commit()
+            test_club_id = c.id
+            test_tid = t.id
+
+        # Concurrent PostgreSQL SKIP LOCKED sweep across two independent sessions
         async with SessionFactory() as s1, SessionFactory() as s2:
+            c1, c2 = await asyncio.gather(
+                reconcile_due_tournaments(s1, club_id=test_club_id, emit_events=False, skip_locked=True),
+                reconcile_due_tournaments(s2, club_id=test_club_id, emit_events=False, skip_locked=True),
+            )
+            assert c1 + c2 == 1
+
+        # Verify persisted COMPLETED state + pg_try_advisory_lock concurrent sweep safety across 2 sessions
+        async with SessionFactory() as s_chk, SessionFactory() as s_lock_1, SessionFactory() as s_lock_2:
+            refreshed = await s_chk.get(Tournament, test_tid)
+            assert refreshed is not None
+            assert refreshed.status == TournamentStatus.COMPLETED
             res1, res2 = await asyncio.gather(
-                process_due_competition_lifecycle(s1, emit_events=False, use_distributed_lock=True),
-                process_due_competition_lifecycle(s2, emit_events=False, use_distributed_lock=True),
+                process_due_competition_lifecycle(s_lock_1, emit_events=False, use_distributed_lock=True),
+                process_due_competition_lifecycle(s_lock_2, emit_events=False, use_distributed_lock=True),
             )
             assert isinstance(res1["tournaments_transitioned"], int)
             assert isinstance(res2["tournaments_transitioned"], int)
     finally:
+        try:
+            async with SessionFactory() as cs:
+                if test_tid is not None:
+                    await cs.execute(delete(Tournament).where(Tournament.id == test_tid))
+                if test_club_id is not None:
+                    await cs.execute(delete(Club).where(Club.id == test_club_id))
+                await cs.commit()
+        except Exception:
+            pass
         await engine.dispose()

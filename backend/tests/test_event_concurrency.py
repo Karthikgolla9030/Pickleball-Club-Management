@@ -228,17 +228,86 @@ async def test_postgresql_event_concurrency_if_configured():
     if not pg_url:
         pytest.skip("TEST_POSTGRES_URL not configured locally (PostgreSQL concurrency validated separately when URL provided)")
 
-    engine = create_async_engine(pg_url, echo=False)
+    from fastapi import HTTPException
+    from sqlalchemy import delete
+    from app.core.config import normalize_async_database_url
+    from app.models.notification import Notification
+    from app.models.outbox_event import OutboxEvent
+
+    normalized_url = normalize_async_database_url(pg_url)
+    engine = create_async_engine(normalized_url, echo=False, pool_pre_ping=True)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     session_factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
 
-    ev_id, players = await _seed_event_and_users(session_factory, capacity=1, user_count=2)
-
-    async def try_register(uid: uuid.UUID):
+    created_events: list[uuid.UUID] = []
+    created_clubs: list[uuid.UUID] = []
+    created_users: list[uuid.UUID] = []
+    try:
+        # Case 1: capacity = 1 with waitlist_if_full=True -> 1 registered, 1 waitlisted
+        ev_id, players = await _seed_event_and_users(session_factory, capacity=1, user_count=2)
+        created_events.append(ev_id)
+        created_users.extend(p.id for p in players)
         async with session_factory() as s:
-            return await EventService(s).register_player(event_id=ev_id, user_id=uid, waitlist_if_full=True)
+            ev_obj = await s.get(Event, ev_id)
+            if ev_obj:
+                created_clubs.append(ev_obj.club_id)
+                if ev_obj.created_by_user_id:
+                    created_users.append(ev_obj.created_by_user_id)
 
-    res_a, res_b = await asyncio.gather(try_register(players[0].id), try_register(players[1].id))
-    assert sorted([res_a.status.value, res_b.status.value]) == ["registered", "waitlisted"]
-    await engine.dispose()
+        async def try_register(target_ev: uuid.UUID, uid: uuid.UUID, *, waitlist_if_full: bool):
+            async with session_factory() as s:
+                return await EventService(s).register_player(
+                    event_id=target_ev, user_id=uid, waitlist_if_full=waitlist_if_full
+                )
+
+        res_a, res_b = await asyncio.gather(
+            try_register(ev_id, players[0].id, waitlist_if_full=True),
+            try_register(ev_id, players[1].id, waitlist_if_full=True),
+        )
+        assert sorted([res_a.status.value, res_b.status.value]) == ["registered", "waitlisted"]
+
+        # Case 2: capacity = 1 with waitlist_if_full=False -> 1 succeeds, 1 fails with 409 Conflict
+        ev2_id, players2 = await _seed_event_and_users(session_factory, capacity=1, user_count=2)
+        created_events.append(ev2_id)
+        created_users.extend(p.id for p in players2)
+        async with session_factory() as s:
+            ev2_obj = await s.get(Event, ev2_id)
+            if ev2_obj:
+                created_clubs.append(ev2_obj.club_id)
+                if ev2_obj.created_by_user_id:
+                    created_users.append(ev2_obj.created_by_user_id)
+
+        r1, r2 = await asyncio.gather(
+            try_register(ev2_id, players2[0].id, waitlist_if_full=False),
+            try_register(ev2_id, players2[1].id, waitlist_if_full=False),
+            return_exceptions=True,
+        )
+        outcomes = [r1, r2]
+        successes = [o for o in outcomes if not isinstance(o, Exception)]
+        conflicts = [o for o in outcomes if isinstance(o, HTTPException) and o.status_code == 409]
+        assert len(successes) == 1, f"Expected 1 success, got {outcomes}"
+        assert len(conflicts) == 1, f"Expected 1 409 Conflict, got {outcomes}"
+
+        async with session_factory() as vs:
+            rows = (await vs.execute(select(EventRegistration).where(EventRegistration.event_id == ev2_id))).scalars().all()
+            assert len([r for r in rows if r.status == EventRegistrationStatus.REGISTERED]) == 1
+    finally:
+        # Clean up only synthetic rows created by this test run
+        try:
+            async with session_factory() as cs:
+                if created_events:
+                    await cs.execute(delete(OutboxEvent).where(OutboxEvent.aggregate_id.in_([str(x) for x in created_events])))
+                    await cs.execute(delete(EventRegistration).where(EventRegistration.event_id.in_(created_events)))
+                    await cs.execute(delete(Event).where(Event.id.in_(created_events)))
+                if created_clubs:
+                    await cs.execute(delete(Notification).where(Notification.club_id.in_(created_clubs)))
+                    await cs.execute(delete(ClubMembership).where(ClubMembership.club_id.in_(created_clubs)))
+                    await cs.execute(delete(Club).where(Club.id.in_(created_clubs)))
+                if created_users:
+                    await cs.execute(delete(Notification).where(Notification.user_id.in_(created_users)))
+                    await cs.execute(delete(User).where(User.id.in_(created_users)))
+                await cs.commit()
+        except Exception:
+            pass
+        await engine.dispose()

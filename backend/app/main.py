@@ -474,11 +474,29 @@ def create_app() -> FastAPI:
     @app.get("/api/v1/health", tags=["Health"], include_in_schema=True)
     async def health_check():
         db_status = "ok"
+        alembic_revision: str | None = None
+        outbox_table_present: bool = False
         try:
-            from sqlalchemy import text
+            from sqlalchemy import inspect as sa_inspect, text
             from app.core.database import AsyncSessionLocal
             async with AsyncSessionLocal() as session:
                 await session.execute(text("SELECT 1"))
+                try:
+                    def _inspect_schema(sync_conn):
+                        insp = sa_inspect(sync_conn)
+                        has_alembic = insp.has_table("alembic_version")
+                        has_outbox = insp.has_table("outbox_events")
+                        return has_alembic, has_outbox
+
+                    conn = await session.connection()
+                    has_alembic, has_outbox = await conn.run_sync(_inspect_schema)
+                    outbox_table_present = bool(has_outbox)
+                    if has_alembic:
+                        rev = await session.scalar(text("SELECT version_num FROM alembic_version LIMIT 1"))
+                        if rev:
+                            alembic_revision = str(rev)
+                except Exception:
+                    pass
         except Exception as e:
             logging.getLogger(__name__).error("Database health check failed: %s", type(e).__name__)
             db_status = "unavailable"
@@ -497,6 +515,8 @@ def create_app() -> FastAPI:
             "version": current_settings.APP_VERSION,
             "commit": os.getenv("RENDER_GIT_COMMIT", "local"),
             "database": db_status,
+            "alembic_revision": alembic_revision,
+            "outbox_table_present": outbox_table_present,
             "redis": redis_status,
             "redis_details": redis_health,
             "realtime_mode": "redis_pubsub" if redis_status == "ok" else "single_worker_degraded",

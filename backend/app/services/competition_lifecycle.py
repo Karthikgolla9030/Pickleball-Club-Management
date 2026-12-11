@@ -772,29 +772,30 @@ async def reconcile_due_tournaments(
             "teams_count": t_counts.teams_count,
             "confirmed_players_count": t_counts.confirmed_players_count,
         }
-        from app.core.events import enqueue_outbox_event
-        milestone_evt = _tournament_lifecycle_event_type(target_status)
-        if milestone_evt != EventType.TOURNAMENT_UPDATED:
+        if emit_events:
+            from app.core.events import enqueue_outbox_event
+            milestone_evt = _tournament_lifecycle_event_type(target_status)
+            if milestone_evt != EventType.TOURNAMENT_UPDATED:
+                pending_outbox_ids.append(
+                    await enqueue_outbox_event(
+                        db,
+                        event_type=milestone_evt,
+                        data=event_payload,
+                        club_id=t.club_id,
+                        aggregate_type="tournament",
+                        aggregate_id=t.id,
+                    )
+                )
             pending_outbox_ids.append(
                 await enqueue_outbox_event(
                     db,
-                    event_type=milestone_evt,
+                    event_type=EventType.TOURNAMENT_UPDATED,
                     data=event_payload,
                     club_id=t.club_id,
                     aggregate_type="tournament",
                     aggregate_id=t.id,
                 )
             )
-        pending_outbox_ids.append(
-            await enqueue_outbox_event(
-                db,
-                event_type=EventType.TOURNAMENT_UPDATED,
-                data=event_payload,
-                club_id=t.club_id,
-                aggregate_type="tournament",
-                aggregate_id=t.id,
-            )
-        )
 
     if transitioned == 0:
         return 0
@@ -943,29 +944,30 @@ async def reconcile_due_leagues(
             "is_finalized": lc.is_finalized,
             "teams_count": teams_by_lid.get(lg.id, 0),
         })
-        from app.core.events import enqueue_outbox_event
-        milestone_evt = _league_lifecycle_event_type(target_status)
-        if milestone_evt != EventType.LEAGUE_UPDATED:
+        if emit_events:
+            from app.core.events import enqueue_outbox_event
+            milestone_evt = _league_lifecycle_event_type(target_status)
+            if milestone_evt != EventType.LEAGUE_UPDATED:
+                pending_outbox_ids.append(
+                    await enqueue_outbox_event(
+                        db,
+                        event_type=milestone_evt,
+                        data=event_payload,
+                        club_id=lg.club_id,
+                        aggregate_type="league",
+                        aggregate_id=lg.id,
+                    )
+                )
             pending_outbox_ids.append(
                 await enqueue_outbox_event(
                     db,
-                    event_type=milestone_evt,
+                    event_type=EventType.LEAGUE_UPDATED,
                     data=event_payload,
                     club_id=lg.club_id,
                     aggregate_type="league",
                     aggregate_id=lg.id,
                 )
             )
-        pending_outbox_ids.append(
-            await enqueue_outbox_event(
-                db,
-                event_type=EventType.LEAGUE_UPDATED,
-                data=event_payload,
-                club_id=lg.club_id,
-                aggregate_type="league",
-                aggregate_id=lg.id,
-            )
-        )
 
     if transitioned == 0:
         return 0

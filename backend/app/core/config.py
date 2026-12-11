@@ -8,6 +8,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Union
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,41 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.branding import PRODUCT_API_NAME
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+def normalize_async_database_url(url: str) -> str:
+    """
+    Normalize PostgreSQL URLs (including Neon `?sslmode=require&channel_binding=require`)
+    so SQLAlchemy `asyncpg` engines connect cleanly without invalid libpq kwargs.
+    """
+    v = (url or "").strip()
+    if not v or "sqlite" in v.lower():
+        return v
+    if v.startswith("postgres://"):
+        v = "postgresql+asyncpg://" + v[len("postgres://"):]
+    elif v.startswith("postgresql://") and not v.startswith("postgresql+"):
+        v = "postgresql+asyncpg://" + v[len("postgresql://"):]
+
+    if "postgresql+asyncpg://" in v and "?" in v:
+        parts = urlsplit(v)
+        cleaned_qs: list[tuple[str, str]] = []
+        has_ssl = False
+        for k, val in parse_qsl(parts.query, keep_blank_values=True):
+            kl = k.lower()
+            if kl == "channel_binding":
+                continue
+            if kl == "sslmode":
+                mapped = "require" if val.lower() in ("require", "verify-ca", "verify-full") else val
+                cleaned_qs.append(("ssl", mapped))
+                has_ssl = True
+            else:
+                if kl == "ssl":
+                    has_ssl = True
+                cleaned_qs.append((k, val))
+        if not has_ssl and "neon.tech" in (parts.hostname or "").lower():
+            cleaned_qs.append(("ssl", "require"))
+        v = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(cleaned_qs), parts.fragment))
+    return v
 
 
 class Settings(BaseSettings):
@@ -52,11 +88,7 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_database_url(cls, v: Any) -> str:
         if isinstance(v, str):
-            v = v.strip()
-            if v.startswith("postgres://"):
-                v = "postgresql+asyncpg://" + v[len("postgres://"):]
-            elif v.startswith("postgresql://") and not v.startswith("postgresql+"):
-                v = "postgresql+asyncpg://" + v[len("postgresql://"):]
+            return normalize_async_database_url(v)
         return v
 
     # ─── CORS ───────────────────────────────────────────────────

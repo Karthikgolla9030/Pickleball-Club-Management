@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 # ─── Import ALL models so Alembic can detect them ────────────────────────────
 # This is the canonical import location — all models must be imported here.
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_async_database_url
 from app.core.database import Base
 import app.models  # noqa: F401 — registers all models with Base.metadata
 
@@ -23,12 +23,7 @@ config = context.config
 
 database_url = os.environ.get("DATABASE_URL") or get_settings().DATABASE_URL
 if database_url:
-    database_url = database_url.strip()
-    if database_url.startswith("postgres://"):
-        database_url = "postgresql+asyncpg://" + database_url[len("postgres://"):]
-    elif database_url.startswith("postgresql://") and not database_url.startswith("postgresql+"):
-        database_url = "postgresql+asyncpg://" + database_url[len("postgresql://"):]
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.set_main_option("sqlalchemy.url", normalize_async_database_url(database_url))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
