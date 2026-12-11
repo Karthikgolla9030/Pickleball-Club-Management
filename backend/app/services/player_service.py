@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+import logging
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -473,8 +474,12 @@ class PlayerService:
                 await self.db.commit()
                 await self.db.refresh(user)
                 await self.db.refresh(updated)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Upcoming activities reconciliation skipped: %s", exc)
+                try:
+                    await self.db.rollback()
+                except Exception:
+                    pass
 
         resp = self._build_profile_response(updated, user)
 
@@ -1238,8 +1243,12 @@ class PlayerService:
                     await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
                 if norm_type in ("all", "league", "leagues"):
                     await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Upcoming activities reconciliation skipped: %s", exc)
+                try:
+                    await self.db.rollback()
+                except Exception:
+                    pass
 
         # ─── 2. TOURNAMENTS ──────────────────────────────────────────────────
         if norm_type in ("all", "tournament", "tournaments"):

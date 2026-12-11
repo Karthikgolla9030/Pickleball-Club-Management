@@ -503,6 +503,10 @@ class TournamentService:
             await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
         except Exception as exc:
             logger.warning("Club tournament reconciliation skipped for %s: %s", club_id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
         tournaments = await self.tournament_repo.list_by_club(
             club_id=club_id, status=status_filter
         )
@@ -1745,6 +1749,10 @@ class TournamentService:
             await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
         except Exception as exc:
             logger.warning("Public tournament reconciliation skipped: %s", exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
 
         tournaments = await self.tournament_repo.list_public_discoverable(
             club_id=club_id,

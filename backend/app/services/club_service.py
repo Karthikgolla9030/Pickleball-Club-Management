@@ -808,7 +808,13 @@ class ClubService:
             )
             await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
             await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
-        except Exception:
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Club dashboard competition reconciliation skipped for %s: %s", club_id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
             compute_tournament_lifecycle = None  # type: ignore[assignment]
             compute_league_lifecycle = None  # type: ignore[assignment]
 

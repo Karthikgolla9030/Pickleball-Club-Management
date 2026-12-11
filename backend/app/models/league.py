@@ -309,23 +309,6 @@ class LeagueWeek(Base):
         DateTime(timezone=True),
         nullable=True,
     )
-    is_postponed: Mapped[bool] = mapped_column(
-        Boolean,
-        default=False,
-        server_default="false",
-        nullable=False,
-    )
-    postponed_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    postponed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
-    registration_closed_manually: Mapped[bool] = mapped_column(
-        Boolean,
-        default=False,
-        server_default="false",
-        nullable=False,
-    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

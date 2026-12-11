@@ -7,6 +7,7 @@ team management, scheduling, scoring, standings, snapshots, and playoff executio
 from __future__ import annotations
 
 from decimal import Decimal
+import logging
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any
@@ -492,8 +493,12 @@ class LeagueService:
     ) -> LeagueResponse:
         try:
             await reconcile_due_leagues(self.db, league_ids=[league_id], emit_events=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("League reconciliation skipped for %s: %s", league_id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
         league = await self.league_repo.get_league(league_id, club_id=club_id)
         if not league:
             raise HTTPException(
@@ -583,8 +588,12 @@ class LeagueService:
     async def list_club_leagues(self, club_id: uuid.UUID) -> list[LeagueResponse]:
         try:
             await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Club league reconciliation skipped for %s: %s", club_id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
         leagues = await self.league_repo.list_leagues_by_club(club_id)
         l_ids = [l.id for l in leagues]
         counts = await self.league_repo.get_team_counts_for_leagues(l_ids)
@@ -635,8 +644,12 @@ class LeagueService:
 
         try:
             await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Club league reconciliation skipped for %s: %s", club_id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
 
         leagues = await self.league_repo.list_public_leagues(
             club_id=club_id,

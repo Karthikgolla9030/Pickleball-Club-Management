@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
@@ -519,8 +520,12 @@ class AnalyticsService:
             )
             await reconcile_due_tournaments(self.db, club_id=club_id, emit_events=True)
             await reconcile_due_leagues(self.db, club_id=club_id, emit_events=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Competition analytics reconciliation skipped for %s: %s", club_id, exc)
+            try:
+                await self.db.rollback()
+            except Exception:
+                pass
 
         # Tournaments
         t_map: dict[Any, int] = {}
