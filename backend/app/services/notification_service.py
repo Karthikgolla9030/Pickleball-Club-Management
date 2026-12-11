@@ -75,6 +75,7 @@ class NotificationService:
         data: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
         mandatory: bool = False,
+        dispatch_ws: bool = True,
     ) -> Notification | None:
         """
         Create a persistent notification and broadcast via WebSocket.
@@ -134,37 +135,56 @@ class NotificationService:
         self.db.add(notification)
         await self.db.flush()
 
-        # Real-time WebSocket delivery
-        payload = {
+        if dispatch_ws:
+            await self.push_notification_ws(notification)
+
+        logger.info(
+            "Created notification %s for user %s: '%s' (ws_dispatched=%s)",
+            notification.id,
+            user_id,
+            title,
+            dispatch_ws,
+        )
+        return notification
+
+    @staticmethod
+    def build_ws_payload(notification: Notification) -> dict[str, Any]:
+        """Serialize a persisted Notification into its user-private WebSocket payload."""
+        data_dict = dict(notification.data or {})
+        return {
             "id": str(notification.id),
-            "user_id": str(user_id),
-            "club_id": str(club_id) if club_id else None,
-            "category": category,
-            "title": title,
-            "message": message,
-            "is_read": False,
-            "read_at": None,
+            "user_id": str(notification.user_id),
+            "club_id": str(notification.club_id) if notification.club_id else None,
+            "category": notification.category,
+            "title": notification.title,
+            "message": notification.message,
+            "is_read": bool(notification.is_read),
+            "read_at": notification.read_at.isoformat() if notification.read_at else None,
             "data": data_dict,
             "resource_type": data_dict.get("resource_type"),
             "resource_id": data_dict.get("resource_id"),
             "action_url": data_dict.get("action_url"),
-            "created_at": notification.created_at.isoformat(),
+            "created_at": notification.created_at.isoformat() if notification.created_at else None,
         }
-        # Deliver personal notification strictly to recipient user_id (never broadcast to club channel)
+
+    @classmethod
+    async def push_notification_ws(cls, notification: Notification | None) -> None:
+        """Dispatch a committed notification strictly to its intended recipient user_id."""
+        if notification is None:
+            return
         await dispatch_event(
             event_type=EventType.NOTIFICATION_CREATED,
-            data=payload,
-            user_id=user_id,
+            data=cls.build_ws_payload(notification),
+            user_id=notification.user_id,
             club_id=None,
         )
 
-        logger.info(
-            "Created and pushed notification %s to user %s: '%s'",
-            notification.id,
-            user_id,
-            title,
-        )
-        return notification
+    @classmethod
+    async def push_notifications_ws(cls, notifications: list[Notification | None]) -> None:
+        """Dispatch a batch of committed notifications via Redis/WebSocket."""
+        for notif in notifications:
+            if notif is not None:
+                await cls.push_notification_ws(notif)
 
     async def notify_club_staff(
         self,
@@ -174,6 +194,7 @@ class NotificationService:
         category: str = "general",
         data: dict[str, Any] | None = None,
         mandatory: bool = False,
+        dispatch_ws: bool = True,
     ) -> list[Notification]:
         """Notify active *staff* members of a club (owner/manager roles only).
 
@@ -205,6 +226,7 @@ class NotificationService:
                 club_id=club_id,
                 data=data,
                 mandatory=mandatory,
+                dispatch_ws=dispatch_ws,
             )
             if n:
                 created.append(n)

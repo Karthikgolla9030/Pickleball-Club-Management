@@ -639,26 +639,29 @@ class BookingService:
         try:
             start_time_str = booking.start_at.strftime("%d %b at %H:%M")
             notif_svc = NotificationService(self.db)
-            await notif_svc.create_notification(
+            p_notif = await notif_svc.create_notification(
                 user_id=user_id,
                 club_id=club_id,
                 category="booking",
                 title="Court Booking Confirmed",
                 message=f"Your reservation for {court_name} on {start_time_str} is confirmed.",
                 data={"booking_id": str(booking.id)},
+                dispatch_ws=False,
             )
             player_user = (
                 await self.db.execute(select(User).where(User.id == user_id))
             ).scalar_one_or_none()
             player_name = (player_user.full_name if player_user else None) or "Player"
-            await notif_svc.notify_club_staff(
+            staff_notifs = await notif_svc.notify_club_staff(
                 club_id=club_id,
                 category="booking",
                 title="New Court Booking",
                 message=f"{court_name} reserved for {start_time_str} by {player_name}.",
                 data={"booking_id": str(booking.id), "court_id": str(booking.court_id)},
+                dispatch_ws=False,
             )
             await self.db.commit()
+            await NotificationService.push_notifications_ws([p_notif, *staff_notifs])
         except Exception:
             pass
 
@@ -865,15 +868,17 @@ class BookingService:
         if target_user_id:
             try:
                 start_time_str = booking.start_at.strftime("%b %d at %I:%M %p")
-                await NotificationService(self.db).create_notification(
+                p_notif = await NotificationService(self.db).create_notification(
                     user_id=target_user_id,
                     club_id=club_id,
                     category="booking",
                     title="Court Reserved by Club Staff",
                     message=f"Club staff reserved {court_name} for you on {start_time_str}.",
                     data={"booking_id": str(booking.id)},
+                    dispatch_ws=False,
                 )
                 await self.db.commit()
+                await NotificationService.push_notification_ws(p_notif)
             except Exception:
                 pass
 
@@ -1099,22 +1104,25 @@ class BookingService:
 
             start_time_str = updated_start_at.strftime("%d %b at %H:%M")
             notif_svc = NotificationService(self.db)
-            await notif_svc.create_notification(
+            p_notif = await notif_svc.create_notification(
                 user_id=user_id,
                 club_id=updated_club_id,
                 category="booking",
                 title="Booking Cancelled",
                 message=f"Your booking for {court_name} on {start_time_str} has been cancelled.",
                 data={"booking_id": str(updated_id)},
+                dispatch_ws=False,
             )
-            await notif_svc.notify_club_staff(
+            staff_notifs = await notif_svc.notify_club_staff(
                 club_id=updated_club_id,
                 category="booking",
                 title="Booking Cancelled",
                 message=f"Booking for {court_name} on {start_time_str} has been cancelled.",
                 data={"booking_id": str(updated_id)},
+                dispatch_ws=False,
             )
             await self.db.commit()
+            await NotificationService.push_notifications_ws([p_notif, *staff_notifs])
         except Exception:
             pass
 
@@ -1235,15 +1243,17 @@ class BookingService:
             if target_player_id:
                 start_time_str = updated_start_at.strftime("%b %d at %I:%M %p")
                 reason_msg = f" Reason: {payload.cancellation_reason}" if payload.cancellation_reason else ""
-                await NotificationService(self.db).create_notification(
+                p_notif = await NotificationService(self.db).create_notification(
                     user_id=target_player_id,
                     club_id=club_id,
                     category="booking",
                     title="Booking Cancelled by Club",
                     message=f"Your reservation for {court_name} on {start_time_str} was cancelled by club staff.{reason_msg}",
                     data={"booking_id": str(updated_id)},
+                    dispatch_ws=False,
                 )
                 await self.db.commit()
+                await NotificationService.push_notification_ws(p_notif)
         except Exception:
             pass
 

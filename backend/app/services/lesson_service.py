@@ -480,13 +480,13 @@ class LessonService:
             status=LessonStatus.DRAFT,
         )
         resp = await self._to_lesson_detail_response(lesson)
+        await self.db.commit()
         try:
             await dispatch_event(
                 event_type=EventType.LESSON_UPDATED,
                 data={"lesson_id": str(lesson.id), "title": lesson.title, "status": lesson.status.value},
                 club_id=club_id,
             )
-            await self.db.commit()
         except Exception:
             pass
         return resp
@@ -642,6 +642,7 @@ class LessonService:
 
         lesson = await self.lesson_repo.update(lesson)
         resp = await self._to_lesson_detail_response(lesson)
+        await self.db.commit()
         try:
             await dispatch_event(
                 event_type=EventType.LESSON_UPDATED,
@@ -753,6 +754,27 @@ class LessonService:
         lesson = await self.lesson_repo.update(lesson)
         resp = await self._to_lesson_detail_response(lesson)
 
+        pending_notifications = []
+        if target_status == LessonStatus.CANCELLED:
+            try:
+                notif_service = NotificationService(self.db)
+                for reg in active_regs:
+                    notif = await notif_service.create_notification(
+                        user_id=reg.user_id,
+                        club_id=club_id,
+                        category="lesson",
+                        title="Lesson Cancelled",
+                        message=f"Lesson '{lesson.title}' has been cancelled by the club.",
+                        data={"lesson_id": str(lesson.id)},
+                        dispatch_ws=False,
+                    )
+                    if notif is not None:
+                        pending_notifications.append(notif)
+            except Exception:
+                pass
+
+        await self.db.commit()
+
         try:
             if target_status == LessonStatus.PUBLISHED:
                 await dispatch_event(
@@ -766,23 +788,13 @@ class LessonService:
                     data={"lesson_id": str(lesson.id), "title": lesson.title},
                     club_id=club_id,
                 )
-                notif_service = NotificationService(self.db)
-                for reg in active_regs:
-                    await notif_service.create_notification(
-                        user_id=reg.user_id,
-                        club_id=club_id,
-                        category="lesson",
-                        title="Lesson Cancelled",
-                        message=f"Lesson '{lesson.title}' has been cancelled by the club.",
-                        data={"lesson_id": str(lesson.id)},
-                    )
+                await NotificationService.push_notifications_ws(pending_notifications)
             else:
                 await dispatch_event(
                     event_type=EventType.LESSON_UPDATED,
                     data={"lesson_id": str(lesson.id), "title": lesson.title, "status": lesson.status.value},
                     club_id=club_id,
                 )
-            await self.db.commit()
         except Exception:
             pass
 
@@ -981,6 +993,35 @@ class LessonService:
 
         resp = self._to_registration_response(registration, lesson=lesson, payment=pmt)
 
+        pending_notifications = []
+        try:
+            start_str = lesson.start_at.strftime("%b %d at %I:%M %p") if lesson.start_at else ""
+            notif_svc = NotificationService(self.db)
+            p_notif = await notif_svc.create_notification(
+                user_id=user_id,
+                club_id=lesson.club_id,
+                category="lesson",
+                title="Lesson Registration Confirmed",
+                message=f"You are registered for '{lesson.title}' on {start_str}.",
+                data={"lesson_id": str(lesson.id)},
+                dispatch_ws=False,
+            )
+            staff_notifs = await notif_svc.notify_club_staff(
+                club_id=lesson.club_id,
+                category="lesson",
+                title="Lesson Reminder",
+                message=f"Lesson '{lesson.title}' has a new enrollment for {start_str}.",
+                data={"lesson_id": str(lesson.id), "user_id": str(user_id)},
+                dispatch_ws=False,
+            )
+            if p_notif is not None:
+                pending_notifications.append(p_notif)
+            pending_notifications.extend(staff_notifs)
+        except Exception:
+            pass
+
+        await self.db.commit()
+
         try:
             active_count = await self.registration_repo.count_active_by_lesson(lesson_id)
             await dispatch_event(
@@ -1012,24 +1053,7 @@ class LessonService:
                     club_id=lesson.club_id,
                     user_id=user_id,
                 )
-            start_str = lesson.start_at.strftime("%b %d at %I:%M %p") if lesson.start_at else ""
-            notif_svc = NotificationService(self.db)
-            await notif_svc.create_notification(
-                user_id=user_id,
-                club_id=lesson.club_id,
-                category="lesson",
-                title="Lesson Registration Confirmed",
-                message=f"You are registered for '{lesson.title}' on {start_str}.",
-                data={"lesson_id": str(lesson.id)},
-            )
-            await notif_svc.notify_club_staff(
-                club_id=lesson.club_id,
-                category="lesson",
-                title="Lesson Reminder",
-                message=f"Lesson '{lesson.title}' has a new enrollment for {start_str}.",
-                data={"lesson_id": str(lesson.id), "user_id": str(user_id)},
-            )
-            await self.db.commit()
+            await NotificationService.push_notifications_ws(pending_notifications)
         except Exception:
             pass
 
@@ -1104,9 +1128,25 @@ class LessonService:
 
         resp = self._to_registration_response(registration, lesson=lesson, payment=pmt)
 
+        target_user = registration.user_id
+        pending_notif = None
+        try:
+            pending_notif = await NotificationService(self.db).create_notification(
+                user_id=target_user,
+                club_id=lesson.club_id,
+                category="lesson",
+                title="Lesson Registration Cancelled",
+                message=f"Your enrollment for '{lesson.title}' was cancelled.",
+                data={"lesson_id": str(lesson.id)},
+                dispatch_ws=False,
+            )
+        except Exception:
+            pass
+
+        await self.db.commit()
+
         try:
             active_count = await self.registration_repo.count_active_by_lesson(lesson_id)
-            target_user = registration.user_id
             await dispatch_event(
                 event_type=EventType.LESSON_REGISTRATION_CANCELLED,
                 data={
@@ -1133,15 +1173,7 @@ class LessonService:
                     club_id=lesson.club_id,
                     user_id=target_user,
                 )
-            await NotificationService(self.db).create_notification(
-                user_id=target_user,
-                club_id=lesson.club_id,
-                category="lesson",
-                title="Lesson Registration Cancelled",
-                message=f"Your enrollment for '{lesson.title}' was cancelled.",
-                data={"lesson_id": str(lesson.id)},
-            )
-            await self.db.commit()
+            await NotificationService.push_notification_ws(pending_notif)
         except Exception:
             pass
 
@@ -1203,6 +1235,7 @@ class LessonService:
         except Exception:
             pass
         resp = self._to_registration_response(registration, lesson=lesson, payment=pmt)
+        await self.db.commit()
         try:
             active_count = await self.registration_repo.count_active_by_lesson(lesson_id)
             await dispatch_event(
@@ -1217,7 +1250,6 @@ class LessonService:
                 club_id=club_id,
                 user_id=registration.user_id,
             )
-            await self.db.commit()
         except Exception:
             pass
         return resp

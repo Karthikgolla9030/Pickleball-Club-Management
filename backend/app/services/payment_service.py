@@ -670,6 +670,7 @@ class PaymentService:
                 transaction_type=meta.get("policy_transaction_type") or payment.purpose.value,
             )
 
+        pending_notif = None
         try:
             from app.services.notification_service import NotificationService
             notif_svc = NotificationService(self.db)
@@ -678,26 +679,28 @@ class PaymentService:
                 sub_status = (membership_info or {}).get("status", "active")
                 if sub_status == "scheduled":
                     start_str = (membership_info or {}).get("start_date") or ""
-                    await notif_svc.create_notification(
+                    pending_notif = await notif_svc.create_notification(
                         user_id=payment.player_id,
                         club_id=club_id,
                         category="membership",
                         title="Payment Succeeded — Membership Scheduled",
                         message=f"Payment for '{plan_name}' was received. Your subscription is scheduled to activate on {start_str}.",
                         data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
+                        dispatch_ws=False,
                     )
                 else:
-                    await notif_svc.create_notification(
+                    pending_notif = await notif_svc.create_notification(
                         user_id=payment.player_id,
                         club_id=club_id,
                         category="membership",
                         title="Payment Succeeded — Membership Active",
                         message=f"Payment for '{plan_name}' was received. Your subscription is now active!",
                         data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
+                        dispatch_ws=False,
                     )
             else:
                 curr_str = payment.currency.value if hasattr(payment.currency, "value") else str(payment.currency)
-                await notif_svc.create_notification(
+                pending_notif = await notif_svc.create_notification(
                     user_id=payment.player_id,
                     club_id=club_id,
                     category="payment",
@@ -710,6 +713,7 @@ class PaymentService:
                         "idempotency_key": f"payment_succeeded_{payment.id}",
                     },
                     mandatory=True,
+                    dispatch_ws=False,
                 )
         except Exception:
             pass
@@ -719,6 +723,7 @@ class PaymentService:
         # Dispatch real-time WebSocket events strictly AFTER commit so clients never read stale DB state
         try:
             from app.core.events import EventType, dispatch_event
+            from app.services.notification_service import NotificationService
             if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
                 await dispatch_event(
                     event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
@@ -746,6 +751,7 @@ class PaymentService:
                 club_id=club_id,
                 user_id=payment.player_id,
             )
+            await NotificationService.push_notification_ws(pending_notif)
         except Exception:
             pass
 
@@ -795,11 +801,12 @@ class PaymentService:
 
         await self.db.flush()
 
+        pending_fail_notif = None
         try:
             from app.services.notification_service import NotificationService
             notif_svc = NotificationService(self.db)
             curr_str = payment.currency.value if hasattr(payment.currency, "value") else str(payment.currency)
-            await notif_svc.create_notification(
+            pending_fail_notif = await notif_svc.create_notification(
                 user_id=payment.player_id,
                 club_id=club_id,
                 category="payment",
@@ -812,6 +819,7 @@ class PaymentService:
                     "idempotency_key": f"payment_failed_{payment.id}",
                 },
                 mandatory=True,
+                dispatch_ws=False,
             )
         except Exception:
             pass
@@ -820,6 +828,7 @@ class PaymentService:
 
         try:
             from app.core.events import EventType, dispatch_event
+            from app.services.notification_service import NotificationService
             if payment.subscription_id:
                 await dispatch_event(
                     event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
@@ -843,6 +852,7 @@ class PaymentService:
                 club_id=club_id,
                 user_id=payment.player_id,
             )
+            await NotificationService.push_notification_ws(pending_fail_notif)
         except Exception:
             pass
 
@@ -1012,10 +1022,11 @@ class PaymentService:
         )
         await self.db.flush()
 
+        pending_refund_notif = None
         try:
             from app.services.notification_service import NotificationService
             notif_svc = NotificationService(self.db)
-            await notif_svc.create_notification(
+            pending_refund_notif = await notif_svc.create_notification(
                 user_id=payment.player_id,
                 club_id=club_id,
                 category="payment",
@@ -1026,6 +1037,7 @@ class PaymentService:
                     "refund_amount": float(refund_amt),
                     "reason": refund_reason,
                 },
+                dispatch_ws=False,
             )
         except Exception:
             pass
@@ -1034,6 +1046,7 @@ class PaymentService:
 
         try:
             from app.core.events import dispatch_event
+            from app.services.notification_service import NotificationService
             await dispatch_event(
                 event_type="payment.refunded",
                 data={
@@ -1046,6 +1059,7 @@ class PaymentService:
                 club_id=club_id,
                 user_id=payment.player_id,
             )
+            await NotificationService.push_notification_ws(pending_refund_notif)
         except Exception:
             pass
 
@@ -3536,7 +3550,7 @@ class PaymentService:
                     if payment.purpose == PaymentPurpose.MEMBERSHIP
                     else f"Your reservation (Ref: {payment.reference}) is recorded. Payment of {payment.currency} {payment.amount} is pending collection."
                 )
-            await notif_svc.create_notification(
+            pending_checkout_notif = await notif_svc.create_notification(
                 user_id=payment.player_id,
                 club_id=payment.club_id,
                 category="payment",
@@ -3549,15 +3563,18 @@ class PaymentService:
                     "amount": float(payment.amount),
                 },
                 mandatory=True,
+                dispatch_ws=False,
             )
         except Exception:
-            pass
+            pending_checkout_notif = None
 
         await self.db.commit()
 
         # ─── Dispatch real-time WebSocket events after DB commit ─────────────────
         try:
             from app.core.events import EventType, dispatch_event
+            from app.services.notification_service import NotificationService
+            await NotificationService.push_notification_ws(pending_checkout_notif)
 
             purpose_val = payment.purpose.value if hasattr(payment.purpose, "value") else str(payment.purpose)
             club_id_str = str(payment.club_id) if payment.club_id else None

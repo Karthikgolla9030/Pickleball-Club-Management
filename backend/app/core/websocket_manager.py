@@ -235,14 +235,18 @@ class WebSocketManager:
         dead_sockets: list[WebSocket] = []
         sent_count = 0
 
-        for ws in deliverable:
+        async def _send_one(ws: WebSocket) -> bool:
             try:
-                await ws.send_text(message_str)
-                sent_count += 1
+                await asyncio.wait_for(ws.send_text(message_str), timeout=5.0)
+                return True
             except Exception as exc:
                 uid = self._socket_user.get(ws, "unknown")
                 logger.warning("Failed sending event to socket for user %s: %s", uid, type(exc).__name__)
                 dead_sockets.append(ws)
+                return False
+
+        results = await asyncio.gather(*(_send_one(ws) for ws in deliverable))
+        sent_count = sum(1 for ok in results if ok)
 
         for ws in dead_sockets:
             await self.disconnect(ws)
@@ -394,6 +398,25 @@ class WebSocketManager:
 
     def is_user_connected(self, user_id: str | UUID) -> bool:
         return str(user_id) in self._user_connections
+
+    async def shutdown(self) -> None:
+        """Close all active WebSocket connections and clear channel subscriptions cleanly."""
+        async with self._lock:
+            sockets = list(self._socket_user.keys())
+            self._user_connections.clear()
+            self._club_connections.clear()
+            self._socket_clubs.clear()
+            self._socket_user.clear()
+            self._socket_seen_events.clear()
+
+        for ws in sockets:
+            try:
+                await asyncio.wait_for(
+                    ws.close(code=1001, reason="Server shutting down"),
+                    timeout=2.0,
+                )
+            except Exception:
+                pass
 
 
 # Global singleton instance

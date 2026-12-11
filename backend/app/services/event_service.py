@@ -261,6 +261,7 @@ class EventService:
 
         event = await self.event_repo.update(event)
         resp = await self._to_event_detail_response(event)
+        await self.db.commit()
         try:
             await dispatch_event(
                 event_type=WSEventType.EVENT_UPDATED,
@@ -324,6 +325,45 @@ class EventService:
         event = await self.event_repo.update(event)
         resp = await self._to_event_detail_response(event)
 
+        pending_notifications = []
+        if target_status == EventStatus.CANCELLED:
+            from sqlalchemy import select
+            from app.models.payment import Payment, PaymentStatus
+            now_dt = datetime.now(timezone.utc)
+            stmt = select(Payment).where(
+                Payment.event_id == event_id,
+                Payment.status == PaymentStatus.SUCCEEDED,
+            )
+            event_pmts = (await self.db.execute(stmt)).scalars().all()
+            for pmt in event_pmts:
+                pmt.status = PaymentStatus.REFUNDED
+                pmt.refunded_amount = pmt.amount
+                pmt.refund_reason = "Event cancelled by club"
+                pmt.refunded_at = now_dt
+                pmt.updated_at = now_dt
+            await self.db.flush()
+
+            try:
+                regs = await self.event_repo.list_registrations_for_event(event_id)
+                notif_service = NotificationService(self.db)
+                for r in regs:
+                    if r.status in (EventRegistrationStatus.REGISTERED, EventRegistrationStatus.WAITLISTED):
+                        notif = await notif_service.create_notification(
+                            user_id=r.user_id,
+                            club_id=club_id,
+                            category="event",
+                            title="Event Cancelled",
+                            message=f"Event '{event.title}' has been cancelled by the club.",
+                            data={"event_id": str(event.id)},
+                            dispatch_ws=False,
+                        )
+                        if notif is not None:
+                            pending_notifications.append(notif)
+            except Exception:
+                pass
+
+        await self.db.commit()
+
         try:
             if target_status == EventStatus.PUBLISHED:
                 await dispatch_event(
@@ -337,22 +377,6 @@ class EventService:
                     club_id=club_id,
                 )
             elif target_status == EventStatus.CANCELLED:
-                from sqlalchemy import select
-                from app.models.payment import Payment, PaymentStatus
-                now_dt = datetime.now(timezone.utc)
-                stmt = select(Payment).where(
-                    Payment.event_id == event_id,
-                    Payment.status == PaymentStatus.SUCCEEDED,
-                )
-                event_pmts = (await self.db.execute(stmt)).scalars().all()
-                for pmt in event_pmts:
-                    pmt.status = PaymentStatus.REFUNDED
-                    pmt.refunded_amount = pmt.amount
-                    pmt.refund_reason = "Event cancelled by club"
-                    pmt.refunded_at = now_dt
-                    pmt.updated_at = now_dt
-                await self.db.flush()
-
                 await dispatch_event(
                     event_type=WSEventType.EVENT_CANCELLED,
                     data={
@@ -362,19 +386,7 @@ class EventService:
                     },
                     club_id=club_id,
                 )
-                # Notify attendees
-                regs = await self.event_repo.list_registrations_for_event(event_id)
-                notif_service = NotificationService(self.db)
-                for r in regs:
-                    if r.status in (EventRegistrationStatus.REGISTERED, EventRegistrationStatus.WAITLISTED):
-                        await notif_service.create_notification(
-                            user_id=r.user_id,
-                            club_id=club_id,
-                            category="event",
-                            title="Event Cancelled",
-                            message=f"Event '{event.title}' has been cancelled by the club.",
-                            data={"event_id": str(event.id)},
-                        )
+                await NotificationService.push_notifications_ws(pending_notifications)
             else:
                 await dispatch_event(
                     event_type=WSEventType.EVENT_UPDATED,
@@ -657,22 +669,25 @@ class EventService:
                 title = "Event Registration Confirmed" if initial_status == EventRegistrationStatus.REGISTERED else "Event Waitlist Confirmed"
                 body = f"You are registered for '{event.title}'." if initial_status == EventRegistrationStatus.REGISTERED else f"You are waitlisted for '{event.title}'."
                 notif_svc = NotificationService(self.db)
-                await notif_svc.create_notification(
+                p_notif = await notif_svc.create_notification(
                     user_id=user_id,
                     club_id=event.club_id,
                     category="event",
                     title=title,
                     message=body,
                     data={"event_id": str(event.id)},
+                    dispatch_ws=False,
                 )
-                await notif_svc.notify_club_staff(
+                staff_notifs = await notif_svc.notify_club_staff(
                     club_id=event.club_id,
                     title="New Event Registration",
                     message=f"New player registered for '{event.title}'.",
                     category="event",
                     data={"event_id": str(event.id), "user_id": str(user_id)},
+                    dispatch_ws=False,
                 )
                 await self.db.commit()
+                await NotificationService.push_notifications_ws([p_notif, *staff_notifs])
         except Exception:
             pass
 
@@ -777,8 +792,40 @@ class EventService:
 
         resp = self._to_registration_response(registration)
 
+        pending_notifications = []
+        event = await self.event_repo.get_by_id(event_id)
+        if event:
+            try:
+                notif_svc = NotificationService(self.db)
+                n1 = await notif_svc.create_notification(
+                    user_id=actor_user_id,
+                    club_id=event.club_id,
+                    category="event",
+                    title="Event Registration Cancelled",
+                    message=f"Your registration for '{event.title}' was cancelled.",
+                    data={"event_id": str(event.id)},
+                    dispatch_ws=False,
+                )
+                if n1 is not None:
+                    pending_notifications.append(n1)
+                if promoted_user:
+                    n2 = await notif_svc.create_notification(
+                        user_id=promoted_user.user_id,
+                        club_id=event.club_id,
+                        category="event",
+                        title="Promoted from Event Waitlist",
+                        message=f"A spot opened up and you are now registered for '{event.title}'.",
+                        data={"event_id": str(event.id)},
+                        dispatch_ws=False,
+                    )
+                    if n2 is not None:
+                        pending_notifications.append(n2)
+            except Exception:
+                pass
+
+        await self.db.commit()
+
         try:
-            event = await self.event_repo.get_by_id(event_id)
             if event:
                 counts = await self.event_repo.get_registration_counts(event_id)
                 await dispatch_event(
@@ -807,14 +854,6 @@ class EventService:
                         club_id=event.club_id,
                         user_id=registration.user_id,
                     )
-                await NotificationService(self.db).create_notification(
-                    user_id=actor_user_id,
-                    club_id=event.club_id,
-                    category="event",
-                    title="Event Registration Cancelled",
-                    message=f"Your registration for '{event.title}' was cancelled.",
-                    data={"event_id": str(event.id)},
-                )
                 if promoted_user:
                     await dispatch_event(
                         event_type=WSEventType.EVENT_REGISTRATION_CREATED,
@@ -828,15 +867,7 @@ class EventService:
                         club_id=event.club_id,
                         user_id=promoted_user.user_id,
                     )
-                    await NotificationService(self.db).create_notification(
-                        user_id=promoted_user.user_id,
-                        club_id=event.club_id,
-                        category="event",
-                        title="Promoted from Event Waitlist",
-                        message=f"A spot opened up and you are now registered for '{event.title}'.",
-                        data={"event_id": str(event.id)},
-                    )
-                await self.db.commit()
+                await NotificationService.push_notifications_ws(pending_notifications)
         except Exception:
             pass
 

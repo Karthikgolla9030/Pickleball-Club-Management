@@ -300,6 +300,8 @@ async def lifespan(app: FastAPI):
             except asyncio.CancelledError:
                 pass
     from app.core.redis_pubsub import redis_bridge
+    from app.core.websocket_manager import ws_manager
+    await ws_manager.shutdown()
     await redis_bridge.shutdown()
     logger.info("Shutting down %s", settings.APP_NAME)
 

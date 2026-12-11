@@ -407,3 +407,275 @@ async def test_redis_failure_policy_health_and_url_redaction():
         assert body["database"] == "ok"
         assert "redis" in body
         assert "realtime_mode" in body
+
+
+@pytest.mark.asyncio
+async def test_multi_worker_tournament_league_and_platform_admin_sync():
+    """
+    Sections 3A, 3B, 3C:
+      - Player on Worker 1 + Platform Admin on Worker 1 + Club Owner/Manager on Worker 2
+      - Tournament published/cancelled/postponed from Worker 2 propagates to Player & Platform Admin
+      - League registration/update propagates across workers
+      - Reverse direction (Worker 1 -> Worker 2) works identically
+      - Non-member Player C stays isolated from Club A club-scoped streams
+    """
+    fake_server = fakeredis.FakeServer()
+    client_1 = fakeredis.aioredis.FakeRedis(server=fake_server, decode_responses=True)
+    client_2 = fakeredis.aioredis.FakeRedis(server=fake_server, decode_responses=True)
+
+    bridge_1 = RedisEventBridge()
+    bridge_2 = RedisEventBridge()
+    worker_1 = WebSocketManager(bridge=bridge_1)
+    worker_2 = WebSocketManager(bridge=bridge_2)
+
+    await bridge_1.start_with_client(client=client_1, channel_prefix="sync:ws", on_message=worker_1.handle_remote_envelope)
+    await bridge_2.start_with_client(client=client_2, channel_prefix="sync:ws", on_message=worker_2.handle_remote_envelope)
+
+    club_id = uuid.uuid4()
+    other_club_id = uuid.uuid4()
+    cid = str(club_id)
+    player_id = uuid.uuid4()
+    outsider_id = uuid.uuid4()
+    owner_id = uuid.uuid4()
+    admin_id = uuid.uuid4()
+
+    ws_player_w1 = _RecordingWS()
+    ws_outsider_w1 = _RecordingWS()
+    ws_admin_w1 = _RecordingWS()
+    ws_owner_w2 = _RecordingWS()
+
+    await worker_1.connect(ws_player_w1, user_id=str(player_id), club_ids=[cid])
+    await worker_1.connect(ws_outsider_w1, user_id=str(outsider_id), club_ids=[str(other_club_id)])
+    await worker_1.connect(ws_admin_w1, user_id=str(admin_id), club_ids=["platform"])
+    await worker_2.connect(ws_owner_w2, user_id=str(owner_id), club_ids=[cid, f"{cid}:staff"])
+
+    try:
+        # 1. Club Owner on Worker 2 updates & cancels tournament -> Player + Platform Admin on Worker 1 receive once
+        await dispatch_event(
+            EventType.TOURNAMENT_CANCELLED,
+            data={"tournament_id": "t-live-1", "competition_status": "cancelled", "registration_status": "closed"},
+            club_id=club_id,
+            manager=worker_2,
+        )
+        for _ in range(30):
+            if ws_player_w1.events and ws_admin_w1.events:
+                break
+            await asyncio.sleep(0.02)
+
+        assert [e["type"] for e in ws_player_w1.events] == ["tournament.cancelled"]
+        assert [e["type"] for e in ws_admin_w1.events] == ["tournament.cancelled"]
+        assert [e["type"] for e in ws_owner_w2.events] == ["tournament.cancelled"]
+        assert ws_outsider_w1.events == []
+
+        # 2. Club Manager on Worker 2 updates League registration -> Player on Worker 1 & Staff on Worker 2 receive it; Platform Admin & outsider stay isolated
+        await dispatch_event(
+            EventType.LEAGUE_REGISTRATION_CREATED,
+            data={"league_id": "lg-live-1", "user_id": str(player_id), "status": "registered", "payment_id": "pmt-secret"},
+            club_id=club_id,
+            user_id=player_id,
+            manager=worker_2,
+        )
+        for _ in range(30):
+            if len(ws_player_w1.events) >= 2 and len(ws_owner_w2.events) >= 2:
+                break
+            await asyncio.sleep(0.02)
+
+        assert ws_player_w1.events[1]["type"] == "league.registration.created"
+        assert ws_owner_w2.events[1]["type"] == "league.registration.created"
+        assert [e["type"] for e in ws_admin_w1.events] == ["tournament.cancelled"]
+        assert ws_outsider_w1.events == []
+
+        # 3. Reverse direction: update dispatched on Worker 1 reaches Club Owner on Worker 2 AND Platform Admin
+        await dispatch_event(
+            EventType.LEAGUE_UPDATED,
+            data={"league_id": "lg-live-1", "competition_status": "in_progress", "payment_id": "pmt-secret"},
+            club_id=club_id,
+            manager=worker_1,
+        )
+        for _ in range(30):
+            if len(ws_owner_w2.events) >= 3 and len(ws_admin_w1.events) >= 2:
+                break
+            await asyncio.sleep(0.02)
+
+        assert [e["type"] for e in ws_owner_w2.events] == [
+            "tournament.cancelled",
+            "league.registration.created",
+            "league.updated",
+        ]
+        assert [e["type"] for e in ws_admin_w1.events] == ["tournament.cancelled", "league.updated"]
+        assert "payment_id" not in ws_admin_w1.events[1]["data"]
+    finally:
+        await worker_1.shutdown()
+        await worker_2.shutdown()
+        await bridge_1.shutdown()
+        await bridge_2.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_redis_reconnect_recovery_stalled_socket_and_shutdown():
+    """
+    Sections 2 & 3D:
+      - Redis outage marks bridge unavailable, recovery re-subscribes cleanly without duplicate delivery
+      - Stalled client socket never blocks healthy peer sockets in _send_to_sockets
+      - worker.shutdown() closes all active WebSockets and clears tracking state
+    """
+    fake_server = fakeredis.FakeServer()
+    flaky_client = fakeredis.aioredis.FakeRedis(server=fake_server, decode_responses=True)
+    peer_client = fakeredis.aioredis.FakeRedis(server=fake_server, decode_responses=True)
+
+    # Inject a one-shot pubsub failure into flaky_client.pubsub() to exercise reconnect loop
+    real_pubsub = flaky_client.pubsub
+    attempts = {"count": 0}
+
+    def flaky_pubsub(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            class _FailingPubSub:
+                async def subscribe(self, *a, **kw):
+                    raise ConnectionError("Temporary Redis outage")
+                async def unsubscribe(self, *a, **kw):
+                    pass
+                async def aclose(self):
+                    pass
+            return _FailingPubSub()
+        return real_pubsub(*args, **kwargs)
+
+    flaky_client.pubsub = flaky_pubsub
+
+    bridge_1 = RedisEventBridge()
+    bridge_2 = RedisEventBridge()
+    worker_1 = WebSocketManager(bridge=bridge_1)
+    worker_2 = WebSocketManager(bridge=bridge_2)
+
+    await bridge_1.start_with_client(client=flaky_client, channel_prefix="rec:ws", on_message=worker_1.handle_remote_envelope)
+    await bridge_2.start_with_client(client=peer_client, channel_prefix="rec:ws", on_message=worker_2.handle_remote_envelope)
+
+    # Immediately after first failed subscribe, bridge_1 is unavailable until backoff retries (~1.0s)
+    assert bridge_1.is_healthy is False
+
+    for _ in range(45):
+        if bridge_1.is_healthy:
+            break
+        await asyncio.sleep(0.05)
+
+    assert bridge_1.is_healthy is True
+    assert attempts["count"] >= 2
+
+    class _ClosedCheckWS(_RecordingWS):
+        def __init__(self):
+            super().__init__()
+            self.closed_code = None
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed_code = code
+
+    club_id = uuid.uuid4()
+    u1, u2 = uuid.uuid4(), uuid.uuid4()
+    ws_healthy = _ClosedCheckWS()
+
+    await worker_1.connect(ws_healthy, user_id=str(u1), club_ids=[str(club_id)])
+    try:
+        # Cross-worker publish after Redis reconnect delivers once
+        await dispatch_event(
+            EventType.TOURNAMENT_UPDATED,
+            data={"tournament_id": "t-after-recover"},
+            club_id=club_id,
+            manager=worker_2,
+        )
+        for _ in range(30):
+            if ws_healthy.events:
+                break
+            await asyncio.sleep(0.02)
+        assert [e["type"] for e in ws_healthy.events] == ["tournament.updated"]
+
+        # Stalled socket check in _send_to_sockets does not prevent concurrent healthy socket delivery
+        class _HungWS(_RecordingWS):
+            async def send_text(self, data: str) -> None:
+                await asyncio.sleep(0.05)
+                raise TimeoutError("simulated send stall")
+
+        ws_hung = _HungWS()
+        await worker_1.connect(ws_hung, user_id=str(u2), club_ids=[str(club_id)])
+        await worker_1.deliver_event(
+            payload={"event_id": "evt-concurrent-send", "type": "tournament.updated", "data": {}},
+            target_channels=[str(club_id)],
+        )
+        assert len(ws_healthy.events) == 2
+
+        # Graceful shutdown closes sockets with 1001 and clears all maps
+        await worker_1.shutdown()
+        assert ws_healthy.closed_code == 1001
+        assert worker_1.get_connected_user_count() == 0
+        assert worker_1._club_connections == {}
+        assert worker_1._socket_seen_events == {}
+    finally:
+        await worker_2.shutdown()
+        await bridge_1.shutdown()
+        await bridge_2.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_db_persistence_not_rolled_back_on_redis_failure_and_rollback_emits_zero_events(db_session):
+    """
+    Section 7:
+      - When Redis publish fails, committed PostgreSQL/DB business state stays persisted and API succeeds.
+      - When DB validation/transaction rolls back in EventService/LessonService, zero WS/Redis events are dispatched.
+    """
+    from datetime import datetime, timedelta, timezone
+    from app.models.club import Club
+    from app.models.event import Event, EventStatus, EventVisibility
+    from app.schemas.event import EventUpdateRequest
+    from app.services.event_service import EventService
+    from app.core.websocket_manager import ws_manager
+
+    club = Club(name="Consistency Club", slug=f"cons-{uuid.uuid4().hex[:6]}", is_active=True)
+    db_session.add(club)
+    await db_session.flush()
+
+    now = datetime.now(timezone.utc)
+    ev = Event(
+        club_id=club.id,
+        title="Redis Fail Safe Event",
+        status=EventStatus.DRAFT,
+        visibility=EventVisibility.MEMBERS_ONLY,
+        start_at=now + timedelta(days=5),
+        end_at=now + timedelta(days=5, hours=2),
+        capacity=10,
+    )
+    db_session.add(ev)
+    await db_session.commit()
+    ev_id = ev.id
+
+    # 1. Broken Redis publish must NOT break or revert Event publish persistence
+    broken_bridge = RedisEventBridge()
+
+    class _DownRedis:
+        async def publish(self, *a, **kw):
+            raise ConnectionError("Redis unreachable")
+        async def aclose(self):
+            pass
+
+    broken_bridge._url = "redis://down:6379/0"
+    broken_bridge._client = _DownRedis()
+    broken_bridge._connected = True
+    prev_bridge = ws_manager._bridge
+    ws_manager.set_redis_bridge(broken_bridge)
+    try:
+        from sqlalchemy import select
+        detail = await EventService(db_session).publish_event(ev_id, club.id)
+        assert detail.status == EventStatus.PUBLISHED.value
+        db_session.expire_all()
+        refetched = (await db_session.execute(select(Event).where(Event.id == ev_id))).scalar_one()
+        assert refetched.status == EventStatus.PUBLISHED
+    finally:
+        ws_manager.set_redis_bridge(prev_bridge)
+
+    # 2. Failed Event update validation must emit zero WebSocket/Redis events
+    with patch("app.services.event_service.dispatch_event", new=AsyncMock()) as mocked_dispatch:
+        bad_payload = EventUpdateRequest(
+            registration_opens_at=now + timedelta(days=3),
+            registration_closes_at=now + timedelta(days=1),
+        )
+        with pytest.raises(Exception):
+            await EventService(db_session).update_event(ev_id, club.id, bad_payload)
+        assert mocked_dispatch.await_count == 0
