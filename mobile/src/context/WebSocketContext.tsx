@@ -177,6 +177,18 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['standings'] });
         queryClient.invalidateQueries({ queryKey: ['bracket'] });
         queryClient.invalidateQueries({ queryKey: ['scramble'] });
+        if (eventData.league_id || eventType.startsWith('match.')) {
+          invalidateLeagueSyncQueries(
+            queryClient,
+            eventData.league_id ? String(eventData.league_id) : null,
+            eventClubId ? String(eventClubId) : null
+          );
+          if (eventClubId) {
+            queryClient.invalidateQueries({
+              queryKey: ['clubs', String(eventClubId), 'competition-schedule'],
+            });
+          }
+        }
         queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
         queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
         queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
@@ -485,6 +497,13 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
       }
 
+      // ─── Support Tickets ───────────────────────────────────────────────────
+      else if (eventType.startsWith('support_ticket.')) {
+        queryClient.invalidateQueries({ queryKey: ['support-tickets'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'support-tickets'] });
+        queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
+      }
+
       // ─── Platform Banners ───────────────────────────────────────────────────
       else if (eventType === 'platform.banner_updated') {
         const bannerType = (event.data as any)?.banner_type;
@@ -524,7 +543,9 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['tournaments'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
       queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
       queryClient.invalidateQueries({ queryKey: ['lessons'] });
+      queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
       queryClient.invalidateQueries({ queryKey: ['leagues'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
       queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
@@ -543,6 +564,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       queryClient.invalidateQueries({ queryKey: ['platform', 'applications'] });
       queryClient.invalidateQueries({ queryKey: ['platform', 'clubs'] });
       queryClient.invalidateQueries({ queryKey: ['platform', 'users'] });
+      queryClient.invalidateQueries({ queryKey: ['support-tickets'] });
+      queryClient.invalidateQueries({ queryKey: ['platform', 'support-tickets'] });
       const activeClubId = activeMembership?.club_id;
       if (activeClubId) {
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'player-memberships'] });
@@ -551,6 +574,11 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'payments'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'tournaments'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'leagues'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'events'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'lessons'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'availability'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'staff-bookings'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'competition-schedule'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'dashboard'] });
         queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'analytics'] });
       }
@@ -619,6 +647,8 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
           queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
           queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
           queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
+          queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
+          queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
           queryClient.invalidateQueries({ queryKey: ['tournaments'] });
           queryClient.invalidateQueries({ queryKey: ['leagues'] });
           queryClient.invalidateQueries({ queryKey: ['bookings'] });

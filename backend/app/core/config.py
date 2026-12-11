@@ -70,6 +70,8 @@ class Settings(BaseSettings):
 
     # ─── Database ───────────────────────────────────────────────
     DATABASE_URL: str = "postgresql+asyncpg://postgres:9030@localhost:5432/aught2_pickleball"
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 10
 
     # ─── Redis (Real-Time Pub/Sub) ──────────────────────────────
     REDIS_URL: str | None = None
@@ -159,7 +161,8 @@ class Settings(BaseSettings):
     PAYMENT_RECONCILIATION_INTERVAL_SECONDS: int = 60
     PAYMENT_RECONCILIATION_MAX_ATTEMPTS: int = 12
     COMPETITION_LIFECYCLE_INTERVAL_SECONDS: int = 30
-    OUTBOX_RELAY_INTERVAL_SECONDS: int = 5
+    OUTBOX_RELAY_INTERVAL_SECONDS: int = 30
+    OUTBOX_RETRY_POLL_SECONDS: int = 5
     OUTBOX_BATCH_SIZE: int = 50
     OUTBOX_MAX_ATTEMPTS: int = 12
     OUTBOX_DELIVERED_RETENTION_HOURS: int = 72

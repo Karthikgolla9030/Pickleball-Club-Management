@@ -29,11 +29,16 @@ def _build_engine() -> any:
         "pool_pre_ping": True,
     }
     if "sqlite" not in settings.DATABASE_URL:
+        pool_size = max(2, int(getattr(settings, "DB_POOL_SIZE", 5) or 5))
+        max_overflow = max(2, int(getattr(settings, "DB_MAX_OVERFLOW", 10) or 10))
         engine_kwargs.update({
-            "pool_size": 10,
-            "max_overflow": 20,
+            "pool_size": pool_size,
+            "max_overflow": max_overflow,
             "pool_recycle": 300,
         })
+        if "asyncpg" in settings.DATABASE_URL and "pooler" in settings.DATABASE_URL.lower():
+            # Disable asyncpg prepared statement cache for PgBouncer transaction pooling
+            engine_kwargs["connect_args"] = {"statement_cache_size": 0}
     return create_async_engine(
         settings.DATABASE_URL,
         **engine_kwargs,

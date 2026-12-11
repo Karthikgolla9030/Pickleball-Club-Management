@@ -286,6 +286,63 @@ class SchedulingService:
 
     # ─── Tournament Scheduling ────────────────────────────────────────────────
 
+    async def _commit_and_emit_schedule_events(
+        self,
+        *,
+        club_id: uuid.UUID,
+        match: Match,
+        tournament_id: uuid.UUID | None = None,
+        league_id: uuid.UUID | None = None,
+        court_ids: list[uuid.UUID | None] | None = None,
+        target_dates: list[str | None] | None = None,
+    ) -> None:
+        from app.core.events import EventType, enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
+
+        outbox_ids: list[str] = [
+            await enqueue_outbox_event(
+                self.db,
+                event_type=EventType.MATCH_UPDATED,
+                data={
+                    "match_id": str(match.id),
+                    "club_id": str(club_id),
+                    "tournament_id": str(tournament_id) if tournament_id else None,
+                    "league_id": str(league_id) if league_id else None,
+                    "court_id": str(match.court_id) if match.court_id else None,
+                    "scheduled_start_at": match.scheduled_start_at.isoformat() if match.scheduled_start_at else None,
+                    "scheduled_end_at": match.scheduled_end_at.isoformat() if match.scheduled_end_at else None,
+                    "status": match.status.value if hasattr(match.status, "value") else str(match.status),
+                },
+                club_id=club_id,
+                aggregate_type="match",
+                aggregate_id=match.id,
+            )
+        ]
+        seen_courts: set[str] = set()
+        for idx, cid in enumerate(court_ids or []):
+            if not cid:
+                continue
+            d_str = (target_dates[idx] if target_dates and idx < len(target_dates) else None) or ""
+            key = f"{cid}:{d_str}"
+            if key in seen_courts:
+                continue
+            seen_courts.add(key)
+            outbox_ids.append(
+                await enqueue_outbox_event(
+                    self.db,
+                    event_type=EventType.COURT_AVAILABILITY_CHANGED,
+                    data={"court_id": str(cid), "date": d_str or None},
+                    club_id=club_id,
+                    aggregate_type="court",
+                    aggregate_id=cid,
+                )
+            )
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
+        except Exception:
+            pass
+
     async def schedule_tournament_match(
         self,
         club_id: uuid.UUID,
@@ -334,7 +391,15 @@ class SchedulingService:
 
         # Refresh for relations
         refreshed = await self.scheduling_repo.get_match(match.id)
-        return self._serialize_match(refreshed or match)
+        final_match = refreshed or match
+        await self._commit_and_emit_schedule_events(
+            club_id=club_id,
+            match=final_match,
+            tournament_id=tournament_id,
+            court_ids=[court_id],
+            target_dates=[start_utc.date().isoformat()],
+        )
+        return self._serialize_match(final_match)
 
     async def reschedule_tournament_match(
         self,
@@ -389,6 +454,8 @@ class SchedulingService:
         court = await self._validate_court(target_court_id, club_id)
         await self._check_schedule_conflicts(match, target_court_id, target_start, target_end)
 
+        prev_court_id = match.court_id
+        prev_date = match.scheduled_start_at.date().isoformat() if match.scheduled_start_at else None
         try:
             await self.scheduling_repo.set_match_schedule(
                 match=match,
@@ -403,7 +470,15 @@ class SchedulingService:
             )
 
         refreshed = await self.scheduling_repo.get_match(match.id)
-        return self._serialize_match(refreshed or match)
+        final_match = refreshed or match
+        await self._commit_and_emit_schedule_events(
+            club_id=club_id,
+            match=final_match,
+            tournament_id=tournament_id,
+            court_ids=[target_court_id, prev_court_id],
+            target_dates=[target_start.date().isoformat(), prev_date],
+        )
+        return self._serialize_match(final_match)
 
     async def unschedule_tournament_match(
         self,
@@ -428,9 +503,19 @@ class SchedulingService:
                 detail="Cannot unschedule a completed match",
             )
 
+        prev_court_id = match.court_id
+        prev_date = match.scheduled_start_at.date().isoformat() if match.scheduled_start_at else None
         await self.scheduling_repo.clear_match_schedule(match)
         refreshed = await self.scheduling_repo.get_match(match.id)
-        return self._serialize_match(refreshed or match)
+        final_match = refreshed or match
+        await self._commit_and_emit_schedule_events(
+            club_id=club_id,
+            match=final_match,
+            tournament_id=tournament_id,
+            court_ids=[prev_court_id],
+            target_dates=[prev_date],
+        )
+        return self._serialize_match(final_match)
 
     async def get_tournament_schedule(
         self,
@@ -515,7 +600,15 @@ class SchedulingService:
             )
 
         refreshed = await self.scheduling_repo.get_match(match.id)
-        return self._serialize_match(refreshed or match)
+        final_match = refreshed or match
+        await self._commit_and_emit_schedule_events(
+            club_id=club_id,
+            match=final_match,
+            league_id=league_id,
+            court_ids=[court_id],
+            target_dates=[start_utc.date().isoformat()],
+        )
+        return self._serialize_match(final_match)
 
     async def reschedule_league_match(
         self,
@@ -570,6 +663,8 @@ class SchedulingService:
         court = await self._validate_court(target_court_id, club_id)
         await self._check_schedule_conflicts(match, target_court_id, target_start, target_end)
 
+        prev_court_id = match.court_id
+        prev_date = match.scheduled_start_at.date().isoformat() if match.scheduled_start_at else None
         try:
             await self.scheduling_repo.set_match_schedule(
                 match=match,
@@ -584,7 +679,15 @@ class SchedulingService:
             )
 
         refreshed = await self.scheduling_repo.get_match(match.id)
-        return self._serialize_match(refreshed or match)
+        final_match = refreshed or match
+        await self._commit_and_emit_schedule_events(
+            club_id=club_id,
+            match=final_match,
+            league_id=league_id,
+            court_ids=[target_court_id, prev_court_id],
+            target_dates=[target_start.date().isoformat(), prev_date],
+        )
+        return self._serialize_match(final_match)
 
     async def unschedule_league_match(
         self,
@@ -609,9 +712,19 @@ class SchedulingService:
                 detail="Cannot unschedule a completed match",
             )
 
+        prev_court_id = match.court_id
+        prev_date = match.scheduled_start_at.date().isoformat() if match.scheduled_start_at else None
         await self.scheduling_repo.clear_match_schedule(match)
         refreshed = await self.scheduling_repo.get_match(match.id)
-        return self._serialize_match(refreshed or match)
+        final_match = refreshed or match
+        await self._commit_and_emit_schedule_events(
+            club_id=club_id,
+            match=final_match,
+            league_id=league_id,
+            court_ids=[prev_court_id],
+            target_dates=[prev_date],
+        )
+        return self._serialize_match(final_match)
 
     async def get_league_schedule(
         self,

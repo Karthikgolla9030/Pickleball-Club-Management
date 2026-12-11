@@ -291,12 +291,36 @@ class RedisEventBridge:
             }
 
         ping_ok = False
+        mem_info: dict[str, Any] = {}
         if self._client is not None:
             try:
                 await asyncio.wait_for(self._client.ping(), timeout=self._connect_timeout)
                 ping_ok = True
                 self._connected = True
                 self._last_error = None
+                try:
+                    raw_mem = await asyncio.wait_for(self._client.info("memory"), timeout=self._connect_timeout)
+                    if isinstance(raw_mem, dict):
+                        used_b = raw_mem.get("used_memory")
+                        max_b = raw_mem.get("maxmemory")
+                        used_h = raw_mem.get("used_memory_human")
+                        if used_b is not None:
+                            mem_info["used_memory_bytes"] = int(used_b)
+                        if used_h is not None:
+                            mem_info["used_memory_human"] = str(used_h)
+                        if max_b is not None and int(max_b) > 0:
+                            mem_info["maxmemory_bytes"] = int(max_b)
+                            pct = round((int(used_b or 0) / int(max_b)) * 100.0, 2)
+                            mem_info["memory_usage_pct"] = pct
+                            if pct >= 80.0:
+                                logger.warning(
+                                    "Redis memory usage high: %.1f%% (%s / %s bytes)",
+                                    pct,
+                                    used_b,
+                                    max_b,
+                                )
+                except Exception:
+                    pass
             except Exception as exc:
                 self._connected = False
                 self._last_error = type(exc).__name__
@@ -308,6 +332,8 @@ class RedisEventBridge:
             "pubsub_active": self._pubsub_active,
             "tls": bool(self._url and self._url.lower().startswith("rediss://")),
         }
+        if mem_info:
+            info["memory"] = mem_info
         if self._last_error and status_val != "ok":
             info["error"] = self._last_error
         return info

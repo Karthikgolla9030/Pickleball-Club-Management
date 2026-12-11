@@ -126,9 +126,13 @@ async def dispatch_outbox_events_for_ids(
         return await _relay_locked_rows(db, rows, now=now, manager=manager)
 
     if is_pg:
-        return await _run()
-    async with _SQLITE_OUTBOX_LOCK:
-        return await _run()
+        res = await _run()
+    else:
+        async with _SQLITE_OUTBOX_LOCK:
+            res = await _run()
+    if res.get("retried", 0) > 0:
+        poke_outbox_relay()
+    return res
 
 
 async def relay_pending_outbox_events(
@@ -164,9 +168,13 @@ async def relay_pending_outbox_events(
         return await _relay_locked_rows(db, rows, now=now, manager=manager)
 
     if is_pg:
-        return await _run()
-    async with _SQLITE_OUTBOX_LOCK:
-        return await _run()
+        res = await _run()
+    else:
+        async with _SQLITE_OUTBOX_LOCK:
+            res = await _run()
+    if res.get("retried", 0) > 0:
+        poke_outbox_relay()
+    return res
 
 
 async def cleanup_outbox_events(
@@ -235,19 +243,29 @@ async def process_outbox_cycle() -> dict[str, int]:
     return totals
 
 
-async def outbox_relay_loop(interval_seconds: int = 5) -> None:
-    """Background outbox relay loop that wakes periodically or on immediate post-commit poke."""
+async def outbox_relay_loop(interval_seconds: int = 30) -> None:
+    """
+    Background outbox relay loop optimized for single-worker free infrastructure:
+    idles at `interval_seconds` when empty (preserving 0.1 CPU & Neon compute),
+    and wakes immediately on post-commit pokes or uses short 5s retry polls while
+    pending/retried events remain.
+    """
     global _OUTBOX_WAKE_EVENT
     _OUTBOX_WAKE_EVENT = asyncio.Event()
     cleanup_tick = 0
+    settings = get_settings()
+    retry_wait = max(2, int(getattr(settings, "OUTBOX_RETRY_POLL_SECONDS", 5) or 5))
+    idle_wait = max(5, int(interval_seconds or 30))
 
     try:
         while True:
+            had_backlog = False
             try:
-                await process_outbox_cycle()
+                cycle_stats = await process_outbox_cycle()
+                had_backlog = bool(cycle_stats.get("retried", 0) > 0 or cycle_stats.get("claimed", 0) > 0)
                 cleanup_tick += 1
-                # Run retention pruning roughly once per hour (720 ticks at 5s interval)
-                if cleanup_tick >= 720:
+                # Run retention pruning roughly once per hour
+                if cleanup_tick >= max(1, 3600 // idle_wait):
                     cleanup_tick = 0
                     from app.core.database import AsyncSessionLocal
                     async with AsyncSessionLocal() as db:
@@ -258,8 +276,9 @@ async def outbox_relay_loop(interval_seconds: int = 5) -> None:
                 logger.warning("Outbox relay loop error: %s", type(exc).__name__)
 
             _OUTBOX_WAKE_EVENT.clear()
+            wait_seconds = retry_wait if had_backlog else idle_wait
             try:
-                await asyncio.wait_for(_OUTBOX_WAKE_EVENT.wait(), timeout=max(1, interval_seconds))
+                await asyncio.wait_for(_OUTBOX_WAKE_EVENT.wait(), timeout=wait_seconds)
             except asyncio.TimeoutError:
                 pass
     finally:
