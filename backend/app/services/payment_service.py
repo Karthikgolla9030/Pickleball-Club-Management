@@ -670,37 +670,40 @@ class PaymentService:
                 transaction_type=meta.get("policy_transaction_type") or payment.purpose.value,
             )
 
-        pending_notif = None
+        from app.core.events import EventType, enqueue_outbox_event
+        from app.services.notification_service import NotificationService
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
+
+        outbox_ids: list[str] = []
         try:
-            from app.services.notification_service import NotificationService
             notif_svc = NotificationService(self.db)
             if payment.subscription_id:
                 plan_name = (membership_info or {}).get("plan_name") or "Membership Plan"
                 sub_status = (membership_info or {}).get("status", "active")
                 if sub_status == "scheduled":
                     start_str = (membership_info or {}).get("start_date") or ""
-                    pending_notif = await notif_svc.create_notification(
+                    await notif_svc.create_notification(
                         user_id=payment.player_id,
                         club_id=club_id,
                         category="membership",
                         title="Payment Succeeded — Membership Scheduled",
                         message=f"Payment for '{plan_name}' was received. Your subscription is scheduled to activate on {start_str}.",
                         data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
-                        dispatch_ws=False,
+                        outbox_ids=outbox_ids,
                     )
                 else:
-                    pending_notif = await notif_svc.create_notification(
+                    await notif_svc.create_notification(
                         user_id=payment.player_id,
                         club_id=club_id,
                         category="membership",
                         title="Payment Succeeded — Membership Active",
                         message=f"Payment for '{plan_name}' was received. Your subscription is now active!",
                         data={"subscription_id": str(payment.subscription_id), "payment_id": str(payment.id)},
-                        dispatch_ws=False,
+                        outbox_ids=outbox_ids,
                     )
             else:
                 curr_str = payment.currency.value if hasattr(payment.currency, "value") else str(payment.currency)
-                pending_notif = await notif_svc.create_notification(
+                await notif_svc.create_notification(
                     user_id=payment.player_id,
                     club_id=club_id,
                     category="payment",
@@ -713,19 +716,15 @@ class PaymentService:
                         "idempotency_key": f"payment_succeeded_{payment.id}",
                     },
                     mandatory=True,
-                    dispatch_ws=False,
+                    outbox_ids=outbox_ids,
                 )
         except Exception:
             pass
 
-        await self.db.commit()
-
-        # Dispatch real-time WebSocket events strictly AFTER commit so clients never read stale DB state
-        try:
-            from app.core.events import EventType, dispatch_event
-            from app.services.notification_service import NotificationService
-            if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
-                await dispatch_event(
+        if payment.subscription_id or payment.purpose == PaymentPurpose.MEMBERSHIP:
+            outbox_ids.append(
+                await enqueue_outbox_event(
+                    self.db,
                     event_type=EventType.PLAYER_MEMBERSHIP_UPDATED,
                     data={
                         "subscription_id": str(payment.subscription_id) if payment.subscription_id else None,
@@ -737,8 +736,13 @@ class PaymentService:
                     },
                     club_id=club_id,
                     user_id=payment.player_id,
+                    aggregate_type="membership",
+                    aggregate_id=payment.subscription_id or payment.id,
                 )
-            await dispatch_event(
+            )
+        outbox_ids.append(
+            await enqueue_outbox_event(
+                self.db,
                 event_type="payment.confirmed",
                 data={
                     "payment_id": str(payment.id),
@@ -750,8 +754,16 @@ class PaymentService:
                 },
                 club_id=club_id,
                 user_id=payment.player_id,
+                aggregate_type="payment",
+                aggregate_id=payment.id,
             )
-            await NotificationService.push_notification_ws(pending_notif)
+        )
+
+        await self.db.commit()
+
+        # Dispatch committed outbox events immediately (failures stay pending for relay retry)
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
 

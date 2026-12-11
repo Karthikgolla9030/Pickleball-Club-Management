@@ -670,7 +670,9 @@ async def test_db_persistence_not_rolled_back_on_redis_failure_and_rollback_emit
     finally:
         ws_manager.set_redis_bridge(prev_bridge)
 
-    # 2. Failed Event update validation must emit zero WebSocket/Redis events
+    # 2. Failed Event update validation must emit zero WebSocket/Redis events and zero outbox rows
+    from app.models.outbox_event import OutboxEvent
+    before_cnt = len((await db_session.execute(select(OutboxEvent))).scalars().all())
     with patch("app.services.event_service.dispatch_event", new=AsyncMock()) as mocked_dispatch:
         bad_payload = EventUpdateRequest(
             registration_opens_at=now + timedelta(days=3),
@@ -679,3 +681,173 @@ async def test_db_persistence_not_rolled_back_on_redis_failure_and_rollback_emit
         with pytest.raises(Exception):
             await EventService(db_session).update_event(ev_id, club.id, bad_payload)
         assert mocked_dispatch.await_count == 0
+    after_cnt = len((await db_session.execute(select(OutboxEvent))).scalars().all())
+    assert after_cnt == before_cnt
+
+
+@pytest.mark.asyncio
+async def test_transactional_outbox_durability_retry_recovery_dedup_and_cleanup(db_session):
+    """
+    Task 5 (Transactional Outbox):
+      - Committed event publish while Redis is down persists `outbox_events` in `status='pending'`
+        with attempts incremented and exponential backoff (`next_attempt_at > now`), while DB update persists.
+      - When Redis recovers, `relay_pending_outbox_events` delivers the persisted event across peer workers,
+        marks `status='delivered'` with `delivered_at`, and re-running claims 0 rows.
+      - WebSocket socket `event_id` deduplication drops any duplicate relay delivery with the same `event_id`.
+      - Exceeding `max_attempts` moves permanently failing rows to `status='failed'`.
+      - `cleanup_outbox_events` deletes only aged delivered/failed rows past retention windows.
+    """
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from app.core.events import enqueue_outbox_event
+    from app.models.club import Club
+    from app.models.event import Event, EventStatus, EventVisibility
+    from app.models.outbox_event import OutboxEvent, OutboxStatus
+    from app.services.event_service import EventService
+    from app.services.outbox_relay import cleanup_outbox_events, relay_pending_outbox_events
+    from app.core.websocket_manager import ws_manager
+
+    club = Club(name="Outbox Club", slug=f"outbox-{uuid.uuid4().hex[:6]}", is_active=True)
+    db_session.add(club)
+    await db_session.flush()
+
+    now = datetime.now(timezone.utc)
+    ev = Event(
+        club_id=club.id,
+        title="Outbox Recovery Event",
+        status=EventStatus.DRAFT,
+        visibility=EventVisibility.MEMBERS_ONLY,
+        start_at=now + timedelta(days=4),
+        end_at=now + timedelta(days=4, hours=2),
+        capacity=12,
+    )
+    db_session.add(ev)
+    await db_session.commit()
+    ev_id = ev.id
+
+    # 1. Simulate Redis outage during publish_event -> DB commits PUBLISHED + Outbox stays PENDING for retry
+    down_bridge = RedisEventBridge()
+
+    class _OutageRedis:
+        async def publish(self, *a, **kw):
+            raise ConnectionError("Redis temporarily unavailable")
+        async def aclose(self):
+            pass
+
+    down_bridge._url = "redis://outage:6379/0"
+    down_bridge._client = _OutageRedis()
+    down_bridge._connected = True
+    prev_bridge = ws_manager._bridge
+    ws_manager.set_redis_bridge(down_bridge)
+    try:
+        detail = await EventService(db_session).publish_event(ev_id, club.id)
+        assert detail.status == EventStatus.PUBLISHED.value
+    finally:
+        ws_manager.set_redis_bridge(prev_bridge)
+
+    pending_rows = (
+        await db_session.execute(
+            select(OutboxEvent).where(OutboxEvent.aggregate_id == str(ev_id))
+        )
+    ).scalars().all()
+    assert len(pending_rows) == 1
+    outbox_row = pending_rows[0]
+    assert outbox_row.status == OutboxStatus.PENDING
+    assert outbox_row.attempts == 1
+    assert outbox_row.last_error == "redis_publish_failed"
+    assert outbox_row.delivered_at is None
+    saved_event_id = outbox_row.event_id
+
+    # 2. Recover Redis across two independent workers (Worker 1 relays -> Worker 2 receives over Redis Pub/Sub)
+    fake_server = fakeredis.FakeServer()
+    r1 = fakeredis.aioredis.FakeRedis(server=fake_server, decode_responses=True)
+    r2 = fakeredis.aioredis.FakeRedis(server=fake_server, decode_responses=True)
+    b1 = RedisEventBridge()
+    b2 = RedisEventBridge()
+    w1 = WebSocketManager(bridge=b1)
+    w2 = WebSocketManager(bridge=b2)
+    await b1.start_with_client(client=r1, channel_prefix="obx:ws", on_message=w1.handle_remote_envelope)
+    await b2.start_with_client(client=r2, channel_prefix="obx:ws", on_message=w2.handle_remote_envelope)
+
+    ws_player_w2 = _RecordingWS()
+    await w2.connect(ws_player_w2, user_id=str(uuid.uuid4()), club_ids=[str(club.id)])
+
+    try:
+        # Advance next_attempt_at so relay claims it immediately after Redis recovers
+        outbox_row.next_attempt_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await db_session.commit()
+
+        stats = await relay_pending_outbox_events(db_session, manager=w1)
+        assert stats["claimed"] == 1
+        assert stats["delivered"] == 1
+        assert stats["retried"] == 0
+
+        for _ in range(30):
+            if ws_player_w2.events:
+                break
+            await asyncio.sleep(0.02)
+
+        assert [e["type"] for e in ws_player_w2.events] == ["event.published"]
+        assert ws_player_w2.events[0]["event_id"] == saved_event_id
+
+        # Second relay run claims nothing; and even if same event_id were re-delivered, socket deduplicates it
+        stats_again = await relay_pending_outbox_events(db_session, manager=w1)
+        assert stats_again["claimed"] == 0
+        await w2.deliver_event(
+            payload=ws_player_w2.events[0],
+            target_channels=[str(club.id)],
+        )
+        assert len(ws_player_w2.events) == 1
+
+        await db_session.refresh(outbox_row)
+        assert outbox_row.status == OutboxStatus.DELIVERED
+        assert outbox_row.delivered_at is not None
+
+        # 3. Dead-letter transition when max_attempts is reached while Redis is broken
+        dead_eid = await enqueue_outbox_event(
+            db_session,
+            event_type=EventType.TOURNAMENT_UPDATED,
+            data={"tournament_id": "dead-letter-1"},
+            club_id=club.id,
+            max_attempts=1,
+        )
+        await db_session.commit()
+
+        w_broken = WebSocketManager(bridge=down_bridge)
+        dl_stats = await relay_pending_outbox_events(db_session, manager=w_broken)
+        assert dl_stats["failed"] == 1
+
+        dead_row = (
+            await db_session.execute(select(OutboxEvent).where(OutboxEvent.event_id == dead_eid))
+        ).scalar_one()
+        assert dead_row.status == OutboxStatus.FAILED
+        assert dead_row.attempts == 1
+
+        # 4. Retention cleanup deletes aged delivered/failed rows while keeping recent rows intact
+        outbox_row.delivered_at = datetime.now(timezone.utc) - timedelta(hours=100)
+        dead_row.updated_at = datetime.now(timezone.utc) - timedelta(days=40)
+        recent_eid = await enqueue_outbox_event(
+            db_session,
+            event_type=EventType.LEAGUE_UPDATED,
+            data={"league_id": "keep-recent"},
+            club_id=club.id,
+        )
+        await db_session.commit()
+
+        cleaned = await cleanup_outbox_events(
+            db_session, delivered_retention_hours=72, failed_retention_days=30
+        )
+        assert cleaned["deleted_delivered"] >= 1
+        assert cleaned["deleted_failed"] >= 1
+
+        remaining_ids = {
+            r.event_id for r in (await db_session.execute(select(OutboxEvent))).scalars().all()
+        }
+        assert saved_event_id not in remaining_ids
+        assert dead_eid not in remaining_ids
+        assert recent_eid in remaining_ids
+    finally:
+        await w1.shutdown()
+        await w2.shutdown()
+        await b1.shutdown()
+        await b2.shutdown()

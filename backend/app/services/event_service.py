@@ -261,9 +261,11 @@ class EventService:
 
         event = await self.event_repo.update(event)
         resp = await self._to_event_detail_response(event)
-        await self.db.commit()
-        try:
-            await dispatch_event(
+        from app.core.events import enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
+        outbox_ids: list[str] = [
+            await enqueue_outbox_event(
+                self.db,
                 event_type=WSEventType.EVENT_UPDATED,
                 data={
                     "event_id": str(event.id),
@@ -272,7 +274,13 @@ class EventService:
                     "visibility": event.visibility.value,
                 },
                 club_id=club_id,
+                aggregate_type="event",
+                aggregate_id=event.id,
             )
+        ]
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
         return resp
@@ -325,8 +333,27 @@ class EventService:
         event = await self.event_repo.update(event)
         resp = await self._to_event_detail_response(event)
 
-        pending_notifications = []
-        if target_status == EventStatus.CANCELLED:
+        from app.core.events import enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
+
+        outbox_ids: list[str] = []
+        if target_status == EventStatus.PUBLISHED:
+            outbox_ids.append(
+                await enqueue_outbox_event(
+                    self.db,
+                    event_type=WSEventType.EVENT_PUBLISHED,
+                    data={
+                        "event_id": str(event.id),
+                        "title": event.title,
+                        "status": event.status.value,
+                        "visibility": event.visibility.value,
+                    },
+                    club_id=club_id,
+                    aggregate_type="event",
+                    aggregate_id=event.id,
+                )
+            )
+        elif target_status == EventStatus.CANCELLED:
             from sqlalchemy import select
             from app.models.payment import Payment, PaymentStatus
             now_dt = datetime.now(timezone.utc)
@@ -343,41 +370,9 @@ class EventService:
                 pmt.updated_at = now_dt
             await self.db.flush()
 
-            try:
-                regs = await self.event_repo.list_registrations_for_event(event_id)
-                notif_service = NotificationService(self.db)
-                for r in regs:
-                    if r.status in (EventRegistrationStatus.REGISTERED, EventRegistrationStatus.WAITLISTED):
-                        notif = await notif_service.create_notification(
-                            user_id=r.user_id,
-                            club_id=club_id,
-                            category="event",
-                            title="Event Cancelled",
-                            message=f"Event '{event.title}' has been cancelled by the club.",
-                            data={"event_id": str(event.id)},
-                            dispatch_ws=False,
-                        )
-                        if notif is not None:
-                            pending_notifications.append(notif)
-            except Exception:
-                pass
-
-        await self.db.commit()
-
-        try:
-            if target_status == EventStatus.PUBLISHED:
-                await dispatch_event(
-                    event_type=WSEventType.EVENT_PUBLISHED,
-                    data={
-                        "event_id": str(event.id),
-                        "title": event.title,
-                        "status": event.status.value,
-                        "visibility": event.visibility.value,
-                    },
-                    club_id=club_id,
-                )
-            elif target_status == EventStatus.CANCELLED:
-                await dispatch_event(
+            outbox_ids.append(
+                await enqueue_outbox_event(
+                    self.db,
                     event_type=WSEventType.EVENT_CANCELLED,
                     data={
                         "event_id": str(event.id),
@@ -385,10 +380,30 @@ class EventService:
                         "visibility": event.visibility.value,
                     },
                     club_id=club_id,
+                    aggregate_type="event",
+                    aggregate_id=event.id,
                 )
-                await NotificationService.push_notifications_ws(pending_notifications)
-            else:
-                await dispatch_event(
+            )
+            try:
+                regs = await self.event_repo.list_registrations_for_event(event_id)
+                notif_service = NotificationService(self.db)
+                for r in regs:
+                    if r.status in (EventRegistrationStatus.REGISTERED, EventRegistrationStatus.WAITLISTED):
+                        await notif_service.create_notification(
+                            user_id=r.user_id,
+                            club_id=club_id,
+                            category="event",
+                            title="Event Cancelled",
+                            message=f"Event '{event.title}' has been cancelled by the club.",
+                            data={"event_id": str(event.id)},
+                            outbox_ids=outbox_ids,
+                        )
+            except Exception:
+                pass
+        else:
+            outbox_ids.append(
+                await enqueue_outbox_event(
+                    self.db,
                     event_type=WSEventType.EVENT_UPDATED,
                     data={
                         "event_id": str(event.id),
@@ -397,7 +412,14 @@ class EventService:
                         "visibility": event.visibility.value,
                     },
                     club_id=club_id,
+                    aggregate_type="event",
+                    aggregate_id=event.id,
                 )
+            )
+
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
 
@@ -631,63 +653,79 @@ class EventService:
                     detail="Failed to record event payment. Registration cancelled.",
                 ) from exc
 
-        await self.db.commit()
+        from app.core.events import enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
 
+        outbox_ids: list[str] = []
         try:
             event = await self.event_repo.get_by_id(event_id)
             if event:
                 counts = await self.event_repo.get_registration_counts(event_id)
-                await dispatch_event(
-                    event_type=WSEventType.EVENT_REGISTRATION_CREATED,
-                    data={
-                        "event_id": str(event.id),
-                        "event_title": event.title,
-                        "registration_id": str(registration.id),
-                        "user_id": str(user_id),
-                        "status": registration.status.value,
-                        "registered_count": counts.get("registered_count", 0),
-                    },
-                    club_id=event.club_id,
-                    user_id=user_id,
-                )
-                if created_payment is not None:
-                    await dispatch_event(
-                        event_type="payment.confirmed" if created_payment.status.value == "succeeded" else "payment.created",
+                outbox_ids.append(
+                    await enqueue_outbox_event(
+                        self.db,
+                        event_type=WSEventType.EVENT_REGISTRATION_CREATED,
                         data={
-                            "payment_id": str(created_payment.id),
                             "event_id": str(event.id),
-                            "purpose": created_payment.purpose.value,
-                            "amount": float(created_payment.amount),
-                            "status": created_payment.status.value,
-                            "club_id": str(event.club_id),
-                            "player_id": str(user_id),
-                            "reference": created_payment.reference,
+                            "event_title": event.title,
+                            "registration_id": str(registration.id),
+                            "user_id": str(user_id),
+                            "status": registration.status.value,
+                            "registered_count": counts.get("registered_count", 0),
                         },
                         club_id=event.club_id,
                         user_id=user_id,
+                        aggregate_type="event",
+                        aggregate_id=event.id,
+                    )
+                )
+                if created_payment is not None:
+                    outbox_ids.append(
+                        await enqueue_outbox_event(
+                            self.db,
+                            event_type="payment.confirmed" if created_payment.status.value == "succeeded" else "payment.created",
+                            data={
+                                "payment_id": str(created_payment.id),
+                                "event_id": str(event.id),
+                                "purpose": created_payment.purpose.value,
+                                "amount": float(created_payment.amount),
+                                "status": created_payment.status.value,
+                                "club_id": str(event.club_id),
+                                "player_id": str(user_id),
+                                "reference": created_payment.reference,
+                            },
+                            club_id=event.club_id,
+                            user_id=user_id,
+                            aggregate_type="payment",
+                            aggregate_id=created_payment.id,
+                        )
                     )
                 title = "Event Registration Confirmed" if initial_status == EventRegistrationStatus.REGISTERED else "Event Waitlist Confirmed"
                 body = f"You are registered for '{event.title}'." if initial_status == EventRegistrationStatus.REGISTERED else f"You are waitlisted for '{event.title}'."
                 notif_svc = NotificationService(self.db)
-                p_notif = await notif_svc.create_notification(
+                await notif_svc.create_notification(
                     user_id=user_id,
                     club_id=event.club_id,
                     category="event",
                     title=title,
                     message=body,
                     data={"event_id": str(event.id)},
-                    dispatch_ws=False,
+                    outbox_ids=outbox_ids,
                 )
-                staff_notifs = await notif_svc.notify_club_staff(
+                await notif_svc.notify_club_staff(
                     club_id=event.club_id,
                     title="New Event Registration",
                     message=f"New player registered for '{event.title}'.",
                     category="event",
                     data={"event_id": str(event.id), "user_id": str(user_id)},
-                    dispatch_ws=False,
+                    outbox_ids=outbox_ids,
                 )
-                await self.db.commit()
-                await NotificationService.push_notifications_ws([p_notif, *staff_notifs])
+        except Exception:
+            pass
+
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
 

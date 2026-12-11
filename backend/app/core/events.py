@@ -257,22 +257,30 @@ def serialize_for_event(obj: Any) -> Any:
 _SENSITIVE_PLATFORM_KEYS = ("payment_id", "payment_reference", "payment_status", "amount", "reference")
 
 
-async def dispatch_event(
+def _coerce_uuid(val: UUID | str | None) -> UUID | None:
+    if val is None or isinstance(val, UUID):
+        return val
+    try:
+        return UUID(str(val))
+    except Exception:
+        return None
+
+
+def prepare_event_envelope(
     event_type: EventType | str,
     data: dict[str, Any] | None = None,
     club_id: UUID | str | None = None,
     user_id: UUID | str | None = None,
     exclude_user_id: UUID | str | None = None,
-    manager: WebSocketManager | None = None,
-) -> None:
+    event_id: str | None = None,
+) -> dict[str, Any]:
     """
-    Classify, wrap, deduplicate-tag, and deliver an event strictly to authorized
-    recipients locally and across peer workers via Redis Pub/Sub.
+    Build the single authoritative, server-classified delivery descriptor
+    shared by direct dispatch and the transactional outbox relay.
     """
-    target_manager = manager if manager is not None else ws_manager
     event_name = event_type.value if isinstance(event_type, EventType) else str(event_type)
     cleaned_data = serialize_for_event(data or {})
-    event_id = str(uuid4())
+    resolved_event_id = event_id or str(uuid4())
     club_str = str(club_id) if club_id else None
     user_str = str(user_id) if user_id else None
     exclude_str = str(exclude_user_id) if exclude_user_id else None
@@ -282,7 +290,7 @@ async def dispatch_event(
     )
 
     payload = {
-        "event_id": event_id,
+        "event_id": resolved_event_id,
         "type": event_name,
         "privacy": privacy.value,
         "data": cleaned_data,
@@ -291,13 +299,6 @@ async def dispatch_event(
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-    def _build_platform_payload() -> dict[str, Any]:
-        sanitized_data = {
-            k: v for k, v in cleaned_data.items() if k not in _SENSITIVE_PLATFORM_KEYS
-        }
-        return {**payload, "data": sanitized_data}
-
-    # Determine optional server-side channel membership sync controls
     control: dict[str, Any] | None = None
     if club_str and event_name == EventType.CLUB_UPDATED.value and cleaned_data.get("is_active") is False:
         control = {"action": "evict_club", "club_id": club_str}
@@ -324,64 +325,173 @@ async def dispatch_event(
         ):
             control = {"action": "unsubscribe_user", "user_id": user_str, "club_id": club_str}
 
-    try:
-        target_users: list[str] = [user_str] if (user_str and user_str != exclude_str) else []
-        target_channels: list[str] = []
-        broadcast_all = False
+    target_users: list[str] = [user_str] if (user_str and user_str != exclude_str) else []
+    target_channels: list[str] = []
+    broadcast_all = False
 
-        if privacy == EventPrivacy.USER_PRIVATE:
-            # Never broadcast private user notifications/profile events onto club channels.
-            if (
-                event_name == EventType.PLAYER_PROFILE_UPDATED.value
-                and club_str
-                and required_perm is not None
-            ):
+    if privacy == EventPrivacy.USER_PRIVATE:
+        if (
+            event_name == EventType.PLAYER_PROFILE_UPDATED.value
+            and club_str
+            and required_perm is not None
+        ):
+            target_channels.append(f"{club_str}:perm:{required_perm.value}")
+            target_channels.append(f"{club_str}:staff")
+    elif privacy == EventPrivacy.ROLE_RESTRICTED:
+        if club_str:
+            if required_perm is not None:
                 target_channels.append(f"{club_str}:perm:{required_perm.value}")
-                target_channels.append(f"{club_str}:staff")
+            target_channels.append(f"{club_str}:staff")
+    elif privacy == EventPrivacy.CLUB_SCOPED:
+        if club_str:
+            target_channels.append(club_str)
+    elif privacy == EventPrivacy.PUBLIC:
+        broadcast_all = True
 
-        elif privacy == EventPrivacy.ROLE_RESTRICTED:
-            if club_str:
-                if required_perm is not None:
-                    target_channels.append(f"{club_str}:perm:{required_perm.value}")
-                target_channels.append(f"{club_str}:staff")
+    platform_payload: dict[str, Any] | None = None
+    if is_platform_relevant and not broadcast_all:
+        sanitized_data = {
+            k: v for k, v in cleaned_data.items() if k not in _SENSITIVE_PLATFORM_KEYS
+        }
+        platform_payload = {**payload, "data": sanitized_data}
 
-        elif privacy == EventPrivacy.CLUB_SCOPED:
-            if club_str:
-                target_channels.append(club_str)
+    return {
+        "event_id": resolved_event_id,
+        "event_type": event_name,
+        "privacy": privacy.value,
+        "club_id": club_str,
+        "user_id": user_str,
+        "exclude_user_id": exclude_str,
+        "payload": payload if (target_users or target_channels or broadcast_all) else None,
+        "target_users": target_users,
+        "target_channels": target_channels,
+        "broadcast_all": broadcast_all,
+        "control": control,
+        "platform_payload": platform_payload,
+    }
 
-        elif privacy == EventPrivacy.PUBLIC:
-            broadcast_all = True
 
-        # Deliver primary authorized stream (and apply channel controls atomically)
-        if target_users or target_channels or broadcast_all or control:
-            await target_manager.deliver_event(
-                payload=payload if (target_users or target_channels or broadcast_all) else None,
-                target_users=target_users,
-                target_channels=target_channels,
-                exclude_user_id=exclude_str,
-                broadcast_all=broadcast_all,
-                control=control,
-            )
+async def deliver_prepared_envelope(
+    envelope: dict[str, Any],
+    *,
+    manager: WebSocketManager | None = None,
+) -> bool:
+    """
+    Deliver a prepared authorization envelope locally and across Redis Pub/Sub.
+    Returns True only when every required stream completed durably (locally if Redis
+    is not configured, or accepted by Redis Pub/Sub when Redis is configured).
+    """
+    target_manager = manager if manager is not None else ws_manager
+    ok_primary = True
+    ok_platform = True
 
-        # Deliver sanitized platform stream to platform admin sockets when permitted
-        # Using the same event_id prevents double delivery if a socket is in both sets.
-        if is_platform_relevant and not broadcast_all:
-            await target_manager.deliver_event(
-                payload=_build_platform_payload(),
-                target_channels=["platform"],
-                exclude_user_id=exclude_str,
-            )
+    has_primary = bool(
+        envelope.get("target_users")
+        or envelope.get("target_channels")
+        or envelope.get("broadcast_all")
+        or envelope.get("control")
+    )
+    if has_primary:
+        _, ok_primary = await target_manager.deliver_event_reliable(
+            payload=envelope.get("payload"),
+            target_users=envelope.get("target_users"),
+            target_channels=envelope.get("target_channels"),
+            exclude_user_id=envelope.get("exclude_user_id"),
+            broadcast_all=bool(envelope.get("broadcast_all", False)),
+            control=envelope.get("control"),
+        )
 
+    platform_payload = envelope.get("platform_payload")
+    if platform_payload is not None:
+        _, ok_platform = await target_manager.deliver_event_reliable(
+            payload=platform_payload,
+            target_channels=["platform"],
+            exclude_user_id=envelope.get("exclude_user_id"),
+        )
+
+    return bool(ok_primary and ok_platform)
+
+
+async def enqueue_outbox_event(
+    db: Any,
+    event_type: EventType | str,
+    data: dict[str, Any] | None = None,
+    club_id: UUID | str | None = None,
+    user_id: UUID | str | None = None,
+    exclude_user_id: UUID | str | None = None,
+    aggregate_type: str | None = None,
+    aggregate_id: UUID | str | None = None,
+    max_attempts: int | None = None,
+) -> str:
+    """
+    Persist a classified event into `outbox_events` within the caller's active
+    database transaction so commit/rollback is strictly atomic with business state.
+    Returns the deterministic `event_id`.
+    """
+    from app.core.config import get_settings
+    from app.models.outbox_event import OutboxEvent, OutboxStatus
+
+    envelope = prepare_event_envelope(
+        event_type=event_type,
+        data=data,
+        club_id=club_id,
+        user_id=user_id,
+        exclude_user_id=exclude_user_id,
+    )
+    now = datetime.now(timezone.utc)
+    resolved_max = max_attempts or max(1, int(getattr(get_settings(), "OUTBOX_MAX_ATTEMPTS", 12) or 12))
+    row = OutboxEvent(
+        event_id=envelope["event_id"],
+        event_type=envelope["event_type"],
+        privacy=envelope["privacy"],
+        aggregate_type=aggregate_type,
+        aggregate_id=str(aggregate_id) if aggregate_id else None,
+        club_id=_coerce_uuid(club_id),
+        user_id=_coerce_uuid(user_id),
+        envelope=envelope,
+        status=OutboxStatus.PENDING,
+        attempts=0,
+        max_attempts=resolved_max,
+        next_attempt_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    await db.flush()
+    return envelope["event_id"]
+
+
+async def dispatch_event(
+    event_type: EventType | str,
+    data: dict[str, Any] | None = None,
+    club_id: UUID | str | None = None,
+    user_id: UUID | str | None = None,
+    exclude_user_id: UUID | str | None = None,
+    manager: WebSocketManager | None = None,
+) -> None:
+    """
+    Classify, wrap, deduplicate-tag, and deliver an event strictly to authorized
+    recipients locally and across peer workers via Redis Pub/Sub.
+    """
+    envelope = prepare_event_envelope(
+        event_type=event_type,
+        data=data,
+        club_id=club_id,
+        user_id=user_id,
+        exclude_user_id=exclude_user_id,
+    )
+    try:
+        await deliver_prepared_envelope(envelope, manager=manager)
         logger.debug(
             "Dispatched event: id=%s type=%s privacy=%s club=%s user=%s",
-            event_id[:8],
-            event_name,
-            privacy.value,
-            club_str,
-            user_str,
+            envelope["event_id"][:8],
+            envelope["event_type"],
+            envelope["privacy"],
+            envelope["club_id"],
+            envelope["user_id"],
         )
     except Exception as exc:
-        logger.error("Failed to dispatch event %s: %s", event_name, type(exc).__name__)
+        logger.error("Failed to dispatch event %s: %s", envelope["event_type"], type(exc).__name__)
 
 
 def dispatch_event_background(

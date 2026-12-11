@@ -697,7 +697,7 @@ async def reconcile_due_tournaments(
     )
     completed_by_tid = {tid: int(cnt) for tid, cnt in completed_matches_res.all()}
 
-    pending_events: list[tuple[EventType, dict[str, Any], UUID]] = []
+    pending_outbox_ids: list[str] = []
     transitioned = 0
 
     for t in candidates:
@@ -772,26 +772,41 @@ async def reconcile_due_tournaments(
             "teams_count": t_counts.teams_count,
             "confirmed_players_count": t_counts.confirmed_players_count,
         }
+        from app.core.events import enqueue_outbox_event
         milestone_evt = _tournament_lifecycle_event_type(target_status)
         if milestone_evt != EventType.TOURNAMENT_UPDATED:
-            pending_events.append((milestone_evt, event_payload, t.club_id))
-        pending_events.append((EventType.TOURNAMENT_UPDATED, event_payload, t.club_id))
+            pending_outbox_ids.append(
+                await enqueue_outbox_event(
+                    db,
+                    event_type=milestone_evt,
+                    data=event_payload,
+                    club_id=t.club_id,
+                    aggregate_type="tournament",
+                    aggregate_id=t.id,
+                )
+            )
+        pending_outbox_ids.append(
+            await enqueue_outbox_event(
+                db,
+                event_type=EventType.TOURNAMENT_UPDATED,
+                data=event_payload,
+                club_id=t.club_id,
+                aggregate_type="tournament",
+                aggregate_id=t.id,
+            )
+        )
 
     if transitioned == 0:
         return 0
 
     await db.commit()
 
-    if emit_events:
-        for evt_type, evt_data, evt_club_id in pending_events:
-            try:
-                await dispatch_event(
-                    event_type=evt_type,
-                    data=evt_data,
-                    club_id=evt_club_id,
-                )
-            except Exception as exc:
-                logger.warning("Failed emitting tournament lifecycle event %s: %s", evt_type, exc)
+    if emit_events and pending_outbox_ids:
+        try:
+            from app.services.outbox_relay import dispatch_outbox_events_for_ids
+            await dispatch_outbox_events_for_ids(db, pending_outbox_ids)
+        except Exception as exc:
+            logger.warning("Failed emitting tournament lifecycle outbox events: %s", exc)
 
     return transitioned
 
@@ -872,7 +887,7 @@ async def reconcile_due_leagues(
         else:
             bucket["reg"] += c
 
-    pending_events: list[tuple[EventType, dict[str, Any], UUID]] = []
+    pending_outbox_ids: list[str] = []
     transitioned = 0
 
     for lg in candidates:
@@ -928,26 +943,41 @@ async def reconcile_due_leagues(
             "is_finalized": lc.is_finalized,
             "teams_count": teams_by_lid.get(lg.id, 0),
         })
+        from app.core.events import enqueue_outbox_event
         milestone_evt = _league_lifecycle_event_type(target_status)
         if milestone_evt != EventType.LEAGUE_UPDATED:
-            pending_events.append((milestone_evt, event_payload, lg.club_id))
-        pending_events.append((EventType.LEAGUE_UPDATED, event_payload, lg.club_id))
+            pending_outbox_ids.append(
+                await enqueue_outbox_event(
+                    db,
+                    event_type=milestone_evt,
+                    data=event_payload,
+                    club_id=lg.club_id,
+                    aggregate_type="league",
+                    aggregate_id=lg.id,
+                )
+            )
+        pending_outbox_ids.append(
+            await enqueue_outbox_event(
+                db,
+                event_type=EventType.LEAGUE_UPDATED,
+                data=event_payload,
+                club_id=lg.club_id,
+                aggregate_type="league",
+                aggregate_id=lg.id,
+            )
+        )
 
     if transitioned == 0:
         return 0
 
     await db.commit()
 
-    if emit_events:
-        for evt_type, evt_data, evt_club_id in pending_events:
-            try:
-                await dispatch_event(
-                    event_type=evt_type,
-                    data=evt_data,
-                    club_id=evt_club_id,
-                )
-            except Exception as exc:
-                logger.warning("Failed emitting league lifecycle event %s: %s", evt_type, exc)
+    if emit_events and pending_outbox_ids:
+        try:
+            from app.services.outbox_relay import dispatch_outbox_events_for_ids
+            await dispatch_outbox_events_for_ids(db, pending_outbox_ids)
+        except Exception as exc:
+            logger.warning("Failed emitting league lifecycle outbox events: %s", exc)
 
     return transitioned
 

@@ -268,6 +268,7 @@ async def lifespan(app: FastAPI):
     lifecycle_task = None
     reconcile_task = None
     competition_lifecycle_task = None
+    outbox_task = None
     if settings.APP_ENV != "test":
         # Apply database migrations in a worker thread so the async event loop is not blocked
         await asyncio.to_thread(_run_db_migrations)
@@ -290,9 +291,12 @@ async def lifespan(app: FastAPI):
         reconcile_task = asyncio.create_task(_payment_reconciliation_loop(reconcile_interval))
         comp_interval = max(10, int(getattr(settings, "COMPETITION_LIFECYCLE_INTERVAL_SECONDS", 30) or 30))
         competition_lifecycle_task = asyncio.create_task(_competition_lifecycle_loop(comp_interval))
+        from app.services.outbox_relay import outbox_relay_loop
+        outbox_interval = max(1, int(getattr(settings, "OUTBOX_RELAY_INTERVAL_SECONDS", 5) or 5))
+        outbox_task = asyncio.create_task(outbox_relay_loop(outbox_interval))
 
     yield
-    for task in (lifecycle_task, reconcile_task, competition_lifecycle_task):
+    for task in (outbox_task, lifecycle_task, reconcile_task, competition_lifecycle_task):
         if task is not None:
             task.cancel()
             try:

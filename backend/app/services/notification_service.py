@@ -76,6 +76,7 @@ class NotificationService:
         idempotency_key: str | None = None,
         mandatory: bool = False,
         dispatch_ws: bool = True,
+        outbox_ids: list[str] | None = None,
     ) -> Notification | None:
         """
         Create a persistent notification and broadcast via WebSocket.
@@ -135,15 +136,28 @@ class NotificationService:
         self.db.add(notification)
         await self.db.flush()
 
-        if dispatch_ws:
+        if outbox_ids is not None:
+            from app.core.events import enqueue_outbox_event
+            eid = await enqueue_outbox_event(
+                self.db,
+                event_type=EventType.NOTIFICATION_CREATED,
+                data=self.build_ws_payload(notification),
+                user_id=user_id,
+                club_id=None,
+                aggregate_type="notification",
+                aggregate_id=notification.id,
+            )
+            outbox_ids.append(eid)
+        elif dispatch_ws:
             await self.push_notification_ws(notification)
 
         logger.info(
-            "Created notification %s for user %s: '%s' (ws_dispatched=%s)",
+            "Created notification %s for user %s: '%s' (ws_dispatched=%s, outboxed=%s)",
             notification.id,
             user_id,
             title,
-            dispatch_ws,
+            dispatch_ws and outbox_ids is None,
+            outbox_ids is not None,
         )
         return notification
 
@@ -195,6 +209,7 @@ class NotificationService:
         data: dict[str, Any] | None = None,
         mandatory: bool = False,
         dispatch_ws: bool = True,
+        outbox_ids: list[str] | None = None,
     ) -> list[Notification]:
         """Notify active *staff* members of a club (owner/manager roles only).
 
@@ -227,6 +242,7 @@ class NotificationService:
                 data=data,
                 mandatory=mandatory,
                 dispatch_ws=dispatch_ws,
+                outbox_ids=outbox_ids,
             )
             if n:
                 created.append(n)

@@ -306,6 +306,49 @@ class WebSocketManager:
 
         return sent_count
 
+    async def deliver_event_reliable(
+        self,
+        *,
+        payload: dict[str, Any] | None = None,
+        target_users: list[str] | None = None,
+        target_channels: list[str] | None = None,
+        exclude_user_id: str | UUID | None = None,
+        broadcast_all: bool = False,
+        control: dict[str, Any] | None = None,
+    ) -> tuple[int, bool]:
+        """
+        Deliver event/control locally AND publish across Redis Pub/Sub to peer workers.
+        Returns `(local_sent, durable_publish_ok)`.
+        When Redis is not configured (single-worker mode), `durable_publish_ok` is True;
+        when Redis IS configured, returns True only if Redis accepted the publish.
+        """
+        local_sent = await self.broadcast_local_targets(
+            payload=payload,
+            target_users=target_users,
+            target_channels=target_channels,
+            exclude_user_id=exclude_user_id,
+            broadcast_all=broadcast_all,
+            control=control,
+        )
+
+        if not self._bridge.is_configured:
+            return (local_sent, True)
+        if not self._bridge.is_running:
+            return (local_sent, False)
+
+        pub_ok = await self._bridge.publish(
+            {
+                "origin_worker_id": self._bridge.worker_id,
+                "payload": payload,
+                "target_users": [str(u) for u in (target_users or [])],
+                "target_channels": [str(c) for c in (target_channels or [])],
+                "exclude_user_id": str(exclude_user_id) if exclude_user_id else None,
+                "broadcast_all": bool(broadcast_all),
+                "control": control,
+            }
+        )
+        return (local_sent, bool(pub_ok))
+
     async def deliver_event(
         self,
         *,
@@ -319,7 +362,7 @@ class WebSocketManager:
         """
         Deliver event/control locally AND publish across Redis Pub/Sub to peer workers.
         """
-        local_sent = await self.broadcast_local_targets(
+        local_sent, _ = await self.deliver_event_reliable(
             payload=payload,
             target_users=target_users,
             target_channels=target_channels,
@@ -327,20 +370,6 @@ class WebSocketManager:
             broadcast_all=broadcast_all,
             control=control,
         )
-
-        if self._bridge.is_running:
-            await self._bridge.publish(
-                {
-                    "origin_worker_id": self._bridge.worker_id,
-                    "payload": payload,
-                    "target_users": [str(u) for u in (target_users or [])],
-                    "target_channels": [str(c) for c in (target_channels or [])],
-                    "exclude_user_id": str(exclude_user_id) if exclude_user_id else None,
-                    "broadcast_all": bool(broadcast_all),
-                    "control": control,
-                }
-            )
-
         return local_sent
 
     async def handle_remote_envelope(self, envelope: dict[str, Any]) -> None:

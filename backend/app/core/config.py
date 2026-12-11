@@ -127,6 +127,11 @@ class Settings(BaseSettings):
     PAYMENT_RECONCILIATION_INTERVAL_SECONDS: int = 60
     PAYMENT_RECONCILIATION_MAX_ATTEMPTS: int = 12
     COMPETITION_LIFECYCLE_INTERVAL_SECONDS: int = 30
+    OUTBOX_RELAY_INTERVAL_SECONDS: int = 5
+    OUTBOX_BATCH_SIZE: int = 50
+    OUTBOX_MAX_ATTEMPTS: int = 12
+    OUTBOX_DELIVERED_RETENTION_HOURS: int = 72
+    OUTBOX_FAILED_RETENTION_DAYS: int = 30
 
     # ─── Platform Owners (distinct from club staff roles) ─────────
     PLATFORM_OWNER_EMAILS: Union[list[str], str] = [

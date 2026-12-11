@@ -594,8 +594,6 @@ class BookingService:
             )
 
         resp = self._serialize_booking(booking)
-        await self.db.commit()
-
         court_name = booking.court.name if booking.court else "Court"
         event_payload = {
             "booking_id": str(booking.id),
@@ -608,60 +606,77 @@ class BookingService:
             "status": booking.status.value,
             "booking_type": booking.booking_type.value,
         }
-        await dispatch_event(
-            event_type=EventType.BOOKING_CREATED,
-            data=event_payload,
-            club_id=club_id,
-            user_id=user_id,
-        )
-        await dispatch_event(
-            event_type="payment.confirmed",
-            data={
-                "payment_id": str(payment.id),
-                "purpose": PaymentPurpose.COURT_BOOKING.value,
-                "amount": float(payment.amount),
-                "club_id": str(club_id),
-                "player_id": str(user_id),
-                "reference": payment.reference,
-            },
-            club_id=club_id,
-            user_id=user_id,
-        )
-        await dispatch_event(
-            event_type=EventType.COURT_AVAILABILITY_CHANGED,
-            data={
-                "court_id": str(booking.court_id),
-                "date": booking.start_at.date().isoformat(),
-            },
-            club_id=club_id,
-        )
+        from app.core.events import enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
 
+        outbox_ids: list[str] = [
+            await enqueue_outbox_event(
+                self.db,
+                event_type=EventType.BOOKING_CREATED,
+                data=event_payload,
+                club_id=club_id,
+                user_id=user_id,
+                aggregate_type="booking",
+                aggregate_id=booking.id,
+            ),
+            await enqueue_outbox_event(
+                self.db,
+                event_type="payment.confirmed",
+                data={
+                    "payment_id": str(payment.id),
+                    "purpose": PaymentPurpose.COURT_BOOKING.value,
+                    "amount": float(payment.amount),
+                    "club_id": str(club_id),
+                    "player_id": str(user_id),
+                    "reference": payment.reference,
+                },
+                club_id=club_id,
+                user_id=user_id,
+                aggregate_type="payment",
+                aggregate_id=payment.id,
+            ),
+            await enqueue_outbox_event(
+                self.db,
+                event_type=EventType.COURT_AVAILABILITY_CHANGED,
+                data={
+                    "court_id": str(booking.court_id),
+                    "date": booking.start_at.date().isoformat(),
+                },
+                club_id=club_id,
+                aggregate_type="court",
+                aggregate_id=booking.court_id,
+            ),
+        ]
         try:
             start_time_str = booking.start_at.strftime("%d %b at %H:%M")
             notif_svc = NotificationService(self.db)
-            p_notif = await notif_svc.create_notification(
+            await notif_svc.create_notification(
                 user_id=user_id,
                 club_id=club_id,
                 category="booking",
                 title="Court Booking Confirmed",
                 message=f"Your reservation for {court_name} on {start_time_str} is confirmed.",
                 data={"booking_id": str(booking.id)},
-                dispatch_ws=False,
+                outbox_ids=outbox_ids,
             )
             player_user = (
                 await self.db.execute(select(User).where(User.id == user_id))
             ).scalar_one_or_none()
             player_name = (player_user.full_name if player_user else None) or "Player"
-            staff_notifs = await notif_svc.notify_club_staff(
+            await notif_svc.notify_club_staff(
                 club_id=club_id,
                 category="booking",
                 title="New Court Booking",
                 message=f"{court_name} reserved for {start_time_str} by {player_name}.",
                 data={"booking_id": str(booking.id), "court_id": str(booking.court_id)},
-                dispatch_ws=False,
+                outbox_ids=outbox_ids,
             )
-            await self.db.commit()
-            await NotificationService.push_notifications_ws([p_notif, *staff_notifs])
+        except Exception:
+            pass
+
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
 
@@ -1061,7 +1076,9 @@ class BookingService:
         updated_start_at = updated.start_at
         updated_end_at = updated.end_at
         updated_status_val = updated.status.value
-        await self.db.commit()
+
+        from app.core.events import enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
 
         event_payload = {
             "booking_id": str(updated_id),
@@ -1073,15 +1090,32 @@ class BookingService:
             "end_at": updated_end_at.isoformat(),
             "status": updated_status_val,
         }
-        try:
-            await dispatch_event(
+        outbox_ids: list[str] = [
+            await enqueue_outbox_event(
+                self.db,
                 event_type=EventType.BOOKING_CANCELLED,
                 data=event_payload,
                 club_id=updated_club_id,
                 user_id=user_id,
-            )
-            if primary_pmt_id is not None and primary_pmt_status is not None:
-                await dispatch_event(
+                aggregate_type="booking",
+                aggregate_id=updated_id,
+            ),
+            await enqueue_outbox_event(
+                self.db,
+                event_type=EventType.COURT_AVAILABILITY_CHANGED,
+                data={
+                    "court_id": str(updated_court_id),
+                    "date": updated_start_at.date().isoformat(),
+                },
+                club_id=updated_club_id,
+                aggregate_type="court",
+                aggregate_id=updated_court_id,
+            ),
+        ]
+        if primary_pmt_id is not None and primary_pmt_status is not None:
+            outbox_ids.append(
+                await enqueue_outbox_event(
+                    self.db,
                     event_type="payment.updated",
                     data={
                         "payment_id": str(primary_pmt_id),
@@ -1092,37 +1126,36 @@ class BookingService:
                     },
                     club_id=updated_club_id,
                     user_id=user_id,
+                    aggregate_type="payment",
+                    aggregate_id=primary_pmt_id,
                 )
-            await dispatch_event(
-                event_type=EventType.COURT_AVAILABILITY_CHANGED,
-                data={
-                    "court_id": str(updated_court_id),
-                    "date": updated_start_at.date().isoformat(),
-                },
-                club_id=updated_club_id,
             )
-
+        try:
             start_time_str = updated_start_at.strftime("%d %b at %H:%M")
             notif_svc = NotificationService(self.db)
-            p_notif = await notif_svc.create_notification(
+            await notif_svc.create_notification(
                 user_id=user_id,
                 club_id=updated_club_id,
                 category="booking",
                 title="Booking Cancelled",
                 message=f"Your booking for {court_name} on {start_time_str} has been cancelled.",
                 data={"booking_id": str(updated_id)},
-                dispatch_ws=False,
+                outbox_ids=outbox_ids,
             )
-            staff_notifs = await notif_svc.notify_club_staff(
+            await notif_svc.notify_club_staff(
                 club_id=updated_club_id,
                 category="booking",
                 title="Booking Cancelled",
                 message=f"Booking for {court_name} on {start_time_str} has been cancelled.",
                 data={"booking_id": str(updated_id)},
-                dispatch_ws=False,
+                outbox_ids=outbox_ids,
             )
-            await self.db.commit()
-            await NotificationService.push_notifications_ws([p_notif, *staff_notifs])
+        except Exception:
+            pass
+
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
 

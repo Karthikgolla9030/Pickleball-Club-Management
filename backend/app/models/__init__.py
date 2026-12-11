@@ -84,6 +84,7 @@ from app.models.tournament_registration import (
     TournamentRegistration,
 )
 from app.models.notification import Notification, NotificationPreference
+from app.models.outbox_event import OutboxEvent, OutboxStatus
 from app.models.platform_audit_log import PlatformAuditLog
 from app.models.platform_banner import PlatformBanner
 from app.models.platform_setting import PlatformSetting
@@ -177,6 +178,8 @@ __all__ = [
     "MembershipRequestStatus",
     "Notification",
     "NotificationPreference",
+    "OutboxEvent",
+    "OutboxStatus",
     "Payment",
     "PaymentAuditLog",
     "PaymentMethod",

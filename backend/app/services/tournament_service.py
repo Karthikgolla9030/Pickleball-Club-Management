@@ -1243,7 +1243,6 @@ class TournamentService:
         updated = await self.tournament_repo.update(
             tournament, status=TournamentStatus.CANCELLED, is_postponed=False
         )
-        await self.db.commit()
         counts = await compute_tournament_counts(self.db, updated)
         resp = _build_tournament_response(
             updated,
@@ -1251,8 +1250,12 @@ class TournamentService:
             teams_count=counts.teams_count,
             confirmed_players_count=counts.confirmed_players_count,
         )
-        try:
-            await dispatch_event(
+        from app.core.events import enqueue_outbox_event
+        from app.services.outbox_relay import dispatch_outbox_events_for_ids
+
+        outbox_ids: list[str] = [
+            await enqueue_outbox_event(
+                self.db,
                 event_type=EventType.TOURNAMENT_CANCELLED,
                 data={
                     "tournament_id": str(updated.id),
@@ -1263,7 +1266,11 @@ class TournamentService:
                     "confirmed_players_count": counts.confirmed_players_count,
                 },
                 club_id=club_id,
+                aggregate_type="tournament",
+                aggregate_id=updated.id,
             )
+        ]
+        try:
             registrations = await self.registration_repo.list_by_tournament(tournament_id)
             notif_service = NotificationService(self.db)
             for reg in registrations:
@@ -1277,8 +1284,13 @@ class TournamentService:
                             title="Tournament Cancelled",
                             message=f"Tournament '{tournament.name}' has been cancelled by the club.",
                             data={"tournament_id": str(tournament.id)},
+                            outbox_ids=outbox_ids,
                         )
-            await self.db.commit()
+        except Exception:
+            pass
+        await self.db.commit()
+        try:
+            await dispatch_outbox_events_for_ids(self.db, outbox_ids)
         except Exception:
             pass
         return resp
