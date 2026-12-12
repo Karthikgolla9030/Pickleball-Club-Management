@@ -15,7 +15,7 @@ import { useEffect } from 'react';
 import { useRouter, useRootNavigationState } from 'expo-router';
 import { useAuthStore } from '@/store';
 import { getDefaultHomeForRole, resolveRoleContext } from '@/utils';
-import { LoadingState, Screen } from '@/components';
+import { BrandedSplashScreen } from '@/components';
 
 export default function IndexScreen() {
   const router = useRouter();
@@ -46,9 +46,5 @@ export default function IndexScreen() {
     router.replace(getDefaultHomeForRole(roleCtx) as any);
   }, [isLoading, isAuthenticated, user, memberships, activeMembership, activePortal, router, rootNavigationState?.key]);
 
-  return (
-    <Screen>
-      <LoadingState message="Restoring your session..." />
-    </Screen>
-  );
+  return <BrandedSplashScreen />;
 }

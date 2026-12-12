@@ -22,21 +22,28 @@ import {
   isRedirectAllowedForRole,
   resolveRoleContext,
 } from '@/utils';
-import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Stack, usePathname, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/services/queryClient';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useAuthStore, registerLogoutHandler } from '@/store';
-import { LoadingState } from '@/components';
-import { Colors } from '@/theme';
+import { BRANDED_SPLASH_BG, BrandedSplashScreen } from '@/components';
 import { WebSocketProvider } from '@/context/WebSocketContext';
 import { PendingAcceptancesModal } from '@/components/legal/PendingAcceptancesModal';
 import { usePlatformBanners } from '@/hooks/usePlatformBanners';
 import { usePlatformBranding } from '@/hooks/usePlatformBranding';
 import { initPlatformBrandingStorage } from '@/services/platformBrandingStorage';
+
+if (Platform.OS !== 'web') {
+  SplashScreen.preventAutoHideAsync().catch(() => {});
+  if (typeof SplashScreen.setOptions === 'function') {
+    SplashScreen.setOptions({ duration: 250, fade: true });
+  }
+}
 
 function RootLayoutContent() {
   // Prefetch and hydrate global platform branding & banners across all portals
@@ -55,10 +62,27 @@ function RootLayoutContent() {
   const rootNavigationState = useRootNavigationState();
   const router = useRouter();
 
+  const [splashFailsafe, setSplashFailsafe] = useState(false);
+  const [splashOverlayUnmounted, setSplashOverlayUnmounted] = useState(false);
+  const nativeSplashHiddenRef = useRef(false);
+
   useEffect(() => {
     initPlatformBrandingStorage();
     initialize();
+    const timer = setTimeout(() => {
+      setSplashFailsafe(true);
+    }, 6000);
+    return () => clearTimeout(timer);
   }, [initialize]);
+
+  // Once React mounts the BrandedSplashScreen overlay on Web, hand off seamlessly from HTML boot splash
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const htmlSplash = document.getElementById('app-boot-splash');
+    if (htmlSplash) {
+      htmlSplash.remove();
+    }
+  }, []);
 
   // Clear lingering DOM focus when changing routes to eliminate aria-hidden violations
   useEffect(() => {
@@ -174,7 +198,25 @@ function RootLayoutContent() {
     router,
   ]);
 
-  const showAuthLoadingOverlay = isLoading && !isPublicRoute;
+  const isAuthAndNavReady = Boolean(rootNavigationState?.key && (!isLoading || isPublicRoute)) || splashFailsafe;
+  // Keep splash visible over the initial blank index redirect until we leave index or hit a target route
+  const isWaitingInitialRedirect = !isPublicRoute && (!rootSegment || rootSegment === 'index') && !splashFailsafe;
+  const shouldKeepSplashVisible = !isAuthAndNavReady || isWaitingInitialRedirect;
+
+  useEffect(() => {
+    if (shouldKeepSplashVisible || nativeSplashHiddenRef.current) return;
+    nativeSplashHiddenRef.current = true;
+    if (Platform.OS !== 'web') {
+      SplashScreen.hideAsync().catch(() => {});
+    } else if (typeof document !== 'undefined') {
+      document.documentElement.style.backgroundColor = '#F4F8F5';
+      document.body.style.backgroundColor = '#F4F8F5';
+    }
+  }, [shouldKeepSplashVisible]);
+
+  const handleSplashHidden = useCallback(() => {
+    setSplashOverlayUnmounted(true);
+  }, []);
 
   return (
     <View style={styles.rootContainer}>
@@ -188,10 +230,8 @@ function RootLayoutContent() {
         <Stack.Screen name="club" />
         <Stack.Screen name="legal" />
       </Stack>
-      {showAuthLoadingOverlay && (
-        <View style={styles.loadingOverlay} pointerEvents="auto">
-          <LoadingState message="Restoring your session..." />
-        </View>
+      {!splashOverlayUnmounted && (
+        <BrandedSplashScreen visible={shouldKeepSplashVisible} onHidden={handleSplashHidden} />
       )}
       <PendingAcceptancesModal />
     </View>
@@ -201,11 +241,7 @@ function RootLayoutContent() {
 const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
-  },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: Colors.background.primary,
-    zIndex: 9999,
+    backgroundColor: BRANDED_SPLASH_BG,
   },
 });
 

@@ -1,5 +1,5 @@
 /**
- * Aught2 Pickleball — Progressive Web App (PWA) Service Worker
+ * Pickleball — Progressive Web App (PWA) Service Worker
  *
  * Safe caching strategy:
  * - App shell & static assets: Precached & Stale-While-Revalidate
@@ -8,7 +8,7 @@
  *   Ensures zero caching of private user data, tokens, auth state, or live match scores.
  */
 
-const CACHE_NAME = 'pickleball-shell-v6';
+const CACHE_NAME = 'pickleball-shell-v7';
 
 // Essential app shell and static resources precached during install
 const PRECACHE_ASSETS = [
@@ -16,6 +16,7 @@ const PRECACHE_ASSETS = [
   '/manifest.json',
   '/offline.html',
   '/favicon.png',
+  '/splash-logo-white.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-192-maskable.png',
