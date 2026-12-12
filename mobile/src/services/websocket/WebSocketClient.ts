@@ -10,6 +10,8 @@
  */
 /* eslint-disable no-console */
 
+declare const __DEV__: boolean;
+
 export interface WebSocketEvent<T = Record<string, unknown>> {
   event_id?: string;
   type: string;
@@ -40,6 +42,8 @@ export class WebSocketClient {
   private onConnectListeners: Set<() => void> = new Set();
   private pendingMessages: string[] = [];
   private isConnected = false;
+  private connectionEpoch = 0;
+  private pendingTicketEpoch: number | null = null;
   private seenEventIds: Set<string> = new Set();
   private seenEventOrder: string[] = [];
   private static readonly MAX_SEEN_EVENT_IDS = 200;
@@ -64,15 +68,15 @@ export class WebSocketClient {
    * Ensures account switches or portal transitions never reuse an older user's server WebSocket.
    */
   public forceReconnect(): void {
+    this.connectionEpoch++;
+    this.pendingTicketEpoch = null;
     this.isExplicitlyClosed = false;
     this.isPaused = false;
     this.clearTimers();
     if (this.socket) {
-      try {
-        const sock = this.socket;
-        this.socket = null;
-        sock.close(1000, 'Session changed reconnect');
-      } catch {}
+      const sock = this.socket;
+      this.socket = null;
+      this.safeCloseSocket(sock, 'Session changed reconnect');
     }
     this.isConnected = false;
     this.reconnectAttempts = 0;
@@ -82,21 +86,17 @@ export class WebSocketClient {
   /**
    * Pauses WebSocket connection when the page enters Back-Forward Cache (bfcache),
    * freezes, or when the mobile app transitions to background.
-   * Closes with standard normal closure code (1000) so browsers do not raise an error.
+   * Closes cleanly once open so browsers do not emit premature handshake errors.
    */
   public pause(): void {
+    this.connectionEpoch++;
+    this.pendingTicketEpoch = null;
     this.isPaused = true;
     this.clearTimers();
     if (this.socket) {
-      try {
-        const sock = this.socket;
-        this.socket = null;
-        if (sock.readyState === WebSocket.OPEN || sock.readyState === WebSocket.CONNECTING) {
-          sock.close(1000, 'Page entering bfcache or background');
-        }
-      } catch (err) {
-        // Safe ignore
-      }
+      const sock = this.socket;
+      this.socket = null;
+      this.safeCloseSocket(sock, 'Page entering bfcache or background');
     }
     this.isConnected = false;
   }
@@ -114,21 +114,44 @@ export class WebSocketClient {
   }
 
   public disconnect(): void {
+    this.connectionEpoch++;
+    this.pendingTicketEpoch = null;
     this.isExplicitlyClosed = true;
     this.isPaused = false;
     this.clearTimers();
     if (this.socket) {
-      try {
-        const sock = this.socket;
-        this.socket = null;
-        sock.close(1000, 'Explicit client disconnect');
-      } catch (err) {
-        if (__DEV__) {
-          console.warn('[WS] Error closing socket:', err);
-        }
-      }
+      const sock = this.socket;
+      this.socket = null;
+      this.safeCloseSocket(sock, 'Explicit client disconnect');
     }
     this.isConnected = false;
+  }
+
+  private safeCloseSocket(sock: WebSocket, reason: string): void {
+    try {
+      const connectingState = typeof WebSocket !== 'undefined' ? WebSocket.CONNECTING : 0;
+      const openState = typeof WebSocket !== 'undefined' ? WebSocket.OPEN : 1;
+      if (sock.readyState === openState) {
+        sock.onopen = null;
+        sock.onmessage = null;
+        sock.onerror = null;
+        sock.onclose = null;
+        sock.close(1000, reason);
+      } else if (sock.readyState === connectingState) {
+        // Defer closing until handshake finishes so Chrome/WebKit do not log
+        // "WebSocket is closed before the connection is established."
+        sock.onmessage = null;
+        sock.onerror = () => {};
+        sock.onclose = () => {};
+        sock.onopen = () => {
+          try {
+            sock.close(1000, reason);
+          } catch {}
+        };
+      }
+    } catch {
+      // Safe ignore
+    }
   }
 
   public getConnected(): boolean {
@@ -174,6 +197,7 @@ export class WebSocketClient {
 
   private async initiateConnection(): Promise<void> {
     if (this.isExplicitlyClosed || this.isPaused) return;
+    if (this.pendingTicketEpoch === this.connectionEpoch) return;
 
     // Avoid duplicate connection attempts if already open or connecting
     if (
@@ -184,15 +208,34 @@ export class WebSocketClient {
     }
 
     this.clearTimers();
+    const myEpoch = this.connectionEpoch;
+    this.pendingTicketEpoch = myEpoch;
+
+    let ticket: string | null = null;
     try {
-      const ticket = await this.tokenProvider();
-      if (!ticket) {
-        // No valid session or ticket available yet
+      ticket = await this.tokenProvider();
+    } catch (err) {
+      if (this.pendingTicketEpoch === myEpoch) {
+        this.pendingTicketEpoch = null;
+      }
+      if (myEpoch !== this.connectionEpoch || this.isExplicitlyClosed || this.isPaused) {
         return;
       }
+      if (__DEV__) {
+        console.log('[WS] Connection initialization issue:', err);
+      }
+      this.scheduleReconnect();
+      return;
+    }
 
-      if (this.isExplicitlyClosed || this.isPaused) return;
+    if (this.pendingTicketEpoch === myEpoch) {
+      this.pendingTicketEpoch = null;
+    }
+    if (!ticket || myEpoch !== this.connectionEpoch || this.isExplicitlyClosed || this.isPaused) {
+      return;
+    }
 
+    try {
       const fullUrl = `${this.url}?ticket=${encodeURIComponent(ticket)}`;
       if (__DEV__) {
         console.log('[WS] Connecting to:', this.url);
@@ -202,8 +245,8 @@ export class WebSocketClient {
       this.socket = ws;
 
       ws.onopen = () => {
-        if (this.socket !== ws) {
-          try { ws.close(); } catch {}
+        if (this.socket !== ws || myEpoch !== this.connectionEpoch) {
+          this.safeCloseSocket(ws, 'Superseded WebSocket connection');
           return;
         }
         if (__DEV__) {
@@ -278,6 +321,9 @@ export class WebSocketClient {
       ws.onclose = (event) => {
         if (this.socket === ws) {
           this.socket = null;
+        }
+        if (myEpoch !== this.connectionEpoch) {
+          return;
         }
         if (__DEV__) {
           console.log('[WS] Disconnected, code:', event.code, 'reason:', event.reason);

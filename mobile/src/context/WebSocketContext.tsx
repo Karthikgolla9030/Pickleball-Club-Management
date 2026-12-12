@@ -61,17 +61,20 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   }
 
   const wsClient = clientRef.current;
+  const userId = user?.id ? String(user.id) : null;
+  const userIdRef = useRef<string | null>(userId);
+  userIdRef.current = userId;
 
   // React to auth and active user/portal changes
   useEffect(() => {
-    if (!isAuthenticated || !user) {
+    if (!isAuthenticated || !userId) {
       connectedSessionKeyRef.current = null;
       wsClient.disconnect();
       setIsConnected(false);
       return;
     }
 
-    const sessionKey = `${user.id}:${activePortal ?? 'default'}`;
+    const sessionKey = `${userId}:${activePortal ?? 'default'}`;
     if (connectedSessionKeyRef.current && connectedSessionKeyRef.current !== sessionKey) {
       if (__DEV__) console.log('[WebSocketContext] Session identity changed, reconnecting WebSocket cleanly...');
       wsClient.forceReconnect();
@@ -374,7 +377,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
         }
         if (
           eventType === 'club.staff.updated' &&
-          String((event.data as any)?.user_id || '') === String(user.id)
+          String((event.data as any)?.user_id || '') === String(userIdRef.current || '')
         ) {
           useAuthStore.getState().refreshMemberships();
           if ((event.data as any)?.is_active === false && eventClubId) {
@@ -618,14 +621,14 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       unsubscribeAll();
       unsubscribeConnect();
     };
-  }, [isAuthenticated, user, activeMembership?.club_id, activePortal, queryClient, wsClient]);
+  }, [isAuthenticated, userId, activeMembership?.club_id, activePortal, queryClient, wsClient]);
 
   // Handle AppState (native) and Web Page Lifecycle (bfcache pagehide/pageshow, freeze/resume, visibilitychange)
   useEffect(() => {
     // 1. Native & General AppState listener
     const appStateSubscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
       if (nextAppState === 'active') {
-        if (isAuthenticated && user) {
+        if (isAuthenticated && userId) {
           wsClient.resume();
           queryClient.invalidateQueries();
         }
@@ -638,7 +641,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     const cleanupWebListeners: Array<() => void> = [];
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      const handlePageHide = (event: any) => {
+      const handlePageHide = (_event: any) => {
         // When navigating away or entering Back-Forward Cache (bfcache),
         // cleanly pause the WebSocket to prevent browser "Page entered Back-Forward Cache" failure.
         wsClient.pause();
@@ -646,7 +649,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
       const handlePageShow = (event: any) => {
         // If restored from Back-Forward Cache (event.persisted is true) or fresh navigation
-        if (event?.persisted && isAuthenticated && user) {
+        if (event?.persisted && isAuthenticated && userId) {
           if (__DEV__) console.log('[WebSocketContext] Restored from Back-Forward Cache. Resuming WebSocket and resynchronizing queries...');
           wsClient.resume();
           queryClient.invalidateQueries();
@@ -658,14 +661,14 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       };
 
       const handleResume = () => {
-        if (isAuthenticated && user) {
+        if (isAuthenticated && userId) {
           wsClient.resume();
           queryClient.invalidateQueries();
         }
       };
 
       const handleVisibilityChange = () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'visible' && isAuthenticated && user) {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible' && isAuthenticated && userId) {
           wsClient.resume();
           queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
           queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
@@ -709,7 +712,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       appStateSubscription.remove();
       cleanupWebListeners.forEach((cleanup) => cleanup());
     };
-  }, [isAuthenticated, user, queryClient, wsClient]);
+  }, [isAuthenticated, userId, queryClient, wsClient]);
 
   const value = useMemo(
     () => ({
