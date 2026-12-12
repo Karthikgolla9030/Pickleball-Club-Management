@@ -15,6 +15,7 @@ export default function AuthLayout() {
       }}
     >
       <Stack.Screen name="welcome" />
+      <Stack.Screen name="experience" />
       <Stack.Screen name="login" />
       <Stack.Screen name="register" />
       <Stack.Screen name="register-club" />
