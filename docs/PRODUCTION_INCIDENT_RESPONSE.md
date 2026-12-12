@@ -1,6 +1,6 @@
 # Production Incident Response Runbook
 
-**Platform:** Aught2 Pickleball Multi-Club Management Platform  
+**Platform:** Pickleball Multi-Club Management Platform  
 **Production URLs:**
 - **Frontend (Vercel):** `https://pickleball-club-management.vercel.app`
 - **Backend API & WebSockets (Render Free):** `https://pickleball-club-management.onrender.com`
