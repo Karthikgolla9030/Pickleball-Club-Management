@@ -23,7 +23,7 @@ from jose import JWTError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token_with_version, is_token_version_valid
 from app.models.club_membership import ClubMembership, ClubRole
 from app.models.user import User
 from app.permissions import Permission, has_permission, membership_has_permission
@@ -56,12 +56,12 @@ async def get_current_user(
         raise _UNAUTHORIZED
 
     try:
-        user_id = decode_access_token(credentials.credentials)
+        user_id, token_ver = decode_access_token_with_version(credentials.credentials)
     except JWTError:
         raise _UNAUTHORIZED
 
     user = await UserRepository(db).get_by_id(UUID(user_id))
-    if not user or not user.is_active:
+    if not user or not user.is_active or not is_token_version_valid(user, token_ver):
         raise _UNAUTHORIZED
 
     return user
@@ -78,12 +78,12 @@ async def get_optional_current_user(
     if not credentials:
         return None
     try:
-        user_id = decode_access_token(credentials.credentials)
+        user_id, token_ver = decode_access_token_with_version(credentials.credentials)
     except Exception:
         return None
     try:
         user = await UserRepository(db).get_by_id(UUID(user_id))
-        if not user or not user.is_active:
+        if not user or not user.is_active or not is_token_version_valid(user, token_ver):
             return None
         return user
     except Exception:

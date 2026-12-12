@@ -1,0 +1,361 @@
+"""
+Regression tests covering the production security, infrastructure, and reliability
+remediations applied across backend API, auth, uploads, leagues, CORS, headers, and WS.
+"""
+from __future__ import annotations
+
+import io
+import uuid
+from datetime import date, datetime, time, timedelta, timezone
+
+import pytest
+from fastapi import HTTPException, UploadFile
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
+
+from app.core.config import get_settings
+from app.core.rate_limit import SlidingWindowRateLimiter, extract_client_ip
+from app.core.security import create_access_token, create_refresh_token, hash_password
+from app.models.club import Club
+from app.models.club_membership import ClubMembership, ClubRole
+from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
+from app.models.league import League, LeagueStatus
+from app.models.player_profile import PlayerProfile
+from app.models.competition import Team, TeamMember
+from app.models.tournament import Tournament, TournamentFormat, TournamentStatus
+from app.models.tournament_registration import RegistrationStatus, TournamentRegistration
+from app.models.user import User
+from app.services.media_storage_service import MediaStorageService
+from tests.conftest import make_auth_header
+
+
+def _fake_request(headers: dict[str, str], client_host: str = "10.0.0.5") -> Request:
+    raw_headers = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in headers.items()]
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": raw_headers,
+        "client": (client_host, 12345),
+    }
+    return Request(scope)
+
+
+@pytest.mark.asyncio
+async def test_cors_blocks_untrusted_vercel_and_reflects_only_allowed_origins(
+    async_client: AsyncClient,
+    monkeypatch,
+):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    monkeypatch.setattr(settings, "MIGRATION_SECRET", None)
+
+    evil_res = await async_client.post(
+        "/api/v1/system/run-migrations",
+        headers={"Origin": "https://evil-attacker.vercel.app"},
+    )
+    assert evil_res.status_code == 404
+    assert "access-control-allow-origin" not in {k.lower() for k in evil_res.headers}
+
+    prod_res = await async_client.post(
+        "/api/v1/system/run-migrations",
+        headers={"Origin": "https://pickleball-club-management.vercel.app"},
+    )
+    assert prod_res.status_code == 404
+    assert prod_res.headers.get("access-control-allow-origin") == "https://pickleball-club-management.vercel.app"
+
+    preview_res = await async_client.get(
+        "/health",
+        headers={"Origin": "https://pickleball-club-management-git-fix.vercel.app"},
+    )
+    assert preview_res.status_code == 200
+    assert (
+        preview_res.headers.get("access-control-allow-origin")
+        == "https://pickleball-club-management-git-fix.vercel.app"
+    )
+    assert preview_res.headers.get("x-content-type-options") == "nosniff"
+    assert preview_res.headers.get("x-frame-options") == "DENY"
+    assert preview_res.headers.get("strict-transport-security") == "max-age=31536000; includeSubDomains"
+
+
+@pytest.mark.asyncio
+async def test_static_uploads_missing_file_returns_json_404(async_client: AsyncClient):
+    res = await async_client.get("/uploads/nonexistent-dir/missing-file-12345.png")
+    assert res.status_code == 404
+    assert res.json()["detail"] == "Not Found"
+
+
+def test_rate_limiter_proxy_ip_extraction_and_bounded_memory():
+    # Spoofed leftmost IP must be ignored when trusted proxy appends rightmost IP
+    req1 = _fake_request({"x-forwarded-for": "1.1.1.1, 198.51.100.77"})
+    req2 = _fake_request({"x-forwarded-for": "9.9.9.9, 198.51.100.77"})
+    assert extract_client_ip(req1) == "198.51.100.77"
+    assert extract_client_ip(req2) == "198.51.100.77"
+
+    # Untrusted direct public peer must ignore X-Forwarded-For completely
+    direct_req = _fake_request({"x-forwarded-for": "1.2.3.4"}, client_host="203.0.113.10")
+    assert extract_client_ip(direct_req) == "203.0.113.10"
+
+    limiter = SlidingWindowRateLimiter(max_keys=5)
+    for idx in range(10):
+        limiter.check_and_record(scope="test", key=f"k-{idx}", limit=5, window_seconds=60)
+    assert len(limiter._events) <= 5
+
+
+@pytest.mark.asyncio
+async def test_session_revocation_rotation_and_password_byte_cap(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    # >72 byte password must fail cleanly with 422 (never 500 from bcrypt 5.0)
+    long_pw = "Ab1" * 26  # 78 bytes
+    reg_res = await async_client.post(
+        "/api/v1/auth/player/register",
+        json={
+            "email": f"longpw-{uuid.uuid4().hex[:6]}@test.local",
+            "password": long_pw,
+            "full_name": "Long Password User",
+        },
+    )
+    assert reg_res.status_code == 422
+
+    u = User(
+        email=f"rev-{uuid.uuid4().hex[:6]}@test.local",
+        hashed_password=hash_password("OldPass123!"),
+        full_name="Session User",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(u)
+    await db_session.commit()
+
+    old_access = create_access_token(str(u.id), token_version=0)
+    old_refresh = create_refresh_token(str(u.id), token_version=0)
+
+    # Refresh rotates refresh_token cleanly
+    ref_res = await async_client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
+    assert ref_res.status_code == 200
+    assert ref_res.json().get("refresh_token")
+
+    # Password change bumps token_version, revoking old_access and old_refresh
+    chg_res = await async_client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "OldPass123!", "new_password": "NewPass123!"},
+        headers={"Authorization": f"Bearer {old_access}"},
+    )
+    assert chg_res.status_code == 200
+
+    assert (
+        await async_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {old_access}"})
+    ).status_code == 401
+    assert (
+        await async_client.post("/api/v1/auth/refresh", json={"refresh_token": old_refresh})
+    ).status_code == 401
+
+    # Fresh login works and /auth/logout revokes its tokens
+    login_res = await async_client.post(
+        "/api/v1/auth/login",
+        json={"email": u.email, "password": "NewPass123!"},
+    )
+    assert login_res.status_code == 200
+    new_access = login_res.json()["access_token"]
+    new_refresh = login_res.json()["refresh_token"]
+
+    logout_res = await async_client.post(
+        "/api/v1/auth/logout",
+        headers={"Authorization": f"Bearer {new_access}"},
+    )
+    assert logout_res.status_code == 200
+    assert (
+        await async_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_access}"})
+    ).status_code == 401
+    assert (
+        await async_client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh})
+    ).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_upload_traversal_blocked_and_streaming_limit_enforced(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    club = Club(name="Upload Club", slug=f"up-{uuid.uuid4().hex[:6]}", is_active=True)
+    owner = User(
+        email=f"up-own-{uuid.uuid4().hex[:6]}@test.local",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Upload Owner",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add_all([club, owner])
+    await db_session.flush()
+    db_session.add(ClubMembership(user_id=owner.id, club_id=club.id, role=ClubRole.CLUB_OWNER, is_active=True))
+    await db_session.commit()
+
+    # Unknown / traversal asset_type rejected with 400
+    res = await async_client.post(
+        f"/api/v1/clubs/{club.id}/media/upload",
+        data={"asset_type": "../../tmp"},
+        files={"file": ("test.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        headers=make_auth_header(owner),
+    )
+    assert res.status_code == 400
+
+    # Category traversal guard inside MediaStorageService
+    storage = MediaStorageService(db_session)
+    with pytest.raises(HTTPException) as exc_info:
+        await storage.store_image(b"\x89PNG\r\n\x1a\n", category="../escape")
+    assert exc_info.value.status_code == 400
+
+    # Streaming chunk limit rejects > max_size_bytes with 413
+    oversized = UploadFile(filename="big.jpg", file=io.BytesIO(b"x" * 2048))
+    with pytest.raises(HTTPException) as size_exc:
+        await storage.read_upload_limited(oversized, max_size_bytes=1024, chunk_size=256)
+    assert size_exc.value.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_league_endpoints_require_auth_block_draft_and_strip_public_pii(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    club = Club(name="PII Guard Club", slug=f"pii-{uuid.uuid4().hex[:6]}", is_active=True)
+    staff = User(
+        email="staff-secret@test.local",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Staff One",
+        is_active=True,
+        is_verified=True,
+    )
+    player = User(
+        email="player-secret@test.local",
+        phone_e164="+15550001122",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Player Secret",
+        is_active=True,
+        is_verified=True,
+    )
+    viewer = User(
+        email="viewer@test.local",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Viewer Player",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add_all([club, staff, player, viewer])
+    await db_session.flush()
+    db_session.add(PlayerProfile(user_id=player.id, display_name="PlayerDisplay", date_of_birth=date(1992, 5, 1)))
+    db_session.add(ClubMembership(user_id=staff.id, club_id=club.id, role=ClubRole.CLUB_OWNER, is_active=True))
+    pm_p = ClubPlayerMembership(user_id=player.id, club_id=club.id, status=PlayerMembershipStatus.ACTIVE)
+    pm_v = ClubPlayerMembership(user_id=viewer.id, club_id=club.id, status=PlayerMembershipStatus.ACTIVE)
+    db_session.add_all([pm_p, pm_v])
+    await db_session.flush()
+
+    now = datetime.now(timezone.utc)
+    open_league = League(
+        club_id=club.id,
+        name="Open League",
+        team_size=1,
+        status=LeagueStatus.REGISTRATION_OPEN,
+        number_of_weeks=4,
+        start_date=now + timedelta(days=5),
+        end_date=now + timedelta(days=35),
+    )
+    draft_league = League(
+        club_id=club.id,
+        name="Secret Draft League",
+        team_size=1,
+        status=LeagueStatus.DRAFT,
+        number_of_weeks=4,
+    )
+    tournament = Tournament(
+        club_id=club.id,
+        name="Open Tournament",
+        format=TournamentFormat.BRACKET,
+        status=TournamentStatus.REGISTRATION_OPEN,
+        registration_open_at=now - timedelta(days=1),
+        registration_close_at=now + timedelta(days=4),
+        start_date=now + timedelta(days=5),
+        end_date=now + timedelta(days=7),
+        created_by_user_id=staff.id,
+    )
+    db_session.add_all([open_league, draft_league, tournament])
+    await db_session.flush()
+
+    lt = Team(league_id=open_league.id, name="Team Secret")
+    tt = Team(tournament_id=tournament.id, name="Tourn Team")
+    db_session.add_all([lt, tt])
+    await db_session.flush()
+    db_session.add_all([
+        TeamMember(team_id=lt.id, player_membership_id=pm_p.id, user_id=player.id),
+        TeamMember(team_id=tt.id, player_membership_id=pm_p.id, user_id=player.id),
+        TournamentRegistration(
+            tournament_id=tournament.id,
+            player_membership_id=pm_p.id,
+            status=RegistrationStatus.CONFIRMED,
+            registration_snapshot={"email": "player-secret@test.local", "full_name": "Player Secret"},
+        ),
+    ])
+    await db_session.commit()
+
+    # Unauthenticated league access denied across all 7 player endpoints
+    for suffix in ("teams", "weeks", "weeks/1", "matches", "standings", "snapshots", "playoffs"):
+        r = await async_client.get(f"/api/v1/leagues/{open_league.id}/{suffix}")
+        assert r.status_code == 401, f"Expected 401 for unauthenticated /{suffix}"
+
+    # Authenticated player blocked from DRAFT league
+    for suffix in ("teams", "standings", "matches", "weeks"):
+        r = await async_client.get(
+            f"/api/v1/leagues/{draft_league.id}/{suffix}",
+            headers=make_auth_header(viewer),
+        )
+        assert r.status_code == 404
+
+    # Player team endpoint omits email, phone, date_of_birth; staff endpoint retains email
+    pl_teams = await async_client.get(
+        f"/api/v1/leagues/{open_league.id}/teams",
+        headers=make_auth_header(viewer),
+    )
+    assert pl_teams.status_code == 200
+    pl_member = pl_teams.json()[0]["members"][0]
+    assert pl_member["email"] is None
+    assert pl_member["phone"] is None
+    assert pl_member["date_of_birth"] is None
+
+    st_teams = await async_client.get(
+        f"/api/v1/clubs/{club.id}/leagues/{open_league.id}/teams",
+        headers=make_auth_header(staff),
+    )
+    assert st_teams.status_code == 200
+    assert st_teams.json()[0]["members"][0]["email"] == "player-secret@test.local"
+
+    # Public/player tournament registrations & teams omit user_email
+    pl_t_regs = await async_client.get(
+        f"/api/v1/tournaments/{tournament.id}/registrations",
+        headers=make_auth_header(viewer),
+    )
+    assert pl_t_regs.status_code == 200
+    assert pl_t_regs.json()[0]["user_email"] is None
+
+    pl_t_teams = await async_client.get(
+        f"/api/v1/tournaments/{tournament.id}/teams",
+        headers=make_auth_header(viewer),
+    )
+    assert pl_t_teams.status_code == 200
+    assert pl_t_teams.json()[0]["members"][0]["user_email"] is None
+
+    # Health endpoint reports outbox counts
+    health_res = await async_client.get("/api/v1/health")
+    assert health_res.status_code == 200
+    assert "outbox" in health_res.json()
+
+
+def test_websocket_origin_allowlist():
+    from app.api.v1.websocket import _is_ws_origin_allowed
+
+    assert _is_ws_origin_allowed(None) is True
+    assert _is_ws_origin_allowed("https://pickleball-club-management.vercel.app") is True
+    assert _is_ws_origin_allowed("https://pickleball-club-management-pr42.vercel.app") is True
+    assert _is_ws_origin_allowed("https://evil.vercel.app") is False
+    assert _is_ws_origin_allowed("https://attacker.com") is False

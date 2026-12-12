@@ -59,6 +59,20 @@ function resolveApiBase(): string {
 }
 
 const API_BASE = resolveApiBase();
+const PRODUCTION_RENDER_WS_URL = 'wss://pickleball-club-management.onrender.com/api/v1/ws';
+
+function resolveWsEndpoint(): string {
+  const explicitWs = process.env.EXPO_PUBLIC_WS_URL?.trim();
+  if (explicitWs) {
+    return explicitWs.replace(/\/+$/, '');
+  }
+  const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
+  // Vercel rewrites do not proxy WebSockets; connect directly to the backend host if API_BASE fell back to the Vercel origin.
+  if (!API_BASE || (!isDev && API_BASE.includes('.vercel.app'))) {
+    return PRODUCTION_RENDER_WS_URL;
+  }
+  return `${API_BASE.replace(/^http/, 'ws')}/api/v1/ws`;
+}
 
 export const API_ENDPOINTS = {
   BASE: API_BASE,
@@ -262,7 +276,7 @@ export const API_ENDPOINTS = {
   CLUB_ANALYTICS_EXPORT: (clubId: string) => `${API_BASE}/api/v1/clubs/${clubId}/analytics/export`,
 
   // WebSockets & Notifications
-  WS: `${API_BASE.replace(/^http/, 'ws')}/api/v1/ws`,
+  WS: resolveWsEndpoint(),
   NOTIFICATIONS: `${API_BASE}/api/v1/notifications`,
   NOTIFICATIONS_UNREAD_COUNT: `${API_BASE}/api/v1/notifications/unread-count`,
   NOTIFICATION_MARK_READ: (notificationId: string) => `${API_BASE}/api/v1/notifications/${notificationId}/read`,
@@ -540,12 +554,9 @@ export const APP_CONFIG = {
   TOKEN_REFRESH_BUFFER_MS: 60 * 1000, // Refresh 60s before expiry
 } as const;
 
-export const PLATFORM_ADMIN_EMAILS: readonly string[] = [
-  'admin@pickleball.com',
-] as const;
+// Backend User.is_platform_admin is the sole authoritative indicator for platform ownership.
+export const PLATFORM_ADMIN_EMAILS: readonly string[] = [] as const;
 
-export function isPlatformAdminEmail(email?: string | null): boolean {
-  if (!email) return false;
-  const normalized = email.trim().toLowerCase();
-  return PLATFORM_ADMIN_EMAILS.some((e) => e.toLowerCase() === normalized);
+export function isPlatformAdminEmail(_email?: string | null): boolean {
+  return false;
 }

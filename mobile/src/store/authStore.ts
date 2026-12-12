@@ -978,6 +978,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
    */
   logout: async () => {
     const portalToClear = get().activePortal || (Platform.OS === 'web' ? resolveWebTargetPortal() : null);
+    try {
+      await authApi.logout();
+    } catch {
+      // Best-effort backend session revocation; always clear local session even if offline
+    }
     await clearTokens(portalToClear);
     await clearActivePortal(portalToClear);
     await usePreferencesStore.getState().setActiveUser(null);

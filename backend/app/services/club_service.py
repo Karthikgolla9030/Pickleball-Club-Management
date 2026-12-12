@@ -532,9 +532,12 @@ class ClubService:
                     ext = "webp"
                 elif "jpeg" in mime or "jpg" in mime:
                     ext = "jpg"
-                elif "svg" in mime:
-                    ext = "svg"
 
+        if len(raw_b64) > 7_200_000:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Image exceeds 5MB limit",
+            )
         try:
             image_bytes = base64.b64decode(raw_b64)
         except Exception:

@@ -489,5 +489,6 @@ class VerificationService:
             user_id=user.id,
         )
         user.hashed_password = hash_password(new_password)
+        user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
         await self.db.commit()
         return {"status": "ok", "message": "Password has been reset successfully."}

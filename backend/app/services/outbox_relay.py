@@ -279,6 +279,8 @@ async def outbox_relay_loop(interval_seconds: int = 30) -> None:
             wait_seconds = retry_wait if had_backlog else idle_wait
             try:
                 await asyncio.wait_for(_OUTBOX_WAKE_EVENT.wait(), timeout=wait_seconds)
+                # Brief coalesce delay so callers' DB commits settle before claiming rows
+                await asyncio.sleep(0.05)
             except asyncio.TimeoutError:
                 pass
     finally:

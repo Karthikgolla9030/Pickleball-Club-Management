@@ -55,6 +55,7 @@ export class WebSocketClient {
   public connect(): void {
     this.isExplicitlyClosed = false;
     this.isPaused = false;
+    this.reconnectAttempts = 0;
     this.initiateConnection();
   }
 
@@ -301,8 +302,9 @@ export class WebSocketClient {
 
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       if (__DEV__) {
-        console.log('[WS] Max reconnect attempts reached. Backing off to max delay.');
+        console.log('[WS] Max reconnect attempts reached. Pausing automatic retries until resume/reconnect.');
       }
+      return;
     }
 
     const jitter = Math.floor(Math.random() * 500);

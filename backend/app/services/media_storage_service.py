@@ -19,12 +19,13 @@ from __future__ import annotations
 import io
 import logging
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, UploadFile, status
 from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,6 +42,7 @@ SUPPORTED_FORMATS = {
 }
 
 MAX_DIMENSION = 4096  # Max width or height in pixels
+_SAFE_CATEGORY_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
 
 class MediaStorageService:
@@ -169,6 +171,30 @@ class MediaStorageService:
             pass
         return self.settings.MAX_UPLOAD_SIZE_BYTES
 
+    async def read_upload_limited(
+        self,
+        file: UploadFile,
+        max_size_bytes: int | None = None,
+        chunk_size: int = 64 * 1024,
+    ) -> bytes:
+        """Stream an UploadFile in chunks, aborting immediately if size exceeds limit."""
+        max_bytes = max_size_bytes or await self.get_max_upload_size_bytes()
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                mb_limit = max_bytes / (1024 * 1024)
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Image file exceeds maximum allowed size of {mb_limit:.1f} MB",
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+
     async def store_image(
         self,
         raw_bytes: bytes,
@@ -186,6 +212,14 @@ class MediaStorageService:
         Returns:
             (public_url, media_asset_record)
         """
+        clean_category = (category or "").strip()
+        if not _SAFE_CATEGORY_RE.match(clean_category):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid upload category",
+            )
+        category = clean_category
+
         max_bytes = await self.get_max_upload_size_bytes()
         clean_bytes, ext, mime, width, height = self.validate_and_process_image(
             raw_bytes,
@@ -233,10 +267,20 @@ class MediaStorageService:
         else:
             # ── Local Persistent Volume Storage ────────────────────
             root = self._get_uploads_root()
-            dest_dir = root / category
+            dest_dir = (root / category).resolve()
+            if not dest_dir.is_relative_to(root):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid storage directory",
+                )
             dest_dir.mkdir(parents=True, exist_ok=True)
 
-            target_file = dest_dir / safe_filename
+            target_file = (dest_dir / safe_filename).resolve()
+            if not target_file.is_relative_to(dest_dir):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid storage target path",
+                )
             with open(target_file, "wb") as f:
                 f.write(clean_bytes)
 

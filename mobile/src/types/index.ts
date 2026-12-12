@@ -848,6 +848,7 @@ export interface AuthResponse {
 
 export interface TokenRefreshResponse {
   access_token: string;
+  refresh_token?: string | null;
   token_type: string;
 }
 

@@ -146,7 +146,7 @@ def _team_member_display_name(m: TeamMember) -> str:
     )
 
 
-def _build_team_response(team: Team) -> TeamResponse:
+def _build_team_response(team: Team, *, include_email: bool = True) -> TeamResponse:
     members = []
     for m in (team.members or []):
         pm = m.player_membership
@@ -168,7 +168,7 @@ def _build_team_response(team: Team) -> TeamResponse:
                 team_id=m.team_id,
                 player_membership_id=m.player_membership_id,
                 user_id=resolved_uid,
-                user_email=(linked_user.email if linked_user else snap.get("email")),
+                user_email=(linked_user.email if linked_user else snap.get("email")) if include_email else None,
                 display_name=(
                     (profile.display_name if profile and profile.display_name else None)
                     or (linked_user.full_name if linked_user else None)
@@ -3307,15 +3307,30 @@ class CompetitionService:
                 )
         return tournament
 
+    async def _is_tournament_staff(
+        self, club_id: uuid.UUID, created_by_user_id: uuid.UUID | None, current_user_id: uuid.UUID | None
+    ) -> bool:
+        if not current_user_id:
+            return False
+        if created_by_user_id == current_user_id:
+            return True
+        staff_mem = await ClubMembershipRepository(self.db).get_by_user_and_club(
+            user_id=current_user_id, club_id=club_id
+        )
+        return bool(staff_mem and staff_mem.is_active)
+
     async def list_teams_public(
         self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None
     ) -> list[TeamResponse]:
         tournament = await self._get_public_tournament_or_404(tournament_id, current_user_id)
+        is_staff = await self._is_tournament_staff(
+            tournament.club_id, tournament.created_by_user_id, current_user_id
+        )
         teams = await self.competition_repo.list_teams_by_tournament(tournament_id)
         matches_count = await self.competition_repo.count_all_matches(tournament_id)
         if matches_count == 0:
             teams = await self._get_valid_confirmed_teams(tournament, teams)
-        return [_build_team_response(t) for t in teams]
+        return [_build_team_response(t, include_email=is_staff) for t in teams]
 
     async def list_matches_public(
         self, tournament_id: uuid.UUID, current_user_id: uuid.UUID | None = None

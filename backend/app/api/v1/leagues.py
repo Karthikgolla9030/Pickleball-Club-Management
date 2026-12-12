@@ -647,9 +647,10 @@ async def player_get_league(
 )
 async def player_list_teams(
     league_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeagueTeamResponse]:
-    return await LeagueService(db).list_teams(None, league_id)
+    return await LeagueService(db).list_teams(None, league_id, current_user=current_user)
 
 
 @player_league_router.get(
@@ -662,7 +663,10 @@ async def player_get_my_team(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeagueTeamResponse | None:
-    league = await LeagueService(db)._get_league_or_404(league_id)
+    svc = LeagueService(db)
+    league, _ = await svc._get_readable_league(
+        league_id, club_id=None, current_user=current_user, allow_public_discovery=True
+    )
     # Find player's membership in league's club
     pm = await ClubPlayerMembershipRepository(db).get_by_user_and_club(
         user_id=current_user.id,
@@ -670,7 +674,7 @@ async def player_get_my_team(
     )
     if not pm:
         return None
-    return await LeagueService(db).get_player_team(league_id, pm.id)
+    return await svc.get_player_team(league_id, pm.id)
 
 
 @player_league_router.get(
@@ -680,9 +684,10 @@ async def player_get_my_team(
 )
 async def player_list_weeks(
     league_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeagueWeekResponse]:
-    return await LeagueService(db).list_weeks(None, league_id)
+    return await LeagueService(db).list_weeks(None, league_id, current_user=current_user)
 
 
 @player_league_router.get(
@@ -693,9 +698,10 @@ async def player_list_weeks(
 async def player_get_week(
     league_id: uuid.UUID,
     week_number: int,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeagueWeekResponse:
-    return await LeagueService(db).get_week(None, league_id, week_number)
+    return await LeagueService(db).get_week(None, league_id, week_number, current_user=current_user)
 
 
 @player_league_router.get(
@@ -708,10 +714,11 @@ async def player_list_matches(
     week_id: uuid.UUID | None = Query(None),
     week: int | None = Query(None, alias="week_number"),
     stage: MatchStage | None = Query(None),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeagueMatchResponse]:
     return await LeagueService(db).list_matches(
-        None, league_id, week_number=week, week_id=week_id, stage=stage
+        None, league_id, week_number=week, week_id=week_id, stage=stage, current_user=current_user
     )
 
 
@@ -723,9 +730,12 @@ async def player_list_matches(
 async def player_get_standings(
     league_id: uuid.UUID,
     week: int | None = Query(None, alias="week_number"),
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> LeagueStandingsResponse:
-    return await LeagueService(db).get_standings(None, league_id, week_number=week)
+    return await LeagueService(db).get_standings(
+        None, league_id, week_number=week, current_user=current_user
+    )
 
 
 @player_league_router.get(
@@ -735,9 +745,10 @@ async def player_get_standings(
 )
 async def player_list_snapshots(
     league_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[LeagueSnapshotResponse]:
-    return await LeagueService(db).list_snapshots(None, league_id)
+    return await LeagueService(db).list_snapshots(None, league_id, current_user=current_user)
 
 
 @player_league_router.get(
@@ -747,9 +758,10 @@ async def player_list_snapshots(
 )
 async def player_get_playoffs(
     league_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PlayoffSummaryResponse:
-    return await LeagueService(db).get_playoffs(None, league_id)
+    return await LeagueService(db).get_playoffs(None, league_id, current_user=current_user)
 
 
 # ─── Player Registration Endpoints ───────────────────────────────────────────

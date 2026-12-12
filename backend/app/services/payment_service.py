@@ -2248,7 +2248,7 @@ class PaymentService:
                 detail="Sandbox gateway authorization is disabled; complete payment through the live provider.",
             )
 
-        payment = await self.payment_repo.get_by_id(payload.payment_id)
+        payment = await self.payment_repo.get_by_id(payload.payment_id, for_update=True)
         if not payment:
             raise HTTPException(status_code=404, detail="Payment record not found")
         if payment.player_id != user_id:
@@ -2686,7 +2686,7 @@ class PaymentService:
         Verify payment signature or order status, update transaction state to SUCCEEDED,
         and fulfill activity registration / booking atomically.
         """
-        payment = await self.payment_repo.get_by_id(payload.payment_id)
+        payment = await self.payment_repo.get_by_id(payload.payment_id, for_update=True)
         if not payment:
             raise HTTPException(status_code=404, detail="Payment record not found")
         if payment.player_id != user_id:

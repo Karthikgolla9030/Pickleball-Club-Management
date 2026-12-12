@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any
 from uuid import UUID, uuid4
@@ -461,6 +461,42 @@ async def enqueue_outbox_event(
     return envelope["event_id"]
 
 
+async def _persist_failed_dispatch_to_outbox(envelope: dict[str, Any], error_msg: str) -> None:
+    """Persist an undelivered direct event to `outbox_events` so the relay recovers it."""
+    from app.core.config import get_settings
+    from app.core.database import AsyncSessionLocal
+    from app.models.outbox_event import OutboxEvent, OutboxStatus
+
+    try:
+        settings = get_settings()
+        if settings.APP_ENV == "test":
+            return
+        now = datetime.now(timezone.utc)
+        max_attempts = max(1, int(getattr(settings, "OUTBOX_MAX_ATTEMPTS", 12) or 12))
+        async with AsyncSessionLocal() as session:
+            row = OutboxEvent(
+                event_id=envelope["event_id"],
+                event_type=envelope["event_type"],
+                privacy=envelope["privacy"],
+                club_id=_coerce_uuid(envelope.get("club_id")),
+                user_id=_coerce_uuid(envelope.get("user_id")),
+                envelope=envelope,
+                status=OutboxStatus.PENDING,
+                attempts=1,
+                max_attempts=max_attempts,
+                next_attempt_at=now + timedelta(seconds=2),
+                last_error=error_msg[:300] if error_msg else "direct_dispatch_failed",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            await session.commit()
+        from app.services.outbox_relay import poke_outbox_relay
+        poke_outbox_relay()
+    except Exception as outbox_exc:
+        logger.warning("Outbox fallback persistence skipped for %s: %s", envelope.get("event_type"), type(outbox_exc).__name__)
+
+
 async def dispatch_event(
     event_type: EventType | str,
     data: dict[str, Any] | None = None,
@@ -472,6 +508,7 @@ async def dispatch_event(
     """
     Classify, wrap, deduplicate-tag, and deliver an event strictly to authorized
     recipients locally and across peer workers via Redis Pub/Sub.
+    Falls back to the Transactional Outbox if Redis/WS dispatch fails in non-test environments.
     """
     envelope = prepare_event_envelope(
         event_type=event_type,
@@ -481,17 +518,22 @@ async def dispatch_event(
         exclude_user_id=exclude_user_id,
     )
     try:
-        await deliver_prepared_envelope(envelope, manager=manager)
-        logger.debug(
-            "Dispatched event: id=%s type=%s privacy=%s club=%s user=%s",
-            envelope["event_id"][:8],
-            envelope["event_type"],
-            envelope["privacy"],
-            envelope["club_id"],
-            envelope["user_id"],
-        )
+        ok = await deliver_prepared_envelope(envelope, manager=manager)
+        if not ok and manager is None:
+            await _persist_failed_dispatch_to_outbox(envelope, "redis_publish_failed")
+        else:
+            logger.debug(
+                "Dispatched event: id=%s type=%s privacy=%s club=%s user=%s",
+                envelope["event_id"][:8],
+                envelope["event_type"],
+                envelope["privacy"],
+                envelope["club_id"],
+                envelope["user_id"],
+            )
     except Exception as exc:
         logger.error("Failed to dispatch event %s: %s", envelope["event_type"], type(exc).__name__)
+        if manager is None:
+            await _persist_failed_dispatch_to_outbox(envelope, type(exc).__name__)
 
 
 def dispatch_event_background(

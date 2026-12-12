@@ -30,15 +30,22 @@ def _build_engine() -> any:
     }
     if "sqlite" not in settings.DATABASE_URL:
         pool_size = max(2, int(getattr(settings, "DB_POOL_SIZE", 5) or 5))
-        max_overflow = max(2, int(getattr(settings, "DB_MAX_OVERFLOW", 10) or 10))
+        max_overflow = max(1, int(getattr(settings, "DB_MAX_OVERFLOW", 5) or 5))
         engine_kwargs.update({
             "pool_size": pool_size,
             "max_overflow": max_overflow,
-            "pool_recycle": 300,
+            "pool_recycle": 240,
+            "pool_timeout": 30,
         })
-        if "asyncpg" in settings.DATABASE_URL and "pooler" in settings.DATABASE_URL.lower():
-            # Disable asyncpg prepared statement cache for PgBouncer transaction pooling
-            engine_kwargs["connect_args"] = {"statement_cache_size": 0}
+        if "asyncpg" in settings.DATABASE_URL:
+            connect_args: dict = {
+                "command_timeout": 30,
+                "server_settings": {"application_name": "aught2_api"},
+            }
+            if "pooler" in settings.DATABASE_URL.lower():
+                # Disable asyncpg prepared statement cache for PgBouncer transaction pooling
+                connect_args["statement_cache_size"] = 0
+            engine_kwargs["connect_args"] = connect_args
     return create_async_engine(
         settings.DATABASE_URL,
         **engine_kwargs,

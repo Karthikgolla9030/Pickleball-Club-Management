@@ -187,7 +187,7 @@ class ClubUpdateRequest(BaseModel):
 
 
 class ClubLogoUploadRequest(BaseModel):
-    image_data: str = Field(..., description="Base64 encoded image or URL")
+    image_data: str = Field(..., max_length=7_500_000, description="Base64 encoded image or URL")
 
 
 class ClubCreateRequest(BaseModel):

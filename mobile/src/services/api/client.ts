@@ -235,18 +235,18 @@ async function request<T>(
         ? url
         : `${API_ENDPOINTS.BASE}${url.startsWith('/') ? '' : '/'}${url}`;
 
-    console.log(`[API REQUEST] ${options.method || 'GET'} ${fullUrl}`);
+    if (__DEV__) console.log(`[API REQUEST] ${options.method || 'GET'} ${fullUrl}`);
     const response = await fetch(fullUrl, {
       ...options,
       cache: options.cache ?? 'no-store',
       headers,
       signal: controller.signal,
     });
-    console.log(`[API RESPONSE] ${response.status} ${fullUrl}`);
+    if (__DEV__) console.log(`[API RESPONSE] ${response.status} ${fullUrl}`);
 
     // If 401 Unauthorized and auth was required, attempt token refresh once
     if (response.status === 401 && requireAuth && !isRetry && _refreshTokenHandler) {
-      console.log(`[AUTH] 401 received for ${fullUrl}. Attempting token refresh...`);
+      if (__DEV__) console.log(`[AUTH] 401 received for ${fullUrl}. Attempting token refresh...`);
       try {
         if (!_refreshPromise) {
           _refreshPromise = _refreshTokenHandler().finally(() => {
@@ -255,7 +255,7 @@ async function request<T>(
         }
         const newToken = await _refreshPromise;
         if (newToken) {
-          console.log(`[AUTH] Token refreshed successfully. Retrying ${url}...`);
+          if (__DEV__) console.log(`[AUTH] Token refreshed successfully. Retrying ${url}...`);
           const retryOptions: RequestInit = {
             ...options,
             headers: {
@@ -272,7 +272,7 @@ async function request<T>(
 
     // Cold-start retry for 502/503/504 Bad Gateway (Render container spinning up)
     if ((response.status === 502 || response.status === 503 || response.status === 504) && !isRetry) {
-      console.log(`[API GATEWAY ${response.status}] Backend cold-start detected on ${url}. Retrying in 2.5s...`);
+      if (__DEV__) console.log(`[API GATEWAY ${response.status}] Backend cold-start detected on ${url}. Retrying in 2.5s...`);
       await new Promise((resolve) => setTimeout(resolve, 2500));
       return await request<T>(url, options, requireAuth, true);
     }
@@ -282,7 +282,7 @@ async function request<T>(
       const retryAfter = response.headers.get('retry-after');
       const waitSec = retryAfter ? parseFloat(retryAfter) : 2.5;
       const waitMs = Math.min(Math.max((isNaN(waitSec) ? 2.5 : waitSec) * 1000, 1500), 5000);
-      console.log(`[API RATE LIMIT 429] Rate-limiting detected on ${url}. Retrying in ${waitMs}ms...`);
+      if (__DEV__) console.log(`[API RATE LIMIT 429] Rate-limiting detected on ${url}. Retrying in ${waitMs}ms...`);
       await new Promise((resolve) => setTimeout(resolve, waitMs));
       return await request<T>(url, options, requireAuth, true);
     }
@@ -315,10 +315,12 @@ async function request<T>(
     ) {
       const apiErr = error as ApiClientError;
       // 401 is expected when restoring session with an expired/invalid token or checking auth
-      if (apiErr.status === 401 || apiErr.type === 'UNAUTHORIZED') {
-        console.log(`[AUTH] Session unauthenticated (${url}): ${apiErr.message}`);
-      } else {
-        console.log(`[API ${apiErr.status || 'ERR'}] ${options.method || 'GET'} ${url}: ${apiErr.message}`);
+      if (__DEV__) {
+        if (apiErr.status === 401 || apiErr.type === 'UNAUTHORIZED') {
+          console.log(`[AUTH] Session unauthenticated (${url}): ${apiErr.message}`);
+        } else {
+          console.log(`[API ${apiErr.status || 'ERR'}] ${options.method || 'GET'} ${url}: ${apiErr.message}`);
+        }
       }
       throw error;
     }
@@ -329,7 +331,7 @@ async function request<T>(
       String(error).includes('aborted');
 
     if (isCancel) {
-      console.log(`[API CANCELLED] ${options.method || 'GET'} ${url}${timedOut ? ' (Timed Out)' : ''}`);
+      if (__DEV__) console.log(`[API CANCELLED] ${options.method || 'GET'} ${url}${timedOut ? ' (Timed Out)' : ''}`);
       if (timedOut) {
         throw new ApiClientError(
           'The server is taking longer than expected to respond (it may be waking up from cold start). Please try again in a moment.',
@@ -351,7 +353,7 @@ async function request<T>(
       String(error).includes('Load failed');
 
     if (isNetworkFetchError && !isRetry && !timedOut) {
-      console.log(`[API NETWORK RETRY] Transient network connection reset on ${options.method || 'GET'} ${url}. Retrying in 2.5s...`);
+      if (__DEV__) console.log(`[API NETWORK RETRY] Transient network connection reset on ${options.method || 'GET'} ${url}. Retrying in 2.5s...`);
       await new Promise((resolve) => setTimeout(resolve, 2500));
       return await request<T>(url, options, requireAuth, true);
     }

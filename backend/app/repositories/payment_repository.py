@@ -63,6 +63,8 @@ class PaymentRepository:
         self,
         payment_id: UUID,
         club_id: UUID | None = None,
+        *,
+        for_update: bool = False,
     ) -> Payment | None:
         """
         Fetch a payment by ID, optionally enforcing club scoping.
@@ -86,6 +88,8 @@ class PaymentRepository:
         )
         if club_id is not None:
             stmt = stmt.where(Payment.club_id == club_id)
+        if for_update:
+            stmt = stmt.with_for_update()
 
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()

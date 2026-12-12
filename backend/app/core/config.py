@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     # ─── Database ───────────────────────────────────────────────
     DATABASE_URL: str = "postgresql+asyncpg://postgres:9030@localhost:5432/aught2_pickleball"
     DB_POOL_SIZE: int = 5
-    DB_MAX_OVERFLOW: int = 10
+    DB_MAX_OVERFLOW: int = 5
 
     # ─── Redis (Real-Time Pub/Sub) ──────────────────────────────
     REDIS_URL: str | None = None

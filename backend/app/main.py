@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sys
 from contextlib import asynccontextmanager
 
@@ -26,9 +27,10 @@ try:
 except Exception:
     pass
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1 import api_router
 from app.core.config import get_settings
@@ -108,7 +110,7 @@ async def _ensure_platform_admin_exists() -> None:
             )
             existing = result.scalar_one_or_none()
             if existing:
-                logger.info("Platform administrator account verified: %s", existing.email)
+                logger.info("Platform administrator account verified.")
                 return
 
             # Generate a secure 20-char random password:
@@ -175,9 +177,11 @@ async def _reconcile_subscriptions_once() -> None:
 
 async def _subscription_lifecycle_loop(interval_seconds: int = 900) -> None:
     """Periodic background task promoting future scheduled paid memberships at start_date."""
+    initial_delay = True
     while True:
         try:
-            await asyncio.sleep(interval_seconds)
+            await asyncio.sleep(5 if initial_delay else interval_seconds)
+            initial_delay = False
             await _reconcile_subscriptions_once()
         except asyncio.CancelledError:
             break
@@ -212,9 +216,11 @@ async def _reconcile_payments_once() -> None:
 
 async def _payment_reconciliation_loop(interval_seconds: int = 60) -> None:
     """Periodic background task reconciling unresolved checkout transactions with backoff."""
+    initial_delay = True
     while True:
         try:
-            await asyncio.sleep(interval_seconds)
+            await asyncio.sleep(5 if initial_delay else interval_seconds)
+            initial_delay = False
             await _reconcile_payments_once()
         except asyncio.CancelledError:
             break
@@ -240,9 +246,11 @@ async def _reconcile_competition_lifecycle_once() -> None:
 
 async def _competition_lifecycle_loop(interval_seconds: int = 30) -> None:
     """Periodic background task processing due tournament and league transitions."""
+    initial_delay = True
     while True:
         try:
-            await asyncio.sleep(interval_seconds)
+            await asyncio.sleep(3 if initial_delay else interval_seconds)
+            initial_delay = False
             await _reconcile_competition_lifecycle_once()
         except asyncio.CancelledError:
             break
@@ -274,8 +282,6 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(_run_db_migrations)
         await _ensure_platform_admin_exists()
         await _ensure_platform_banners_exist()
-        await _reconcile_subscriptions_once()
-        await _reconcile_payments_once()
         from app.core.redis_pubsub import redis_bridge
         from app.core.websocket_manager import ws_manager
         await redis_bridge.start(
@@ -285,7 +291,6 @@ async def lifespan(app: FastAPI):
             socket_timeout=settings.REDIS_SOCKET_TIMEOUT_SECONDS,
             on_message=ws_manager.handle_remote_envelope,
         )
-        await _reconcile_competition_lifecycle_once()
         lifecycle_task = asyncio.create_task(_subscription_lifecycle_loop())
         reconcile_interval = max(15, int(getattr(settings, "PAYMENT_RECONCILIATION_INTERVAL_SECONDS", 60) or 60))
         reconcile_task = asyncio.create_task(_payment_reconciliation_loop(reconcile_interval))
@@ -325,6 +330,17 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if not settings.is_production else None,
     )
 
+    _prod_vercel_origin_regex = r"^https://pickleball-club-management(-[a-zA-Z0-9-]+)?\.vercel\.app$"
+    _prod_vercel_origin_pattern = re.compile(_prod_vercel_origin_regex)
+
+    def _is_allowed_origin(origin: str) -> bool:
+        current = get_settings()
+        if current.is_development:
+            return bool(re.match(r"^https?://.*", origin))
+        if origin in current.CORS_ORIGINS:
+            return True
+        return bool(_prod_vercel_origin_pattern.match(origin))
+
     # ─── CORS ─────────────────────────────────────────────────────────────────
     if settings.is_development:
         app.add_middleware(
@@ -338,11 +354,25 @@ def create_app() -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=settings.CORS_ORIGINS,
-            allow_origin_regex=r"^https?://([a-zA-Z0-9-]+\.)*vercel\.app$",
+            allow_origin_regex=_prod_vercel_origin_regex,
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        if get_settings().is_production:
+            response.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000; includeSubDomains",
+            )
+        return response
 
     # ─── Static Files for Uploads and Defaults ─────────────────────────────────
     import os
@@ -394,7 +424,7 @@ def create_app() -> FastAPI:
         async def get_response(self, path: str, scope) -> Response:
             try:
                 return await super().get_response(path, scope)
-            except HTTPException as exc:
+            except (HTTPException, StarletteHTTPException) as exc:
                 if exc.status_code == 404:
                     clean_path = path.lower()
                     defaults_dir = os.path.join(self.directory, "defaults")
@@ -423,7 +453,7 @@ def create_app() -> FastAPI:
     # ─── Global Error Handlers ────────────────────────────────────────────────
     def _build_cors_headers(request: Request) -> dict[str, str]:
         origin = request.headers.get("origin")
-        if not origin:
+        if not origin or not _is_allowed_origin(origin):
             return {}
         return {
             "Access-Control-Allow-Origin": origin,
@@ -441,7 +471,7 @@ def create_app() -> FastAPI:
         Catch-all handler. Logs the error and returns JSONResponse with explicit CORS headers
         so browsers never misinterpret an unhandled server error as a CORS policy violation.
         """
-        logger.exception("Unhandled exception on %s %s: %s", request.method, request.url, exc)
+        logger.exception("Unhandled exception on %s %s: %s", request.method, request.url.path, type(exc).__name__)
         headers = _build_cors_headers(request)
         
         # Sanitize sensitive database errors and internal tracebacks
@@ -476,9 +506,21 @@ def create_app() -> FastAPI:
         db_status = "ok"
         alembic_revision: str | None = None
         outbox_table_present: bool = False
+        outbox_counts: dict[str, int] = {"pending": 0, "failed": 0, "dead_letter": 0}
+        db_pool_stats: dict[str, int] | None = None
         try:
             from sqlalchemy import inspect as sa_inspect, text
-            from app.core.database import AsyncSessionLocal
+            from app.core.database import AsyncSessionLocal, engine
+            try:
+                pool = engine.pool
+                if hasattr(pool, "size") and hasattr(pool, "checkedout"):
+                    db_pool_stats = {
+                        "size": int(pool.size()),
+                        "checkedout": int(pool.checkedout()),
+                        "overflow": int(pool.overflow()) if hasattr(pool, "overflow") else 0,
+                    }
+            except Exception:
+                pass
             async with AsyncSessionLocal() as session:
                 await session.execute(text("SELECT 1"))
                 try:
@@ -495,6 +537,17 @@ def create_app() -> FastAPI:
                         rev = await session.scalar(text("SELECT version_num FROM alembic_version LIMIT 1"))
                         if rev:
                             alembic_revision = str(rev)
+                    if has_outbox:
+                        rows = await session.execute(
+                            text(
+                                "SELECT status, COUNT(*) FROM outbox_events "
+                                "WHERE status IN ('pending', 'failed', 'dead_letter') "
+                                "GROUP BY status"
+                            )
+                        )
+                        for st, cnt in rows.all():
+                            if str(st) in outbox_counts:
+                                outbox_counts[str(st)] = int(cnt)
                 except Exception:
                     pass
         except Exception as e:
@@ -515,8 +568,10 @@ def create_app() -> FastAPI:
             "version": current_settings.APP_VERSION,
             "commit": os.getenv("RENDER_GIT_COMMIT", "local"),
             "database": db_status,
+            "db_pool": db_pool_stats,
             "alembic_revision": alembic_revision,
             "outbox_table_present": outbox_table_present,
+            "outbox": outbox_counts,
             "redis": redis_status,
             "redis_details": redis_health,
             "realtime_mode": "redis_pubsub" if redis_status == "ok" else "single_worker_degraded",

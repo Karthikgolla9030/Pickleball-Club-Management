@@ -84,6 +84,7 @@ router = APIRouter(prefix="/clubs", tags=["Clubs & Memberships"])
 )
 async def list_player_courts_in_club(
     club_id: UUID,
+    _: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[PlayerCourtResponse]:
     from app.services.court_service import CourtService

@@ -19,7 +19,7 @@ class TournamentRegistrationResponse(BaseModel):
     tournament_id: UUID
     player_membership_id: UUID
     user_id: UUID
-    user_email: str
+    user_email: str | None = None
     user_full_name: str | None = None
     display_name: str | None = None
     membership_number: str | None = None

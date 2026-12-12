@@ -543,6 +543,78 @@ class LeagueService:
             updated_at=league.updated_at,
         )
 
+    async def _assert_league_read_access(
+        self,
+        league: League,
+        club_id: uuid.UUID | None,
+        current_user: User | None = None,
+        allow_public_discovery: bool = False,
+    ) -> bool:
+        """Enforce active-club, non-draft, and membership/public-discovery access; return is_staff."""
+        if club_id is not None:
+            return True
+
+        club_obj = getattr(league, "club", None) or await ClubRepository(self.db).get_by_id(league.club_id)
+        club_active = bool(club_obj and club_obj.is_active)
+        now = datetime.now(timezone.utc)
+        is_staff = False
+        is_valid_pm = False
+
+        if current_user:
+            sm = await self.staff_member_repo.get_by_user_and_club(current_user.id, league.club_id)
+            is_staff = bool(sm and sm.is_active)
+            pm = await self.member_repo.get_by_user_and_club(current_user.id, league.club_id)
+            pm_exp = (
+                pm.expires_at.replace(tzinfo=timezone.utc)
+                if (pm and pm.expires_at and pm.expires_at.tzinfo is None)
+                else (pm.expires_at if pm else None)
+            )
+            is_valid_pm = bool(
+                pm and pm.status == PlayerMembershipStatus.ACTIVE and (pm_exp is None or pm_exp >= now)
+            )
+
+        if not is_staff and (not club_active or league.status == LeagueStatus.DRAFT):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="League not found.",
+            )
+
+        if not is_staff and not is_valid_pm:
+            can_public_view = (
+                allow_public_discovery
+                and league.status in (
+                    LeagueStatus.REGISTRATION_OPEN,
+                    LeagueStatus.REGISTRATION_CLOSED,
+                    LeagueStatus.IN_PROGRESS,
+                    LeagueStatus.PLAYOFFS,
+                    LeagueStatus.COMPLETED,
+                )
+                and club_active
+            )
+            if not can_public_view:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Access restricted to active club members",
+                )
+
+        return is_staff
+
+    async def _get_readable_league(
+        self,
+        league_id: uuid.UUID,
+        club_id: uuid.UUID | None = None,
+        current_user: User | None = None,
+        allow_public_discovery: bool = False,
+    ) -> tuple[League, bool]:
+        league = await self._get_league_or_404(league_id, club_id=club_id)
+        is_staff = await self._assert_league_read_access(
+            league,
+            club_id=club_id,
+            current_user=current_user,
+            allow_public_discovery=allow_public_discovery,
+        )
+        return league, is_staff
+
     async def get_league(
         self,
         club_id: uuid.UUID | None,
@@ -558,68 +630,12 @@ class LeagueService:
                 await self.db.rollback()
             except Exception:
                 pass
-        league = await self.league_repo.get_league(league_id, club_id=club_id)
-        if not league:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="League not found or does not belong to this club.",
-            )
-        club_obj = getattr(league, "club", None) or await ClubRepository(self.db).get_by_id(league.club_id)
-        club_active = bool(club_obj and club_obj.is_active)
-        now = datetime.now(timezone.utc)
-        if club_id is None:
-            is_staff = False
-            is_valid_pm = False
-            if current_user:
-                sm = await self.staff_member_repo.get_by_user_and_club(current_user.id, league.club_id)
-                is_staff = bool(sm and sm.is_active)
-                pm = await self.member_repo.get_by_user_and_club(current_user.id, league.club_id)
-                pm_exp = (
-                    pm.expires_at.replace(tzinfo=timezone.utc)
-                    if (pm and pm.expires_at and pm.expires_at.tzinfo is None)
-                    else (pm.expires_at if pm else None)
-                )
-                is_valid_pm = bool(
-                    pm and pm.status == PlayerMembershipStatus.ACTIVE and (pm_exp is None or pm_exp >= now)
-                )
-            if not is_staff and (not club_active or league.status == LeagueStatus.DRAFT):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="League not found.",
-                )
-            if current_user and not is_staff and not is_valid_pm:
-                can_public_view = (
-                    allow_public_discovery
-                    and league.status in (
-                        LeagueStatus.REGISTRATION_OPEN,
-                        LeagueStatus.REGISTRATION_CLOSED,
-                        LeagueStatus.IN_PROGRESS,
-                        LeagueStatus.PLAYOFFS,
-                        LeagueStatus.COMPLETED,
-                    )
-                    and club_active
-                )
-                if not can_public_view:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Access restricted to active club members",
-                    )
-            elif not current_user:
-                if not (
-                    allow_public_discovery
-                    and league.status in (
-                        LeagueStatus.REGISTRATION_OPEN,
-                        LeagueStatus.REGISTRATION_CLOSED,
-                        LeagueStatus.IN_PROGRESS,
-                        LeagueStatus.PLAYOFFS,
-                        LeagueStatus.COMPLETED,
-                    )
-                    and club_active
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Access restricted to active club members",
-                    )
+        league, _ = await self._get_readable_league(
+            league_id,
+            club_id=club_id,
+            current_user=current_user,
+            allow_public_discovery=allow_public_discovery,
+        )
 
         m_counts = await self.league_repo.get_match_counts(league_id)
         is_reg = False
@@ -1547,22 +1563,30 @@ class LeagueService:
         self,
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
+        *,
+        current_user: User | None = None,
     ) -> list[LeagueTeamResponse]:
-        await self._get_league_or_404(league_id, club_id=club_id)
+        _, is_staff = await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         teams = await self.league_repo.list_teams_by_league(league_id)
-        return [self._format_team_response(t) for t in teams]
+        return [self._format_team_response(t, include_pii=is_staff) for t in teams]
 
     async def get_team(
         self,
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
         team_id: uuid.UUID,
+        *,
+        current_user: User | None = None,
     ) -> LeagueTeamResponse:
-        await self._get_league_or_404(league_id, club_id=club_id)
+        _, is_staff = await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         team = await self.league_repo.get_team_by_id(team_id, league_id=league_id)
         if not team:
             raise HTTPException(status_code=404, detail="Team not found in this league.")
-        return self._format_team_response(team)
+        return self._format_team_response(team, include_pii=is_staff)
 
     async def update_team(
         self,
@@ -1717,7 +1741,7 @@ class LeagueService:
             return None
         return self._format_team_response(team)
 
-    def _format_team_response(self, team: Team) -> LeagueTeamResponse:
+    def _format_team_response(self, team: Team, *, include_pii: bool = True) -> LeagueTeamResponse:
         members = []
         skill_ratings: list[float] = []
         for m in team.members:
@@ -1737,10 +1761,10 @@ class LeagueService:
                 or (u.full_name if u else None)
                 or m.guest_name
             )
-            email = snap.get("email") or (u.email if u else None)
-            phone = snap.get("phone") or (prof.phone if prof else None) or (u.phone_e164 if u else None)
+            email = (snap.get("email") or (u.email if u else None)) if include_pii else None
+            phone = (snap.get("phone") or (prof.phone if prof else None) or (u.phone_e164 if u else None)) if include_pii else None
             gender = snap.get("gender") or (prof.gender if prof else None)
-            dob_val = snap.get("date_of_birth") or (prof.date_of_birth.isoformat() if (prof and prof.date_of_birth) else None)
+            dob_val = (snap.get("date_of_birth") or (prof.date_of_birth.isoformat() if (prof and prof.date_of_birth) else None)) if include_pii else None
             age_val = snap.get("age")
             if age_val is None and prof and prof.date_of_birth is not None:
                 age_val = calculate_age_from_dob(prof.date_of_birth)
@@ -1910,8 +1934,12 @@ class LeagueService:
         self,
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
+        *,
+        current_user: User | None = None,
     ) -> list[LeagueWeekResponse]:
-        await self._get_league_or_404(league_id, club_id=club_id)
+        await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         weeks = await self.league_repo.list_league_weeks(league_id)
         matches = await self.league_repo.list_league_matches(league_id)
 
@@ -1941,8 +1969,12 @@ class LeagueService:
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
         week_number: int,
+        *,
+        current_user: User | None = None,
     ) -> LeagueWeekResponse:
-        await self._get_league_or_404(league_id, club_id=club_id)
+        await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         lw = await self.league_repo.get_league_week_by_number(league_id, week_number)
         if not lw:
             raise HTTPException(status_code=404, detail=f"Week {week_number} not found.")
@@ -1990,8 +2022,12 @@ class LeagueService:
         week_number: int | None = None,
         week_id: uuid.UUID | None = None,
         stage: MatchStage | None = None,
+        *,
+        current_user: User | None = None,
     ) -> list[LeagueMatchResponse]:
-        await self._get_league_or_404(league_id, club_id=club_id)
+        await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         target_week_id = week_id
         if target_week_id is None and week_number is not None:
             lw = await self.league_repo.get_league_week_by_number(league_id, week_number)
@@ -2013,7 +2049,7 @@ class LeagueService:
             for member in m.team_a.members:
                 name = None
                 if member.player_membership and member.player_membership.user:
-                    name = member.player_membership.user.full_name or member.player_membership.user.email
+                    name = member.player_membership.user.full_name or "Player"
                 elif member.guest_name:
                     name = member.guest_name
                 if name:
@@ -2024,7 +2060,7 @@ class LeagueService:
             for member in m.team_b.members:
                 name = None
                 if member.player_membership and member.player_membership.user:
-                    name = member.player_membership.user.full_name or member.player_membership.user.email
+                    name = member.player_membership.user.full_name or "Player"
                 elif member.guest_name:
                     name = member.guest_name
                 if name:
@@ -2396,12 +2432,16 @@ class LeagueService:
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
         week_number: int | None = None,
+        *,
+        current_user: User | None = None,
     ) -> LeagueStandingsResponse:
         """
         Return current cumulative regular-season standings or snapshot for a specific week.
         Authoritative official winners are included ONLY when league results are finalized.
         """
-        league = await self._get_league_or_404(league_id, club_id=club_id)
+        league, _ = await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         all_counts = await self.league_repo.get_match_counts_for_leagues([league_id])
         mc = all_counts.get(league_id, {})
         total_matches = mc.get("total", 0)
@@ -2471,7 +2511,7 @@ class LeagueService:
             m_names: list[str] = []
             for m in t.members:
                 if m.player_membership and m.player_membership.user:
-                    m_names.append(m.player_membership.user.full_name or m.player_membership.user.email)
+                    m_names.append(m.player_membership.user.full_name or "Player")
                 elif m.guest_name:
                     m_names.append(m.guest_name)
             team_members_map[t.id] = m_names
@@ -2524,9 +2564,13 @@ class LeagueService:
         self,
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
+        *,
+        current_user: User | None = None,
     ) -> list[LeagueSnapshotResponse]:
         """Return all weekly snapshots grouped by week."""
-        await self._get_league_or_404(league_id, club_id=club_id)
+        await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         snapshots = await self.league_repo.list_weekly_snapshots(league_id)
 
         grouped: dict[int, list[LeagueStandingRowResponse]] = {}
@@ -2687,9 +2731,13 @@ class LeagueService:
         self,
         club_id: uuid.UUID | None,
         league_id: uuid.UUID,
+        *,
+        current_user: User | None = None,
     ) -> PlayoffSummaryResponse:
         """Return playoff bracket, rounds, and champion."""
-        league = await self._get_league_or_404(league_id, club_id=club_id)
+        league, _ = await self._get_readable_league(
+            league_id, club_id=club_id, current_user=current_user, allow_public_discovery=True
+        )
         playoff_matches = await self.league_repo.list_league_matches(
             league_id, stage=MatchStage.PLAYOFFS
         )

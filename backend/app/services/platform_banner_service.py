@@ -286,7 +286,8 @@ class PlatformBannerService:
         banner = await self.get_or_create_banner(banner_type)
         old_image_url = banner.image_url
 
-        content = await file.read()
+        max_bytes = await self.storage.get_max_upload_size_bytes()
+        content = await self.storage.read_upload_limited(file, max_size_bytes=max_bytes)
         public_url, _ = await self.storage.store_image(
             raw_bytes=content,
             category="platform_banners",

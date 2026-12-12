@@ -1810,33 +1810,18 @@ async def process_due_competition_lifecycle(
             )
 
     if _is_postgresql(db) and use_distributed_lock:
-        from sqlalchemy import text
-
-        acquired = await db.scalar(
-            text("SELECT pg_try_advisory_lock(:k)"),
-            {"k": _PG_LIFECYCLE_ADVISORY_LOCK_KEY},
+        # Use row-level FOR UPDATE SKIP LOCKED inside each sweep's transaction rather than
+        # session-level pg_try_advisory_lock, which is unsafe across PgBouncer transaction pooling.
+        t_count = await reconcile_due_tournaments(
+            db, now=now, emit_events=emit_events, skip_locked=True
         )
-        if not acquired:
-            return {"tournaments_transitioned": 0, "leagues_transitioned": 0}
-        try:
-            t_count = await reconcile_due_tournaments(
-                db, now=now, emit_events=emit_events, skip_locked=True
-            )
-            l_count = await reconcile_due_leagues(
-                db, now=now, emit_events=emit_events, skip_locked=True
-            )
-            return {
-                "tournaments_transitioned": t_count,
-                "leagues_transitioned": l_count,
-            }
-        finally:
-            try:
-                await db.execute(
-                    text("SELECT pg_advisory_unlock(:k)"),
-                    {"k": _PG_LIFECYCLE_ADVISORY_LOCK_KEY},
-                )
-            except Exception:
-                pass
+        l_count = await reconcile_due_leagues(
+            db, now=now, emit_events=emit_events, skip_locked=True
+        )
+        return {
+            "tournaments_transitioned": t_count,
+            "leagues_transitioned": l_count,
+        }
 
     async with _SQLITE_LIFECYCLE_LOCK:
         t_count = await reconcile_due_tournaments(

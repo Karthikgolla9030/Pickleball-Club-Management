@@ -103,6 +103,8 @@ class PlayerRegisterRequest(BaseModel, PlayerProfileValidatorsMixin):
     def validate_password(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes")
         if not _HAS_LETTER.search(v):
             raise ValueError("Password must contain at least one letter")
         if not _HAS_DIGIT.search(v):
@@ -176,6 +178,7 @@ class AuthResponse(BaseModel):
 
 class TokenRefreshResponse(BaseModel):
     access_token: str
+    refresh_token: str | None = None
     token_type: str = "bearer"
 
 
@@ -195,6 +198,8 @@ class ChangePasswordRequest(BaseModel):
     def validate_new_password(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("New password must be at least 8 characters")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("New password must be at most 72 bytes")
         if not _HAS_LETTER.search(v):
             raise ValueError("New password must contain at least one letter")
         if not _HAS_DIGIT.search(v):

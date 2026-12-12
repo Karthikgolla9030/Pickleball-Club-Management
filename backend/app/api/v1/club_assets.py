@@ -30,6 +30,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     UploadFile,
     status,
 )
@@ -42,6 +43,7 @@ from app.api.deps import (
     require_permission,
 )
 from app.core.database import get_db
+from app.core.rate_limit import extract_client_ip, rate_limiter
 from app.models.club_membership import ClubMembership
 from app.models.user import User
 from app.permissions import Permission, membership_has_permission
@@ -114,6 +116,7 @@ async def update_club_branding(
     description="Secure upload for club branding, hero slides, and entity images with Pillow validation.",
 )
 async def upload_club_media(
+    http_request: Request,
     club_id: UUID,
     file: UploadFile = File(...),
     asset_type: str = Form(..., description="club_logo, club_cover, owner_banner, default_tournament_round_robin, default_tournament_scramble, default_tournament_pool_play, default_tournament_bracket, default_league_banner, default_event_banner, default_lesson_banner, carousel_slide, tournament_banner, league_banner, event_cover, court_photo, lesson_image"),
@@ -126,6 +129,13 @@ async def upload_club_media(
     """
     Validate permissions based on asset type, then store and register image.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="media_upload",
+        key=f"{ip}:{current_user.id}",
+        limit=30,
+        window_seconds=60,
+    )
     # Parse entity_id safely from multipart form-data (handling empty string or 'null')
     parsed_entity_id: UUID | None = None
     if entity_id is not None:
@@ -152,10 +162,33 @@ async def upload_club_media(
         required_permission = Permission.MANAGE_COURTS
     elif clean_asset_type in ("lesson_image", "lesson_type_image", "lesson", "lesson_type"):
         required_permission = Permission.MANAGE_LESSONS
-    elif clean_asset_type in ("club_logo", "logo", "club_cover", "cover", "carousel_slide", "carousel-slide", "slide", "promotional_ad", "promotional-ad", "general"):
+    elif clean_asset_type in (
+        "club_logo",
+        "logo",
+        "club_cover",
+        "cover",
+        "owner_banner",
+        "default_tournament_round_robin",
+        "default_tournament_scramble",
+        "default_tournament_pool_play",
+        "default_tournament_bracket",
+        "default_league_banner",
+        "default_event_banner",
+        "default_lesson_banner",
+        "carousel_slide",
+        "carousel-slide",
+        "slide",
+        "promotional_ad",
+        "promotional-ad",
+        "banner",
+        "general",
+    ):
         required_permission = Permission.MANAGE_CLUB
     else:
-        required_permission = Permission.MANAGE_CLUB
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported asset_type: '{asset_type}'",
+        )
 
     if not membership_has_permission(membership, required_permission):
         raise HTTPException(

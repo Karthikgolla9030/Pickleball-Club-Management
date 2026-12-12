@@ -51,6 +51,11 @@ class WebSocketManager:
         """Bind a RedisEventBridge instance (useful in multi-worker tests or custom wiring)."""
         self._bridge = bridge
 
+    @property
+    def total_connections(self) -> int:
+        """Current count of active WebSocket connections on this worker."""
+        return len(self._socket_user)
+
     async def connect(
         self,
         websocket: WebSocket,

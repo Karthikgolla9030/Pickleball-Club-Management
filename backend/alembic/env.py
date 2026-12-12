@@ -12,6 +12,7 @@ from logging.config import fileConfig
 
 from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 # ─── Import ALL models so Alembic can detect them ────────────────────────────
 # This is the canonical import location — all models must be imported here.
@@ -21,7 +22,11 @@ import app.models  # noqa: F401 — registers all models with Base.metadata
 
 config = context.config
 
-database_url = os.environ.get("DATABASE_URL") or get_settings().DATABASE_URL
+database_url = (
+    os.environ.get("DIRECT_DATABASE_URL")
+    or os.environ.get("DATABASE_URL")
+    or get_settings().DATABASE_URL
+)
 if database_url:
     config.set_main_option("sqlalchemy.url", normalize_async_database_url(database_url))
 
@@ -79,8 +84,11 @@ def do_run_migrations(connection):
 
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode with async engine."""
-    url = config.get_main_option("sqlalchemy.url")
-    connectable = create_async_engine(url, poolclass=None)
+    url = config.get_main_option("sqlalchemy.url") or ""
+    engine_kwargs: dict = {"poolclass": NullPool}
+    if "asyncpg" in url and "pooler" in url.lower():
+        engine_kwargs["connect_args"] = {"statement_cache_size": 0}
+    connectable = create_async_engine(url, **engine_kwargs)
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
     await connectable.dispose()

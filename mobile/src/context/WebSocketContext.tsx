@@ -58,10 +58,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
     const sessionKey = `${user.id}:${activePortal ?? 'default'}`;
     if (connectedSessionKeyRef.current && connectedSessionKeyRef.current !== sessionKey) {
-      console.log('[WebSocketContext] Session identity changed, reconnecting WebSocket cleanly...');
+      if (__DEV__) console.log('[WebSocketContext] Session identity changed, reconnecting WebSocket cleanly...');
       wsClient.forceReconnect();
     } else {
-      console.log('[WebSocketContext] User authenticated, connecting WebSocket...');
+      if (__DEV__) console.log('[WebSocketContext] User authenticated, connecting WebSocket...');
       wsClient.connect();
     }
     connectedSessionKeyRef.current = sessionKey;
@@ -72,7 +72,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
     // Subscribe to all incoming events to manage TanStack Query cache invalidations
     const unsubscribeAll = wsClient.on('*', (event: WebSocketEvent) => {
-      console.log('[WebSocketContext] Received event:', event.type, event.data);
+      if (__DEV__) console.log('[WebSocketContext] Received event:', event.type, event.data);
       setLastEvent(event);
 
       const eventType = event.type;
@@ -632,7 +632,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       const handlePageShow = (event: any) => {
         // If restored from Back-Forward Cache (event.persisted is true) or fresh navigation
         if (event?.persisted && isAuthenticated && user) {
-          console.log('[WebSocketContext] Restored from Back-Forward Cache. Resuming WebSocket and resynchronizing queries...');
+          if (__DEV__) console.log('[WebSocketContext] Restored from Back-Forward Cache. Resuming WebSocket and resynchronizing queries...');
           wsClient.resume();
           queryClient.invalidateQueries();
         }

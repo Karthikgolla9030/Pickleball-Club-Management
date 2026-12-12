@@ -18,12 +18,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_optional_current_user
 from app.core.database import get_db
+from app.core.rate_limit import extract_client_ip, rate_limiter
 from app.models.membership import SubscriptionStatus
 from app.models.payment import PaymentMethod, PaymentPurpose, PaymentStatus
 from app.models.tournament import TournamentFormat, TournamentStatus
@@ -143,7 +144,7 @@ async def update_player_profile(
 
 
 class ProfilePhotoUploadRequest(BaseModel):
-    image_data: str
+    image_data: str = Field(..., max_length=7_500_000)
     content_type: str | None = None
 
 
@@ -159,6 +160,7 @@ class ProfilePhotoUploadRequest(BaseModel):
     },
 )
 async def upload_profile_photo(
+    http_request: Request,
     payload: ProfilePhotoUploadRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -166,6 +168,14 @@ async def upload_profile_photo(
     import base64
     from fastapi import HTTPException
     from app.services.media_storage_service import MediaStorageService
+
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="media_upload",
+        key=f"{ip}:{current_user.id}",
+        limit=20,
+        window_seconds=60,
+    )
 
     data_str = payload.image_data.strip()
     if not data_str:
@@ -201,7 +211,14 @@ async def upload_profile_photo(
                 ext = "jpg"
 
     try:
+        if len(raw_b64) > 7_200_000:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Image exceeds maximum allowed size",
+            )
         image_bytes = base64.b64decode(raw_b64)
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

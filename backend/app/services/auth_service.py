@@ -21,8 +21,9 @@ from app.core.phone import parse_phone_components
 from app.core.security import (
     create_access_token,
     create_refresh_token,
-    decode_refresh_token,
+    decode_refresh_token_with_version,
     hash_password,
+    is_token_version_valid,
     verify_password,
 )
 from app.models.club_membership import ClubMembership, ClubRole
@@ -144,9 +145,10 @@ class AuthService:
             )
 
         user_id_str = str(user.id)
+        tver = int(getattr(user, "token_version", 0) or 0)
         return AuthResponse(
-            access_token=create_access_token(user_id_str),
-            refresh_token=create_refresh_token(user_id_str),
+            access_token=create_access_token(user_id_str, token_version=tver),
+            refresh_token=create_refresh_token(user_id_str, token_version=tver),
             token_type="bearer",
             user=UserResponse.model_validate(user),
             memberships=[_build_membership_info(m) for m in active_memberships],
@@ -172,13 +174,14 @@ class AuthService:
             )
 
         user_id_str = str(user.id)
+        tver = int(getattr(user, "token_version", 0) or 0)
         # Authoritative backend identity: Preserve active club memberships if user is a club owner or staff member
         memberships = await self.membership_repo.get_user_memberships(user.id)
         active_memberships = [m for m in memberships if m.is_active]
 
         return AuthResponse(
-            access_token=create_access_token(user_id_str),
-            refresh_token=create_refresh_token(user_id_str),
+            access_token=create_access_token(user_id_str, token_version=tver),
+            refresh_token=create_refresh_token(user_id_str, token_version=tver),
             token_type="bearer",
             user=UserResponse.model_validate(user),
             memberships=[_build_membership_info(m) for m in active_memberships],
@@ -213,9 +216,10 @@ class AuthService:
             )
 
         user_id_str = str(user.id)
+        tver = int(getattr(user, "token_version", 0) or 0)
         return AuthResponse(
-            access_token=create_access_token(user_id_str),
-            refresh_token=create_refresh_token(user_id_str),
+            access_token=create_access_token(user_id_str, token_version=tver),
+            refresh_token=create_refresh_token(user_id_str, token_version=tver),
             token_type="bearer",
             user=UserResponse.model_validate(user),
             memberships=[],  # Platform owner operates platform-wide, not tenant-scoped
@@ -359,9 +363,10 @@ class AuthService:
             pass
 
         user_id_str = str(user.id)
+        tver = int(getattr(user, "token_version", 0) or 0)
         return AuthResponse(
-            access_token=create_access_token(user_id_str),
-            refresh_token=create_refresh_token(user_id_str),
+            access_token=create_access_token(user_id_str, token_version=tver),
+            refresh_token=create_refresh_token(user_id_str, token_version=tver),
             token_type="bearer",
             user=UserResponse.model_validate(user),
             memberships=[],
@@ -388,21 +393,22 @@ class AuthService:
             )
 
         user_id_str = str(user.id)
+        tver = int(getattr(user, "token_version", 0) or 0)
         memberships = await self.membership_repo.get_user_memberships(user.id)
 
         return AuthResponse(
-            access_token=create_access_token(user_id_str),
-            refresh_token=create_refresh_token(user_id_str),
+            access_token=create_access_token(user_id_str, token_version=tver),
+            refresh_token=create_refresh_token(user_id_str, token_version=tver),
             token_type="bearer",
             user=UserResponse.model_validate(user),
             memberships=[_build_membership_info(m) for m in memberships],
         )
 
     async def refresh_access_token(self, refresh_token: str) -> TokenRefreshResponse:
-        """Exchange a valid refresh token for a new access token."""
+        """Exchange a valid refresh token for a new short-lived access token and rotated refresh token."""
         from jose import JWTError
         try:
-            user_id = decode_refresh_token(refresh_token)
+            user_id, token_ver = decode_refresh_token_with_version(refresh_token)
         except JWTError:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -412,14 +418,16 @@ class AuthService:
 
         from uuid import UUID
         user = await self.user_repo.get_by_id(UUID(user_id))
-        if not user or not user.is_active:
+        if not user or not user.is_active or not is_token_version_valid(user, token_ver):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found or inactive",
+                detail="User not found, inactive, or session revoked",
             )
 
+        tver = int(getattr(user, "token_version", 0) or 0)
         return TokenRefreshResponse(
-            access_token=create_access_token(user_id),
+            access_token=create_access_token(user_id, token_version=tver),
+            refresh_token=create_refresh_token(user_id, token_version=tver),
             token_type="bearer",
         )
 
@@ -458,4 +466,14 @@ class AuthService:
                 detail="Current password does not match our records.",
             )
         user.hashed_password = hash_password(new_password)
+        user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+        await self.db.commit()
+
+    async def logout(self, user_id: str) -> None:
+        """Revoke active access and refresh tokens by bumping user's token_version."""
+        from uuid import UUID
+        user = await self.user_repo.get_by_id(UUID(user_id))
+        if not user:
+            return
+        user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
         await self.db.commit()

@@ -84,6 +84,17 @@ export const authApi = {
   },
 
   /**
+   * Revoke active server sessions / refresh tokens for current user.
+   */
+  logout(): Promise<{ status: string; message: string }> {
+    return apiClient.post<{ status: string; message: string }>(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/logout`,
+      {},
+      true
+    );
+  },
+
+  /**
    * Change password for the current authenticated user.
    */
   changePassword(currentPassword: string, newPassword: string): Promise<{ status: string; message: string }> {

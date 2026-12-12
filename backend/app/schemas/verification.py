@@ -94,6 +94,8 @@ class ResetPasswordRequest(BaseModel):
     def validate_password(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("New password must be at least 8 characters")
+        if len(v.encode("utf-8")) > 72:
+            raise ValueError("New password must be at most 72 bytes")
         if not _HAS_LETTER.search(v):
             raise ValueError("New password must contain at least one letter")
         if not _HAS_DIGIT.search(v):

@@ -613,7 +613,12 @@ async def test_security_idors_custom_roles_and_checkout_hardening(
     )
     assert r_draft_lg_player.status_code == 404
     r_draft_teams = await async_client.get(f"/api/v1/leagues/{draft_league.id}/teams")
-    assert r_draft_teams.status_code == 200  # Club A active; DRAFT blocked at get_league overview
+    assert r_draft_teams.status_code == 401
+    r_draft_teams_player = await async_client.get(
+        f"/api/v1/leagues/{draft_league.id}/teams",
+        headers=make_auth_header(player_a),
+    )
+    assert r_draft_teams_player.status_code == 404
 
 
 # ─── 3. Real-Time WebSocket Channel Privacy, Scoped Routing & Eviction ──────────

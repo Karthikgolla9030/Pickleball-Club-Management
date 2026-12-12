@@ -379,6 +379,8 @@ build_tournament_response = _build_tournament_response
 
 def _build_registration_response(
     r: TournamentRegistration,
+    *,
+    include_email: bool = True,
 ) -> TournamentRegistrationResponse:
     snap = getattr(r, "registration_snapshot", None) or {}
     user = r.player_membership.user if r.player_membership else None
@@ -394,7 +396,7 @@ def _build_registration_response(
         tournament_id=r.tournament_id,
         player_membership_id=r.player_membership_id,
         user_id=r.player_membership.user_id if r.player_membership else user.id,  # type: ignore
-        user_email=snap.get("email") or (user.email if user else ""),
+        user_email=(snap.get("email") or (user.email if user else "")) if include_email else None,
         user_full_name=snap.get("full_name") or (user.full_name if user else None),
         display_name=snap.get("display_name") or (profile.display_name if profile and profile.display_name else None) or (user.full_name if user else None),
         membership_number=r.player_membership.membership_number if r.player_membership else None,
@@ -1936,7 +1938,7 @@ class TournamentService:
                 )
         registrations = await self.registration_repo.list_by_tournament(tournament_id)
         return [
-            _build_registration_response(r)
+            _build_registration_response(r, include_email=is_staff)
             for r in registrations
             if r.status == RegistrationStatus.CONFIRMED
         ]

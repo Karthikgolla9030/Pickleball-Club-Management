@@ -1319,7 +1319,8 @@ class ClubAssetService:
         if entity_id:
             await self._verify_entity_ownership(club_id, effective_entity_type, entity_id)
 
-        raw_bytes = await file.read()
+        max_bytes = await self.storage.get_max_upload_size_bytes()
+        raw_bytes = await self.storage.read_upload_limited(file, max_size_bytes=max_bytes)
         category = asset_type.replace("_", "-")
 
         public_url, media_asset = await self.storage.store_image(

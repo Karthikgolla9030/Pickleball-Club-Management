@@ -36,6 +36,23 @@ from app.services.verification_service import VerificationService
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
+def _enforce_login_rate_limits(
+    http_request: Request, email: str, *, pair_limit: int = 20
+) -> None:
+    """Apply per-(IP, email), global per-IP, and per-account login rate limits."""
+    ip = extract_client_ip(http_request)
+    norm_email = email.strip().lower()
+    rate_limiter.check_and_record(
+        scope="login_global_ip", key=ip, limit=40, window_seconds=60
+    )
+    rate_limiter.check_and_record(
+        scope="login_ip", key=f"{ip}:{norm_email}", limit=pair_limit, window_seconds=60
+    )
+    rate_limiter.check_and_record(
+        scope="login_account", key=norm_email, limit=25, window_seconds=60
+    )
+
+
 @router.post("/club/login", response_model=AuthResponse)
 async def club_login(
     http_request: Request,
@@ -47,8 +64,7 @@ async def club_login(
     Determines role from backend ClubMembership.
     Rejects non-staff users or disabled accounts with 403.
     """
-    ip = extract_client_ip(http_request)
-    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=20, window_seconds=60)
+    _enforce_login_rate_limits(http_request, request.email, pair_limit=20)
     service = AuthService(db)
     return await service.login_club(email=request.email, password=request.password)
 
@@ -63,8 +79,7 @@ async def player_login(
     Authenticate a player account by email and password.
     Routes to the Player experience only.
     """
-    ip = extract_client_ip(http_request)
-    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=20, window_seconds=60)
+    _enforce_login_rate_limits(http_request, request.email, pair_limit=20)
     service = AuthService(db)
     return await service.login_player(email=request.email, password=request.password)
 
@@ -80,8 +95,7 @@ async def platform_login(
     Dedicated administrative authentication entry point.
     Rejects non-platform owners with 403.
     """
-    ip = extract_client_ip(http_request)
-    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=15, window_seconds=60)
+    _enforce_login_rate_limits(http_request, request.email, pair_limit=15)
     service = AuthService(db)
     return await service.login_platform(email=request.email, password=request.password)
 
@@ -147,18 +161,20 @@ async def login(
     Returns access token, refresh token, user info, and club memberships.
     The client never provides a role — backend determines it from ClubMembership.
     """
-    ip = extract_client_ip(http_request)
-    rate_limiter.check_and_record(scope="login_ip", key=f"{ip}:{request.email}", limit=20, window_seconds=60)
+    _enforce_login_rate_limits(http_request, request.email, pair_limit=20)
     service = AuthService(db)
     return await service.login(email=request.email, password=request.password)
 
 
 @router.post("/refresh", response_model=TokenRefreshResponse)
 async def refresh_token(
+    http_request: Request,
     request: TokenRefreshRequest,
     db: AsyncSession = Depends(get_db),
 ) -> TokenRefreshResponse:
     """Exchange a valid refresh token for a new short-lived access token."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(scope="token_refresh", key=ip, limit=60, window_seconds=60)
     service = AuthService(db)
     return await service.refresh_access_token(request.refresh_token)
 
@@ -178,6 +194,7 @@ async def get_me(
 
 @router.post("/change-password", status_code=status.HTTP_200_OK)
 async def change_password(
+    http_request: Request,
     request: ChangePasswordRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -186,6 +203,13 @@ async def change_password(
     Change password for authenticated user.
     Requires current password verification.
     """
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="change_password",
+        key=f"{ip}:{current_user.id}",
+        limit=10,
+        window_seconds=300,
+    )
     service = AuthService(db)
     await service.change_password(
         user_id=str(current_user.id),
@@ -193,6 +217,17 @@ async def change_password(
         new_password=request.new_password,
     )
     return {"status": "ok", "message": "Password changed successfully"}
+
+
+@router.post("/logout", status_code=status.HTTP_200_OK)
+async def logout(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Revoke active access and refresh tokens for the authenticated user."""
+    service = AuthService(db)
+    await service.logout(str(current_user.id))
+    return {"status": "ok", "message": "Logged out successfully"}
 
 
 @router.post("/verification/send", response_model=VerificationActionResponse)

@@ -6,6 +6,7 @@ Tokens are NEVER trusted from the frontend for authorization.
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -64,23 +65,25 @@ def _create_token(
     )
 
 
-def create_access_token(user_id: str) -> str:
-    """Create a short-lived access token."""
+def create_access_token(user_id: str, token_version: int = 0) -> str:
+    """Create a short-lived access token bound to the user's token_version."""
     settings = get_settings()
     return _create_token(
         subject=user_id,
         token_type="access",
         expires_delta=timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES),
+        extra_claims={"ver": int(token_version or 0)},
     )
 
 
-def create_refresh_token(user_id: str) -> str:
-    """Create a long-lived refresh token."""
+def create_refresh_token(user_id: str, token_version: int = 0) -> str:
+    """Create a long-lived refresh token bound to the user's token_version."""
     settings = get_settings()
     return _create_token(
         subject=user_id,
         token_type="refresh",
         expires_delta=timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
+        extra_claims={"ver": int(token_version or 0), "jti": uuid.uuid4().hex},
     )
 
 
@@ -90,6 +93,9 @@ def decode_token(token: str) -> dict[str, Any]:
     Raises JWTError if the token is invalid, expired, or tampered.
     """
     settings = get_settings()
+    header = jwt.get_unverified_header(token)
+    if header.get("alg") != settings.JWT_ALGORITHM:
+        raise JWTError("Unexpected JWT signing algorithm")
     return jwt.decode(
         token,
         settings.JWT_SECRET_KEY,
@@ -97,18 +103,39 @@ def decode_token(token: str) -> dict[str, Any]:
     )
 
 
-def decode_access_token(token: str) -> str:
-    """
-    Decode an access token and return the user_id (subject).
-    Raises JWTError if invalid or if token type is not 'access'.
-    """
+def decode_access_token_with_version(token: str) -> tuple[str, int | None]:
+    """Decode access token returning (user_id, token_version)."""
     payload = decode_token(token)
     if payload.get("type") != "access":
         raise JWTError("Invalid token type: expected access token")
     sub = payload.get("sub")
     if not sub:
         raise JWTError("Token missing subject claim")
+    raw_ver = payload.get("ver")
+    ver = int(raw_ver) if raw_ver is not None else None
+    return sub, ver
+
+
+def decode_access_token(token: str) -> str:
+    """
+    Decode an access token and return the user_id (subject).
+    Raises JWTError if invalid or if token type is not 'access'.
+    """
+    sub, _ = decode_access_token_with_version(token)
     return sub
+
+
+def decode_refresh_token_with_version(token: str) -> tuple[str, int | None]:
+    """Decode refresh token returning (user_id, token_version)."""
+    payload = decode_token(token)
+    if payload.get("type") != "refresh":
+        raise JWTError("Invalid token type: expected refresh token")
+    sub = payload.get("sub")
+    if not sub:
+        raise JWTError("Token missing subject claim")
+    raw_ver = payload.get("ver")
+    ver = int(raw_ver) if raw_ver is not None else None
+    return sub, ver
 
 
 def decode_refresh_token(token: str) -> str:
@@ -116,10 +143,13 @@ def decode_refresh_token(token: str) -> str:
     Decode a refresh token and return the user_id (subject).
     Raises JWTError if invalid or if token type is not 'refresh'.
     """
-    payload = decode_token(token)
-    if payload.get("type") != "refresh":
-        raise JWTError("Invalid token type: expected refresh token")
-    sub = payload.get("sub")
-    if not sub:
-        raise JWTError("Token missing subject claim")
+    sub, _ = decode_refresh_token_with_version(token)
     return sub
+
+
+def is_token_version_valid(user: Any, token_ver: int | None) -> bool:
+    """Verify JWT version matches user's current active token_version."""
+    raw_user_ver = getattr(user, "token_version", 0)
+    current_ver = raw_user_ver if (isinstance(raw_user_ver, int) and not isinstance(raw_user_ver, bool)) else 0
+    claim_ver = 0 if token_ver is None else int(token_ver)
+    return claim_ver == current_ver

@@ -1248,7 +1248,15 @@ class TestLeagueScheduleManagementAndPrePlayStandingsAPI:
             assert row["losses"] == 0
             assert row["points_differential"] == 0
 
-        # Player view of pre-play standings
+        # Draft league standings hidden from players (404), visible once open
+        r_player_draft = await async_client.get(
+            f"/api/v1/leagues/{lid}/standings",
+            headers=player_headers,
+        )
+        assert r_player_draft.status_code == 404
+
+        # Open & close registration and verify player pre-play standings before schedule/play
+        await async_client.post(f"/api/v1/clubs/{club.id}/leagues/{lid}/open-registration", headers=staff_headers)
         r_player_standings = await async_client.get(
             f"/api/v1/leagues/{lid}/standings",
             headers=player_headers,
@@ -1256,8 +1264,6 @@ class TestLeagueScheduleManagementAndPrePlayStandingsAPI:
         assert r_player_standings.status_code == 200
         assert len(r_player_standings.json()["standings"]) == 4
 
-        # Close registration and generate schedule
-        await async_client.post(f"/api/v1/clubs/{club.id}/leagues/{lid}/open-registration", headers=staff_headers)
         await async_client.post(f"/api/v1/clubs/{club.id}/leagues/{lid}/close-registration", headers=staff_headers)
 
         r_sched = await async_client.post(

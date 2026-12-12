@@ -1628,7 +1628,7 @@ async def reset_database_endpoint(
     current_platform_owner: User = Depends(get_current_platform_owner),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Purge all demo and business records, leaving ONLY the single platform administrator."""
+    """Purge all demo and business records, leaving ONLY the authenticated platform administrator."""
     from app.core.config import get_settings
     if get_settings().is_production:
         raise HTTPException(
@@ -1636,34 +1636,20 @@ async def reset_database_endpoint(
             detail="Database reset is disabled in production environments.",
         )
 
-    from sqlalchemy import select, text
-    from app.core.security import hash_password
-    from app.models.user import User
+    from sqlalchemy import MetaData, select, text
 
-    PRESERVED_ADMIN_EMAIL = "admin@pickleball.com"
-
-    # Verify admin@pickleball.com exists without changing its existing password hash
-    res = await db.execute(select(User).where(User.email == PRESERVED_ADMIN_EMAIL))
-    admin_user = res.scalar_one_or_none()
-    if not admin_user:
-        new_admin = User(
-            email=PRESERVED_ADMIN_EMAIL,
-            hashed_password=hash_password("PlatformAdmin2024!"),
-            full_name="Platform Administrator",
-            is_active=True,
-            is_verified=True,
-            is_registered_account=True,
-            registration_source="platform_admin",
+    preserved_email = (current_platform_owner.email or "").strip().lower()
+    if not preserved_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Authenticated platform administrator email is required.",
         )
-        db.add(new_admin)
-        await db.commit()
-    else:
-        # Preserve existing password hash, ensure active & verified
-        admin_user.is_active = True
-        admin_user.is_verified = True
-        await db.commit()
 
-    tables_to_clear = [
+    current_platform_owner.is_active = True
+    current_platform_owner.is_verified = True
+    await db.commit()
+
+    tables_to_clear = (
         "match_participants",
         "matches",
         "pool_teams",
@@ -1698,42 +1684,48 @@ async def reset_database_endpoint(
         "notification_preferences",
         "platform_audit_logs",
         "club_applications",
+        "outbox_events",
+        "verification_challenges",
         "clubs",
-    ]
+    )
 
+    from app.core.database import Base
     purged_counts: dict[str, int] = {}
-    for tbl in tables_to_clear:
+    for tbl_name in tables_to_clear:
+        tbl_obj = Base.metadata.tables.get(tbl_name)
+        if tbl_obj is None:
+            continue
         try:
-            del_res = await db.execute(text(f"DELETE FROM {tbl}"))
-            purged_counts[tbl] = del_res.rowcount
+            del_res = await db.execute(tbl_obj.delete())
+            purged_counts[tbl_name] = del_res.rowcount
         except Exception:
             await db.rollback()
 
     await db.commit()
 
     try:
-        # Delete player profiles
-        await db.execute(text(f"""
-            DELETE FROM player_profiles 
-            WHERE user_id NOT IN (
-                SELECT id FROM users WHERE lower(email) = '{PRESERVED_ADMIN_EMAIL}'
+        player_profiles_tbl = Base.metadata.tables.get("player_profiles")
+        users_tbl = Base.metadata.tables.get("users")
+        if player_profiles_tbl is not None:
+            await db.execute(
+                player_profiles_tbl.delete().where(
+                    player_profiles_tbl.c.user_id != current_platform_owner.id
+                )
             )
-        """))
-        # Delete all other users except admin@pickleball.com
-        del_users = await db.execute(text(f"""
-            DELETE FROM users 
-            WHERE lower(email) != '{PRESERVED_ADMIN_EMAIL}'
-        """))
-        purged_counts["users_deleted"] = del_users.rowcount
+        if users_tbl is not None:
+            del_users = await db.execute(
+                users_tbl.delete().where(users_tbl.c.id != current_platform_owner.id)
+            )
+            purged_counts["users_deleted"] = del_users.rowcount
         await db.commit()
     except Exception:
         await db.rollback()
 
     return {
         "status": "success",
-        "message": "Database completely purged and reset to clean test state. Only admin@pickleball.com preserved.",
+        "message": "Database purged and reset to clean test state.",
         "purged_tables": purged_counts,
-        "platform_admins_preserved": [PRESERVED_ADMIN_EMAIL],
+        "platform_admins_preserved": [preserved_email],
     }
 
 
