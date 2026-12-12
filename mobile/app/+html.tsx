@@ -62,15 +62,7 @@ export default function Root({ children }: PropsWithChildren) {
                 position: fixed;
                 inset: 0;
                 z-index: 99999;
-                display: flex;
-                align-items: center;
-                justify-content: center;
                 background-color: #FFFFFF;
-              }
-              #app-boot-splash img {
-                width: 72px;
-                height: 72px;
-                object-fit: contain;
               }
               #root {
                 display: flex;
@@ -87,9 +79,7 @@ export default function Root({ children }: PropsWithChildren) {
         />
       </head>
       <body>
-        <div id="app-boot-splash" aria-label="Pickleball">
-          <img src="/splash-symbol.png" alt="Pickleball" />
-        </div>
+        <div id="app-boot-splash" aria-hidden="true" />
         <noscript>{`You need to enable JavaScript to run ${PRODUCT_NAME}.`}</noscript>
         {children}
 

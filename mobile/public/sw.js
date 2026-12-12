@@ -8,7 +8,7 @@
  *   Ensures zero caching of private user data, tokens, auth state, or live match scores.
  */
 
-const CACHE_NAME = 'pickleball-shell-v8';
+const CACHE_NAME = 'pickleball-shell-v9';
 
 // Essential app shell and static resources precached during install
 const PRECACHE_ASSETS = [
@@ -16,7 +16,6 @@ const PRECACHE_ASSETS = [
   '/manifest.json',
   '/offline.html',
   '/favicon.png',
-  '/splash-symbol.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-192-maskable.png',

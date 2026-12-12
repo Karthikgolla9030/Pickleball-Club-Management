@@ -63,6 +63,7 @@ function RootLayoutContent() {
   const router = useRouter();
 
   const [splashFailsafe, setSplashFailsafe] = useState(false);
+  const [appRevealed, setAppRevealed] = useState(false);
   const [splashOverlayUnmounted, setSplashOverlayUnmounted] = useState(false);
   const nativeSplashHiddenRef = useRef(false);
 
@@ -71,7 +72,7 @@ function RootLayoutContent() {
     initialize();
     const timer = setTimeout(() => {
       setSplashFailsafe(true);
-    }, 6000);
+    }, 10500);
     return () => clearTimeout(timer);
   }, [initialize]);
 
@@ -214,30 +215,41 @@ function RootLayoutContent() {
     document.body.style.backgroundColor = '#F4F8F5';
   }, [readyToDismissSplash]);
 
+  const handleReadyToRevealApp = useCallback(() => {
+    setAppRevealed(true);
+  }, []);
+
   const handleSplashHidden = useCallback(() => {
+    setAppRevealed(true);
     setSplashOverlayUnmounted(true);
   }, []);
 
   return (
     <View style={styles.rootContainer}>
       <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="player" />
-        <Stack.Screen name="club-portal" />
-        <Stack.Screen name="platform" />
-        <Stack.Screen name="club" />
-        <Stack.Screen name="legal" />
-      </Stack>
+      <View
+        style={[styles.appLayer, !appRevealed && styles.appLayerHidden]}
+        pointerEvents={appRevealed ? 'auto' : 'none'}
+      >
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="index" />
+          <Stack.Screen name="(auth)" />
+          <Stack.Screen name="player" />
+          <Stack.Screen name="club-portal" />
+          <Stack.Screen name="platform" />
+          <Stack.Screen name="club" />
+          <Stack.Screen name="legal" />
+        </Stack>
+        <PendingAcceptancesModal />
+      </View>
       {!splashOverlayUnmounted && (
         <BrandedSplashScreen
           readyToDismiss={readyToDismissSplash}
           onFirstFrame={handleSplashFirstFrame}
+          onReadyToRevealApp={handleReadyToRevealApp}
           onHidden={handleSplashHidden}
         />
       )}
-      <PendingAcceptancesModal />
     </View>
   );
 }
@@ -246,6 +258,12 @@ const styles = StyleSheet.create({
   rootContainer: {
     flex: 1,
     backgroundColor: BRANDED_SPLASH_BG,
+  },
+  appLayer: {
+    flex: 1,
+  },
+  appLayerHidden: {
+    opacity: 0,
   },
 });
 
