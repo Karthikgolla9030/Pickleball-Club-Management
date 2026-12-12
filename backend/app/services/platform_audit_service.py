@@ -30,6 +30,9 @@ ACTION_LABELS = {
     "custom_role.created": "Custom Role Created",
     "custom_role.updated": "Custom Role Updated",
     "custom_role.deleted": "Custom Role Deleted",
+    "user.suspended": "User Account Suspended",
+    "user.reactivated": "User Account Reactivated",
+    "user.sessions_revoked": "User Sessions Revoked",
 }
 
 

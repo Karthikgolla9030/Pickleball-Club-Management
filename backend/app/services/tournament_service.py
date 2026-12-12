@@ -966,10 +966,10 @@ class TournamentService:
                 )
 
         # 2. Date consistency validation for partial updates
-        new_reg_open = payload.registration_open_at or tournament.registration_open_at
-        new_reg_close = payload.registration_close_at or tournament.registration_close_at
-        new_start = payload.start_date or tournament.start_date
-        new_end = payload.end_date or tournament.end_date
+        new_reg_open = normalize_utc(payload.registration_open_at or tournament.registration_open_at)
+        new_reg_close = normalize_utc(payload.registration_close_at or tournament.registration_close_at)
+        new_start = normalize_utc(payload.start_date or tournament.start_date)
+        new_end = normalize_utc(payload.end_date or tournament.end_date)
 
         if new_reg_open > new_reg_close:
             raise HTTPException(

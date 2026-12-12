@@ -208,7 +208,7 @@ def classify_event(
             return (EventPrivacy.PUBLIC, None, True)
         return (EventPrivacy.CLUB_SCOPED, None, True)
 
-    if event_name.startswith("support_ticket."):
+    if event_name.startswith(("support_ticket.", "support.ticket.")):
         return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True)
 
     if event_name in _EXACT_PRIVACY_RULES:
@@ -300,7 +300,12 @@ def prepare_event_envelope(
     }
 
     control: dict[str, Any] | None = None
-    if club_str and event_name == EventType.CLUB_UPDATED.value and cleaned_data.get("is_active") is False:
+    if user_str and (
+        event_name in ("user.suspended", "user.sessions_revoked")
+        or (event_name == "user.status_updated" and cleaned_data.get("is_active") is False)
+    ):
+        control = {"action": "evict_user", "user_id": user_str}
+    elif club_str and event_name == EventType.CLUB_UPDATED.value and cleaned_data.get("is_active") is False:
         control = {"action": "evict_club", "club_id": club_str}
     elif club_str and user_str:
         if event_name == EventType.MEMBERSHIP_APPROVED.value or (

@@ -200,3 +200,36 @@ class PlatformOverviewResponse(BaseModel):
     system_status: str = "operational"
 
 
+class PlatformUserStatusUpdateRequest(BaseModel):
+    """Request body for suspending or reactivating a user account."""
+    is_active: bool
+    reason: str = Field(..., min_length=5, max_length=500, description="Mandatory administrative reason")
+
+
+class PlatformUserStatusUpdateResponse(BaseModel):
+    """Response after platform administrative user status update."""
+    id: str
+    email: str
+    full_name: str
+    is_active: bool
+    token_version: int
+    revoked_sessions: int = 0
+    reason: str
+    updated_at: str
+
+
+class PlatformUserSessionRevokeRequest(BaseModel):
+    """Request body for revoking all active sessions and tokens for a user."""
+    reason: str = Field(..., min_length=5, max_length=500, description="Mandatory security or administrative reason")
+
+
+class PlatformUserSessionRevokeResponse(BaseModel):
+    """Response after force-revoking all sessions and JWTs for a user."""
+    user_id: str
+    email: str
+    token_version: int
+    revoked_sessions: int
+    reason: str
+    revoked_at: str
+
+

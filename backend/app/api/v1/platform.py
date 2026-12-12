@@ -16,11 +16,12 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_platform_owner
 from app.core.database import get_db
+from app.core.rate_limit import extract_client_ip
 from app.models.club_application import ClubApplicationStatus
 from app.models.platform_audit_log import PlatformAuditLog
 from app.models.user import User
@@ -54,9 +55,13 @@ from app.schemas.platform import (
     PlatformPlayerProfile,
     PlatformUserItem,
     PlatformUserPlayerMembership,
+    PlatformUserSessionRevokeRequest,
+    PlatformUserSessionRevokeResponse,
     PlatformUsersListResponse,
     PlatformUsersSummary,
     PlatformUserStaffMembership,
+    PlatformUserStatusUpdateRequest,
+    PlatformUserStatusUpdateResponse,
 )
 from app.services.club_application_service import ClubApplicationService
 from app.services.platform_audit_service import (
@@ -924,6 +929,200 @@ async def get_platform_user_detail(
 
 
 @router.patch(
+    "/users/{user_id}/status",
+    response_model=PlatformUserStatusUpdateResponse,
+    summary="Administratively suspend or reactivate a user account",
+    description=(
+        "Updates User.is_active status. When suspending, atomically increments token_version, "
+        "revokes all active sessions, deletes unconsumed WebSocket tickets, records an audit log, "
+        "and disconnects active WebSockets."
+    ),
+    responses={
+        400: {"description": "Invalid transition or self-suspension attempt"},
+        403: {"description": "Platform owner authorization required"},
+        404: {"description": "User not found"},
+    },
+)
+async def update_platform_user_status(
+    user_id: UUID,
+    payload: PlatformUserStatusUpdateRequest,
+    http_request: Request,
+    current_platform_owner: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> PlatformUserStatusUpdateResponse:
+    """Suspend or reactivate a user account with immediate session revocation and audit trail."""
+    from datetime import datetime, timezone
+    from sqlalchemy import delete, update
+    from app.models.auth_session import UserSession, WebSocketTicket
+
+    if not payload.is_active and user_id == current_platform_owner.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot suspend your own active platform owner account.",
+        )
+
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    if user.is_active == payload.is_active:
+        state_label = "active" if user.is_active else "suspended"
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"User '{user.email}' is already {state_label}.",
+        )
+
+    now = datetime.now(timezone.utc)
+    revoked_sessions = 0
+    user.is_active = payload.is_active
+    if not payload.is_active:
+        user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+        sess_res = await db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        revoked_sessions = int(sess_res.rowcount or 0)
+        await db.execute(
+            delete(WebSocketTicket).where(
+                WebSocketTicket.user_id == user.id,
+                WebSocketTicket.consumed_at.is_(None),
+            )
+        )
+    db.add(user)
+
+    action_type = "user.reactivated" if payload.is_active else "user.suspended"
+    await record_platform_audit_event(
+        db,
+        actor=current_platform_owner,
+        action=action_type,
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        outcome="success",
+        reason=payload.reason,
+        ip_address=extract_client_ip(http_request),
+        details={
+            "is_active_before": not payload.is_active,
+            "is_active_after": payload.is_active,
+            "token_version": int(getattr(user, "token_version", 0) or 0),
+            "revoked_sessions": revoked_sessions,
+        },
+    )
+    await db.commit()
+    await db.refresh(user)
+
+    try:
+        from app.core.events import dispatch_event_background
+        dispatch_event_background(
+            event_type="user.status_updated",
+            data={"user_id": user.id, "is_active": user.is_active},
+            user_id=user.id,
+        )
+    except Exception:
+        pass
+
+    return PlatformUserStatusUpdateResponse(
+        id=str(user.id),
+        email=user.email,
+        full_name=user.full_name,
+        is_active=user.is_active,
+        token_version=int(getattr(user, "token_version", 0) or 0),
+        revoked_sessions=revoked_sessions,
+        reason=payload.reason,
+        updated_at=user.updated_at.isoformat() if getattr(user, "updated_at", None) else now.isoformat(),
+    )
+
+
+@router.post(
+    "/users/{user_id}/revoke-sessions",
+    response_model=PlatformUserSessionRevokeResponse,
+    summary="Force-revoke all active sessions and JWTs for a user",
+    description=(
+        "Increments User.token_version, revokes all active sessions, deletes unconsumed "
+        "WebSocket tickets, disconnects live sockets, and records an audit event."
+    ),
+    responses={
+        403: {"description": "Platform owner authorization required"},
+        404: {"description": "User not found"},
+    },
+)
+async def revoke_platform_user_sessions(
+    user_id: UUID,
+    payload: PlatformUserSessionRevokeRequest,
+    http_request: Request,
+    current_platform_owner: User = Depends(get_current_platform_owner),
+    db: AsyncSession = Depends(get_db),
+) -> PlatformUserSessionRevokeResponse:
+    """Immediately revoke every access token, refresh token, and WebSocket session for a user."""
+    from datetime import datetime, timezone
+    from sqlalchemy import delete, update
+    from app.models.auth_session import UserSession, WebSocketTicket
+
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+
+    now = datetime.now(timezone.utc)
+    user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+    sess_res = await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    revoked_sessions = int(sess_res.rowcount or 0)
+    await db.execute(
+        delete(WebSocketTicket).where(
+            WebSocketTicket.user_id == user.id,
+            WebSocketTicket.consumed_at.is_(None),
+        )
+    )
+    db.add(user)
+
+    await record_platform_audit_event(
+        db,
+        actor=current_platform_owner,
+        action="user.sessions_revoked",
+        entity_type="user",
+        entity_id=user.id,
+        entity_name=user.email,
+        outcome="success",
+        reason=payload.reason,
+        ip_address=extract_client_ip(http_request),
+        details={
+            "token_version": int(user.token_version),
+            "revoked_sessions": revoked_sessions,
+        },
+    )
+    await db.commit()
+
+    try:
+        from app.core.events import dispatch_event_background
+        dispatch_event_background(
+            event_type="user.sessions_revoked",
+            data={"user_id": user.id},
+            user_id=user.id,
+        )
+    except Exception:
+        pass
+
+    return PlatformUserSessionRevokeResponse(
+        user_id=str(user.id),
+        email=user.email,
+        token_version=int(user.token_version),
+        revoked_sessions=revoked_sessions,
+        reason=payload.reason,
+        revoked_at=now.isoformat(),
+    )
+
+
+@router.patch(
     "/clubs/{club_id}/status",
     response_model=PlatformClubStatusUpdateResponse,
     summary="Administratively suspend or reactivate a club facility",
@@ -938,6 +1137,7 @@ async def get_platform_user_detail(
 async def update_platform_club_status(
     club_id: UUID,
     payload: PlatformClubStatusUpdateRequest,
+    http_request: Request,
     current_platform_owner: User = Depends(get_current_platform_owner),
     db: AsyncSession = Depends(get_db),
 ) -> PlatformClubStatusUpdateResponse:
@@ -974,6 +1174,7 @@ async def update_platform_club_status(
         entity_name=club.name,
         outcome="success",
         reason=payload.reason,
+        ip_address=extract_client_ip(http_request),
         details={
             "slug": club.slug,
             "is_active_before": not payload.is_active,

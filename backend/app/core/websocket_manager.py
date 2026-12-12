@@ -200,6 +200,34 @@ class WebSocketManager:
                     if ws in self._socket_clubs:
                         self._socket_clubs[ws].discard(ch)
 
+    async def evict_user(
+        self,
+        user_id: str | UUID,
+        *,
+        reason: str = "Session revoked",
+    ) -> int:
+        """Force-disconnect all active WebSocket connections belonging to user_id."""
+        uid_str = str(user_id)
+        async with self._lock:
+            sockets = list(self._user_connections.pop(uid_str, set()))
+            for ws in sockets:
+                self._socket_user.pop(ws, None)
+                self._socket_seen_events.pop(ws, None)
+                subscribed = self._socket_clubs.pop(ws, set())
+                for ch in subscribed:
+                    conns = self._club_connections.get(ch)
+                    if conns:
+                        conns.discard(ws)
+                        if not conns:
+                            del self._club_connections[ch]
+
+        for ws in sockets:
+            try:
+                await asyncio.wait_for(ws.close(code=1008, reason=reason), timeout=2.0)
+            except Exception:
+                pass
+        return len(sockets)
+
     async def _send_to_sockets(
         self,
         sockets: set[WebSocket],
@@ -300,6 +328,8 @@ class WebSocketManager:
             ctrl_user = control.get("user_id")
             if action == "evict_club" and ctrl_club:
                 await self.evict_club(ctrl_club)
+            elif action == "evict_user" and ctrl_user:
+                await self.evict_user(ctrl_user)
             elif action == "subscribe_user" and ctrl_user and ctrl_club:
                 await self.subscribe_user_to_club(
                     ctrl_user,

@@ -528,7 +528,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       }
 
       // ─── Support Tickets ───────────────────────────────────────────────────
-      else if (eventType.startsWith('support_ticket.')) {
+      else if (eventType.startsWith('support_ticket.') || eventType.startsWith('support.ticket.')) {
         queryClient.invalidateQueries({ queryKey: ['support-tickets'] });
         queryClient.invalidateQueries({ queryKey: ['platform', 'support-tickets'] });
         queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
