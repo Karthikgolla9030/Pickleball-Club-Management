@@ -1,0 +1,49 @@
+# Render Deployment Configuration (Documentation of Existing Production Service)
+#
+# Service Architecture:
+#   - Compute: Render Web Service (Free tier: 0.1 CPU, 512 MB RAM, 1 Uvicorn worker)
+#   - Database: External Neon PostgreSQL (0.25-2 CU, pooled endpoint, via DATABASE_URL)
+#   - Redis Pub/Sub: External Render Key Value / Valkey 8.1.10 (Free 25 MB, Singapore,
+#                    50 connection allowance, allkeys-lru, persistence disabled, via REDIS_URL)
+#
+# Notes:
+#   - Preserves existing Render Dashboard settings without overwriting secrets or variables.
+#   - Dashboard settings to verify manually: service region, exact buildCommand flags,
+#     healthCheckPath (/health vs /api/v1/health), and PYTHON_VERSION if pinned in UI.
+
+services:
+  - type: web
+    name: pickleball-club-management
+    runtime: python
+    plan: free
+    autoDeploy: true
+    buildCommand: cd backend && pip install -r requirements.txt
+    startCommand: cd backend && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: PLATFORM_OWNER_EMAILS
+        sync: false
+      - key: DB_POOL_SIZE
+        sync: false
+      - key: DB_MAX_OVERFLOW
+        sync: false
+      - key: MIGRATION_SECRET
+        sync: false
+      - key: PAYMENT_PROVIDER
+        sync: false
+      - key: PAYMENT_SANDBOX_MODE
+        sync: false

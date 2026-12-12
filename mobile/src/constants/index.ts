@@ -4,74 +4,53 @@
 
 import Constants from 'expo-constants';
 import { PRODUCT_NAME, PRODUCT_FULL_TITLE, sanitizeProductBranding } from './branding';
+import {
+  PRODUCTION_FALLBACK_API_BASE,
+  resolveApiBaseWithContext,
+  resolveWsEndpointWithContext,
+  type UrlResolutionContext,
+} from './urlResolution';
 
-export { PRODUCT_NAME, PRODUCT_FULL_TITLE, sanitizeProductBranding };
+export {
+  PRODUCT_NAME,
+  PRODUCT_FULL_TITLE,
+  sanitizeProductBranding,
+  PRODUCTION_FALLBACK_API_BASE,
+  resolveApiBaseWithContext,
+  resolveWsEndpointWithContext,
+};
 
 declare const __DEV__: boolean;
 declare const process: { env: { [key: string]: string | undefined } };
 
-function resolveApiBase(): string {
+function buildRuntimeUrlContext(): UrlResolutionContext {
   const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
-  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
-
-  // 1. Explicit env var provided (production or development)
-  if (envUrl) {
-    const cleanUrl = envUrl.replace(/\/+$/, '');
-    if (!isDev && (cleanUrl.startsWith('http://localhost') || cleanUrl.startsWith('http://127.0.0.1'))) {
-      console.warn(
-        `[${PRODUCT_NAME} PWA Warning] Production build is using local URL (${cleanUrl}). ` +
-        'Browsers will block HTTP requests on HTTPS PWA deployments. ' +
-        'Ensure EXPO_PUBLIC_API_URL is set to your production HTTPS backend.'
-      );
-    }
-    return cleanUrl;
-  }
-
-  // 2. Production build without EXPO_PUBLIC_API_URL
-  if (!isDev) {
-    const errorMsg =
-      `[${PRODUCT_NAME} PWA Configuration Error] EXPO_PUBLIC_API_URL is missing! ` +
-      'Please set EXPO_PUBLIC_API_URL in your Vercel Project Environment Variables to your HTTPS FastAPI backend URL.';
-    const g = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : {};
-    const win = g.window as { location?: { origin?: string } } | undefined;
-    if (win?.location?.origin && win.location.origin.startsWith('https://')) {
-      return win.location.origin;
-    }
-    return '';
-  }
-
-  // 3. Local Development: Derive from Expo hostUri
-  const hostUri =
+  const g = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : {};
+  const win = g.window as { location?: { origin?: string } } | undefined;
+  const manifest2 = (Constants as Record<string, unknown>).manifest2 as
+    | { extra?: { expoGo?: { debuggerHost?: string } } }
+    | undefined;
+  const expoHostUri =
     Constants.expoConfig?.hostUri ||
-    (Constants as Record<string, unknown>).manifest2
-      ? ((Constants as Record<string, unknown>).manifest2 as { extra?: { expoGo?: { debuggerHost?: string } } })?.extra?.expoGo?.debuggerHost
-      : undefined;
+    manifest2?.extra?.expoGo?.debuggerHost ||
+    null;
 
-  if (hostUri && !String(hostUri).includes('.exp.direct') && !String(hostUri).includes('ngrok')) {
-    const ip = String(hostUri).split(':')[0];
-    if (ip && ip !== 'localhost' && ip !== '127.0.0.1') {
-      return `http://${ip}:8000`;
-    }
-  }
+  return {
+    isDev,
+    env: process.env,
+    windowOrigin: win?.location?.origin ?? null,
+    expoHostUri: expoHostUri ? String(expoHostUri) : null,
+  };
+}
 
-  // 4. Local Development Fallback
-  return 'https://pickleball-club-management.onrender.com';
+export function resolveApiBase(): string {
+  return resolveApiBaseWithContext(buildRuntimeUrlContext());
 }
 
 const API_BASE = resolveApiBase();
-const PRODUCTION_RENDER_WS_URL = 'wss://pickleball-club-management.onrender.com/api/v1/ws';
 
-function resolveWsEndpoint(): string {
-  const explicitWs = process.env.EXPO_PUBLIC_WS_URL?.trim();
-  if (explicitWs) {
-    return explicitWs.replace(/\/+$/, '');
-  }
-  const isDev = typeof __DEV__ !== 'undefined' ? __DEV__ : process.env.NODE_ENV !== 'production';
-  // Vercel rewrites do not proxy WebSockets; connect directly to the backend host if API_BASE fell back to the Vercel origin.
-  if (!API_BASE || (!isDev && API_BASE.includes('.vercel.app'))) {
-    return PRODUCTION_RENDER_WS_URL;
-  }
-  return `${API_BASE.replace(/^http/, 'ws')}/api/v1/ws`;
+export function resolveWsEndpoint(): string {
+  return resolveWsEndpointWithContext(buildRuntimeUrlContext());
 }
 
 export const API_ENDPOINTS = {
