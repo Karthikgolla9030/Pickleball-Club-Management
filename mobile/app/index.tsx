@@ -33,7 +33,7 @@ export default function IndexScreen() {
     if (!rootNavigationState?.key) return; // Wait for layout to mount
 
     if (!isAuthenticated) {
-      router.replace('/(auth)/login');
+      router.replace('/(auth)/welcome' as any);
       return;
     }
 

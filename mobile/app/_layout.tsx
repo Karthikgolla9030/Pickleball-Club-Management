@@ -122,6 +122,8 @@ function RootLayoutContent() {
               params: currentUrl && currentUrl !== '/' ? { redirect: currentUrl } : undefined,
             });
           }
+        } else if (!rootSegment || rootSegment === 'index' || currentUrl === '/' || currentUrl === '/index') {
+          router.replace('/(auth)/welcome' as any);
         } else {
           const targetPortal = rootSegment === 'club-portal' ? 'club' : 'player';
           const params: Record<string, string> = { portal: targetPortal };

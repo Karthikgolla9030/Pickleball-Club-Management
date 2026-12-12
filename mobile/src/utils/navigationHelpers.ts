@@ -65,7 +65,7 @@ export function normalizeAppRoute(rawRoute?: string | null): string | null {
   return route;
 }
 
-const AUTH_PREFIXES = ['/login', '/register', '/register-club', '/club-application-status', '/forgot-password', '/reset-password', '/platform/login'];
+const AUTH_PREFIXES = ['/welcome', '/login', '/register', '/register-club', '/club-application-status', '/forgot-password', '/reset-password', '/platform/login'];
 
 export function isAuthPath(path: string): boolean {
   const clean = path.split('?')[0].split('#')[0].replace(/\/+$/, '') || '/';
