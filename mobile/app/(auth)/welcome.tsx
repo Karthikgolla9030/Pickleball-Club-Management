@@ -16,7 +16,6 @@ import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ArrowLeft,
   ArrowRight,
   BarChart2,
   Calendar,
@@ -36,7 +35,7 @@ const BOTTOM_WAVE_OVERLAY = require('../../assets/onboarding_bottom_wave.png');
 
 const NAVY = '#042C67';
 const BRIGHT_GREEN = '#16964B';
-const PRIMARY_BTN_GREEN = '#0E6B42';
+const PRIMARY_TEXT_GREEN = '#0E6B42';
 const SUBTLE_GREY = '#5B6572';
 
 interface FeatureHighlightSpec {
@@ -199,12 +198,10 @@ const ONBOARDING_SLIDES: readonly OnboardingSlideSpec[] = [
 ];
 
 /**
- * Three-Slide Branded Pickleball Onboarding Screen:
- *  - Slide 1: Manage. Play. Compete. (Platform overview)
- *  - Slide 2: Your Game. Your Community. (Player highlights)
- *  - Slide 3: Your Club. One Platform. (Club management highlights)
- * Supports horizontal swipe, interactive indicator dots, and step controls.
- * Both Skip and Get Started route into Experience Selection (`/(auth)/experience`).
+ * Minimal, Swipeable Three-Slide Pickleball Onboarding Screen:
+ *  - Navigate across slides 1..3 using horizontal swipe gestures or indicator taps
+ *  - Skip and Get Started route to Player/Club Experience Selection (`/(auth)/experience`)
+ *  - Subtle minimal text actions replace heavy pill buttons
  */
 export default function OnboardingWelcomeScreen() {
   const router = useRouter();
@@ -213,7 +210,10 @@ export default function OnboardingWelcomeScreen() {
 
   const pagerRef = useRef<ScrollView>(null);
   const dragStartXRef = useRef<number | null>(null);
+  const dragStartIndexRef = useRef<number>(0);
   const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  activeIndexRef.current = activeIndex;
 
   const shellWidth = Math.min(width, 440);
   const isTiny320 = shellWidth <= 336;
@@ -224,8 +224,8 @@ export default function OnboardingWelcomeScreen() {
   const logoHeight = Math.round(logoWidth * (322 / 657));
 
   const heroHeight = Math.max(
-    188,
-    Math.min(292, Math.round(shellWidth * 0.68), Math.round(height * (isCompact ? 0.32 : 0.355)))
+    190,
+    Math.min(298, Math.round(shellWidth * 0.69), Math.round(height * (isCompact ? 0.335 : 0.37)))
   );
   const waveHeight = Math.round(heroHeight * 0.21);
   const topFadeHeight = Math.round(heroHeight * 0.24);
@@ -233,7 +233,6 @@ export default function OnboardingWelcomeScreen() {
   const cardHorizontalInset = isTiny320 ? 8 : 12;
   const cardIconSize = isTiny320 ? 15.5 : isCompact ? 17.5 : 19.5;
   const cardFontSize = isTiny320 ? 10 : isCompact ? 11 : 12;
-  const buttonHeight = isCompact ? 48 : 53;
 
   const goToSlide = useCallback(
     (targetIndex: number, animated = true) => {
@@ -248,14 +247,14 @@ export default function OnboardingWelcomeScreen() {
     [shellWidth]
   );
 
-  // Keep slide position crisp across viewport resizes/rotations
+  // Sync pager offset only when viewport width changes (never fight swipe/animated transitions)
   useEffect(() => {
     pagerRef.current?.scrollTo({
-      x: activeIndex * shellWidth,
+      x: activeIndexRef.current * shellWidth,
       y: 0,
       animated: false,
     });
-  }, [shellWidth, activeIndex]);
+  }, [shellWidth]);
 
   const handlePagerScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const offsetX = e.nativeEvent.contentOffset.x;
@@ -269,25 +268,77 @@ export default function OnboardingWelcomeScreen() {
     }
   };
 
-  // Support optional horizontal pointer drag swipe on desktop browsers
-  const webDragProps =
+  const onMouseDragStart = (
+    x: number | undefined,
+    pointerType: string | undefined
+  ) => {
+    if (pointerType === 'touch' || typeof x !== 'number') {
+      dragStartXRef.current = null;
+      return;
+    }
+    dragStartXRef.current = x;
+    dragStartIndexRef.current = activeIndexRef.current;
+  };
+
+  const onMouseDragEnd = (
+    x: number | undefined,
+    pointerType: string | undefined
+  ) => {
+    const startX = dragStartXRef.current;
+    const startIndex = dragStartIndexRef.current;
+    dragStartXRef.current = null;
+    if (pointerType === 'touch' || startX === null || typeof x !== 'number') return;
+    // Touch scrolling + CSS scroll-snap already advance the pager natively; only handle desktop mouse drags when the active slide has not already changed.
+    if (activeIndexRef.current !== startIndex) return;
+    const deltaX = x - startX;
+    if (Math.abs(deltaX) > 36) {
+      goToSlide(deltaX < 0 ? startIndex + 1 : startIndex - 1);
+    }
+  };
+
+  // Desktop mouse drag-swipe support on Web; touch gestures use native ScrollView + CSS scroll-snap
+  const webSwipeProps =
     Platform.OS === 'web'
-      ? {
-          onPointerDown: (e: { nativeEvent?: { pageX?: number }; clientX?: number }) => {
-            dragStartXRef.current = e.clientX ?? e.nativeEvent?.pageX ?? null;
-          },
-          onPointerUp: (e: { nativeEvent?: { pageX?: number }; clientX?: number }) => {
-            const startX = dragStartXRef.current;
+      ? ({
+          onPointerDown: (e: {
+            nativeEvent?: { pageX?: number; pointerType?: string };
+            clientX?: number;
+            pointerType?: string;
+          }) =>
+            onMouseDragStart(
+              e.clientX ?? e.nativeEvent?.pageX,
+              e.pointerType ?? e.nativeEvent?.pointerType
+            ),
+          onPointerUp: (e: {
+            nativeEvent?: { pageX?: number; pointerType?: string };
+            clientX?: number;
+            pointerType?: string;
+          }) =>
+            onMouseDragEnd(
+              e.clientX ?? e.nativeEvent?.pageX,
+              e.pointerType ?? e.nativeEvent?.pointerType
+            ),
+          onPointerCancel: () => {
             dragStartXRef.current = null;
-            if (startX === null) return;
-            const endX = e.clientX ?? e.nativeEvent?.pageX ?? startX;
-            const deltaX = endX - startX;
-            if (Math.abs(deltaX) > 42) {
-              goToSlide(deltaX < 0 ? activeIndex + 1 : activeIndex - 1);
-            }
           },
-        }
+        } as Record<string, unknown>)
       : {};
+
+  const webPagerScrollStyle =
+    Platform.OS === 'web'
+      ? ({
+          scrollSnapType: 'x mandatory',
+          WebkitOverflowScrolling: 'touch',
+        } as Record<string, unknown>)
+      : undefined;
+
+  const webSlideSnapStyle =
+    Platform.OS === 'web'
+      ? ({
+          scrollSnapAlign: 'start',
+          scrollSnapStop: 'always',
+        } as Record<string, unknown>)
+      : undefined;
 
   const handleGetStarted = () => {
     router.push('/(auth)/experience' as any);
@@ -301,11 +352,13 @@ export default function OnboardingWelcomeScreen() {
     router.push('/(auth)/login?portal=player' as any);
   };
 
+  const showGetStarted = activeIndex === 0 || activeIndex === ONBOARDING_SLIDES.length - 1;
+
   return (
     <View style={styles.screenRoot}>
       <StatusBar style="dark" />
 
-      {/* Decorative curved green shapes anchored cleanly in corners */}
+      {/* Decorative curved green corner accents */}
       <View style={styles.decorBackdrop} pointerEvents="none">
         <View style={styles.topLeftArcOuter} />
         <View style={styles.topLeftArcInner} />
@@ -318,14 +371,14 @@ export default function OnboardingWelcomeScreen() {
           styles.scrollContent,
           {
             paddingTop: Math.max(insets.top, 10) + (isCompact ? 4 : 8),
-            paddingBottom: Math.max(insets.bottom, 14) + (isCompact ? 6 : 12),
+            paddingBottom: Math.max(insets.bottom, 16) + (isCompact ? 10 : 18),
           },
         ]}
         bounces={false}
         showsVerticalScrollIndicator={false}
       >
         <View style={[styles.columnShell, { maxWidth: shellWidth }]}>
-          {/* Top Header: Skip + Official Centered Logo */}
+          {/* Top Header: Skip + Unmodified Official Logo */}
           <View style={styles.topSection}>
             <View style={styles.skipRow}>
               <TouchableOpacity
@@ -334,11 +387,11 @@ export default function OnboardingWelcomeScreen() {
                 accessibilityLabel="Skip onboarding to Experience Selection"
                 onPress={handleSkip}
                 activeOpacity={0.7}
-                hitSlop={{ top: 10, bottom: 10, left: 14, right: 10 }}
+                hitSlop={{ top: 10, bottom: 10, left: 16, right: 12 }}
                 style={styles.skipButton}
               >
                 <Text style={styles.skipLabel}>Skip</Text>
-                <ChevronRight size={16} color={PRIMARY_BTN_GREEN} strokeWidth={2.4} />
+                <ChevronRight size={16} color={PRIMARY_TEXT_GREEN} strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
 
@@ -353,7 +406,7 @@ export default function OnboardingWelcomeScreen() {
           </View>
 
           {/* Horizontal 3-Slide Swipeable Stage */}
-          <View style={[styles.pagerStage, { width: shellWidth }]} {...webDragProps}>
+          <View style={[styles.pagerStage, { width: shellWidth }]} {...webSwipeProps}>
             <ScrollView
               ref={pagerRef}
               testID="onboarding-pager"
@@ -365,15 +418,14 @@ export default function OnboardingWelcomeScreen() {
               scrollEventThrottle={16}
               onScroll={handlePagerScroll}
               onMomentumScrollEnd={handlePagerScroll}
-              style={styles.pagerScroll}
+              style={[styles.pagerScroll, webPagerScrollStyle as any]}
             >
               {ONBOARDING_SLIDES.map((slide, slideIdx) => (
                 <View
                   key={slide.key}
                   testID={`onboarding-slide-${slideIdx}`}
-                  style={[styles.slidePage, { width: shellWidth }]}
+                  style={[styles.slidePage, { width: shellWidth }, webSlideSnapStyle as any]}
                 >
-                  {/* Slide Headline & Subtitle */}
                   <View style={[styles.copySection, { marginTop: isCompact ? 8 : 12 }]}>
                     <Text
                       style={[
@@ -407,7 +459,7 @@ export default function OnboardingWelcomeScreen() {
                     </Text>
                   </View>
 
-                  {/* Three Interactive Indicators Positioned Consistently */}
+                  {/* Interactive 3-Slide Pagination Indicators */}
                   <View
                     style={[styles.dotsRow, { marginTop: isCompact ? 10 : 12 }]}
                     accessibilityLabel={`Onboarding slide ${activeIndex + 1} of ${ONBOARDING_SLIDES.length}`}
@@ -418,11 +470,12 @@ export default function OnboardingWelcomeScreen() {
                         <TouchableOpacity
                           key={`${slide.key}-dot-${s.key}`}
                           testID={slideIdx === activeIndex ? `onboarding-dot-${dotIdx}` : undefined}
-                          accessibilityRole="button"
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected: isActive }}
                           accessibilityLabel={`Go to slide ${dotIdx + 1}`}
                           onPress={() => goToSlide(dotIdx)}
                           activeOpacity={0.75}
-                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                          hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                           style={[
                             styles.dotBase,
                             isActive ? styles.dotActive : styles.dotInactive,
@@ -432,7 +485,7 @@ export default function OnboardingWelcomeScreen() {
                     })}
                   </View>
 
-                  {/* Central Court Visual + Lower Green Curve + Four Feature Highlight Cards */}
+                  {/* Central Court Visual + Curved Green Lower Border + 4 Feature Cards */}
                   <View
                     style={[
                       styles.heroFrame,
@@ -506,89 +559,41 @@ export default function OnboardingWelcomeScreen() {
             </ScrollView>
           </View>
 
-          {/* Bottom Navigation Controls Matching Active Slide */}
-          <View style={[styles.actionsSection, { marginTop: isCompact ? 12 : 18 }]}>
-            {activeIndex === 0 && (
-              <TouchableOpacity
-                testID="onboarding-get-started"
-                accessibilityRole="button"
-                accessibilityLabel="Get Started"
-                onPress={handleGetStarted}
-                activeOpacity={0.88}
-                style={[styles.primaryButton, { height: buttonHeight }]}
-              >
-                <Text style={styles.primaryButtonText}>Get Started</Text>
-                <View style={styles.primaryArrowWrap}>
-                  <ArrowRight size={20} color="#FFFFFF" strokeWidth={2.4} />
-                </View>
-              </TouchableOpacity>
-            )}
-
-            {activeIndex === 1 && (
-              <View style={styles.splitButtonRow}>
-                <TouchableOpacity
-                  testID="onboarding-prev"
-                  accessibilityRole="button"
-                  accessibilityLabel="Previous slide"
-                  onPress={() => goToSlide(0)}
-                  activeOpacity={0.82}
-                  style={[styles.prevButton, { height: buttonHeight }]}
-                >
-                  <ArrowLeft size={18} color={PRIMARY_BTN_GREEN} strokeWidth={2.3} />
-                  <Text style={styles.prevButtonText}>Previous</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  testID="onboarding-next"
-                  accessibilityRole="button"
-                  accessibilityLabel="Next slide"
-                  onPress={() => goToSlide(2)}
-                  activeOpacity={0.88}
-                  style={[styles.nextButton, { height: buttonHeight }]}
-                >
-                  <Text style={styles.primaryButtonText}>Next</Text>
-                  <ArrowRight size={19} color="#FFFFFF" strokeWidth={2.4} />
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {activeIndex === 2 && (
-              <View style={styles.splitButtonRow}>
-                <TouchableOpacity
-                  testID="onboarding-prev"
-                  accessibilityRole="button"
-                  accessibilityLabel="Previous slide"
-                  onPress={() => goToSlide(1)}
-                  activeOpacity={0.82}
-                  style={[styles.prevButton, { height: buttonHeight }]}
-                >
-                  <ArrowLeft size={18} color={PRIMARY_BTN_GREEN} strokeWidth={2.3} />
-                  <Text style={styles.prevButtonText}>Previous</Text>
-                </TouchableOpacity>
-
+          {/* Subtle, Spacious Bottom Text Actions */}
+          <View style={[styles.actionsSection, { marginTop: isCompact ? 14 : 20 }]}>
+            <View style={styles.primaryActionSlot}>
+              {showGetStarted ? (
                 <TouchableOpacity
                   testID="onboarding-get-started"
                   accessibilityRole="button"
                   accessibilityLabel="Get Started"
                   onPress={handleGetStarted}
-                  activeOpacity={0.88}
-                  style={[styles.nextButton, { height: buttonHeight }]}
+                  activeOpacity={0.7}
+                  hitSlop={{ top: 10, bottom: 10, left: 16, right: 16 }}
+                  style={styles.primaryTextAction}
                 >
-                  <Text style={styles.primaryButtonText}>Get Started</Text>
-                  <ArrowRight size={19} color="#FFFFFF" strokeWidth={2.4} />
+                  <Text style={[styles.primaryActionLabel, { fontSize: isTiny320 ? 15.5 : 16.5 }]}>
+                    Get Started
+                  </Text>
+                  <ArrowRight size={17} color={PRIMARY_TEXT_GREEN} strokeWidth={2.2} />
                 </TouchableOpacity>
-              </View>
-            )}
+              ) : (
+                <View style={styles.primaryActionSpacer} />
+              )}
+            </View>
 
             <TouchableOpacity
               testID="onboarding-existing-account"
               accessibilityRole="button"
               accessibilityLabel="I Already Have an Account"
               onPress={handleExistingAccount}
-              activeOpacity={0.82}
-              style={[styles.secondaryButton, { height: buttonHeight - 2 }]}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 16, right: 16 }}
+              style={styles.secondaryTextAction}
             >
-              <Text style={styles.secondaryButtonText}>I Already Have an Account</Text>
+              <Text style={[styles.secondaryActionLabel, { fontSize: isTiny320 ? 13.5 : 14.5 }]}>
+                I Already Have an Account
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -668,7 +673,7 @@ const styles = StyleSheet.create({
   skipLabel: {
     fontSize: 14.5,
     fontWeight: '600',
-    color: PRIMARY_BTN_GREEN,
+    color: PRIMARY_TEXT_GREEN,
   },
   logoWrap: {
     alignItems: 'center',
@@ -774,79 +779,41 @@ const styles = StyleSheet.create({
   },
   actionsSection: {
     width: '100%',
-    paddingHorizontal: 22,
-    gap: 12,
-  },
-  splitButtonRow: {
-    flexDirection: 'row',
-    gap: 10,
-    width: '100%',
-  },
-  prevButton: {
-    flex: 0.85,
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: PRIMARY_BTN_GREEN,
-    flexDirection: 'row',
+    paddingHorizontal: 24,
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  prevButtonText: {
-    color: PRIMARY_BTN_GREEN,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  nextButton: {
-    flex: 1.25,
-    borderRadius: 999,
-    backgroundColor: PRIMARY_BTN_GREEN,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 8,
-    shadowColor: PRIMARY_BTN_GREEN,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    elevation: 3,
   },
-  primaryButton: {
-    width: '100%',
-    borderRadius: 999,
-    backgroundColor: PRIMARY_BTN_GREEN,
+  primaryActionSlot: {
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-    shadowColor: PRIMARY_BTN_GREEN,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.22,
-    shadowRadius: 8,
-    elevation: 3,
   },
-  primaryButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
+  primaryActionSpacer: {
+    height: 44,
+  },
+  primaryTextAction: {
+    minHeight: 44,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  primaryActionLabel: {
+    color: PRIMARY_TEXT_GREEN,
+    fontWeight: '600',
     letterSpacing: 0.1,
   },
-  primaryArrowWrap: {
-    position: 'absolute',
-    right: 22,
-  },
-  secondaryButton: {
-    width: '100%',
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: PRIMARY_BTN_GREEN,
+  secondaryTextAction: {
+    minHeight: 42,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  secondaryButtonText: {
-    color: PRIMARY_BTN_GREEN,
-    fontSize: 15,
-    fontWeight: '700',
+  secondaryActionLabel: {
+    color: NAVY,
+    fontWeight: '500',
   },
 });

@@ -18,7 +18,7 @@ const OFFICIAL_LOGO = require('../../assets/pickleball_logo_transparent.png');
 
 const NAVY = '#042C67';
 const BRIGHT_GREEN = '#16964B';
-const PRIMARY_BTN_GREEN = '#0E6B42';
+const PRIMARY_TEXT_GREEN = '#0E6B42';
 const SUBTLE_GREY = '#5B6572';
 
 interface ExperienceOptionSpec {
@@ -44,7 +44,7 @@ const EXPERIENCE_OPTIONS: readonly ExperienceOptionSpec[] = [
     testIdCard: 'experience-player-card',
     testIdButton: 'experience-continue-player',
     targetRoute: '/(auth)/register',
-    accentColor: PRIMARY_BTN_GREEN,
+    accentColor: PRIMARY_TEXT_GREEN,
     badgeBg: '#E7F6EC',
     Icon: User,
   },
@@ -64,9 +64,9 @@ const EXPERIENCE_OPTIONS: readonly ExperienceOptionSpec[] = [
 ];
 
 /**
- * Experience Selection Screen:
- * Routes new users cleanly into either Player self-registration (`/(auth)/register`)
- * or Club Facility registration (`/(auth)/register-club`).
+ * Refined Experience Selection Screen:
+ * Clean, minimal selection cards routing into existing Player (`/(auth)/register`)
+ * or Club Facility (`/(auth)/register-club`) registration workflows.
  */
 export default function ExperienceSelectionScreen() {
   const router = useRouter();
@@ -77,7 +77,7 @@ export default function ExperienceSelectionScreen() {
   const isTiny320 = shellWidth <= 336;
   const isCompact = shellWidth < 375 || height < 700;
 
-  const logoWidth = isTiny320 ? 140 : isCompact ? 156 : 172;
+  const logoWidth = isTiny320 ? 118 : isCompact ? 136 : 154;
   const logoHeight = Math.round(logoWidth * (322 / 657));
 
   const handleBack = () => {
@@ -96,7 +96,7 @@ export default function ExperienceSelectionScreen() {
     <View style={styles.screenRoot}>
       <StatusBar style="dark" />
 
-      {/* Decorative curved green shapes consistent with onboarding */}
+      {/* Subtle corner accents */}
       <View style={styles.decorBackdrop} pointerEvents="none">
         <View style={styles.topLeftArcOuter} />
         <View style={styles.topLeftArcInner} />
@@ -108,15 +108,15 @@ export default function ExperienceSelectionScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: Math.max(insets.top, 12) + (isCompact ? 4 : 10),
-            paddingBottom: Math.max(insets.bottom, 16) + 12,
+            paddingTop: Math.max(insets.top, 8) + (isTiny320 ? 2 : isCompact ? 4 : 8),
+            paddingBottom: Math.max(insets.bottom, 12) + (isTiny320 ? 4 : 12),
           },
         ]}
         bounces={false}
         showsVerticalScrollIndicator={false}
       >
         <View style={[styles.columnShell, { maxWidth: shellWidth }]}>
-          {/* Top Navigation Bar & Official Logo */}
+          {/* Top Navigation Bar */}
           <View style={styles.topBar}>
             <TouchableOpacity
               testID="experience-back"
@@ -132,6 +132,7 @@ export default function ExperienceSelectionScreen() {
             </TouchableOpacity>
           </View>
 
+          {/* Compact Official Logo */}
           <View style={styles.logoWrap}>
             <Image
               source={OFFICIAL_LOGO}
@@ -141,36 +142,36 @@ export default function ExperienceSelectionScreen() {
             />
           </View>
 
-          {/* Heading & Description */}
-          <View style={[styles.headerCopy, { marginTop: isCompact ? 10 : 16 }]}>
+          {/* Refined Compact Heading & Description */}
+          <View style={[styles.headerCopy, { marginTop: isCompact ? 8 : 10 }]}>
             <Text
               style={[
                 styles.headline,
                 {
-                  fontSize: isTiny320 ? 21 : isCompact ? 23 : 25,
-                  lineHeight: isTiny320 ? 28 : isCompact ? 30 : 33,
+                  fontSize: isTiny320 ? 18.5 : isCompact ? 19.5 : 21,
+                  lineHeight: isTiny320 ? 24 : 26,
                 },
               ]}
             >
-              <Text style={styles.headlineNavy}>How would you like to use </Text>
-              <Text style={styles.headlineGreen}>Pickleball?</Text>
+              Choose Your Experience
             </Text>
 
             <Text
               style={[
                 styles.subtitle,
                 {
-                  fontSize: isTiny320 ? 13 : 14.5,
-                  lineHeight: isTiny320 ? 19 : 21,
+                  fontSize: isTiny320 ? 12.5 : 13.5,
+                  lineHeight: isTiny320 ? 18 : 20,
                 },
               ]}
             >
-              Choose the experience that best describes you.
+              How would you like to use{' '}
+              <Text style={styles.subtitleHighlight}>Pickleball?</Text>
             </Text>
           </View>
 
-          {/* Equally Prominent Selection Cards */}
-          <View style={[styles.cardsColumn, { marginTop: isCompact ? 16 : 22 }]}>
+          {/* Minimal, Balanced Selection Panels with Bottom-Right Text Actions */}
+          <View style={[styles.cardsColumn, { marginTop: isTiny320 ? 10 : isCompact ? 14 : 18, gap: isTiny320 ? 10 : 12 }]}>
             {EXPERIENCE_OPTIONS.map((option) => {
               const IconComponent = option.Icon;
               return (
@@ -180,57 +181,61 @@ export default function ExperienceSelectionScreen() {
                   style={[
                     styles.optionCard,
                     {
-                      padding: isTiny320 ? 14 : isCompact ? 16 : 18,
+                      paddingHorizontal: isTiny320 ? 14 : 18,
+                      paddingVertical: isTiny320 ? 11 : 16,
+                      gap: isTiny320 ? 7 : 10,
                     },
                   ]}
                 >
                   <View style={styles.cardHeaderRow}>
                     <View style={[styles.iconBadge, { backgroundColor: option.badgeBg }]}>
-                      <IconComponent size={22} color={option.accentColor} strokeWidth={2.2} />
+                      <IconComponent size={20} color={option.accentColor} strokeWidth={2.2} />
                     </View>
-                    <View style={styles.cardTitleBlock}>
-                      <Text style={styles.cardTitle}>{option.title}</Text>
-                    </View>
+                    <Text style={styles.cardTitle}>{option.title}</Text>
                   </View>
 
                   <Text
                     style={[
                       styles.cardDescription,
-                      { fontSize: isTiny320 ? 12.5 : 13.5, lineHeight: isTiny320 ? 18 : 20 },
+                      {
+                        fontSize: isTiny320 ? 12.5 : 13.5,
+                        lineHeight: isTiny320 ? 18 : 19.5,
+                      },
                     ]}
                   >
                     {option.description}
                   </Text>
 
-                  <TouchableOpacity
-                    testID={option.testIdButton}
-                    accessibilityRole="button"
-                    accessibilityLabel={option.ctaLabel}
-                    onPress={() => handleSelect(option.targetRoute)}
-                    activeOpacity={0.86}
-                    style={[
-                      styles.optionCta,
-                      {
-                        backgroundColor: option.accentColor,
-                        height: isCompact ? 45 : 48,
-                      },
-                    ]}
-                  >
-                    <Text style={styles.optionCtaText}>{option.ctaLabel}</Text>
-                    <ArrowRight size={18} color="#FFFFFF" strokeWidth={2.3} />
-                  </TouchableOpacity>
+                  <View style={styles.cardActionRow}>
+                    <TouchableOpacity
+                      testID={option.testIdButton}
+                      accessibilityRole="button"
+                      accessibilityLabel={option.ctaLabel}
+                      onPress={() => handleSelect(option.targetRoute)}
+                      activeOpacity={0.7}
+                      hitSlop={{ top: 12, bottom: 12, left: 24, right: 12 }}
+                      style={styles.cardTextAction}
+                    >
+                      <Text style={[styles.cardTextActionLabel, { color: option.accentColor }]}>
+                        {option.ctaLabel}
+                      </Text>
+                      <ArrowRight size={16} color={option.accentColor} strokeWidth={2.2} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
               );
             })}
           </View>
 
-          {/* Secondary Login Link */}
+          {/* Subtle Centered Login Action */}
           <TouchableOpacity
             testID="experience-existing-account"
             accessibilityRole="button"
+            accessibilityLabel="Already have an account? Sign In"
             onPress={handleLogin}
-            activeOpacity={0.75}
-            style={styles.loginFooterLink}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 16, right: 16 }}
+            style={[styles.loginFooterLink, { marginTop: isTiny320 ? 10 : 18 }]}
           >
             <Text style={styles.loginFooterText}>
               Already have an account?{' '}
@@ -320,55 +325,51 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   headline: {
-    fontWeight: '800',
-    textAlign: 'center',
-    letterSpacing: -0.4,
-  },
-  headlineNavy: {
+    fontWeight: '600',
     color: NAVY,
-  },
-  headlineGreen: {
-    color: BRIGHT_GREEN,
+    textAlign: 'center',
+    letterSpacing: -0.25,
   },
   subtitle: {
-    marginTop: 6,
+    marginTop: 4,
     color: SUBTLE_GREY,
     textAlign: 'center',
     fontWeight: '400',
   },
+  subtitleHighlight: {
+    color: BRIGHT_GREEN,
+    fontWeight: '600',
+  },
   cardsColumn: {
-    gap: 14,
+    gap: 12,
   },
   optionCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    borderWidth: 1.5,
-    borderColor: '#E3EAE6',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    elevation: 4,
-    gap: 12,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 2,
+    gap: 10,
   },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 11,
   },
   iconBadge: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardTitleBlock: {
-    flex: 1,
-  },
   cardTitle: {
-    fontSize: 18.5,
-    fontWeight: '800',
+    fontSize: 17,
+    fontWeight: '700',
     color: NAVY,
     letterSpacing: -0.2,
   },
@@ -376,32 +377,38 @@ const styles = StyleSheet.create({
     color: SUBTLE_GREY,
     fontWeight: '400',
   },
-  optionCta: {
-    width: '100%',
-    borderRadius: 999,
+  cardActionRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 2,
+  },
+  cardTextAction: {
+    minHeight: 36,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+    gap: 6,
   },
-  optionCtaText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0.1,
+  cardTextActionLabel: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   loginFooterLink: {
     marginTop: 18,
+    minHeight: 42,
     paddingVertical: 8,
+    paddingHorizontal: 14,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   loginFooterText: {
     fontSize: 14,
     color: SUBTLE_GREY,
-    fontWeight: '500',
+    fontWeight: '400',
   },
   loginFooterHighlight: {
-    color: PRIMARY_BTN_GREEN,
-    fontWeight: '700',
+    color: PRIMARY_TEXT_GREEN,
+    fontWeight: '600',
   },
 });
