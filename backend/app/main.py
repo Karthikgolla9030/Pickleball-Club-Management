@@ -360,18 +360,22 @@ def create_app() -> FastAPI:
             allow_headers=["*"],
         )
 
+    def _build_security_headers() -> dict[str, str]:
+        sec_headers = {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        }
+        if get_settings().is_production:
+            sec_headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return sec_headers
+
     @app.middleware("http")
     async def security_headers_middleware(request: Request, call_next):
         response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        if get_settings().is_production:
-            response.headers.setdefault(
-                "Strict-Transport-Security",
-                "max-age=31536000; includeSubDomains",
-            )
+        for k, v in _build_security_headers().items():
+            response.headers.setdefault(k, v)
         return response
 
     # ─── Static Files for Uploads and Defaults ─────────────────────────────────
@@ -472,7 +476,7 @@ def create_app() -> FastAPI:
         so browsers never misinterpret an unhandled server error as a CORS policy violation.
         """
         logger.exception("Unhandled exception on %s %s: %s", request.method, request.url.path, type(exc).__name__)
-        headers = _build_cors_headers(request)
+        headers = {**_build_security_headers(), **_build_cors_headers(request)}
         
         # Sanitize sensitive database errors and internal tracebacks
         from sqlalchemy.exc import SQLAlchemyError

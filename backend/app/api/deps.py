@@ -15,15 +15,18 @@ Usage in routes:
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import decode_access_token_with_version, is_token_version_valid
+from app.core.security import decode_access_token_claims, is_token_version_valid
+from app.models.auth_session import UserSession
 from app.models.club_membership import ClubMembership, ClubRole
 from app.models.user import User
 from app.permissions import Permission, has_permission, membership_has_permission
@@ -44,6 +47,31 @@ _FORBIDDEN = HTTPException(
 )
 
 
+async def _validate_session_if_present(
+    db: AsyncSession,
+    user_id: UUID,
+    session_id: str | None,
+) -> bool:
+    if not session_id:
+        return True
+    try:
+        sid_uuid = UUID(session_id)
+    except Exception:
+        return False
+    now = datetime.now(timezone.utc)
+    sess_row = (
+        await db.execute(
+            select(UserSession.id).where(
+                UserSession.id == sid_uuid,
+                UserSession.user_id == user_id,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+            )
+        )
+    ).scalar_one_or_none()
+    return sess_row is not None
+
+
 async def get_current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     db: AsyncSession = Depends(get_db),
@@ -56,7 +84,7 @@ async def get_current_user(
         raise _UNAUTHORIZED
 
     try:
-        user_id, token_ver = decode_access_token_with_version(credentials.credentials)
+        user_id, token_ver, session_id = decode_access_token_claims(credentials.credentials)
     except JWTError:
         raise _UNAUTHORIZED
 
@@ -64,6 +92,10 @@ async def get_current_user(
     if not user or not user.is_active or not is_token_version_valid(user, token_ver):
         raise _UNAUTHORIZED
 
+    if not await _validate_session_if_present(db, user.id, session_id):
+        raise _UNAUTHORIZED
+
+    setattr(user, "_current_session_id", session_id)
     return user
 
 
@@ -78,13 +110,16 @@ async def get_optional_current_user(
     if not credentials:
         return None
     try:
-        user_id, token_ver = decode_access_token_with_version(credentials.credentials)
+        user_id, token_ver, session_id = decode_access_token_claims(credentials.credentials)
     except Exception:
         return None
     try:
         user = await UserRepository(db).get_by_id(UUID(user_id))
         if not user or not user.is_active or not is_token_version_valid(user, token_ver):
             return None
+        if not await _validate_session_if_present(db, user.id, session_id):
+            return None
+        setattr(user, "_current_session_id", session_id)
         return user
     except Exception:
         return None

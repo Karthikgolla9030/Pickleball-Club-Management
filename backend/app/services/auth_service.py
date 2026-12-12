@@ -4,9 +4,13 @@ Separates auth logic from HTTP concerns.
 """
 from __future__ import annotations
 
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,12 +25,15 @@ from app.core.phone import parse_phone_components
 from app.core.security import (
     create_access_token,
     create_refresh_token,
-    decode_refresh_token_with_version,
+    decode_refresh_token_claims,
+    hash_opaque_token,
     hash_password,
     is_token_version_valid,
     verify_password,
 )
+from app.models.auth_session import ConsumedRefreshToken, UserSession, WebSocketTicket
 from app.models.club_membership import ClubMembership, ClubRole
+from app.models.user import User
 from app.repositories.club_membership_repository import ClubMembershipRepository
 from app.repositories.player_profile_repository import PlayerProfileRepository
 from app.repositories.user_repository import UserRepository
@@ -75,6 +82,34 @@ class AuthService:
         self.user_repo = UserRepository(db)
         self.membership_repo = ClubMembershipRepository(db)
         self.player_profile_repo = PlayerProfileRepository(db)
+
+    async def _issue_session_tokens(self, user: User) -> tuple[str, str]:
+        """Create a persistent per-device session and return bound (access_token, refresh_token)."""
+        now = datetime.now(timezone.utc)
+        settings = get_settings()
+        tver = int(getattr(user, "token_version", 0) or 0)
+        sid = uuid.uuid4()
+        jti = uuid.uuid4().hex
+        session_row = UserSession(
+            id=sid,
+            user_id=user.id,
+            current_jti_hash=hash_opaque_token(jti),
+            token_version=tver,
+            expires_at=now + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
+            created_at=now,
+        )
+        self.db.add(session_row)
+        await self.db.commit()
+
+        user_id_str = str(user.id)
+        access_tok = create_access_token(user_id_str, token_version=tver, session_id=str(sid))
+        refresh_tok = create_refresh_token(
+            user_id_str,
+            token_version=tver,
+            session_id=str(sid),
+            jti=jti,
+        )
+        return access_tok, refresh_tok
 
     async def login_club(self, email: str, password: str) -> AuthResponse:
         """
@@ -144,14 +179,15 @@ class AuthService:
                 detail="Your account has been disabled. Please contact the Club Owner.",
             )
 
-        user_id_str = str(user.id)
-        tver = int(getattr(user, "token_version", 0) or 0)
+        user_resp = UserResponse.model_validate(user)
+        membership_infos = [_build_membership_info(m) for m in active_memberships]
+        access_tok, refresh_tok = await self._issue_session_tokens(user)
         return AuthResponse(
-            access_token=create_access_token(user_id_str, token_version=tver),
-            refresh_token=create_refresh_token(user_id_str, token_version=tver),
+            access_token=access_tok,
+            refresh_token=refresh_tok,
             token_type="bearer",
-            user=UserResponse.model_validate(user),
-            memberships=[_build_membership_info(m) for m in active_memberships],
+            user=user_resp,
+            memberships=membership_infos,
         )
 
     async def login_player(self, email: str, password: str) -> AuthResponse:
@@ -173,18 +209,19 @@ class AuthService:
                 detail="Your account has been disabled. Please contact the Club Owner.",
             )
 
-        user_id_str = str(user.id)
-        tver = int(getattr(user, "token_version", 0) or 0)
         # Authoritative backend identity: Preserve active club memberships if user is a club owner or staff member
         memberships = await self.membership_repo.get_user_memberships(user.id)
         active_memberships = [m for m in memberships if m.is_active]
+        user_resp = UserResponse.model_validate(user)
+        membership_infos = [_build_membership_info(m) for m in active_memberships]
+        access_tok, refresh_tok = await self._issue_session_tokens(user)
 
         return AuthResponse(
-            access_token=create_access_token(user_id_str, token_version=tver),
-            refresh_token=create_refresh_token(user_id_str, token_version=tver),
+            access_token=access_tok,
+            refresh_token=refresh_tok,
             token_type="bearer",
-            user=UserResponse.model_validate(user),
-            memberships=[_build_membership_info(m) for m in active_memberships],
+            user=user_resp,
+            memberships=membership_infos,
         )
 
     async def login_platform(self, email: str, password: str) -> AuthResponse:
@@ -215,13 +252,13 @@ class AuthService:
                 detail="Access denied. Your account is not authorized for platform administration.",
             )
 
-        user_id_str = str(user.id)
-        tver = int(getattr(user, "token_version", 0) or 0)
+        user_resp = UserResponse.model_validate(user)
+        access_tok, refresh_tok = await self._issue_session_tokens(user)
         return AuthResponse(
-            access_token=create_access_token(user_id_str, token_version=tver),
-            refresh_token=create_refresh_token(user_id_str, token_version=tver),
+            access_token=access_tok,
+            refresh_token=refresh_tok,
             token_type="bearer",
-            user=UserResponse.model_validate(user),
+            user=user_resp,
             memberships=[],  # Platform owner operates platform-wide, not tenant-scoped
         )
 
@@ -362,13 +399,13 @@ class AuthService:
         except Exception:
             pass
 
-        user_id_str = str(user.id)
-        tver = int(getattr(user, "token_version", 0) or 0)
+        user_resp = UserResponse.model_validate(user)
+        access_tok, refresh_tok = await self._issue_session_tokens(user)
         return AuthResponse(
-            access_token=create_access_token(user_id_str, token_version=tver),
-            refresh_token=create_refresh_token(user_id_str, token_version=tver),
+            access_token=access_tok,
+            refresh_token=refresh_tok,
             token_type="bearer",
-            user=UserResponse.model_validate(user),
+            user=user_resp,
             memberships=[],
         )
 
@@ -392,23 +429,27 @@ class AuthService:
                 detail="Account is disabled",
             )
 
-        user_id_str = str(user.id)
-        tver = int(getattr(user, "token_version", 0) or 0)
         memberships = await self.membership_repo.get_user_memberships(user.id)
+        user_resp = UserResponse.model_validate(user)
+        membership_infos = [_build_membership_info(m) for m in memberships]
+        access_tok, refresh_tok = await self._issue_session_tokens(user)
 
         return AuthResponse(
-            access_token=create_access_token(user_id_str, token_version=tver),
-            refresh_token=create_refresh_token(user_id_str, token_version=tver),
+            access_token=access_tok,
+            refresh_token=refresh_tok,
             token_type="bearer",
-            user=UserResponse.model_validate(user),
-            memberships=[_build_membership_info(m) for m in memberships],
+            user=user_resp,
+            memberships=membership_infos,
         )
 
     async def refresh_access_token(self, refresh_token: str) -> TokenRefreshResponse:
-        """Exchange a valid refresh token for a new short-lived access token and rotated refresh token."""
+        """
+        Atomically rotate a single-use refresh token and issue a fresh access/refresh pair.
+        Prevents concurrent or replay reuse of previous refresh tokens via conditional DB update.
+        """
         from jose import JWTError
         try:
-            user_id, token_ver = decode_refresh_token_with_version(refresh_token)
+            user_id, token_ver, sid, old_jti = decode_refresh_token_claims(refresh_token)
         except JWTError:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -416,18 +457,103 @@ class AuthService:
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-        from uuid import UUID
-        user = await self.user_repo.get_by_id(UUID(user_id))
+        user_uuid = uuid.UUID(user_id)
+        user = await self.user_repo.get_by_id(user_uuid)
         if not user or not user.is_active or not is_token_version_valid(user, token_ver):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User not found, inactive, or session revoked",
+                headers={"WWW-Authenticate": "Bearer"},
             )
 
+        now = datetime.now(timezone.utc)
+        settings = get_settings()
         tver = int(getattr(user, "token_version", 0) or 0)
+        new_exp = now + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS)
+        new_jti = uuid.uuid4().hex
+        new_jti_hash = hash_opaque_token(new_jti)
+
+        if sid:
+            if not old_jti:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid session refresh token",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            try:
+                sid_uuid = uuid.UUID(sid)
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid session identifier",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            old_jti_hash = hash_opaque_token(old_jti)
+            upd = (
+                update(UserSession)
+                .where(
+                    UserSession.id == sid_uuid,
+                    UserSession.user_id == user_uuid,
+                    UserSession.current_jti_hash == old_jti_hash,
+                    UserSession.revoked_at.is_(None),
+                    UserSession.expires_at > now,
+                )
+                .values(
+                    current_jti_hash=new_jti_hash,
+                    token_version=tver,
+                    last_refreshed_at=now,
+                    expires_at=new_exp,
+                )
+            )
+            res = await self.db.execute(upd)
+            if int(res.rowcount or 0) != 1:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token has expired, been rotated, or was revoked",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            await self.db.commit()
+            target_sid_str = str(sid_uuid)
+        else:
+            # Legacy or direct-helper refresh token without session ID: enforce one-time JTI use
+            jti_key = old_jti or refresh_token
+            consumed = ConsumedRefreshToken(
+                jti_hash=hash_opaque_token(jti_key),
+                user_id=user_uuid,
+                expires_at=new_exp,
+                consumed_at=now,
+            )
+            try:
+                self.db.add(consumed)
+                await self.db.flush()
+            except IntegrityError:
+                await self.db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Refresh token has already been used",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            new_sid = uuid.uuid4()
+            self.db.add(
+                UserSession(
+                    id=new_sid,
+                    user_id=user_uuid,
+                    current_jti_hash=new_jti_hash,
+                    token_version=tver,
+                    expires_at=new_exp,
+                    last_refreshed_at=now,
+                    created_at=now,
+                )
+            )
+            await self.db.commit()
+            target_sid_str = str(new_sid)
+
         return TokenRefreshResponse(
-            access_token=create_access_token(user_id, token_version=tver),
-            refresh_token=create_refresh_token(user_id, token_version=tver),
+            access_token=create_access_token(user_id, token_version=tver, session_id=target_sid_str),
+            refresh_token=create_refresh_token(
+                user_id, token_version=tver, session_id=target_sid_str, jti=new_jti
+            ),
             token_type="bearer",
         )
 
@@ -467,13 +593,105 @@ class AuthService:
             )
         user.hashed_password = hash_password(new_password)
         user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+        now = datetime.now(timezone.utc)
+        await self.db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
         await self.db.commit()
 
-    async def logout(self, user_id: str) -> None:
-        """Revoke active access and refresh tokens by bumping user's token_version."""
-        from uuid import UUID
-        user = await self.user_repo.get_by_id(UUID(user_id))
+    async def logout(
+        self,
+        user_id: str,
+        *,
+        session_id: str | None = None,
+        refresh_token: str | None = None,
+    ) -> None:
+        """
+        Revoke only the current session so other active devices stay signed in.
+        If the caller authenticated with a legacy stateless token lacking a session ID,
+        revokes all tokens safely via token_version increment.
+        """
+        user_uuid = uuid.UUID(user_id)
+        now = datetime.now(timezone.utc)
+        target_sid = session_id
+
+        if not target_sid and refresh_token:
+            try:
+                rt_uid, _, rt_sid, rt_jti = decode_refresh_token_claims(refresh_token)
+                if rt_uid == user_id:
+                    if rt_sid:
+                        target_sid = rt_sid
+                    elif rt_jti:
+                        self.db.add(
+                            ConsumedRefreshToken(
+                                jti_hash=hash_opaque_token(rt_jti),
+                                user_id=user_uuid,
+                                expires_at=now + timedelta(days=30),
+                                consumed_at=now,
+                            )
+                        )
+            except Exception:
+                pass
+
+        if target_sid:
+            try:
+                sid_uuid = uuid.UUID(target_sid)
+                await self.db.execute(
+                    update(UserSession)
+                    .where(
+                        UserSession.id == sid_uuid,
+                        UserSession.user_id == user_uuid,
+                        UserSession.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now)
+                )
+                await self.db.commit()
+                return
+            except Exception:
+                await self.db.rollback()
+
+        user = await self.user_repo.get_by_id(user_uuid)
+        if user:
+            user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+            await self.db.commit()
+
+    async def logout_all_sessions(self, user_id: str) -> None:
+        """Invalidate EVERY active session and access/refresh token across all devices."""
+        user_uuid = uuid.UUID(user_id)
+        user = await self.user_repo.get_by_id(user_uuid)
         if not user:
             return
+        now = datetime.now(timezone.utc)
         user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+        await self.db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == user_uuid, UserSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
         await self.db.commit()
+
+    async def create_ws_ticket(self, user: User, *, ttl_seconds: int = 45) -> dict[str, Any]:
+        """Issue a cryptographically random, single-use WebSocket ticket bound to user & session."""
+        now = datetime.now(timezone.utc)
+        raw_ticket = secrets.token_urlsafe(32)
+        raw_sid = getattr(user, "_current_session_id", None)
+        sid_uuid: uuid.UUID | None = None
+        if raw_sid:
+            try:
+                sid_uuid = uuid.UUID(str(raw_sid))
+            except Exception:
+                sid_uuid = None
+
+        row = WebSocketTicket(
+            ticket_hash=hash_opaque_token(raw_ticket),
+            user_id=user.id,
+            session_id=sid_uuid,
+            token_version=int(getattr(user, "token_version", 0) or 0),
+            expires_at=now + timedelta(seconds=ttl_seconds),
+            created_at=now,
+        )
+        self.db.add(row)
+        await self.db.commit()
+        return {"ticket": raw_ticket, "expires_in_seconds": ttl_seconds}

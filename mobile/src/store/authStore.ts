@@ -31,6 +31,7 @@ interface AuthStoreState extends AuthSession {
   loginPlatform: (email: string, password: string) => Promise<void>;
   registerPlayer: (payload: PlayerSignupPayload) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAllSessions: () => Promise<void>;
   setActiveMembership: (membership: MembershipInfo) => void;
   setActivePortal: (portal: AuthPortal) => void;
   refreshMemberships: () => Promise<void>;
@@ -541,11 +542,13 @@ setTokenRefreshHandler(async () => {
       return null;
     }
     const response = await authApi.refreshToken(refreshToken);
-    const newRefreshToken = (response as any).refresh_token || refreshToken;
+    const newRefreshToken = response.refresh_token || refreshToken;
     await saveTokens(response.access_token, newRefreshToken);
     return response.access_token;
   } catch (err: any) {
-    console.warn('[AUTH] Token refresh handler failed:', err);
+    if (__DEV__) {
+      console.warn('[AUTH] Token refresh handler failed:', err);
+    }
     const status = err?.status ?? err?.response?.status;
     const msg = String(err?.message || '').toLowerCase();
     const isNetworkError = !status && (msg.includes('network') || msg.includes('timeout') || msg.includes('abort') || msg.includes('offline'));
@@ -978,20 +981,53 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
    */
   logout: async () => {
     const portalToClear = get().activePortal || (Platform.OS === 'web' ? resolveWebTargetPortal() : null);
+    const currentRefresh = await getStoredRefreshToken();
     try {
-      await authApi.logout();
+      await authApi.logout(currentRefresh);
     } catch {
       // Best-effort backend session revocation; always clear local session even if offline
     }
     await clearTokens(portalToClear);
     await clearActivePortal(portalToClear);
+    await clearUserCache(portalToClear);
     await usePreferencesStore.getState().setActiveUser(null);
     _onLogoutCallbacks.forEach((cb) => {
       try {
         cb();
       } catch (e) {
-        // eslint-disable-next-line no-console
-        console.warn('Error during logout callback:', e);
+        if (__DEV__) {
+          // eslint-disable-next-line no-console
+          console.warn('Error during logout callback:', e);
+        }
+      }
+    });
+    set({
+      user: null,
+      memberships: [],
+      activeMembership: null,
+      activePortal: null,
+      isAuthenticated: false,
+      isLoading: false,
+      error: null,
+    });
+  },
+
+  logoutAllSessions: async () => {
+    const portalToClear = get().activePortal || (Platform.OS === 'web' ? resolveWebTargetPortal() : null);
+    try {
+      await authApi.logoutAll();
+    } catch {
+      // Clear local credentials cleanly even if network fails
+    }
+    await clearTokens(portalToClear);
+    await clearActivePortal(portalToClear);
+    await clearUserCache(portalToClear);
+    await usePreferencesStore.getState().setActiveUser(null);
+    _onLogoutCallbacks.forEach((cb) => {
+      try {
+        cb();
+      } catch {
+        // Ignore callback failure on logout
       }
     });
     set({

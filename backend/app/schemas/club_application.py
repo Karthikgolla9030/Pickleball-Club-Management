@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 
 from app.core.identity import normalize_email_address
 from app.core.phone import parse_phone_components
+from app.core.security import validate_password_byte_length
 from app.models.club_application import ClubApplicationStatus
 
 
@@ -57,6 +58,11 @@ class ClubApplicationSubmitRequest(BaseModel):
         res = normalize_email_address(v)
         assert res is not None
         return res
+
+    @field_validator("applicant_password")
+    @classmethod
+    def validate_applicant_password(cls, v: str) -> str:
+        return validate_password_byte_length(v, "Applicant password")
 
     @model_validator(mode="after")
     def validate_phones(self) -> ClubApplicationSubmitRequest:

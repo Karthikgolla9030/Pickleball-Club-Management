@@ -106,6 +106,7 @@ from app.models.legal_and_help import (
     LegalDocumentType,
     LegalDocumentVersion,
 )
+from app.models.auth_session import ConsumedRefreshToken, UserSession, WebSocketTicket
 from app.models.user import User
 from app.models.verification import IdentityAuditConflict, VerificationChallenge
 
@@ -201,7 +202,10 @@ __all__ = [
     "TournamentRegistration",
     "TournamentStatus",
     "TournamentVisibility",
+    "ConsumedRefreshToken",
     "User",
+    "UserSession",
     "VerificationChallenge",
+    "WebSocketTicket",
     "IdentityAuditConflict",
 ]

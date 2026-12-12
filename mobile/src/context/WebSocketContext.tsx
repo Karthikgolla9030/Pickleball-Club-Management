@@ -15,7 +15,7 @@ import { API_ENDPOINTS } from '@/constants';
 import { invalidateAllTournamentQueries, syncTournamentCountInCaches } from '@/hooks/useTournaments';
 import { invalidateLeagueSyncQueries, syncLeagueLifecycleInCaches } from '@/hooks/useLeagues';
 import { useAuthStore } from '@/store';
-import { getValidAccessToken } from '@/services/api';
+import { authApi, getValidAccessToken } from '@/services/api';
 import { WebSocketClient, type WebSocketEvent } from '@/services/websocket/WebSocketClient';
 
 interface WebSocketContextValue {
@@ -37,11 +37,26 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   const connectedSessionKeyRef = useRef<string | null>(null);
   const activePortal = useAuthStore((s) => s.activePortal);
 
-  // Initialize client once with proactive token validation and refresh
+  // Initialize client once with proactive token validation + short-lived single-use WS ticket exchange
   if (!clientRef.current) {
     clientRef.current = new WebSocketClient(
       API_ENDPOINTS.WS,
-      getValidAccessToken
+      async () => {
+        const accessToken = await getValidAccessToken();
+        if (!accessToken) {
+          return null;
+        }
+        try {
+          const res = await authApi.createWsTicket();
+          return res.ticket;
+        } catch (err: any) {
+          const status = err?.status;
+          if (status === 401 || status === 403) {
+            return null;
+          }
+          throw err;
+        }
+      }
     );
   }
 

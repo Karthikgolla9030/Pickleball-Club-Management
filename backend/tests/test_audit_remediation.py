@@ -4,29 +4,47 @@ remediations applied across backend API, auth, uploads, leagues, CORS, headers, 
 """
 from __future__ import annotations
 
+import asyncio
 import io
+import json
+import logging
+import pathlib
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException, UploadFile
 from httpx import AsyncClient
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
+from starlette.testclient import TestClient
 
 from app.core.config import get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter, extract_client_ip
-from app.core.security import create_access_token, create_refresh_token, hash_password
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    hash_opaque_token,
+    hash_password,
+)
+from app.main import app
+from app.models.auth_session import UserSession, WebSocketTicket
 from app.models.club import Club
 from app.models.club_membership import ClubMembership, ClubRole
 from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
+from app.models.competition import Team, TeamMember
 from app.models.league import League, LeagueStatus
 from app.models.player_profile import PlayerProfile
-from app.models.competition import Team, TeamMember
 from app.models.tournament import Tournament, TournamentFormat, TournamentStatus
 from app.models.tournament_registration import RegistrationStatus, TournamentRegistration
 from app.models.user import User
+from app.models.verification import VerificationChallenge
+from app.schemas.club_application import ClubApplicationSubmitRequest
+from app.schemas.club_membership import AddMemberRequest
+from app.schemas.verification import ResetPasswordRequest
 from app.services.media_storage_service import MediaStorageService
+from app.services.verification_service import _hash_code
 from tests.conftest import make_auth_header
 
 
@@ -173,6 +191,181 @@ async def test_session_revocation_rotation_and_password_byte_cap(
     assert (
         await async_client.post("/api/v1/auth/refresh", json={"refresh_token": new_refresh})
     ).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_refresh_rotation_replay_concurrent_and_multi_device_logout(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """
+    Verify:
+    - Reusing a rotated refresh token is rejected with 401.
+    - Concurrent refresh attempts with the same refresh token allow at most one success.
+    - Ordinary /auth/logout revokes ONLY the calling session while keeping other devices active.
+    - /auth/logout-all increments token_version and invalidates every device.
+    """
+    u = User(
+        email=f"multidev-{uuid.uuid4().hex[:6]}@test.local",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Multi Device User",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(u)
+    await db_session.commit()
+
+    dev1 = (
+        await async_client.post("/api/v1/auth/login", json={"email": u.email, "password": "Pass123!"})
+    ).json()
+    dev2 = (
+        await async_client.post("/api/v1/auth/login", json={"email": u.email, "password": "Pass123!"})
+    ).json()
+
+    # 1. Sequential rotation revokes previous refresh token
+    r_rot = await async_client.post("/api/v1/auth/refresh", json={"refresh_token": dev1["refresh_token"]})
+    assert r_rot.status_code == 200
+    dev1_rotated_refresh = r_rot.json()["refresh_token"]
+    assert dev1_rotated_refresh != dev1["refresh_token"]
+
+    r_replay = await async_client.post("/api/v1/auth/refresh", json={"refresh_token": dev1["refresh_token"]})
+    assert r_replay.status_code == 401
+
+    # 2. Concurrent refresh race using independent DB sessions (1 succeeds, 1 rejected with 401)
+    import app.core.database as app_db
+    from app.core.database import get_db
+
+    async def _independent_get_db():
+        async with app_db.AsyncSessionLocal() as sess:
+            yield sess
+
+    prev_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = _independent_get_db
+    try:
+        c1, c2 = await asyncio.gather(
+            async_client.post("/api/v1/auth/refresh", json={"refresh_token": dev1_rotated_refresh}),
+            async_client.post("/api/v1/auth/refresh", json={"refresh_token": dev1_rotated_refresh}),
+        )
+    finally:
+        if prev_override is not None:
+            app.dependency_overrides[get_db] = prev_override
+        else:
+            app.dependency_overrides.pop(get_db, None)
+
+    assert sorted([c1.status_code, c2.status_code]) == [200, 401]
+    winner = c1 if c1.status_code == 200 else c2
+    dev1_final_access = winner.json()["access_token"]
+    dev1_final_refresh = winner.json()["refresh_token"]
+
+    # 3. Single-device logout revokes device 1, leaving device 2 signed in
+    lo1 = await async_client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": dev1_final_refresh},
+        headers={"Authorization": f"Bearer {dev1_final_access}"},
+    )
+    assert lo1.status_code == 200
+    assert (
+        await async_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {dev1_final_access}"})
+    ).status_code == 401
+    assert (
+        await async_client.post("/api/v1/auth/refresh", json={"refresh_token": dev1_final_refresh})
+    ).status_code == 401
+    assert (
+        await async_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {dev2['access_token']}"})
+    ).status_code == 200
+
+    # 4. Logout-all revokes device 2 + every remaining token across devices
+    lo_all = await async_client.post(
+        "/api/v1/auth/logout-all",
+        headers={"Authorization": f"Bearer {dev2['access_token']}"},
+    )
+    assert lo_all.status_code == 200
+    assert (
+        await async_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {dev2['access_token']}"})
+    ).status_code == 401
+    assert (
+        await async_client.post("/api/v1/auth/refresh", json={"refresh_token": dev2["refresh_token"]})
+    ).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_password_reset_revokes_existing_sessions(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    u = User(
+        email=f"pwreset-{uuid.uuid4().hex[:6]}@test.local",
+        hashed_password=hash_password("InitPass1!"),
+        full_name="Reset Session User",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(u)
+    await db_session.flush()
+
+    cid = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    db_session.add(
+        VerificationChallenge(
+            id=cid,
+            user_id=u.id,
+            purpose="password_reset",
+            channel="email",
+            target=u.email,
+            code_hash=_hash_code(cid, "654321"),
+            expires_at=now + timedelta(minutes=10),
+            resend_available_at=now + timedelta(seconds=60),
+            created_at=now,
+        )
+    )
+    await db_session.commit()
+
+    login_data = (
+        await async_client.post("/api/v1/auth/login", json={"email": u.email, "password": "InitPass1!"})
+    ).json()
+
+    reset_res = await async_client.post(
+        "/api/v1/auth/reset-password",
+        json={"identifier": u.email, "code": "654321", "new_password": "ResetPass2!"},
+    )
+    assert reset_res.status_code == 200
+
+    # Pre-reset access and refresh tokens must be rejected
+    assert (
+        await async_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {login_data['access_token']}"})
+    ).status_code == 401
+    assert (
+        await async_client.post("/api/v1/auth/refresh", json={"refresh_token": login_data["refresh_token"]})
+    ).status_code == 401
+
+    # New password works
+    assert (
+        await async_client.post("/api/v1/auth/login", json={"email": u.email, "password": "ResetPass2!"})
+    ).status_code == 200
+
+
+def test_password_utf8_byte_cap_across_all_schemas():
+    # 38 Unicode chars = 74 UTF-8 bytes (> 72 byte bcrypt cap)
+    multibyte_pw = "A1" + ("é" * 36)
+    assert len(multibyte_pw) < 72
+    assert len(multibyte_pw.encode("utf-8")) > 72
+
+    with pytest.raises(ValidationError):
+        ResetPasswordRequest(identifier="user@test.local", code="123456", new_password=multibyte_pw)
+
+    with pytest.raises(ValidationError):
+        AddMemberRequest(email="staff@test.local", full_name="Staff", password=multibyte_pw)
+
+    with pytest.raises(ValidationError):
+        AddMemberRequest(email="staff@test.local", full_name="Staff", temporary_password=multibyte_pw)
+
+    with pytest.raises(ValidationError):
+        ClubApplicationSubmitRequest(
+            applicant_name="Club Applicant",
+            applicant_email="app@test.local",
+            applicant_password=multibyte_pw,
+            club_name="Test Pickleball Club",
+        )
 
 
 @pytest.mark.asyncio
@@ -351,7 +544,7 @@ async def test_league_endpoints_require_auth_block_draft_and_strip_public_pii(
     assert "outbox" in health_res.json()
 
 
-def test_websocket_origin_allowlist():
+def test_websocket_origin_allowlist(monkeypatch):
     from app.api.v1.websocket import _is_ws_origin_allowed
 
     assert _is_ws_origin_allowed(None) is True
@@ -359,3 +552,126 @@ def test_websocket_origin_allowlist():
     assert _is_ws_origin_allowed("https://pickleball-club-management-pr42.vercel.app") is True
     assert _is_ws_origin_allowed("https://evil.vercel.app") is False
     assert _is_ws_origin_allowed("https://attacker.com") is False
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    assert _is_ws_origin_allowed("http://localhost:8081") is False
+    assert _is_ws_origin_allowed("https://pickleball-club-management.vercel.app") is True
+
+
+def test_vercel_and_fastapi_security_headers_and_csp():
+    root = pathlib.Path(__file__).resolve().parent.parent.parent
+    for rel in ("vercel.json", "mobile/vercel.json"):
+        cfg = json.loads((root / rel).read_text(encoding="utf-8"))
+        sec_rule = next(h for h in cfg["headers"] if h["source"] == "/(.*)")
+        hmap = {item["key"]: item["value"] for item in sec_rule["headers"]}
+        assert hmap["X-Content-Type-Options"] == "nosniff"
+        assert hmap["X-Frame-Options"] == "DENY"
+        assert hmap["Referrer-Policy"] == "strict-origin-when-cross-origin"
+        assert "max-age=31536000" in hmap["Strict-Transport-Security"]
+        csp = hmap["Content-Security-Policy"]
+        assert "'unsafe-eval'" not in csp
+        assert "https://checkout.razorpay.com" in csp
+        assert "https://sdk.cashfree.com" in csp
+        assert "https://payments.cashfree.com" in csp
+        assert "https://pickleball-club-management.onrender.com" in csp
+        assert "wss://pickleball-club-management.onrender.com" in csp
+        assert "frame-ancestors 'none'" in csp
+
+
+@pytest.mark.asyncio
+async def test_websocket_single_use_tickets_and_log_sanitization(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    caplog,
+):
+    u = User(
+        email=f"wst-{uuid.uuid4().hex[:6]}@test.local",
+        hashed_password=hash_password("Pass123!"),
+        full_name="WS Ticket User",
+        is_active=True,
+        is_verified=True,
+    )
+    db_session.add(u)
+    await db_session.commit()
+
+    login_data = (
+        await async_client.post("/api/v1/auth/login", json={"email": u.email, "password": "Pass123!"})
+    ).json()
+    access = login_data["access_token"]
+
+    # 1. Unauthenticated ticket request fails with 401
+    assert (await async_client.post("/api/v1/auth/ws-ticket")).status_code == 401
+
+    # 2. Request valid single-use ticket
+    t_res = await async_client.post(
+        "/api/v1/auth/ws-ticket",
+        headers={"Authorization": f"Bearer {access}"},
+    )
+    assert t_res.status_code == 200
+    ticket = t_res.json()["ticket"]
+    assert ticket
+
+    # 3. Insert an already-expired ticket cleanly for expiry test
+    expired_raw = "expired-ticket-value-123"
+    db_session.add(
+        WebSocketTicket(
+            ticket_hash=hash_opaque_token(expired_raw),
+            user_id=u.id,
+            token_version=0,
+            expires_at=datetime.now(timezone.utc) - timedelta(seconds=10),
+            created_at=datetime.now(timezone.utc) - timedelta(seconds=60),
+        )
+    )
+    await db_session.commit()
+
+    def _run_ws_checks() -> None:
+        client = TestClient(app)
+        # Valid ticket connects and handles ping
+        with client.websocket_connect(f"/api/v1/ws?ticket={ticket}") as ws:
+            welcome = ws.receive_json()
+            assert welcome["type"] == "connection.established"
+            assert welcome["user_id"] == str(u.id)
+            ws.send_json({"action": "ping", "timestamp": 77})
+            assert ws.receive_json()["type"] == "pong"
+
+        # Single-use: replaying same ticket must fail
+        with client.websocket_connect(f"/api/v1/ws?ticket={ticket}") as ws:
+            err = ws.receive_json()
+            assert err["type"] == "auth.failed"
+            assert err["code"] == "INVALID_TICKET"
+
+        # Expired ticket must fail
+        with client.websocket_connect(f"/api/v1/ws?ticket={expired_raw}") as ws:
+            err = ws.receive_json()
+            assert err["type"] == "auth.failed"
+            assert err["code"] == "TICKET_EXPIRED"
+
+        # Invalid ticket must fail
+        with client.websocket_connect("/api/v1/ws?ticket=completely-bogus") as ws:
+            err = ws.receive_json()
+            assert err["type"] == "auth.failed"
+            assert err["code"] == "INVALID_TICKET"
+
+        # Query JWT must be rejected
+        with client.websocket_connect(f"/api/v1/ws?token={access}") as ws:
+            err = ws.receive_json()
+            assert err["type"] == "auth.failed"
+            assert err["code"] == "QUERY_TOKEN_NOT_ALLOWED"
+
+        # Untrusted Origin rejected at handshake
+        with pytest.raises(Exception):
+            with client.websocket_connect(
+                f"/api/v1/ws?ticket={ticket}",
+                headers={"Origin": "https://evil.vercel.app"},
+            ):
+                pass
+
+    with caplog.at_level(logging.INFO):
+        await asyncio.to_thread(_run_ws_checks)
+
+    # Confirm neither raw ticket nor JWT leaked into backend logs
+    joined_logs = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert ticket not in joined_logs
+    assert access not in joined_logs
+    assert expired_raw not in joined_logs

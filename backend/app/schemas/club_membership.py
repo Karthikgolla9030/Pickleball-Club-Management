@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.identity import normalize_email_address
 from app.core.phone import parse_phone_components
+from app.core.security import validate_password_byte_length
 from app.models.club_membership import ClubRole
 
 
@@ -86,6 +87,13 @@ class AddMemberRequest(BaseModel):
         res = normalize_email_address(v)
         assert res is not None
         return res
+
+    @field_validator("password", "temporary_password")
+    @classmethod
+    def validate_optional_passwords(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return validate_password_byte_length(v, "Password")
 
     @model_validator(mode="after")
     def validate_optional_phone(self) -> AddMemberRequest:

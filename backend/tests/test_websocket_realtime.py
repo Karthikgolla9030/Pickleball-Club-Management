@@ -151,8 +151,19 @@ def test_websocket_auth_handshake():
         with pytest.raises(Exception):
             websocket.receive_json()
 
-    # 2. Connection with invalid token must receive auth.failed and close with 1008
+    # 2. Query-string JWT (?token=...) must be rejected so tokens never leak in URLs
     with client.websocket_connect("/api/v1/ws?token=invalid.jwt.token") as websocket:
+        msg = websocket.receive_json()
+        assert msg.get("type") == "auth.failed"
+        assert msg.get("code") == "QUERY_TOKEN_NOT_ALLOWED"
+        with pytest.raises(Exception):
+            websocket.receive_json()
+
+    # 2b. Invalid Bearer token must receive auth.failed and close with 1008
+    with client.websocket_connect(
+        "/api/v1/ws",
+        headers={"Authorization": "Bearer invalid.jwt.token"},
+    ) as websocket:
         msg = websocket.receive_json()
         assert msg.get("type") == "auth.failed"
         assert msg.get("code") == "TOKEN_EXPIRED"
@@ -183,7 +194,10 @@ def test_websocket_auth_handshake():
 
     with patch("app.api.v1.websocket.app_db.AsyncSessionLocal", side_effect=MockSessionContext):
         with patch("app.api.v1.websocket._get_user_authorized_clubs", new=AsyncMock(return_value=["club-1", "club-2"])):
-            with client.websocket_connect(f"/api/v1/ws?token={valid_token}") as websocket:
+            with client.websocket_connect(
+                "/api/v1/ws",
+                headers={"Authorization": f"Bearer {valid_token}"},
+            ) as websocket:
                 # First message received is connection.established
                 welcome = websocket.receive_json()
                 assert welcome.get("type") == "connection.established"

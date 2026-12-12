@@ -84,11 +84,34 @@ export const authApi = {
   },
 
   /**
-   * Revoke active server sessions / refresh tokens for current user.
+   * Request a short-lived, single-use opaque ticket for authenticating WebSocket handshakes.
+   * Avoids passing long-lived JWT access tokens in WebSocket URL query parameters.
    */
-  logout(): Promise<{ status: string; message: string }> {
+  createWsTicket(): Promise<{ ticket: string; expires_in_seconds: number }> {
+    return apiClient.post<{ ticket: string; expires_in_seconds: number }>(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/ws-ticket`,
+      {},
+      true
+    );
+  },
+
+  /**
+   * Revoke current device session on the server while keeping other devices active.
+   */
+  logout(refreshToken?: string | null): Promise<{ status: string; message: string }> {
     return apiClient.post<{ status: string; message: string }>(
       `${API_ENDPOINTS.BASE}/api/v1/auth/logout`,
+      refreshToken ? { refresh_token: refreshToken } : {},
+      true
+    );
+  },
+
+  /**
+   * Revoke every active session, access token, and refresh token across all devices.
+   */
+  logoutAll(): Promise<{ status: string; message: string }> {
+    return apiClient.post<{ status: string; message: string }>(
+      `${API_ENDPOINTS.BASE}/api/v1/auth/logout-all`,
       {},
       true
     );

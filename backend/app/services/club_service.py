@@ -1164,6 +1164,11 @@ class ClubService:
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Password is required and must be at least 6 characters.",
                 )
+            if len(pwd.encode("utf-8")) > 72:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="Password must not exceed 72 UTF-8 bytes.",
+                )
             if parsed_phone:
                 phone_owner = await self.user_repo.get_by_phone_e164(parsed_phone.e164)
                 if phone_owner:

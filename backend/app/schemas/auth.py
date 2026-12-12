@@ -18,6 +18,7 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from app.core.identity import normalize_email_address
 from app.core.phone import parse_phone_components
+from app.core.security import validate_password_byte_length
 from app.schemas.club_membership import MembershipInfo
 from app.schemas.player_profile import PlayerProfileValidatorsMixin
 from app.schemas.user import UserResponse
@@ -103,8 +104,7 @@ class PlayerRegisterRequest(BaseModel, PlayerProfileValidatorsMixin):
     def validate_password(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("Password must be at least 8 characters")
-        if len(v.encode("utf-8")) > 72:
-            raise ValueError("Password must be at most 72 bytes")
+        validate_password_byte_length(v, "Password")
         if not _HAS_LETTER.search(v):
             raise ValueError("Password must contain at least one letter")
         if not _HAS_DIGIT.search(v):
@@ -182,6 +182,10 @@ class TokenRefreshResponse(BaseModel):
     token_type: str = "bearer"
 
 
+class LogoutRequest(BaseModel):
+    refresh_token: str | None = None
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str
@@ -198,8 +202,7 @@ class ChangePasswordRequest(BaseModel):
     def validate_new_password(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("New password must be at least 8 characters")
-        if len(v.encode("utf-8")) > 72:
-            raise ValueError("New password must be at most 72 bytes")
+        validate_password_byte_length(v, "New password")
         if not _HAS_LETTER.search(v):
             raise ValueError("New password must contain at least one letter")
         if not _HAS_DIGIT.search(v):

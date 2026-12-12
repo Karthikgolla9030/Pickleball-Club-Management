@@ -13,6 +13,7 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     ClubLoginRequest,
     LoginRequest,
+    LogoutRequest,
     PlatformLoginRequest,
     PlayerLoginRequest,
     PlayerRegisterRequest,
@@ -221,13 +222,47 @@ async def change_password(
 
 @router.post("/logout", status_code=status.HTTP_200_OK)
 async def logout(
+    payload: LogoutRequest | None = None,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
-    """Revoke active access and refresh tokens for the authenticated user."""
+    """Revoke the current device session without invalidating other active devices."""
     service = AuthService(db)
-    await service.logout(str(current_user.id))
+    await service.logout(
+        str(current_user.id),
+        session_id=getattr(current_user, "_current_session_id", None),
+        refresh_token=payload.refresh_token if payload else None,
+    )
     return {"status": "ok", "message": "Logged out successfully"}
+
+
+@router.post("/logout-all", status_code=status.HTTP_200_OK)
+async def logout_all_sessions(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str]:
+    """Revoke all active sessions, access tokens, and refresh tokens across every device."""
+    service = AuthService(db)
+    await service.logout_all_sessions(str(current_user.id))
+    return {"status": "ok", "message": "All sessions logged out successfully"}
+
+
+@router.post("/ws-ticket", status_code=status.HTTP_200_OK)
+async def create_websocket_ticket(
+    http_request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, str | int]:
+    """Issue a short-lived, single-use ticket for authenticated WebSocket connections."""
+    ip = extract_client_ip(http_request)
+    rate_limiter.check_and_record(
+        scope="ws_ticket",
+        key=f"{ip}:{current_user.id}",
+        limit=60,
+        window_seconds=60,
+    )
+    service = AuthService(db)
+    return await service.create_ws_ticket(current_user)
 
 
 @router.post("/verification/send", response_model=VerificationActionResponse)

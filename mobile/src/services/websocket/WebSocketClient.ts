@@ -123,7 +123,9 @@ export class WebSocketClient {
         this.socket = null;
         sock.close(1000, 'Explicit client disconnect');
       } catch (err) {
-        console.warn('[WS] Error closing socket:', err);
+        if (__DEV__) {
+          console.warn('[WS] Error closing socket:', err);
+        }
       }
     }
     this.isConnected = false;
@@ -183,16 +185,18 @@ export class WebSocketClient {
 
     this.clearTimers();
     try {
-      const token = await this.tokenProvider();
-      if (!token) {
-        // No access token available yet (unauthenticated or session initializing)
+      const ticket = await this.tokenProvider();
+      if (!ticket) {
+        // No valid session or ticket available yet
         return;
       }
 
       if (this.isExplicitlyClosed || this.isPaused) return;
 
-      const fullUrl = `${this.url}?token=${encodeURIComponent(token)}`;
-      console.log('[WS] Connecting to:', this.url);
+      const fullUrl = `${this.url}?ticket=${encodeURIComponent(ticket)}`;
+      if (__DEV__) {
+        console.log('[WS] Connecting to:', this.url);
+      }
 
       const ws = new WebSocket(fullUrl);
       this.socket = ws;
@@ -202,7 +206,9 @@ export class WebSocketClient {
           try { ws.close(); } catch {}
           return;
         }
-        console.log('[WS] Connected successfully');
+        if (__DEV__) {
+          console.log('[WS] Connected successfully');
+        }
         this.isConnected = true;
         this.reconnectAttempts = 0;
         this.startPing();
@@ -252,7 +258,9 @@ export class WebSocketClient {
             this.notifyListeners('*', parsed as WebSocketEvent);
           }
         } catch (err) {
-          console.warn('[WS] Failed to parse message:', event.data, err);
+          if (__DEV__) {
+            console.warn('[WS] Failed to parse message:', event.data, err);
+          }
         }
       };
 
@@ -279,7 +287,9 @@ export class WebSocketClient {
 
         // Stop automatic reconnect on policy violation or auth rejection (code 1008 or 4000-4999)
         if (event.code === 1008 || (event.code >= 4000 && event.code < 5000)) {
-          console.warn(`[WS] Connection closed due to auth or policy rejection (code ${event.code}). Auto-reconnect stopped.`);
+          if (__DEV__) {
+            console.warn(`[WS] Connection closed due to auth or policy rejection (code ${event.code}). Auto-reconnect stopped.`);
+          }
           return;
         }
 

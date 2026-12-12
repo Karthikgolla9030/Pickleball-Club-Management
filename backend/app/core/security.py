@@ -6,6 +6,7 @@ Tokens are NEVER trusted from the frontend for authorization.
 """
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -15,26 +16,49 @@ from jose import JWTError, jwt
 
 from app.core.config import get_settings
 
-# ─── Password Hashing ────────────────────────────────────────────────────────────
+MAX_BCRYPT_PASSWORD_BYTES = 72
+
+# ─── Password Validation & Hashing ───────────────────────────────────────────
+
+
+def validate_password_byte_length(password: str, field_label: str = "Password") -> str:
+    """Enforce bcrypt's 72 UTF-8 byte ceiling cleanly without truncation."""
+    if len(password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(
+            f"{field_label} must not exceed {MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes"
+        )
+    return password
 
 
 def hash_password(plain_password: str) -> str:
-    """Hash a plaintext password using bcrypt."""
+    """Hash a plaintext password using bcrypt after validating byte ceiling."""
     password_bytes = plain_password.encode("utf-8")
+    if len(password_bytes) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(
+            f"Password must not exceed {MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes"
+        )
     salt = bcrypt.gensalt(rounds=12)
     hashed = bcrypt.hashpw(password_bytes, salt)
     return hashed.decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a plaintext password against a stored bcrypt hash."""
+    """Verify a plaintext password against a stored bcrypt hash safely."""
     try:
+        password_bytes = plain_password.encode("utf-8")
+        if len(password_bytes) > MAX_BCRYPT_PASSWORD_BYTES:
+            return False
         return bcrypt.checkpw(
-            plain_password.encode("utf-8"),
+            password_bytes,
             hashed_password.encode("utf-8"),
         )
     except Exception:
         return False
+
+
+def hash_opaque_token(raw_token: str) -> str:
+    """Return deterministic SHA-256 hex digest for opaque tickets and JTIs."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 # ─── JWT Tokens ──────────────────────────────────────────────────────────────
@@ -65,25 +89,43 @@ def _create_token(
     )
 
 
-def create_access_token(user_id: str, token_version: int = 0) -> str:
-    """Create a short-lived access token bound to the user's token_version."""
+def create_access_token(
+    user_id: str,
+    token_version: int = 0,
+    session_id: str | None = None,
+) -> str:
+    """Create a short-lived access token bound to user's token_version and optional session."""
     settings = get_settings()
+    claims: dict[str, Any] = {"ver": int(token_version or 0)}
+    if session_id:
+        claims["sid"] = str(session_id)
     return _create_token(
         subject=user_id,
         token_type="access",
         expires_delta=timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES),
-        extra_claims={"ver": int(token_version or 0)},
+        extra_claims=claims,
     )
 
 
-def create_refresh_token(user_id: str, token_version: int = 0) -> str:
-    """Create a long-lived refresh token bound to the user's token_version."""
+def create_refresh_token(
+    user_id: str,
+    token_version: int = 0,
+    session_id: str | None = None,
+    jti: str | None = None,
+) -> str:
+    """Create a long-lived refresh token bound to token_version, jti, and optional session."""
     settings = get_settings()
+    claims: dict[str, Any] = {
+        "ver": int(token_version or 0),
+        "jti": jti or uuid.uuid4().hex,
+    }
+    if session_id:
+        claims["sid"] = str(session_id)
     return _create_token(
         subject=user_id,
         token_type="refresh",
         expires_delta=timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
-        extra_claims={"ver": int(token_version or 0), "jti": uuid.uuid4().hex},
+        extra_claims=claims,
     )
 
 
@@ -103,8 +145,8 @@ def decode_token(token: str) -> dict[str, Any]:
     )
 
 
-def decode_access_token_with_version(token: str) -> tuple[str, int | None]:
-    """Decode access token returning (user_id, token_version)."""
+def decode_access_token_claims(token: str) -> tuple[str, int | None, str | None]:
+    """Decode access token returning (user_id, token_version, session_id)."""
     payload = decode_token(token)
     if payload.get("type") != "access":
         raise JWTError("Invalid token type: expected access token")
@@ -113,6 +155,14 @@ def decode_access_token_with_version(token: str) -> tuple[str, int | None]:
         raise JWTError("Token missing subject claim")
     raw_ver = payload.get("ver")
     ver = int(raw_ver) if raw_ver is not None else None
+    raw_sid = payload.get("sid")
+    sid = str(raw_sid) if raw_sid else None
+    return sub, ver, sid
+
+
+def decode_access_token_with_version(token: str) -> tuple[str, int | None]:
+    """Decode access token returning (user_id, token_version)."""
+    sub, ver, _ = decode_access_token_claims(token)
     return sub, ver
 
 
@@ -121,12 +171,14 @@ def decode_access_token(token: str) -> str:
     Decode an access token and return the user_id (subject).
     Raises JWTError if invalid or if token type is not 'access'.
     """
-    sub, _ = decode_access_token_with_version(token)
+    sub, _, _ = decode_access_token_claims(token)
     return sub
 
 
-def decode_refresh_token_with_version(token: str) -> tuple[str, int | None]:
-    """Decode refresh token returning (user_id, token_version)."""
+def decode_refresh_token_claims(
+    token: str,
+) -> tuple[str, int | None, str | None, str | None]:
+    """Decode refresh token returning (user_id, token_version, session_id, jti)."""
     payload = decode_token(token)
     if payload.get("type") != "refresh":
         raise JWTError("Invalid token type: expected refresh token")
@@ -135,6 +187,16 @@ def decode_refresh_token_with_version(token: str) -> tuple[str, int | None]:
         raise JWTError("Token missing subject claim")
     raw_ver = payload.get("ver")
     ver = int(raw_ver) if raw_ver is not None else None
+    raw_sid = payload.get("sid")
+    sid = str(raw_sid) if raw_sid else None
+    raw_jti = payload.get("jti")
+    jti = str(raw_jti) if raw_jti else None
+    return sub, ver, sid, jti
+
+
+def decode_refresh_token_with_version(token: str) -> tuple[str, int | None]:
+    """Decode refresh token returning (user_id, token_version)."""
+    sub, ver, _, _ = decode_refresh_token_claims(token)
     return sub, ver
 
 
@@ -143,7 +205,7 @@ def decode_refresh_token(token: str) -> str:
     Decode a refresh token and return the user_id (subject).
     Raises JWTError if invalid or if token type is not 'refresh'.
     """
-    sub, _ = decode_refresh_token_with_version(token)
+    sub, _, _, _ = decode_refresh_token_claims(token)
     return sub
 
 

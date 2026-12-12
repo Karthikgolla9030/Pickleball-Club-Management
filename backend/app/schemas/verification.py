@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.core.identity import normalize_email_address
 from app.core.phone import parse_phone_components
+from app.core.security import validate_password_byte_length
 
 _HAS_LETTER = re.compile(r"[a-zA-Z]")
 _HAS_DIGIT = re.compile(r"[0-9]")
@@ -94,8 +95,7 @@ class ResetPasswordRequest(BaseModel):
     def validate_password(cls, v: str) -> str:
         if len(v) < 8:
             raise ValueError("New password must be at least 8 characters")
-        if len(v.encode("utf-8")) > 72:
-            raise ValueError("New password must be at most 72 bytes")
+        validate_password_byte_length(v, "New password")
         if not _HAS_LETTER.search(v):
             raise ValueError("New password must contain at least one letter")
         if not _HAS_DIGIT.search(v):

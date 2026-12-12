@@ -249,7 +249,10 @@ def test_websocket_forged_channel_subscriptions_rejected():
 
     with patch("app.api.v1.websocket.app_db.AsyncSessionLocal", side_effect=_Ctx):
         with patch("app.api.v1.websocket._get_user_authorized_clubs", new=AsyncMock(return_value=[allowed_club])):
-            with client.websocket_connect(f"/api/v1/ws?token={tok}") as ws:
+            with client.websocket_connect(
+                "/api/v1/ws",
+                headers={"Authorization": f"Bearer {tok}"},
+            ) as ws:
                 welcome = ws.receive_json()
                 assert welcome["type"] == "connection.established"
 
