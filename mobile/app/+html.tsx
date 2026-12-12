@@ -23,12 +23,12 @@ export default function Root({ children }: PropsWithChildren) {
         <link rel="manifest" href="/manifest.json" />
 
         {/* Theme & Brand Colors */}
-        <meta name="theme-color" content="#00B562" />
-        <meta name="msapplication-TileColor" content="#00B562" />
+        <meta name="theme-color" content="#FFFFFF" />
+        <meta name="msapplication-TileColor" content="#FFFFFF" />
 
         {/* Apple iOS PWA Capabilities & Icons */}
         <meta name="apple-mobile-web-app-capable" content="yes" />
-        <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+        <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content={PRODUCT_NAME} />
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
         <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
@@ -55,7 +55,7 @@ export default function Root({ children }: PropsWithChildren) {
                 width: 100%;
                 height: 100%;
                 overflow-x: hidden;
-                background-color: #00B562;
+                background-color: #FFFFFF;
                 -webkit-tap-highlight-color: transparent;
               }
               #app-boot-splash {
@@ -65,11 +65,11 @@ export default function Root({ children }: PropsWithChildren) {
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                background-color: #00B562;
+                background-color: #FFFFFF;
               }
               #app-boot-splash img {
-                width: min(50vw, 220px);
-                height: auto;
+                width: 72px;
+                height: 72px;
                 object-fit: contain;
               }
               #root {
@@ -88,7 +88,7 @@ export default function Root({ children }: PropsWithChildren) {
       </head>
       <body>
         <div id="app-boot-splash" aria-label="Pickleball">
-          <img src="/splash-logo-white.png" alt="Pickleball" />
+          <img src="/splash-symbol.png" alt="Pickleball" />
         </div>
         <noscript>{`You need to enable JavaScript to run ${PRODUCT_NAME}.`}</noscript>
         {children}

@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "backgroundColor": "#00B562",
+    "backgroundColor": "#FFFFFF",
     "userInterfaceStyle": "dark",
     "scheme": "aught2",
     "ios": {
@@ -20,8 +20,8 @@
       "package": "com.aught2.pickleball"
     },
     "androidStatusBar": {
-      "barStyle": "light-content",
-      "backgroundColor": "#00B562"
+      "barStyle": "dark-content",
+      "backgroundColor": "#FFFFFF"
     },
     "web": {
       "bundler": "metro",
@@ -29,8 +29,8 @@
       "favicon": "./public/favicon.png",
       "name": "Pickleball",
       "shortName": "Pickleball",
-      "backgroundColor": "#00B562",
-      "themeColor": "#00B562",
+      "backgroundColor": "#FFFFFF",
+      "themeColor": "#FFFFFF",
       "display": "standalone",
       "orientation": "portrait"
     },
@@ -40,13 +40,13 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/splash-icon-white.png",
+          "image": "./assets/splash-symbol-native.png",
           "resizeMode": "contain",
-          "backgroundColor": "#00B562",
-          "imageWidth": 280,
+          "backgroundColor": "#FFFFFF",
+          "imageWidth": 150,
           "dark": {
-            "image": "./assets/splash-icon-white.png",
-            "backgroundColor": "#00B562"
+            "image": "./assets/splash-symbol-native.png",
+            "backgroundColor": "#FFFFFF"
           }
         }
       ]

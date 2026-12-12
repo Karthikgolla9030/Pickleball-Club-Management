@@ -41,7 +41,7 @@ import { initPlatformBrandingStorage } from '@/services/platformBrandingStorage'
 if (Platform.OS !== 'web') {
   SplashScreen.preventAutoHideAsync().catch(() => {});
   if (typeof SplashScreen.setOptions === 'function') {
-    SplashScreen.setOptions({ duration: 250, fade: true });
+    SplashScreen.setOptions({ duration: 150, fade: true });
   }
 }
 
@@ -75,12 +75,17 @@ function RootLayoutContent() {
     return () => clearTimeout(timer);
   }, [initialize]);
 
-  // Once React mounts the BrandedSplashScreen overlay on Web, hand off seamlessly from HTML boot splash
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const htmlSplash = document.getElementById('app-boot-splash');
-    if (htmlSplash) {
-      htmlSplash.remove();
+  // Hide static native/HTML splash right as BrandedSplashScreen paints its first centered symbol frame
+  const handleSplashFirstFrame = useCallback(() => {
+    if (nativeSplashHiddenRef.current) return;
+    nativeSplashHiddenRef.current = true;
+    if (Platform.OS !== 'web') {
+      SplashScreen.hideAsync().catch(() => {});
+    } else if (typeof document !== 'undefined') {
+      const htmlSplash = document.getElementById('app-boot-splash');
+      if (htmlSplash) {
+        htmlSplash.remove();
+      }
     }
   }, []);
 
@@ -201,18 +206,13 @@ function RootLayoutContent() {
   const isAuthAndNavReady = Boolean(rootNavigationState?.key && (!isLoading || isPublicRoute)) || splashFailsafe;
   // Keep splash visible over the initial blank index redirect until we leave index or hit a target route
   const isWaitingInitialRedirect = !isPublicRoute && (!rootSegment || rootSegment === 'index') && !splashFailsafe;
-  const shouldKeepSplashVisible = !isAuthAndNavReady || isWaitingInitialRedirect;
+  const readyToDismissSplash = isAuthAndNavReady && !isWaitingInitialRedirect;
 
   useEffect(() => {
-    if (shouldKeepSplashVisible || nativeSplashHiddenRef.current) return;
-    nativeSplashHiddenRef.current = true;
-    if (Platform.OS !== 'web') {
-      SplashScreen.hideAsync().catch(() => {});
-    } else if (typeof document !== 'undefined') {
-      document.documentElement.style.backgroundColor = '#F4F8F5';
-      document.body.style.backgroundColor = '#F4F8F5';
-    }
-  }, [shouldKeepSplashVisible]);
+    if (!readyToDismissSplash || Platform.OS !== 'web' || typeof document === 'undefined') return;
+    document.documentElement.style.backgroundColor = '#F4F8F5';
+    document.body.style.backgroundColor = '#F4F8F5';
+  }, [readyToDismissSplash]);
 
   const handleSplashHidden = useCallback(() => {
     setSplashOverlayUnmounted(true);
@@ -231,7 +231,11 @@ function RootLayoutContent() {
         <Stack.Screen name="legal" />
       </Stack>
       {!splashOverlayUnmounted && (
-        <BrandedSplashScreen visible={shouldKeepSplashVisible} onHidden={handleSplashHidden} />
+        <BrandedSplashScreen
+          readyToDismiss={readyToDismissSplash}
+          onFirstFrame={handleSplashFirstFrame}
+          onHidden={handleSplashHidden}
+        />
       )}
       <PendingAcceptancesModal />
     </View>

@@ -12,10 +12,11 @@
  */
 
 import { useEffect } from 'react';
+import { View } from 'react-native';
 import { useRouter, useRootNavigationState } from 'expo-router';
 import { useAuthStore } from '@/store';
 import { getDefaultHomeForRole, resolveRoleContext } from '@/utils';
-import { BrandedSplashScreen } from '@/components';
+import { BRANDED_SPLASH_BG } from '@/components';
 
 export default function IndexScreen() {
   const router = useRouter();
@@ -46,5 +47,5 @@ export default function IndexScreen() {
     router.replace(getDefaultHomeForRole(roleCtx) as any);
   }, [isLoading, isAuthenticated, user, memberships, activeMembership, activePortal, router, rootNavigationState?.key]);
 
-  return <BrandedSplashScreen />;
+  return <View style={{ flex: 1, backgroundColor: BRANDED_SPLASH_BG }} />;
 }
