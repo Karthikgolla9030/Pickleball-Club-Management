@@ -172,7 +172,9 @@ export async function saveTokens(
         sess.setItem(TAB_KEYS.ACCESS, accessToken);
         sess.setItem(TAB_KEYS.REFRESH, refreshToken);
       } catch (err) {
-        console.warn('[AUTH] Failed to write tokens to sessionStorage:', err);
+        if (__DEV__) {
+          console.warn('[AUTH] Failed to write tokens to sessionStorage:', err);
+        }
       }
     }
     const storage = getWebStorage();
@@ -185,7 +187,9 @@ export async function saveTokens(
         storage.removeItem(SECURE_STORE_KEYS.ACCESS_TOKEN);
         storage.removeItem(SECURE_STORE_KEYS.REFRESH_TOKEN);
       } catch (err) {
-        console.warn('[AUTH] Failed to write tokens to localStorage:', err);
+        if (__DEV__) {
+          console.warn('[AUTH] Failed to write tokens to localStorage:', err);
+        }
       }
     }
     return;
@@ -197,7 +201,9 @@ export async function saveTokens(
       SecureStore.setItemAsync(SECURE_STORE_KEYS.REFRESH_TOKEN, refreshToken),
     ]);
   } catch (err) {
-    console.warn('[AUTH] Failed to write tokens to SecureStore:', err);
+    if (__DEV__) {
+      console.warn('[AUTH] Failed to write tokens to SecureStore:', err);
+    }
   }
 }
 
@@ -723,7 +729,9 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
                 await applyAuthoritativeSession(retryResponse);
                 return;
               } catch (refFail: any) {
-                console.warn('[AUTH] Session refresh failed after auth rejection on getMe:', refFail);
+                if (__DEV__) {
+                  console.warn('[AUTH] Session refresh failed after auth rejection on getMe:', refFail);
+                }
               }
             }
             // Auth failed and refresh did not succeed: clear stale credentials cleanly
@@ -743,7 +751,9 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
           // Transient network/5xx error with a non-expired accessToken and cached user metadata:
           if (cachedSession?.user && accessToken && !isJwtExpired(accessToken)) {
-            console.warn('[AUTH] Offline or server glitch; restoring from validated cache:', getMeErr);
+            if (__DEV__) {
+              console.warn('[AUTH] Offline or server glitch; restoring from validated cache:', getMeErr);
+            }
             const isPlatformUser = Boolean(
               cachedSession.user.is_platform_admin || isPlatformAdminEmail(cachedSession.user.email)
             );
@@ -769,7 +779,9 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
           set({ isLoading: false, isAuthenticated: false });
         }
       } catch (globalErr) {
-        console.warn('[AUTH] Initialization error:', globalErr);
+        if (__DEV__) {
+          console.warn('[AUTH] Initialization error:', globalErr);
+        }
         set({ isLoading: false });
       }
     };

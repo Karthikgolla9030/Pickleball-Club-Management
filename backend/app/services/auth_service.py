@@ -23,6 +23,7 @@ from app.core.identity import (
 )
 from app.core.phone import parse_phone_components
 from app.core.security import (
+    JWTError,
     create_access_token,
     create_refresh_token,
     decode_refresh_token_claims,
@@ -447,7 +448,6 @@ class AuthService:
         Atomically rotate a single-use refresh token and issue a fresh access/refresh pair.
         Prevents concurrent or replay reuse of previous refresh tokens via conditional DB update.
         """
-        from jose import JWTError
         try:
             user_id, token_ver, sid, old_jti = decode_refresh_token_claims(refresh_token)
         except JWTError:

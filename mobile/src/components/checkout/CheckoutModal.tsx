@@ -162,9 +162,21 @@ const PAYMENT_METHODS: Array<{ key: 'upi' | 'card' | 'netbanking'; label: string
   { key: 'netbanking', label: 'NetBanking' },
 ];
 
+const ALLOWED_EXTERNAL_SCRIPT_URLS = new Set([
+  'https://checkout.razorpay.com/v1/checkout.js',
+  'https://sdk.cashfree.com/js/v3/cashfree.js',
+]);
+
 const loadExternalScript = (src: string): Promise<boolean> =>
   new Promise((resolve) => {
     if (typeof document === 'undefined') {
+      resolve(false);
+      return;
+    }
+    if (!ALLOWED_EXTERNAL_SCRIPT_URLS.has(src)) {
+      if (__DEV__) {
+        console.warn('[CheckoutModal] Blocked untrusted external script URL:', src);
+      }
       resolve(false);
       return;
     }

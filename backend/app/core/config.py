@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    JWT_ISSUER: str | None = None
+    JWT_AUDIENCE: str | None = None
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod

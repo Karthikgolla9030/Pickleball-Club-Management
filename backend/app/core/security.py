@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import bcrypt
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError as JWTError
 
 from app.core.config import get_settings
 
@@ -79,6 +80,12 @@ def _create_token(
         "iat": now,
         "exp": expire,
     }
+    jwt_issuer = (getattr(settings, "JWT_ISSUER", None) or "").strip() or None
+    jwt_audience = (getattr(settings, "JWT_AUDIENCE", None) or "").strip() or None
+    if jwt_issuer:
+        payload["iss"] = jwt_issuer
+    if jwt_audience:
+        payload["aud"] = jwt_audience
     if extra_claims:
         payload.update(extra_claims)
 
@@ -131,18 +138,51 @@ def create_refresh_token(
 
 def decode_token(token: str) -> dict[str, Any]:
     """
-    Decode and validate a JWT token.
-    Raises JWTError if the token is invalid, expired, or tampered.
+    Decode and validate a JWT token with PyJWT.
+    Raises JWTError (PyJWT InvalidTokenError) if invalid, expired, or tampered.
     """
+    if not token or not isinstance(token, str):
+        raise JWTError("Missing JWT token")
     settings = get_settings()
     header = jwt.get_unverified_header(token)
     if header.get("alg") != settings.JWT_ALGORITHM:
         raise JWTError("Unexpected JWT signing algorithm")
+
+    jwt_issuer = (getattr(settings, "JWT_ISSUER", None) or "").strip() or None
+    jwt_audience = (getattr(settings, "JWT_AUDIENCE", None) or "").strip() or None
+
+    decode_kwargs: dict[str, Any] = {
+        "algorithms": [settings.JWT_ALGORITHM],
+        "options": {
+            "require": ["exp", "iat", "sub", "type"],
+            "verify_signature": True,
+            "verify_exp": True,
+            "verify_iat": True,
+            "verify_iss": bool(jwt_issuer),
+            "verify_aud": bool(jwt_audience),
+        },
+    }
+    if jwt_issuer:
+        decode_kwargs["issuer"] = jwt_issuer
+    if jwt_audience:
+        decode_kwargs["audience"] = jwt_audience
+
     return jwt.decode(
         token,
         settings.JWT_SECRET_KEY,
-        algorithms=[settings.JWT_ALGORITHM],
+        **decode_kwargs,
     )
+
+
+def _parse_token_version(raw_ver: Any) -> int | None:
+    if raw_ver is None:
+        return None
+    if isinstance(raw_ver, bool):
+        raise JWTError("Invalid token version claim")
+    try:
+        return int(raw_ver)
+    except (TypeError, ValueError) as exc:
+        raise JWTError("Invalid token version claim") from exc
 
 
 def decode_access_token_claims(token: str) -> tuple[str, int | None, str | None]:
@@ -151,10 +191,9 @@ def decode_access_token_claims(token: str) -> tuple[str, int | None, str | None]
     if payload.get("type") != "access":
         raise JWTError("Invalid token type: expected access token")
     sub = payload.get("sub")
-    if not sub:
+    if not sub or not isinstance(sub, str):
         raise JWTError("Token missing subject claim")
-    raw_ver = payload.get("ver")
-    ver = int(raw_ver) if raw_ver is not None else None
+    ver = _parse_token_version(payload.get("ver"))
     raw_sid = payload.get("sid")
     sid = str(raw_sid) if raw_sid else None
     return sub, ver, sid
@@ -183,10 +222,9 @@ def decode_refresh_token_claims(
     if payload.get("type") != "refresh":
         raise JWTError("Invalid token type: expected refresh token")
     sub = payload.get("sub")
-    if not sub:
+    if not sub or not isinstance(sub, str):
         raise JWTError("Token missing subject claim")
-    raw_ver = payload.get("ver")
-    ver = int(raw_ver) if raw_ver is not None else None
+    ver = _parse_token_version(payload.get("ver"))
     raw_sid = payload.get("sid")
     sid = str(raw_sid) if raw_sid else None
     raw_jti = payload.get("jti")

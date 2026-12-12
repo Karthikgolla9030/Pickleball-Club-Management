@@ -20,12 +20,11 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import decode_access_token_claims, is_token_version_valid
+from app.core.security import JWTError, decode_access_token_claims, is_token_version_valid
 from app.models.auth_session import UserSession
 from app.models.club_membership import ClubMembership, ClubRole
 from app.models.user import User
