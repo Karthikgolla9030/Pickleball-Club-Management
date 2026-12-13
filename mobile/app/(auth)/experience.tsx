@@ -143,7 +143,7 @@ export default function ExperienceSelectionScreen() {
           </View>
 
           {/* Refined Compact Heading & Description */}
-          <View style={[styles.headerCopy, { marginTop: isCompact ? 8 : 10 }]}>
+          <View style={[styles.headerCopy, { marginTop: isTiny320 ? 12 : isCompact ? 20 : 28 }]}>
             <Text
               style={[
                 styles.headline,
