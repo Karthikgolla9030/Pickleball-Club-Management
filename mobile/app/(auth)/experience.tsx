@@ -108,7 +108,7 @@ export default function ExperienceSelectionScreen() {
         contentContainerStyle={[
           styles.scrollContent,
           {
-            paddingTop: Math.max(insets.top, 8) + (isTiny320 ? 2 : isCompact ? 4 : 8),
+            paddingTop: Math.max(insets.top, 12) + (isTiny320 ? 0 : isCompact ? 4 : 6),
             paddingBottom: Math.max(insets.bottom, 12) + (isTiny320 ? 4 : 12),
           },
         ]}
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     paddingHorizontal: 18,
   },
   columnShell: {
