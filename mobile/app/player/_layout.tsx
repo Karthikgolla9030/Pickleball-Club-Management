@@ -15,7 +15,6 @@ import { useDrawerStore } from '@/navigation';
 import { useAuthStore } from '@/store';
 import { Colors } from '@/theme';
 import {
-  getCurrentRelativeUrl,
   getDefaultHomeForRole,
   resolveRoleContext,
 } from '@/utils';
@@ -41,15 +40,7 @@ export default function PlayerLayout() {
     !isLoading && isAuthenticated && !roleCtx.isPlatformAdmin && !roleCtx.hasClubStaff;
 
   useEffect(() => {
-    if (isLoading) return;
-    if (!isAuthenticated) {
-      const currentUrl = getCurrentRelativeUrl(pathname);
-      router.replace({
-        pathname: '/(auth)/login' as any,
-        params: currentUrl && currentUrl !== '/' ? { portal: 'player', redirect: currentUrl } : { portal: 'player' },
-      });
-      return;
-    }
+    if (isLoading || !isAuthenticated) return;
 
     if (roleCtx.isPlatformAdmin || roleCtx.hasClubStaff) {
       router.replace(getDefaultHomeForRole(roleCtx) as any);

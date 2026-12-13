@@ -236,7 +236,7 @@ export default function ClubProfileScreen() {
     const performSignOut = async () => {
       try {
         await logout();
-        router.replace('/(auth)/login?portal=club' as any);
+        router.replace('/(auth)/welcome' as any);
       } catch {
         // Handled gracefully
       }

@@ -43,7 +43,7 @@ export default function NotFoundScreen() {
 
   const handleGoHome = () => {
     if (!isAuthenticated) {
-      router.replace('/(auth)/login' as any);
+      router.replace('/(auth)/welcome' as any);
       return;
     }
     router.replace(getDefaultHomeForRole(roleCtx) as any);

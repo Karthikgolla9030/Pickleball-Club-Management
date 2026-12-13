@@ -43,6 +43,68 @@ export function getDefaultHomeForRole(role: Pick<RoleContext, 'isPlatformAdmin' 
   return '/player';
 }
 
+export interface UnauthenticatedRedirectTarget {
+  pathname: string;
+  params?: Record<string, string>;
+}
+
+/**
+ * Resolves where an unauthenticated user should be redirected:
+ * - On initial app launch (cold start, expired/invalid restored session, or stale
+ *   protected URL before boot finishes), never drop users directly onto Sign In:
+ *   always land on `/(auth)/welcome` (unless explicitly opening `/platform/login`,
+ *   an `(auth)` screen, or a public `/club` / `/legal` route).
+ * - After initial launch has settled, navigating to a protected route intentionally
+ *   routes to the portal Sign In screen with `redirect` preservation.
+ */
+export function resolveUnauthenticatedRedirectTarget(params: {
+  isInitialLaunch: boolean;
+  rootSegment?: string;
+  secondSegment?: string;
+  currentUrl: string;
+}): UnauthenticatedRedirectTarget | null {
+  const { isInitialLaunch, rootSegment, secondSegment, currentUrl } = params;
+
+  if (
+    rootSegment === '(auth)' ||
+    rootSegment === 'club' ||
+    rootSegment === 'legal' ||
+    rootSegment === '+not-found'
+  ) {
+    return null;
+  }
+
+  if (rootSegment === 'platform') {
+    if (secondSegment === 'login') {
+      return null;
+    }
+    return {
+      pathname: '/platform/login',
+      params: currentUrl && currentUrl !== '/' ? { redirect: currentUrl } : undefined,
+    };
+  }
+
+  if (
+    isInitialLaunch ||
+    !rootSegment ||
+    rootSegment === 'index' ||
+    currentUrl === '/' ||
+    currentUrl === '/index'
+  ) {
+    return { pathname: '/(auth)/welcome' };
+  }
+
+  const targetPortal = rootSegment === 'club-portal' ? 'club' : 'player';
+  const redirectParams: Record<string, string> = { portal: targetPortal };
+  if (currentUrl && currentUrl !== '/' && currentUrl !== '/login') {
+    redirectParams.redirect = currentUrl;
+  }
+  return {
+    pathname: '/(auth)/login',
+    params: redirectParams,
+  };
+}
+
 /**
  * Translates legacy route group paths (`/(player)/...`, `/(club)/...`, `/(auth)/...`)
  * still returned by older backend records (notifications, banners, payment return URLs)

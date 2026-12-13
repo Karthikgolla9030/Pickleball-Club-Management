@@ -21,6 +21,7 @@ import {
   getDefaultHomeForRole,
   isRedirectAllowedForRole,
   resolveRoleContext,
+  resolveUnauthenticatedRedirectTarget,
 } from '@/utils';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
@@ -65,7 +66,9 @@ function RootLayoutContent() {
   const [splashFailsafe, setSplashFailsafe] = useState(false);
   const [appRevealed, setAppRevealed] = useState(false);
   const [splashOverlayUnmounted, setSplashOverlayUnmounted] = useState(false);
+  const [isInitialGuardDone, setIsInitialGuardDone] = useState(false);
   const nativeSplashHiddenRef = useRef(false);
+  const initialAuthSettledRef = useRef(false);
 
   useEffect(() => {
     initPlatformBrandingStorage();
@@ -109,33 +112,36 @@ function RootLayoutContent() {
     const segmentList = segments as string[];
 
     // Let +not-found handle legacy bookmark resolution before enforcing guards
-    if (rootSegment === '+not-found') return;
-
-    // 1. Unauthenticated route protection with intended destination preservation
-    if (!isAuthenticated) {
-      if (!inAuthGroup && !isPublicRoute) {
-        const currentUrl = getCurrentRelativeUrl(pathname);
-        if (rootSegment === 'platform') {
-          if (segmentList[1] !== 'login') {
-            router.replace({
-              pathname: '/platform/login' as any,
-              params: currentUrl && currentUrl !== '/' ? { redirect: currentUrl } : undefined,
-            });
-          }
-        } else if (!rootSegment || rootSegment === 'index' || currentUrl === '/' || currentUrl === '/index') {
-          router.replace('/(auth)/welcome' as any);
-        } else {
-          const targetPortal = rootSegment === 'club-portal' ? 'club' : 'player';
-          const params: Record<string, string> = { portal: targetPortal };
-          if (currentUrl && currentUrl !== '/' && currentUrl !== '/login') {
-            params.redirect = currentUrl;
-          }
-          router.replace({
-            pathname: '/(auth)/login' as any,
-            params,
-          });
-        }
+    if (rootSegment === '+not-found') {
+      if (!initialAuthSettledRef.current) {
+        initialAuthSettledRef.current = true;
+        setIsInitialGuardDone(true);
       }
+      return;
+    }
+
+    // 1. Unauthenticated route protection (cold launches land on Welcome, never directly on Sign In)
+    if (!isAuthenticated) {
+      const currentUrl = getCurrentRelativeUrl(pathname);
+      const redirectTarget = resolveUnauthenticatedRedirectTarget({
+        isInitialLaunch: !initialAuthSettledRef.current,
+        rootSegment,
+        secondSegment: segmentList[1],
+        currentUrl,
+      });
+      if (redirectTarget) {
+        router.replace(redirectTarget as any);
+        return;
+      }
+      if (!initialAuthSettledRef.current) {
+        initialAuthSettledRef.current = true;
+        setIsInitialGuardDone(true);
+      }
+      return;
+    }
+
+    // Wait for IndexScreen to redirect authenticated root launches before marking initial guard settled
+    if (!rootSegment || rootSegment === 'index') {
       return;
     }
 
@@ -191,6 +197,11 @@ function RootLayoutContent() {
       router.replace('/player' as any);
       return;
     }
+
+    if (!initialAuthSettledRef.current) {
+      initialAuthSettledRef.current = true;
+      setIsInitialGuardDone(true);
+    }
   }, [
     isLoading,
     isAuthenticated,
@@ -207,8 +218,11 @@ function RootLayoutContent() {
   ]);
 
   const isAuthAndNavReady = Boolean(rootNavigationState?.key && (!isLoading || isPublicRoute)) || splashFailsafe;
-  // Keep splash visible over the initial blank index redirect until we leave index or hit a target route
-  const isWaitingInitialRedirect = !isPublicRoute && (!rootSegment || rootSegment === 'index') && !splashFailsafe;
+  // Keep splash visible over any initial blank index/stale protected redirect until initial guard settles
+  const isWaitingInitialRedirect =
+    !isPublicRoute &&
+    (!rootSegment || rootSegment === 'index' || !isInitialGuardDone) &&
+    !splashFailsafe;
   const readyToDismissSplash = isAuthAndNavReady && !isWaitingInitialRedirect;
 
   useEffect(() => {

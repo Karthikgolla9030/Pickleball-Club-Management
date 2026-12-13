@@ -169,14 +169,11 @@ export function AppDrawer({
     closeDrawer();
     try {
       const wasPlatformAdmin = isPlatformAdmin;
-      const wasPlayer = isPlayer;
       await logout();
       if (wasPlatformAdmin) {
         router.replace('/platform/login' as any);
-      } else if (wasPlayer) {
-        router.replace('/(auth)/login?portal=player' as any);
       } else {
-        router.replace('/(auth)/login?portal=club' as any);
+        router.replace('/(auth)/welcome' as any);
       }
     } catch {
       // Handled gracefully

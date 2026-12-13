@@ -184,7 +184,7 @@ export default function PlayerProfileScreen() {
     const performSignOut = async () => {
       try {
         await logout();
-        router.replace('/(auth)/login' as any);
+        router.replace('/(auth)/welcome' as any);
       } catch {
         // Handled gracefully
       }

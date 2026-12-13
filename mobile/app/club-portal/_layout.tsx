@@ -17,7 +17,6 @@ import { usePermission } from '@/hooks';
 import { Colors } from '@/theme';
 import {
   getClubRedirectTarget,
-  getCurrentRelativeUrl,
   resolveRoleContext,
 } from '@/utils';
 
@@ -46,15 +45,7 @@ export default function ClubLayout() {
     ((!roleCtx.isPlatformAdmin && roleCtx.hasClubStaff) || isRegisterClubPath);
 
   useEffect(() => {
-    if (isLoading) return;
-    if (!isAuthenticated) {
-      const currentUrl = getCurrentRelativeUrl(pathname);
-      router.replace({
-        pathname: '/(auth)/login' as any,
-        params: currentUrl && currentUrl !== '/' ? { portal: 'club', redirect: currentUrl } : { portal: 'club' },
-      });
-      return;
-    }
+    if (isLoading || !isAuthenticated) return;
 
     if (roleCtx.isPlatformAdmin && memberships.length === 0) {
       router.replace('/platform' as any);
