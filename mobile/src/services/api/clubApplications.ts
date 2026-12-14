@@ -159,6 +159,19 @@ export interface PlatformPlayerProfile {
   skill_rating?: number;
 }
 
+export interface PlatformUserClubApplication {
+  id: string;
+  reference_number: string;
+  club_name: string;
+  slug: string;
+  status: 'pending' | 'approved' | 'rejected' | string;
+  status_label: string;
+  rejection_reason?: string | null;
+  club_id?: string | null;
+  created_at: string;
+  reviewed_at?: string | null;
+}
+
 export interface PlatformUsersSummary {
   total: number;
   active: number;
@@ -167,6 +180,8 @@ export interface PlatformUsersSummary {
   club_staff: number;
   platform_admins: number;
   club_applicants: number;
+  pending_club_applicants?: number;
+  rejected_club_applicants?: number;
   filtered_role?: string | null;
 }
 
@@ -175,6 +190,7 @@ export interface PlatformUserItem {
   email: string;
   full_name: string | null;
   is_active: boolean;
+  account_status?: 'active' | 'inactive' | string;
   is_verified: boolean;
   is_platform_admin?: boolean;
   platform_role?: string;
@@ -184,6 +200,9 @@ export interface PlatformUserItem {
   player_profile?: PlatformPlayerProfile;
   club_memberships: PlatformUserStaffMembership[];
   club_player_memberships: PlatformUserPlayerMembership[];
+  club_applications?: PlatformUserClubApplication[];
+  latest_club_application_status?: 'pending' | 'approved' | 'rejected' | string | null;
+  latest_club_application_status_label?: string | null;
   total_memberships_count: number;
 }
 
@@ -487,6 +506,7 @@ export const platformApplicationsApi = {
     isVerified?: boolean;
     clubId?: string;
     role?: string;
+    applicationStatus?: string;
   }): Promise<PlatformUsersListResponse> => {
     const query = new URLSearchParams();
     if (params?.page) query.append('page', String(params.page));
@@ -496,6 +516,7 @@ export const platformApplicationsApi = {
     if (params?.isVerified !== undefined) query.append('is_verified', String(params.isVerified));
     if (params?.clubId) query.append('club_id', params.clubId);
     if (params?.role) query.append('role', params.role);
+    if (params?.applicationStatus) query.append('application_status', params.applicationStatus);
     return apiClient.get<PlatformUsersListResponse>(`/api/v1/platform/users?${query.toString()}`);
   },
 

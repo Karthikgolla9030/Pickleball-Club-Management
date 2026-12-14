@@ -73,6 +73,7 @@ import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
+type ApplicationStatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
 type RoleFilter =
   | 'all'
   | 'player'
@@ -159,8 +160,8 @@ function getRoleSummaryLabels(role: RoleFilter): {
         title: 'Club Applicants',
         subtitle: 'Facility registration applicant accounts',
         totalLabel: 'Total Applicant Accounts',
-        activeLabel: 'Active Applicant Accounts',
-        inactiveLabel: 'Inactive Applicant Accounts',
+        activeLabel: 'Enabled Login Accounts',
+        inactiveLabel: 'Disabled Login Accounts',
         chipLabel: 'Club Applicants',
       };
     default:
@@ -229,6 +230,88 @@ function getAvatarTheme(seed: string): { bg: string; text: string } {
   return themes[index];
 }
 
+function getLatestClubApplication(user: PlatformUserItem) {
+  return user.club_applications && user.club_applications.length > 0
+    ? user.club_applications[0]
+    : null;
+}
+
+function getEffectiveApplicationStatus(
+  user: PlatformUserItem
+): 'pending' | 'approved' | 'rejected' | null {
+  const raw = (
+    user.latest_club_application_status ||
+    getLatestClubApplication(user)?.status ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  if (raw === 'pending' || raw === 'approved' || raw === 'rejected') {
+    return raw;
+  }
+  return null;
+}
+
+function getApplicationBadgeVariant(
+  status?: string | null
+): 'warning' | 'success' | 'error' | 'default' {
+  switch ((status || '').toLowerCase()) {
+    case 'pending':
+      return 'warning';
+    case 'approved':
+      return 'success';
+    case 'rejected':
+      return 'error';
+    default:
+      return 'default';
+  }
+}
+
+function getUserCardStatusDisplay(user: PlatformUserItem): {
+  label: string;
+  dotColor: string;
+  textColor: string;
+} {
+  const appStatus = getEffectiveApplicationStatus(user);
+  const hasStaffMemberships = (user.club_memberships?.length || 0) > 0;
+  const isUnapprovedApplicant =
+    user.platform_role === 'club_applicant' ||
+    (!hasStaffMemberships && (appStatus === 'pending' || appStatus === 'rejected'));
+
+  if (isUnapprovedApplicant) {
+    if (!user.is_active) {
+      return {
+        label: appStatus === 'rejected' ? 'Disabled · Rejected' : 'Disabled · Pending',
+        dotColor: '#DC2626',
+        textColor: '#DC2626',
+      };
+    }
+    if (appStatus === 'rejected') {
+      return {
+        label: 'Application Rejected',
+        dotColor: '#DC2626',
+        textColor: '#B91C1C',
+      };
+    }
+    if (appStatus === 'approved') {
+      return {
+        label: 'Approved',
+        dotColor: '#15803D',
+        textColor: '#15803D',
+      };
+    }
+    return {
+      label: 'Pending Approval',
+      dotColor: '#D97706',
+      textColor: '#B45309',
+    };
+  }
+
+  return user.is_active
+    ? { label: 'Active', dotColor: '#15803D', textColor: '#15803D' }
+    : { label: 'Inactive', dotColor: '#DC2626', textColor: '#DC2626' };
+}
+
 function getClubAssociationText(user: PlatformUserItem): string {
   if (user.club_memberships && user.club_memberships.length > 0) {
     const primary = user.club_memberships[0].club_name;
@@ -240,6 +323,10 @@ function getClubAssociationText(user: PlatformUserItem): string {
     const primary = user.club_player_memberships[0].club_name;
     const totalExtra = user.club_player_memberships.length - 1;
     return totalExtra > 0 ? `${primary} (+${totalExtra})` : primary;
+  }
+  const latestApp = getLatestClubApplication(user);
+  if (latestApp) {
+    return `Applied: ${latestApp.club_name}`;
   }
   return 'No active clubs';
 }
@@ -259,6 +346,8 @@ export default function PlatformUsersScreen() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => parseStatusParam(tabParam));
   const [roleFilter, setRoleFilter] = useState<RoleFilter>(() => parseRoleParam(roleParam));
+  const [applicationStatusFilter, setApplicationStatusFilter] =
+    useState<ApplicationStatusFilter>('all');
   const [verificationFilter, setVerificationFilter] = useState<VerificationFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -274,6 +363,8 @@ export default function PlatformUsersScreen() {
     staff: 0,
     admins: 0,
     applicants: 0,
+    pendingApplicants: 0,
+    rejectedApplicants: 0,
   });
 
   useEffect(() => {
@@ -311,6 +402,7 @@ export default function PlatformUsersScreen() {
   const clearAllFilters = useCallback(() => {
     setRoleFilter('all');
     setStatusFilter('all');
+    setApplicationStatusFilter('all');
     setVerificationFilter('all');
     try {
       router.setParams({ role: undefined, tab: undefined });
@@ -357,6 +449,8 @@ export default function PlatformUsersScreen() {
                 ? false
                 : undefined,
           role: roleFilter !== 'all' ? roleFilter : undefined,
+          applicationStatus:
+            applicationStatusFilter !== 'all' ? applicationStatusFilter : undefined,
           search: searchQuery.trim() || undefined,
         });
 
@@ -374,6 +468,8 @@ export default function PlatformUsersScreen() {
             staff: res.summary.club_staff,
             admins: res.summary.platform_admins,
             applicants: res.summary.club_applicants,
+            pendingApplicants: res.summary.pending_club_applicants ?? 0,
+            rejectedApplicants: res.summary.rejected_club_applicants ?? 0,
           });
         } else {
           const total = res.total ?? items.length;
@@ -386,6 +482,16 @@ export default function PlatformUsersScreen() {
             staff: items.filter((u) => (u.club_memberships?.length || 0) > 0).length,
             admins: items.filter((u) => u.is_platform_admin).length,
             applicants: items.filter((u) => u.platform_role === 'club_applicant').length,
+            pendingApplicants: items.filter(
+              (u) =>
+                (u.club_memberships?.length || 0) === 0 &&
+                getEffectiveApplicationStatus(u) === 'pending'
+            ).length,
+            rejectedApplicants: items.filter(
+              (u) =>
+                (u.club_memberships?.length || 0) === 0 &&
+                getEffectiveApplicationStatus(u) === 'rejected'
+            ).length,
           });
         }
       } catch (err: any) {
@@ -397,7 +503,7 @@ export default function PlatformUsersScreen() {
         setIsLoadingMore(false);
       }
     },
-    [statusFilter, roleFilter, verificationFilter, searchQuery]
+    [statusFilter, roleFilter, applicationStatusFilter, verificationFilter, searchQuery]
   );
 
   const didMountRef = useRef(false);
@@ -429,7 +535,10 @@ export default function PlatformUsersScreen() {
   // Narrow phones (< 380px): reflow card elements vertically so name & email have full card width
   const isNarrowPhone = width < 380;
   const isSuperNarrow = width < 340;
-  const hasActiveAdvancedFilters = roleFilter !== 'all' || verificationFilter !== 'all';
+  const hasActiveAdvancedFilters =
+    roleFilter !== 'all' ||
+    applicationStatusFilter !== 'all' ||
+    verificationFilter !== 'all';
   const roleCopy = useMemo(() => getRoleSummaryLabels(roleFilter), [roleFilter]);
 
   return (
@@ -514,17 +623,24 @@ export default function PlatformUsersScreen() {
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  statusFilter === 'all' ? styles.filterTabActive : styles.filterTabInactive,
+                  statusFilter === 'all' && applicationStatusFilter === 'all'
+                    ? styles.filterTabActive
+                    : styles.filterTabInactive,
                 ]}
-                onPress={() => applyStatusFilter('all')}
+                onPress={() => {
+                  applyStatusFilter('all');
+                  setApplicationStatusFilter('all');
+                }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{ selected: statusFilter === 'all' }}
+                accessibilityState={{
+                  selected: statusFilter === 'all' && applicationStatusFilter === 'all',
+                }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    statusFilter === 'all'
+                    statusFilter === 'all' && applicationStatusFilter === 'all'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -534,7 +650,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    statusFilter === 'all'
+                    statusFilter === 'all' && applicationStatusFilter === 'all'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -542,7 +658,7 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      statusFilter === 'all'
+                      statusFilter === 'all' && applicationStatusFilter === 'all'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
@@ -552,21 +668,28 @@ export default function PlatformUsersScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Active */}
+              {/* Active (Login Enabled) */}
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  statusFilter === 'active' ? styles.filterTabActive : styles.filterTabInactive,
+                  statusFilter === 'active' && applicationStatusFilter === 'all'
+                    ? styles.filterTabActive
+                    : styles.filterTabInactive,
                 ]}
-                onPress={() => applyStatusFilter('active')}
+                onPress={() => {
+                  applyStatusFilter('active');
+                  setApplicationStatusFilter('all');
+                }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{ selected: statusFilter === 'active' }}
+                accessibilityState={{
+                  selected: statusFilter === 'active' && applicationStatusFilter === 'all',
+                }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    statusFilter === 'active'
+                    statusFilter === 'active' && applicationStatusFilter === 'all'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -576,7 +699,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    statusFilter === 'active'
+                    statusFilter === 'active' && applicationStatusFilter === 'all'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -584,7 +707,7 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      statusFilter === 'active'
+                      statusFilter === 'active' && applicationStatusFilter === 'all'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
@@ -594,21 +717,28 @@ export default function PlatformUsersScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Inactive */}
+              {/* Inactive (Login Disabled) */}
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  statusFilter === 'inactive' ? styles.filterTabActive : styles.filterTabInactive,
+                  statusFilter === 'inactive' && applicationStatusFilter === 'all'
+                    ? styles.filterTabActive
+                    : styles.filterTabInactive,
                 ]}
-                onPress={() => applyStatusFilter('inactive')}
+                onPress={() => {
+                  applyStatusFilter('inactive');
+                  setApplicationStatusFilter('all');
+                }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{ selected: statusFilter === 'inactive' }}
+                accessibilityState={{
+                  selected: statusFilter === 'inactive' && applicationStatusFilter === 'all',
+                }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    statusFilter === 'inactive'
+                    statusFilter === 'inactive' && applicationStatusFilter === 'all'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -618,7 +748,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    statusFilter === 'inactive'
+                    statusFilter === 'inactive' && applicationStatusFilter === 'all'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -626,12 +756,61 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      statusFilter === 'inactive'
+                      statusFilter === 'inactive' && applicationStatusFilter === 'all'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
                   >
                     {platformMetrics.inactive}
+                  </AppText>
+                </View>
+              </TouchableOpacity>
+
+              {/* Pending Approval Applicants */}
+              <TouchableOpacity
+                style={[
+                  styles.filterTab,
+                  applicationStatusFilter === 'pending' && statusFilter === 'all'
+                    ? styles.filterTabActive
+                    : styles.filterTabInactive,
+                ]}
+                onPress={() => {
+                  applyStatusFilter('all');
+                  setApplicationStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'));
+                }}
+                activeOpacity={0.7}
+                accessibilityRole="tab"
+                accessibilityState={{
+                  selected: applicationStatusFilter === 'pending' && statusFilter === 'all',
+                }}
+              >
+                <AppText
+                  style={[
+                    styles.filterTabText,
+                    applicationStatusFilter === 'pending' && statusFilter === 'all'
+                      ? styles.filterTabTextActive
+                      : styles.filterTabTextInactive,
+                  ]}
+                >
+                  Pending Approval
+                </AppText>
+                <View
+                  style={[
+                    styles.filterTabBadge,
+                    applicationStatusFilter === 'pending' && statusFilter === 'all'
+                      ? styles.filterTabBadgeActive
+                      : styles.filterTabBadgeInactive,
+                  ]}
+                >
+                  <AppText
+                    style={[
+                      styles.filterTabBadgeText,
+                      applicationStatusFilter === 'pending' && statusFilter === 'all'
+                        ? styles.filterTabBadgeTextActive
+                        : styles.filterTabBadgeTextInactive,
+                    ]}
+                  >
+                    {platformMetrics.pendingApplicants}
                   </AppText>
                 </View>
               </TouchableOpacity>
@@ -686,6 +865,20 @@ export default function PlatformUsersScreen() {
                     <X size={13} color="#15803D" strokeWidth={2.4} />
                   </TouchableOpacity>
                 )}
+                {applicationStatusFilter !== 'all' && (
+                  <TouchableOpacity
+                    style={styles.compactChip}
+                    onPress={() => setApplicationStatusFilter('all')}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Clear ${applicationStatusFilter} application status filter`}
+                  >
+                    <AppText style={styles.compactChipText}>
+                      App: {applicationStatusFilter.charAt(0).toUpperCase() + applicationStatusFilter.slice(1)}
+                    </AppText>
+                    <X size={13} color="#15803D" strokeWidth={2.4} />
+                  </TouchableOpacity>
+                )}
                 {verificationFilter !== 'all' && (
                   <TouchableOpacity
                     style={styles.compactChip}
@@ -728,6 +921,12 @@ export default function PlatformUsersScreen() {
           const initial = getAvatarInitial(displayName, item.email);
           const avatarTheme = getAvatarTheme(displayName + item.email);
           const clubAssociation = getClubAssociationText(item);
+          const cardStatus = getUserCardStatusDisplay(item);
+          const effectiveAppStatus = getEffectiveApplicationStatus(item);
+          const showSecondaryAppBadge =
+            item.platform_role !== 'club_applicant' &&
+            (item.club_memberships?.length || 0) === 0 &&
+            (effectiveAppStatus === 'pending' || effectiveAppStatus === 'rejected');
 
           return (
             <Card style={styles.userCard}>
@@ -761,6 +960,31 @@ export default function PlatformUsersScreen() {
                         {item.platform_role_label || 'Player'}
                       </AppText>
                     </View>
+                    {showSecondaryAppBadge && (
+                      <View
+                        style={[
+                          styles.rolePill,
+                          {
+                            backgroundColor:
+                              effectiveAppStatus === 'rejected' ? '#FEE2E2' : '#FEF3C7',
+                          },
+                        ]}
+                      >
+                        <AppText
+                          style={[
+                            styles.rolePillText,
+                            {
+                              color:
+                                effectiveAppStatus === 'rejected' ? '#B91C1C' : '#B45309',
+                            },
+                          ]}
+                        >
+                          {effectiveAppStatus === 'rejected'
+                            ? 'Club App Rejected'
+                            : 'Club App Pending'}
+                        </AppText>
+                      </View>
+                    )}
                   </View>
                   <AppText style={styles.userEmail}>
                     {item.email}
@@ -792,21 +1016,21 @@ export default function PlatformUsersScreen() {
                   </AppText>
                 </View>
 
-                {/* Right: Plain status text with small colored dot (NO box/pill/border) */}
+                {/* Right: Plain status text with small colored dot (separates login account vs club application status) */}
                 <View style={styles.statusIndicatorRow}>
                   <View
                     style={[
                       styles.statusDot,
-                      { backgroundColor: item.is_active ? '#15803D' : '#DC2626' },
+                      { backgroundColor: cardStatus.dotColor },
                     ]}
                   />
                   <AppText
                     style={[
                       styles.statusText,
-                      { color: item.is_active ? '#15803D' : '#DC2626' },
+                      { color: cardStatus.textColor },
                     ]}
                   >
-                    {item.is_active ? 'Active' : 'Inactive'}
+                    {cardStatus.label}
                   </AppText>
                 </View>
               </View>
@@ -1104,7 +1328,7 @@ export default function PlatformUsersScreen() {
 
               {/* Status Filter */}
               <AppText style={[styles.filterGroupTitle, { marginTop: 14 }]}>
-                Account Status
+                Login Account Status
               </AppText>
               <View style={styles.filterPillGroup}>
                 <TouchableOpacity
@@ -1155,6 +1379,39 @@ export default function PlatformUsersScreen() {
                     Inactive Only
                   </AppText>
                 </TouchableOpacity>
+              </View>
+
+              {/* Club Application Status Filter */}
+              <AppText style={[styles.filterGroupTitle, { marginTop: 14 }]}>
+                Club Application Status
+              </AppText>
+              <View style={styles.filterPillGroup}>
+                {(
+                  [
+                    { key: 'all', label: 'All Applications' },
+                    { key: 'pending', label: 'Pending Review' },
+                    { key: 'approved', label: 'Approved' },
+                    { key: 'rejected', label: 'Rejected' },
+                  ] as const
+                ).map((opt) => (
+                  <TouchableOpacity
+                    key={opt.key}
+                    style={[
+                      styles.modalFilterPill,
+                      applicationStatusFilter === opt.key && styles.modalFilterPillActive,
+                    ]}
+                    onPress={() => setApplicationStatusFilter(opt.key)}
+                  >
+                    <AppText
+                      style={[
+                        styles.modalFilterPillText,
+                        applicationStatusFilter === opt.key && styles.modalFilterPillTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </AppText>
+                  </TouchableOpacity>
+                ))}
               </View>
 
               {/* Verification Filter */}
@@ -1292,14 +1549,34 @@ export default function PlatformUsersScreen() {
                       </View>
                       <View style={styles.gridRow}>
                         <AppText variant="caption" color="secondary" style={styles.gridKey}>
-                          Account Status:
+                          Login Account Status:
                         </AppText>
                         <Badge
-                          label={selectedUser.is_active ? 'ACTIVE' : 'INACTIVE'}
+                          label={selectedUser.is_active ? 'ACTIVE (ENABLED)' : 'INACTIVE (DISABLED)'}
                           variant={selectedUser.is_active ? 'success' : 'error'}
                           size="sm"
                         />
                       </View>
+                      {(selectedUser.platform_role === 'club_applicant' ||
+                        (selectedUser.club_applications &&
+                          selectedUser.club_applications.length > 0)) && (
+                        <View style={styles.gridRow}>
+                          <AppText variant="caption" color="secondary" style={styles.gridKey}>
+                            Club Application Status:
+                          </AppText>
+                          <Badge
+                            label={
+                              selectedUser.latest_club_application_status_label ||
+                              getLatestClubApplication(selectedUser)?.status_label ||
+                              'Pending Review'
+                            }
+                            variant={getApplicationBadgeVariant(
+                              getEffectiveApplicationStatus(selectedUser) || 'pending'
+                            )}
+                            size="sm"
+                          />
+                        </View>
+                      )}
                       <View style={styles.gridRow}>
                         <AppText variant="caption" color="secondary" style={styles.gridKey}>
                           Email Verified:
@@ -1353,6 +1630,60 @@ export default function PlatformUsersScreen() {
                       </AppText>
                     )}
                   </View>
+
+                  {/* Club Applications Section */}
+                  {((selectedUser.club_applications && selectedUser.club_applications.length > 0) ||
+                    selectedUser.platform_role === 'club_applicant') && (
+                    <View style={styles.modalSection}>
+                      <AppText style={styles.sectionHeaderLabel}>
+                        Club Applications ({selectedUser.club_applications?.length || 0})
+                      </AppText>
+                      {!selectedUser.club_applications || selectedUser.club_applications.length === 0 ? (
+                        <AppText variant="caption" color="tertiary">
+                          No linked club application record found.
+                        </AppText>
+                      ) : (
+                        <View style={styles.membershipsList}>
+                          {selectedUser.club_applications.map((app) => (
+                            <View key={app.id} style={styles.membershipDetailCard}>
+                              <View style={styles.membershipCardHeader}>
+                                <View style={{ flex: 1, marginRight: 8 }}>
+                                  <AppText variant="title" color="primary">
+                                    {app.club_name}
+                                  </AppText>
+                                  <AppText variant="caption" color="secondary">
+                                    Ref: {app.reference_number} · slug: /{app.slug}
+                                  </AppText>
+                                </View>
+                                <Badge
+                                  label={app.status_label || app.status.toUpperCase()}
+                                  variant={getApplicationBadgeVariant(app.status)}
+                                  size="sm"
+                                />
+                              </View>
+                              {app.rejection_reason ? (
+                                <View style={styles.rejectionReasonBox}>
+                                  <AppText variant="caption" style={styles.rejectionReasonText}>
+                                    Rejection reason: {app.rejection_reason}
+                                  </AppText>
+                                </View>
+                              ) : null}
+                              <View style={styles.membershipCardFooter}>
+                                <AppText variant="caption" color="secondary">
+                                  Submitted: {new Date(app.created_at).toLocaleDateString()}
+                                </AppText>
+                                {app.reviewed_at ? (
+                                  <AppText variant="caption" color="secondary">
+                                    Reviewed: {new Date(app.reviewed_at).toLocaleDateString()}
+                                  </AppText>
+                                ) : null}
+                              </View>
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  )}
 
                   {/* Club Staff Roles Section */}
                   <View style={styles.modalSection}>
@@ -1441,7 +1772,9 @@ export default function PlatformUsersScreen() {
                   <View style={styles.boundaryCard}>
                     <ShieldAlert size={16} color="#15803D" />
                     <AppText variant="caption" color="secondary" style={styles.boundaryText}>
-                      Club staff roles and player membership statuses are managed within each respective Club Portal by the club owner.
+                      {selectedUser.platform_role === 'club_applicant'
+                        ? 'Login account status indicates only whether this user can sign in. Their club remains unapproved and inactive until reviewed and approved in Applications.'
+                        : 'Club staff roles and player membership statuses are managed within each respective Club Portal by the club owner.'}
                     </AppText>
                   </View>
                 </View>
@@ -2206,6 +2539,18 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: 1,
     borderColor: '#BBF7D0',
+  },
+  rejectionReasonBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: Radius.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  rejectionReasonText: {
+    color: '#B91C1C',
+    fontSize: 12,
   },
   boundaryText: {
     flex: 1,

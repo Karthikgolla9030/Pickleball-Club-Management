@@ -50,6 +50,22 @@ class PlatformPlayerProfile(BaseModel):
     skill_rating: float | None = None
 
 
+class PlatformUserClubApplication(BaseModel):
+    """Club registration application submitted by a user."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    reference_number: str
+    club_name: str
+    slug: str
+    status: str
+    status_label: str
+    rejection_reason: str | None = None
+    club_id: UUID | None = None
+    created_at: datetime
+    reviewed_at: datetime | None = None
+
+
 class PlatformUsersSummary(BaseModel):
     """Aggregate summary counts matching the active Users directory filter scope."""
     total: int = 0
@@ -59,6 +75,8 @@ class PlatformUsersSummary(BaseModel):
     club_staff: int = 0
     platform_admins: int = 0
     club_applicants: int = 0
+    pending_club_applicants: int = 0
+    rejected_club_applicants: int = 0
     filtered_role: str | None = None
 
 
@@ -70,6 +88,7 @@ class PlatformUserItem(BaseModel):
     email: str
     full_name: str | None = None
     is_active: bool
+    account_status: str = "active"
     is_verified: bool
     is_platform_admin: bool = False
     platform_role: str = "player"
@@ -79,6 +98,9 @@ class PlatformUserItem(BaseModel):
     player_profile: PlatformPlayerProfile | None = None
     club_memberships: list[PlatformUserStaffMembership] = Field(default_factory=list)
     club_player_memberships: list[PlatformUserPlayerMembership] = Field(default_factory=list)
+    club_applications: list[PlatformUserClubApplication] = Field(default_factory=list)
+    latest_club_application_status: str | None = None
+    latest_club_application_status_label: str | None = None
     total_memberships_count: int = 0
 
 
@@ -180,6 +202,8 @@ class PlatformOverviewUsers(BaseModel):
     club_staff: int = 0
     platform_admins: int = 0
     club_applicants: int = 0
+    pending_club_applicants: int = 0
+    rejected_club_applicants: int = 0
 
 
 class PlatformOverviewTickets(BaseModel):

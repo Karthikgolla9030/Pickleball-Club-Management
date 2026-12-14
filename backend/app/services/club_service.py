@@ -595,6 +595,21 @@ class ClubService:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Club not found",
             )
+        from app.models.club_application import ClubApplication, ClubApplicationStatus
+
+        unapproved_app_exists = await self.db.scalar(
+            select(ClubApplication.id)
+            .where(
+                ClubApplication.club_id == club.id,
+                ClubApplication.status != ClubApplicationStatus.APPROVED,
+            )
+            .limit(1)
+        )
+        if unapproved_app_exists is not None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found",
+            )
         from app.models.court import Court, CourtStatus
         from app.models.club_player_membership import ClubPlayerMembership, PlayerMembershipStatus
 
@@ -1819,15 +1834,24 @@ class ClubService:
         Public club discovery for players with search, filtering and pagination.
         Returns ONLY public club information for active clubs.
         """
-        from sqlalchemy import func, or_, select
+        from sqlalchemy import exists, func, not_, or_, select
         from app.models.club import Club
+        from app.models.club_application import ClubApplication, ClubApplicationStatus
         from app.schemas.club import PublicClubDiscoveryResponse, PublicClubResponse
 
         page = max(1, page)
         page_size = max(1, min(100, page_size))
         offset = (page - 1) * page_size
 
-        query = select(Club).where(Club.is_active.is_(True))
+        approved_club_cond = not_(
+            exists(
+                select(ClubApplication.id).where(
+                    ClubApplication.club_id == Club.id,
+                    ClubApplication.status != ClubApplicationStatus.APPROVED,
+                )
+            )
+        )
+        query = select(Club).where(Club.is_active.is_(True), approved_club_cond)
 
         if search and search.strip():
             s = f"%{search.strip()}%"

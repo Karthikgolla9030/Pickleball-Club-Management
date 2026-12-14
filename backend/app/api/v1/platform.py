@@ -53,6 +53,7 @@ from app.schemas.platform import (
     PlatformOverviewTickets,
     PlatformOverviewUsers,
     PlatformPlayerProfile,
+    PlatformUserClubApplication,
     PlatformUserItem,
     PlatformUserPlayerMembership,
     PlatformUserSessionRevokeRequest,
@@ -298,6 +299,49 @@ def _player_sql_conditions(owner_emails: set[str]):
     return is_admin_cond, has_staff_cond, is_applicant_cond, is_player_cond
 
 
+def _approved_club_sql_condition():
+    """
+    A Club is operationally eligible only if it is NOT linked to a non-approved ClubApplication.
+    Clubs created by platform approval have status='approved'; legacy/admin-created clubs have no application row.
+    """
+    from sqlalchemy import exists, not_, select
+    from app.models.club import Club
+    from app.models.club_application import ClubApplication
+
+    return not_(
+        exists(
+            select(ClubApplication.id).where(
+                ClubApplication.club_id == Club.id,
+                ClubApplication.status != ClubApplicationStatus.APPROVED,
+            )
+        )
+    )
+
+
+def _latest_user_application_status_expr():
+    """Correlated scalar subquery returning the user's most recent ClubApplication.status."""
+    from sqlalchemy import and_, func, or_, select
+    from app.models.club_application import ClubApplication
+
+    return (
+        select(ClubApplication.status)
+        .where(
+            or_(
+                ClubApplication.user_id == User.id,
+                and_(
+                    ClubApplication.user_id.is_(None),
+                    func.lower(func.trim(ClubApplication.applicant_email))
+                    == func.lower(func.trim(User.email)),
+                ),
+            )
+        )
+        .order_by(ClubApplication.created_at.desc(), ClubApplication.id.desc())
+        .limit(1)
+        .correlate(User)
+        .scalar_subquery()
+    )
+
+
 async def _compute_platform_user_summary(
     db: AsyncSession,
     base_scope_query=None,
@@ -354,6 +398,29 @@ async def _compute_platform_user_summary(
         )
         or 0
     )
+    latest_app_status = _latest_user_application_status_expr()
+    pending_club_applicants = (
+        await db.scalar(
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
+                not_(is_admin_cond),
+                not_(has_staff_cond),
+                latest_app_status == ClubApplicationStatus.PENDING,
+            )
+        )
+        or 0
+    )
+    rejected_club_applicants = (
+        await db.scalar(
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
+                not_(is_admin_cond),
+                not_(has_staff_cond),
+                latest_app_status == ClubApplicationStatus.REJECTED,
+            )
+        )
+        or 0
+    )
     registered_players = (
         await db.scalar(
             select(func.count(func.distinct(User.id))).where(
@@ -372,6 +439,8 @@ async def _compute_platform_user_summary(
         club_staff=club_staff,
         platform_admins=platform_admins,
         club_applicants=club_applicants,
+        pending_club_applicants=pending_club_applicants,
+        rejected_club_applicants=rejected_club_applicants,
         filtered_role=filtered_role,
     )
 
@@ -461,17 +530,24 @@ async def get_platform_overview(
     rejected_apps = app_counts.get(ClubApplicationStatus.REJECTED, app_counts.get("rejected", 0))
     total_apps = sum(app_counts.values())
 
-    # Clubs
+    # Clubs (only approved operational clubs)
+    approved_club_cond = _approved_club_sql_condition()
     club_res = await db.execute(
-        select(Club.is_active, func.count(Club.id)).group_by(Club.is_active)
+        select(Club.is_active, func.count(Club.id))
+        .where(approved_club_cond)
+        .group_by(Club.is_active)
     )
     club_counts = dict(club_res.all())
     active_clubs = club_counts.get(True, 0)
     suspended_clubs = club_counts.get(False, 0)
     total_clubs = active_clubs + suspended_clubs
 
+    approved_club_ids_subq = select(Club.id).where(approved_club_cond)
     player_counts_by_club, _ = await _compute_club_member_counts(db)
-    active_player_memberships = sum(player_counts_by_club.values())
+    approved_club_ids = set((await db.execute(approved_club_ids_subq)).scalars().all())
+    active_player_memberships = sum(
+        cnt for cid, cnt in player_counts_by_club.items() if cid in approved_club_ids
+    )
 
     # Users (authoritative genuine registered platform accounts)
     user_summary = await _compute_platform_user_summary(db)
@@ -513,6 +589,8 @@ async def get_platform_overview(
             club_staff=user_summary.club_staff,
             platform_admins=user_summary.platform_admins,
             club_applicants=user_summary.club_applicants,
+            pending_club_applicants=user_summary.pending_club_applicants,
+            rejected_club_applicants=user_summary.rejected_club_applicants,
         ),
         tickets=PlatformOverviewTickets(
             open=t_open,
@@ -542,8 +620,13 @@ async def list_platform_clubs(
     from sqlalchemy import select
     from app.models.club import Club
 
-    result = await db.execute(select(Club).order_by(Club.created_at.desc()))
+    result = await db.execute(
+        select(Club)
+        .where(_approved_club_sql_condition())
+        .order_by(Club.created_at.desc())
+    )
     clubs = result.scalars().all()
+    approved_club_ids = {c.id for c in clubs}
 
     player_counts_map, staff_counts_map = await _compute_club_member_counts(db)
     user_summary = await _compute_platform_user_summary(db)
@@ -592,7 +675,9 @@ async def list_platform_clubs(
             "active_facilities": active_facilities,
             "inactive_facilities": inactive_facilities,
             "registered_player_accounts": user_summary.registered_players,
-            "active_club_memberships": sum(player_counts_map.values()),
+            "active_club_memberships": sum(
+                cnt for cid, cnt in player_counts_map.items() if cid in approved_club_ids
+            ),
         },
     }
 
@@ -621,6 +706,21 @@ async def get_platform_club_details(
             detail="Club facility not found",
         )
 
+    from sqlalchemy import select
+    from app.models.club_application import ClubApplication
+
+    linked_app = (
+        await db.execute(
+            select(ClubApplication)
+            .where(ClubApplication.club_id == club.id)
+            .order_by(ClubApplication.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    is_approved_operational = (
+        linked_app is None or linked_app.status == ClubApplicationStatus.APPROVED
+    )
+
     player_counts_map, staff_counts_map = await _compute_club_member_counts(db, club_id=club.id)
 
     return {
@@ -629,7 +729,7 @@ async def get_platform_club_details(
         "slug": club.slug,
         "logo_url": club.logo_url,
         "cover_image_url": club.cover_image_url,
-        "is_active": club.is_active,
+        "is_active": bool(club.is_active and is_approved_operational),
         "short_description": club.short_description,
         "description": club.description,
         "city": club.city,
@@ -695,9 +795,83 @@ def _resolve_user_platform_role(
     return ("player", "Player", False)
 
 
+async def _load_user_club_applications_map(
+    db: AsyncSession,
+    users: list[User],
+) -> dict[UUID, list[PlatformUserClubApplication]]:
+    """Batch-load ClubApplication rows linked by user_id (or unlinked matching email)."""
+    if not users:
+        return {}
+
+    from sqlalchemy import and_, func, or_, select
+    from app.models.club_application import ClubApplication
+
+    user_ids = [u.id for u in users]
+    email_to_user_ids: dict[str, list[UUID]] = {}
+    for u in users:
+        norm_em = (u.email or "").strip().lower()
+        if norm_em:
+            email_to_user_ids.setdefault(norm_em, []).append(u.id)
+
+    cond = ClubApplication.user_id.in_(user_ids)
+    if email_to_user_ids:
+        cond = or_(
+            cond,
+            and_(
+                ClubApplication.user_id.is_(None),
+                func.lower(func.trim(ClubApplication.applicant_email)).in_(
+                    list(email_to_user_ids.keys())
+                ),
+            ),
+        )
+
+    stmt = (
+        select(ClubApplication)
+        .where(cond)
+        .order_by(ClubApplication.created_at.desc(), ClubApplication.id.desc())
+    )
+    apps = (await db.execute(stmt)).scalars().all()
+
+    by_user: dict[UUID, list[PlatformUserClubApplication]] = {}
+    seen_pairs: set[tuple[UUID, UUID]] = set()
+    for a in apps:
+        status_val = a.status.value if hasattr(a.status, "value") else str(a.status)
+        status_lbl = (
+            a.status.display_label
+            if hasattr(a.status, "display_label")
+            else status_val.replace("_", " ").title()
+        )
+        dto = PlatformUserClubApplication(
+            id=a.id,
+            reference_number=a.reference_number,
+            club_name=a.club_name,
+            slug=a.slug,
+            status=status_val,
+            status_label=status_lbl,
+            rejection_reason=a.rejection_reason,
+            club_id=a.club_id,
+            created_at=a.created_at,
+            reviewed_at=a.reviewed_at,
+        )
+        target_ids: list[UUID] = []
+        if a.user_id is not None and a.user_id in user_ids:
+            target_ids = [a.user_id]
+        elif a.user_id is None:
+            norm_app_em = (a.applicant_email or "").strip().lower()
+            target_ids = email_to_user_ids.get(norm_app_em, [])
+        for uid in target_ids:
+            pair = (uid, a.id)
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                by_user.setdefault(uid, []).append(dto)
+
+    return by_user
+
+
 def _map_user_to_platform_item(
     u: User,
     owner_emails: set[str] | None = None,
+    club_applications: list[PlatformUserClubApplication] | None = None,
 ) -> PlatformUserItem:
     resolved_owners = owner_emails if owner_emails is not None else _get_platform_owner_emails()
     staff_list = []
@@ -740,11 +914,15 @@ def _map_user_to_platform_item(
         resolved_owners,
     )
 
+    apps_list = list(club_applications or [])
+    latest_app = apps_list[0] if apps_list else None
+
     return PlatformUserItem(
         id=u.id,
         email=u.email,
         full_name=u.full_name,
         is_active=u.is_active,
+        account_status="active" if u.is_active else "inactive",
         is_verified=u.is_verified,
         is_platform_admin=is_platform_admin,
         platform_role=platform_role,
@@ -754,6 +932,9 @@ def _map_user_to_platform_item(
         player_profile=pp,
         club_memberships=staff_list,
         club_player_memberships=player_list,
+        club_applications=apps_list,
+        latest_club_application_status=latest_app.status if latest_app else None,
+        latest_club_application_status_label=latest_app.status_label if latest_app else None,
         total_memberships_count=len(staff_list) + len(player_list),
     )
 
@@ -775,6 +956,10 @@ async def list_platform_users(
     is_verified: bool | None = Query(default=None, description="Filter by verification status"),
     club_id: UUID | None = Query(default=None, description="Filter users with memberships in club"),
     role: str | None = Query(default=None, description="Filter by platform role, staff role, 'staff', or 'player'"),
+    application_status: str | None = Query(
+        default=None,
+        description="Filter by latest club application status: pending, approved, or rejected",
+    ),
     current_platform_owner: User = Depends(get_current_platform_owner),
     db: AsyncSession = Depends(get_db),
 ) -> PlatformUsersListResponse:
@@ -838,6 +1023,16 @@ async def list_platform_users(
     if is_verified is not None:
         scope_query = scope_query.where(User.is_verified == is_verified)
 
+    if application_status is not None and application_status.strip():
+        clean_app_status = application_status.strip().lower()
+        if clean_app_status in ("pending", "approved", "rejected"):
+            latest_app_status_subq = _latest_user_application_status_expr()
+            scope_query = scope_query.where(
+                latest_app_status_subq == ClubApplicationStatus(clean_app_status)
+            )
+            if clean_app_status in ("pending", "rejected"):
+                scope_query = scope_query.where(not_(is_admin_cond), not_(has_staff_cond))
+
     if search and search.strip():
         term = search.strip()
         search_filter = or_(
@@ -877,10 +1072,18 @@ async def list_platform_users(
         .limit(page_size)
     )
     users_result = await db.execute(paginated_query)
-    users = users_result.scalars().all()
+    users = list(users_result.scalars().all())
+    apps_by_user = await _load_user_club_applications_map(db, users)
 
     return PlatformUsersListResponse(
-        items=[_map_user_to_platform_item(u, owner_emails=owner_emails) for u in users],
+        items=[
+            _map_user_to_platform_item(
+                u,
+                owner_emails=owner_emails,
+                club_applications=apps_by_user.get(u.id, []),
+            )
+            for u in users
+        ],
         total=total,
         page=page,
         page_size=page_size,
@@ -925,7 +1128,11 @@ async def get_platform_user_detail(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
         )
-    return _map_user_to_platform_item(user)
+    apps_by_user = await _load_user_club_applications_map(db, [user])
+    return _map_user_to_platform_item(
+        user,
+        club_applications=apps_by_user.get(user.id, []),
+    )
 
 
 @router.patch(
