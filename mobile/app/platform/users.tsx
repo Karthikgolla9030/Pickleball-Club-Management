@@ -73,7 +73,7 @@ import {
 import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 
-type StatusFilter = 'all' | 'active' | 'inactive' | 'pending_approval';
+type StatusFilter = 'all' | 'active' | 'inactive' | 'pending_approval' | 'rejected';
 type ApplicationStatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
 type RoleFilter =
   | 'all'
@@ -107,6 +107,9 @@ function parseStatusParam(raw?: string | string[]): StatusFilter {
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
   if (clean === 'pending' || clean === 'pending_approval') {
     return 'pending_approval';
+  }
+  if (clean === 'rejected') {
+    return 'rejected';
   }
   if (clean === 'active' || clean === 'inactive' || clean === 'all') {
     return clean;
@@ -442,8 +445,21 @@ export default function PlatformUsersScreen() {
     scrollTabIntoView(statusFilter);
   }, [statusFilter, scrollTabIntoView]);
 
+  // Stale-response & request-cancellation guards
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   const fetchUsers = useCallback(
     async (isRefresh = false, pageToLoad = 1) => {
+      const seq = ++requestSeqRef.current;
+      if (pageToLoad === 1 && abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      const controller = new AbortController();
+      if (pageToLoad === 1) {
+        abortControllerRef.current = controller;
+      }
+
       if (pageToLoad > 1) {
         setIsLoadingMore(true);
       } else if (isRefresh) {
@@ -468,7 +484,10 @@ export default function PlatformUsersScreen() {
           applicationStatus:
             applicationStatusFilter !== 'all' ? applicationStatusFilter : undefined,
           search: searchQuery.trim() || undefined,
+          signal: controller.signal,
         });
+
+        if (seq !== requestSeqRef.current) return;
 
         const items = res.items || [];
         setCurrentPage(pageToLoad);
@@ -489,16 +508,25 @@ export default function PlatformUsersScreen() {
           });
         }
       } catch (err: any) {
+        if (seq !== requestSeqRef.current || err?.name === 'AbortError') return;
         const msg = err?.response?.data?.detail || err?.message || 'Failed to fetch platform users';
         setError(msg);
       } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
-        setIsLoadingMore(false);
+        if (seq === requestSeqRef.current) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+          setIsLoadingMore(false);
+        }
       }
     },
     [statusFilter, roleFilter, applicationStatusFilter, verificationFilter, searchQuery]
   );
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const didMountRef = useRef(false);
   useEffect(() => {
@@ -848,6 +876,64 @@ export default function PlatformUsersScreen() {
                   </AppText>
                 </View>
               </TouchableOpacity>
+
+              {/* Rejected Applicants (shown whenever rejected applicants exist or selected) */}
+              {(platformMetrics.rejectedApplicants > 0 || statusFilter === 'rejected') && (
+                <TouchableOpacity
+                  style={[
+                    styles.filterTab,
+                    statusFilter === 'rejected'
+                      ? styles.filterTabActive
+                      : styles.filterTabInactive,
+                  ]}
+                  onLayout={(e) => {
+                    tabLayoutsRef.current.rejected = {
+                      x: e.nativeEvent.layout.x,
+                      width: e.nativeEvent.layout.width,
+                    };
+                    if (statusFilter === 'rejected') {
+                      scrollTabIntoView('rejected');
+                    }
+                  }}
+                  onPress={() => {
+                    applyStatusFilter('rejected');
+                    setApplicationStatusFilter('all');
+                  }}
+                  activeOpacity={0.7}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: statusFilter === 'rejected' }}
+                >
+                  <AppText
+                    style={[
+                      styles.filterTabText,
+                      statusFilter === 'rejected'
+                        ? styles.filterTabTextActive
+                        : styles.filterTabTextInactive,
+                    ]}
+                  >
+                    Rejected
+                  </AppText>
+                  <View
+                    style={[
+                      styles.filterTabBadge,
+                      statusFilter === 'rejected'
+                        ? styles.filterTabBadgeActive
+                        : styles.filterTabBadgeInactive,
+                    ]}
+                  >
+                    <AppText
+                      style={[
+                        styles.filterTabBadgeText,
+                        statusFilter === 'rejected'
+                          ? styles.filterTabBadgeTextActive
+                          : styles.filterTabBadgeTextInactive,
+                      ]}
+                    >
+                      {platformMetrics.rejectedApplicants}
+                    </AppText>
+                  </View>
+                </TouchableOpacity>
+              )}
             </ScrollView>
 
             {/* 4. Search Field & Filter Button */}
@@ -1429,6 +1515,22 @@ export default function PlatformUsersScreen() {
                     Pending Approval
                   </AppText>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    statusFilter === 'rejected' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => applyStatusFilter('rejected')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      statusFilter === 'rejected' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    Rejected Applicants
+                  </AppText>
+                </TouchableOpacity>
               </View>
 
               {/* Club Application Status Filter */}
@@ -1447,8 +1549,11 @@ export default function PlatformUsersScreen() {
                   const isSelected =
                     opt.key === 'pending'
                       ? applicationStatusFilter === 'pending' || statusFilter === 'pending_approval'
-                      : applicationStatusFilter === opt.key &&
-                        (opt.key !== 'all' || statusFilter !== 'pending_approval');
+                      : opt.key === 'rejected'
+                        ? applicationStatusFilter === 'rejected' || statusFilter === 'rejected'
+                        : applicationStatusFilter === opt.key &&
+                          (opt.key !== 'all' ||
+                            (statusFilter !== 'pending_approval' && statusFilter !== 'rejected'));
                   return (
                     <TouchableOpacity
                       key={opt.key}
@@ -1460,8 +1565,11 @@ export default function PlatformUsersScreen() {
                         if (opt.key === 'pending') {
                           applyStatusFilter('pending_approval');
                           setApplicationStatusFilter('all');
+                        } else if (opt.key === 'rejected') {
+                          applyStatusFilter('rejected');
+                          setApplicationStatusFilter('all');
                         } else {
-                          if (statusFilter === 'pending_approval') {
+                          if (statusFilter === 'pending_approval' || statusFilter === 'rejected') {
                             applyStatusFilter('all');
                           }
                           setApplicationStatusFilter(opt.key);

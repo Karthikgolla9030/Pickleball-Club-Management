@@ -11,9 +11,25 @@ const PLATFORM_SYNC_EVENT_PREFIXES = [
   'support.',
 ];
 
+const _localListeners = new Set<() => void>();
+
 /**
- * Subscribe Platform Admin screens to live WebSocket events so Overview,
- * Users, Clubs, and Applications refresh automatically across portals.
+ * Immediately notify all mounted Platform Admin screens (Overview, Users, Clubs, Applications)
+ * after a local mutation so counts and filtered lists update without waiting for manual refresh.
+ */
+export function notifyPlatformDataChanged() {
+  _localListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Ignore individual subscriber errors
+    }
+  });
+}
+
+/**
+ * Subscribe Platform Admin screens to live WebSocket events and local platform mutations
+ * so Overview, Users, Clubs, and Applications refresh automatically across portals.
  */
 export function usePlatformRealtimeSync(onSync: () => void, enabled: boolean = true) {
   const { subscribe } = useWebSocket();
@@ -22,6 +38,9 @@ export function usePlatformRealtimeSync(onSync: () => void, enabled: boolean = t
 
   useEffect(() => {
     if (!enabled) return;
+
+    const localListener = () => onSyncRef.current();
+    _localListeners.add(localListener);
 
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = subscribe('*', (event) => {
@@ -38,6 +57,7 @@ export function usePlatformRealtimeSync(onSync: () => void, enabled: boolean = t
     });
 
     return () => {
+      _localListeners.delete(localListener);
       if (timer) clearTimeout(timer);
       unsubscribe();
     };

@@ -367,12 +367,37 @@ def _pending_approval_sql_condition(owner_emails: set[str]):
     )
 
 
-def _not_pending_approval_sql_condition(owner_emails: set[str]):
+def _rejected_applicant_sql_condition(owner_emails: set[str]):
     """
-    Exact SQL complement of _pending_approval_sql_condition with explicit NULL handling
-    so users with zero ClubApplication rows are never dropped by three-valued SQL logic.
+    Mutually exclusive Rejected Club Applicant classification:
+    non-admin, non-staff users with no player club memberships whose latest
+    ClubApplication has status == REJECTED.
     """
-    from sqlalchemy import exists, or_, select
+    from sqlalchemy import and_, exists, not_, select
+    from app.models.club_membership import ClubMembership
+    from app.models.club_player_membership import ClubPlayerMembership
+
+    is_admin_cond = _platform_admin_sql_condition(owner_emails)
+    has_staff_cond = exists(select(ClubMembership.id).where(ClubMembership.user_id == User.id))
+    has_player_membership_cond = exists(
+        select(ClubPlayerMembership.id).where(ClubPlayerMembership.user_id == User.id)
+    )
+    latest_app_status = _latest_user_application_status_expr()
+    return and_(
+        not_(is_admin_cond),
+        not_(has_staff_cond),
+        not_(has_player_membership_cond),
+        latest_app_status.is_not(None),
+        latest_app_status == ClubApplicationStatus.REJECTED,
+    )
+
+
+def _approved_or_non_applicant_sql_condition(owner_emails: set[str]):
+    """
+    Exact SQL complement of (_pending_approval_sql_condition OR _rejected_applicant_sql_condition)
+    with explicit NULL handling so users with zero ClubApplication rows are never dropped.
+    """
+    from sqlalchemy import and_, exists, or_, select
     from app.models.club_membership import ClubMembership
     from app.models.club_player_membership import ClubPlayerMembership
 
@@ -387,7 +412,10 @@ def _not_pending_approval_sql_condition(owner_emails: set[str]):
         has_staff_cond,
         has_player_membership_cond,
         latest_app_status.is_(None),
-        latest_app_status != ClubApplicationStatus.PENDING,
+        and_(
+            latest_app_status != ClubApplicationStatus.PENDING,
+            latest_app_status != ClubApplicationStatus.REJECTED,
+        ),
     )
 
 
@@ -410,7 +438,9 @@ async def _compute_platform_user_summary(
     in_scope = User.id.in_(select(scope_ids_subq.c.id))
 
     pending_cond = _pending_approval_sql_condition(owner_emails)
-    not_pending_cond = _not_pending_approval_sql_condition(owner_emails)
+    rejected_cond = _rejected_applicant_sql_condition(owner_emails)
+    eligible_active_inactive_cond = _approved_or_non_applicant_sql_condition(owner_emails)
+
     pending_club_applicants = (
         await db.scalar(
             select(func.count(func.distinct(User.id))).where(
@@ -420,16 +450,25 @@ async def _compute_platform_user_summary(
         )
         or 0
     )
+    rejected_club_applicants = (
+        await db.scalar(
+            select(func.count(func.distinct(User.id))).where(
+                in_scope,
+                rejected_cond,
+            )
+        )
+        or 0
+    )
 
     user_res = await db.execute(
         select(User.is_active, func.count(func.distinct(User.id)))
-        .where(in_scope, not_pending_cond)
+        .where(in_scope, eligible_active_inactive_cond)
         .group_by(User.is_active)
     )
     user_counts = dict(user_res.all())
     active_users = user_counts.get(True, 0)
     inactive_users = user_counts.get(False, 0)
-    total_users = active_users + inactive_users + pending_club_applicants
+    total_users = active_users + inactive_users + pending_club_applicants + rejected_club_applicants
 
     platform_admins = (
         await db.scalar(
@@ -455,18 +494,6 @@ async def _compute_platform_user_summary(
             select(func.count(func.distinct(User.id))).where(
                 in_scope,
                 is_applicant_cond,
-            )
-        )
-        or 0
-    )
-    latest_app_status = _latest_user_application_status_expr()
-    rejected_club_applicants = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                not_(is_admin_cond),
-                not_(has_staff_cond),
-                latest_app_status == ClubApplicationStatus.REJECTED,
             )
         )
         or 0
@@ -966,18 +993,18 @@ def _map_user_to_platform_item(
 
     apps_list = list(club_applications or [])
     latest_app = apps_list[0] if apps_list else None
-    is_pending_approval = (
+    is_unapproved_applicant = (
         not is_platform_admin
         and len(staff_list) == 0
         and len(player_list) == 0
         and latest_app is not None
-        and latest_app.status == "pending"
     )
-    account_category = (
-        "pending_approval"
-        if is_pending_approval
-        else ("active" if u.is_active else "inactive")
-    )
+    if is_unapproved_applicant and latest_app.status == "pending":
+        account_category = "pending_approval"
+    elif is_unapproved_applicant and latest_app.status == "rejected":
+        account_category = "rejected"
+    else:
+        account_category = "active" if u.is_active else "inactive"
 
     return PlatformUserItem(
         id=u.id,
@@ -1025,7 +1052,7 @@ async def list_platform_users(
     ),
     category: str | None = Query(
         default=None,
-        description="Mutually exclusive Users directory category: all, active, inactive, or pending_approval",
+        description="Mutually exclusive Users directory category: all, active, inactive, pending_approval, or rejected",
     ),
     current_platform_owner: User = Depends(get_current_platform_owner),
     db: AsyncSession = Depends(get_db),
@@ -1120,17 +1147,20 @@ async def list_platform_users(
     )
 
     pending_cond = _pending_approval_sql_condition(owner_emails)
-    not_pending_cond = _not_pending_approval_sql_condition(owner_emails)
+    rejected_cond = _rejected_applicant_sql_condition(owner_emails)
+    eligible_active_inactive_cond = _approved_or_non_applicant_sql_condition(owner_emails)
     base_query = scope_query
     clean_category = category.strip().lower() if category and category.strip() else None
     if clean_category == "pending_approval":
         base_query = base_query.where(pending_cond)
+    elif clean_category == "rejected":
+        base_query = base_query.where(rejected_cond)
     elif clean_category == "active":
-        base_query = base_query.where(not_pending_cond, User.is_active.is_(True))
+        base_query = base_query.where(eligible_active_inactive_cond, User.is_active.is_(True))
     elif clean_category == "inactive":
-        base_query = base_query.where(not_pending_cond, User.is_active.is_(False))
+        base_query = base_query.where(eligible_active_inactive_cond, User.is_active.is_(False))
     elif is_active is not None:
-        base_query = base_query.where(not_pending_cond, User.is_active == is_active)
+        base_query = base_query.where(eligible_active_inactive_cond, User.is_active == is_active)
 
     count_query = select(func.count()).select_from(base_query.subquery())
     total_result = await db.execute(count_query)

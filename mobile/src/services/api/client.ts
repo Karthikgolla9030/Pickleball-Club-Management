@@ -372,8 +372,8 @@ async function request<T>(
 // ─── Public HTTP Methods ──────────────────────────────────────────────────────
 
 export const apiClient = {
-  get<T>(url: string, requireAuth = true): Promise<T> {
-    return request<T>(url, { method: 'GET' }, requireAuth);
+  get<T>(url: string, requireAuth = true, signal?: AbortSignal): Promise<T> {
+    return request<T>(url, { method: 'GET', signal }, requireAuth);
   },
 
   post<T>(url: string, body: unknown, requireAuth = true): Promise<T> {

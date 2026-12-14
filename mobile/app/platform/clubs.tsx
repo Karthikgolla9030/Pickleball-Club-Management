@@ -77,7 +77,8 @@ import {
   PlatformClubsSummary,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
-import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
+import { useQueryClient } from '@tanstack/react-query';
+import { notifyPlatformDataChanged, usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 import { resolveMediaUrl } from '@/utils';
 
@@ -159,6 +160,7 @@ function formatOperatingHours(opening?: string | null, closing?: string | null):
 
 export default function PlatformClubsScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
@@ -238,6 +240,9 @@ export default function PlatformClubsScreen() {
       );
       setStatusTarget(null);
       setStatusReason('');
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      notifyPlatformDataChanged();
+      fetchClubs(true);
     } catch (err: any) {
       const msg =
         err?.response?.data?.detail ||

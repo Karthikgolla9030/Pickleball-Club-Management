@@ -979,13 +979,17 @@ async def test_platform_admin_overview_clubs_users_applications_audit(
     ov = (await async_client.get("/api/v1/platform/overview", headers=admin_headers)).json()
     assert ov["applications"] == {"pending": 1, "approved": 0, "rejected": 1, "total": 2}
     # Users: 1 platform_admin + 3 staff (owner_a, owner_b, mgr_a) + 2 applicants (1 pending, 1 rejected) + 4 players (3 active, 1 dormant) = 10
-    # Mutually exclusive invariant: Total (10) = Active (8) + Inactive (1) + Pending Approval (1)
+    # Mutually exclusive invariant: Total (10) = Active (7) + Inactive (1) + Pending Approval (1) + Rejected (1)
     assert ov["users"]["total"] == 10
-    assert ov["users"]["active"] == 8
+    assert ov["users"]["active"] == 7
     assert ov["users"]["inactive"] == 1
     assert ov["users"]["pending_club_applicants"] == 1
+    assert ov["users"]["rejected_club_applicants"] == 1
     assert (
-        ov["users"]["active"] + ov["users"]["inactive"] + ov["users"]["pending_club_applicants"]
+        ov["users"]["active"]
+        + ov["users"]["inactive"]
+        + ov["users"]["pending_club_applicants"]
+        + ov["users"]["rejected_club_applicants"]
         == ov["users"]["total"]
     )
     assert ov["users"]["registered_players"] == 4
@@ -1030,14 +1034,15 @@ async def test_platform_admin_overview_clubs_users_applications_audit(
     assert active_players_only["summary"]["active"] == 3
     assert active_players_only["summary"]["inactive"] == 1
 
-    # Removing role filter restores global totals (10 total, 8 active, 1 inactive, 1 pending approval)
+    # Removing role filter restores global totals (10 total, 7 active, 1 inactive, 1 pending approval, 1 rejected)
     all_users_page1 = (await async_client.get("/api/v1/platform/users?page=1&page_size=4", headers=admin_headers)).json()
     assert len(all_users_page1["items"]) == 4
     assert all_users_page1["total"] == 10
     assert all_users_page1["summary"]["total"] == 10
-    assert all_users_page1["summary"]["active"] == 8
+    assert all_users_page1["summary"]["active"] == 7
     assert all_users_page1["summary"]["inactive"] == 1
     assert all_users_page1["summary"]["pending_club_applicants"] == 1
+    assert all_users_page1["summary"]["rejected_club_applicants"] == 1
     assert all_users_page1["summary"]["filtered_role"] is None
 
     owner_item = next(

@@ -289,8 +289,11 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     pub_after = (await async_client.get("/api/v1/clubs/public")).json()
     assert "Twilight Courts" not in {c["name"] for c in pub_after["items"]}
 
-    # Doe retains login account (is_active=True) while Users clearly reflects rejected application status
+    # Doe retains login account (is_active=True) while Users classifies him exclusively in Rejected (not Active, not Pending Approval)
     users_after_reject = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
+    assert users_after_reject["summary"]["total"] == 5
+    assert users_after_reject["summary"]["active"] == 4
+    assert users_after_reject["summary"]["inactive"] == 0
     assert users_after_reject["summary"]["pending_club_applicants"] == 0
     assert users_after_reject["summary"]["rejected_club_applicants"] == 1
 
@@ -298,6 +301,7 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
         u for u in users_after_reject["items"] if u["email"] == "doe.applicant@example.com"
     )
     assert doe_after["is_active"] is True
+    assert doe_after["account_category"] == "rejected"
     assert doe_after["platform_role"] == "club_applicant"
     assert doe_after["club_memberships"] == []
     assert doe_after["latest_club_application_status"] == "rejected"
@@ -306,7 +310,7 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
 
     rejected_only = (
         await async_client.get(
-            "/api/v1/platform/users?application_status=rejected",
+            "/api/v1/platform/users?category=rejected",
             headers=admin_headers,
         )
     ).json()
@@ -318,7 +322,7 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     assert overview["clubs"]["total"] == 2
     assert overview["clubs"]["active"] == 2
     assert overview["users"]["total"] == 5
-    assert overview["users"]["active"] == 5
+    assert overview["users"]["active"] == 4
     assert overview["users"]["inactive"] == 0
     assert overview["users"]["club_staff"] == 2
     assert overview["users"]["club_applicants"] == 1
@@ -336,9 +340,10 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     assert deact_res.status_code == 200
     after_deact = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
     assert after_deact["summary"]["total"] == 5
-    assert after_deact["summary"]["active"] == 4
+    assert after_deact["summary"]["active"] == 3
     assert after_deact["summary"]["inactive"] == 1
     assert after_deact["summary"]["pending_club_applicants"] == 0
+    assert after_deact["summary"]["rejected_club_applicants"] == 1
 
     inact_tab = (
         await async_client.get("/api/v1/platform/users?category=inactive", headers=admin_headers)
@@ -353,8 +358,9 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     )
     assert react_res.status_code == 200
     after_react = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
-    assert after_react["summary"]["active"] == 5
+    assert after_react["summary"]["active"] == 4
     assert after_react["summary"]["inactive"] == 0
+    assert after_react["summary"]["rejected_club_applicants"] == 1
 
     # ── 6. Existing approved club and unrelated player continue working normally ──
     owner_clubs = (
@@ -507,3 +513,89 @@ async def test_users_directory_mutually_exclusive_counts_search_and_pagination(
     assert search_pending["summary"]["total"] == 1
     assert search_pending["summary"]["active"] == 0
     assert search_pending["summary"]["pending_club_applicants"] == 1
+
+
+@pytest.mark.asyncio
+async def test_edge_cases_deactivated_pending_applicant_and_reapplication(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """
+    Edge cases:
+    - Pending applicant with is_active=False stays exclusively in Pending Approval (never Active or Inactive).
+    - User with prior REJECTED application who submits a new PENDING application transitions cleanly to Pending Approval.
+    """
+    admin, _, _ = await _seed_platform_admin_and_existing_club(db_session)
+    admin_headers = make_auth_header(admin.id)
+
+    disabled_pending_user = User(
+        email="disabled.pending@example.com",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Disabled Pending Applicant",
+        is_active=False,
+        is_verified=False,
+        is_registered_account=True,
+        registration_source="club_application",
+    )
+    reapplicant = User(
+        email="reapplicant@example.com",
+        hashed_password=hash_password("Pass123!"),
+        full_name="Reapplicant",
+        is_active=True,
+        is_verified=False,
+        is_registered_account=True,
+        registration_source="club_application",
+    )
+    db_session.add_all([disabled_pending_user, reapplicant])
+    await db_session.flush()
+
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    db_session.add_all([
+        ClubApplication(
+            reference_number="APP-DIS00001",
+            applicant_name="Disabled Pending Applicant",
+            applicant_email="disabled.pending@example.com",
+            user_id=disabled_pending_user.id,
+            club_name="Disabled Pending Club",
+            slug="disabled-pending-club",
+            status=ClubApplicationStatus.PENDING,
+            created_at=now,
+        ),
+        ClubApplication(
+            reference_number="APP-REAPP001",
+            applicant_name="Reapplicant",
+            applicant_email="reapplicant@example.com",
+            user_id=reapplicant.id,
+            club_name="Old Rejected Club",
+            slug="old-rejected-club",
+            status=ClubApplicationStatus.REJECTED,
+            created_at=now - timedelta(days=2),
+        ),
+        ClubApplication(
+            reference_number="APP-REAPP002",
+            applicant_name="Reapplicant",
+            applicant_email="reapplicant@example.com",
+            user_id=reapplicant.id,
+            club_name="New Pending Club",
+            slug="new-pending-club",
+            status=ClubApplicationStatus.PENDING,
+            created_at=now,
+        ),
+    ])
+    await db_session.commit()
+
+    # Summary: Total=4 (admin + existing_owner active = 2; inactive = 0; pending_approval = 2; rejected = 0)
+    res = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
+    assert res["summary"]["total"] == 4
+    assert res["summary"]["active"] == 2
+    assert res["summary"]["inactive"] == 0
+    assert res["summary"]["pending_club_applicants"] == 2
+    assert res["summary"]["rejected_club_applicants"] == 0
+
+    inact = (await async_client.get("/api/v1/platform/users?category=inactive", headers=admin_headers)).json()
+    assert inact["items"] == []
+
+    pend = (await async_client.get("/api/v1/platform/users?category=pending_approval", headers=admin_headers)).json()
+    assert {u["email"] for u in pend["items"]} == {"disabled.pending@example.com", "reapplicant@example.com"}

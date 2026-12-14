@@ -61,7 +61,8 @@ import {
   ClubApplicationResponse,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
-import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
+import { useQueryClient } from '@tanstack/react-query';
+import { notifyPlatformDataChanged, usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Colors, Radius, Spacing } from '@/theme';
 
 type FilterTab = 'pending' | 'approved' | 'rejected' | 'all';
@@ -79,6 +80,7 @@ function parseFilterTab(rawTab?: string | string[]): FilterTab {
 
 export default function PlatformApplicationsScreen() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { tab } = useLocalSearchParams<{ tab?: string | string[] }>();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -207,6 +209,8 @@ export default function PlatformApplicationsScreen() {
           'Application Approved',
           `Club "${updated.club_name}" is now active and ${updated.applicant_name} has been granted the Club Owner role.`
         );
+        queryClient.invalidateQueries({ queryKey: ['platform'] });
+        notifyPlatformDataChanged();
         fetchApplications(true);
       } catch (err: any) {
         const msg = err?.response?.data?.detail || err?.message || 'Failed to approve application';
@@ -259,6 +263,8 @@ export default function PlatformApplicationsScreen() {
         'Application Rejected',
         `Application for "${updated.club_name}" has been marked as rejected.`
       );
+      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      notifyPlatformDataChanged();
       fetchApplications(true);
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.message || 'Failed to reject application';

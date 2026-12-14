@@ -191,7 +191,7 @@ export interface PlatformUserItem {
   full_name: string | null;
   is_active: boolean;
   account_status?: 'active' | 'inactive' | string;
-  account_category?: 'active' | 'inactive' | 'pending_approval' | string;
+  account_category?: 'active' | 'inactive' | 'pending_approval' | 'rejected' | string;
   is_verified: boolean;
   is_platform_admin?: boolean;
   platform_role?: string;
@@ -508,7 +508,8 @@ export const platformApplicationsApi = {
     clubId?: string;
     role?: string;
     applicationStatus?: string;
-    category?: 'all' | 'active' | 'inactive' | 'pending_approval';
+    category?: 'all' | 'active' | 'inactive' | 'pending_approval' | 'rejected';
+    signal?: AbortSignal;
   }): Promise<PlatformUsersListResponse> => {
     const query = new URLSearchParams();
     if (params?.page) query.append('page', String(params.page));
@@ -520,7 +521,11 @@ export const platformApplicationsApi = {
     if (params?.role) query.append('role', params.role);
     if (params?.applicationStatus) query.append('application_status', params.applicationStatus);
     if (params?.category && params.category !== 'all') query.append('category', params.category);
-    return apiClient.get<PlatformUsersListResponse>(`/api/v1/platform/users?${query.toString()}`);
+    return apiClient.get<PlatformUsersListResponse>(
+      `/api/v1/platform/users?${query.toString()}`,
+      true,
+      params?.signal
+    );
   },
 
   /** Retrieve full user profile with all cross-club memberships */
