@@ -357,9 +357,20 @@ export default function PlatformUsersScreen() {
     useState<ApplicationStatusFilter>('all');
   const [verificationFilter, setVerificationFilter] = useState<VerificationFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedSearch(trimmed), 220);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Overall platform counts for telemetry cards
   const [platformMetrics, setPlatformMetrics] = useState({
@@ -445,12 +456,34 @@ export default function PlatformUsersScreen() {
     scrollTabIntoView(statusFilter);
   }, [statusFilter, scrollTabIntoView]);
 
-  // Stale-response & request-cancellation guards
+  // Stale-response, request-cancellation & per-tab cache guards
   const requestSeqRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const tabCacheRef = useRef<
+    Map<
+      string,
+      {
+        items: PlatformUserItem[];
+        total: number;
+        metrics: {
+          total: number;
+          active: number;
+          inactive: number;
+          registeredPlayers: number;
+          staff: number;
+          admins: number;
+          applicants: number;
+          pendingApplicants: number;
+          rejectedApplicants: number;
+        };
+      }
+    >
+  >(new Map());
+
+  const currentFilterKey = `${statusFilter}|${roleFilter}|${applicationStatusFilter}|${verificationFilter}|${debouncedSearch}`;
 
   const fetchUsers = useCallback(
-    async (isRefresh = false, pageToLoad = 1) => {
+    async (isRefresh = false, pageToLoad = 1, silent = false) => {
       const seq = ++requestSeqRef.current;
       if (pageToLoad === 1 && abortControllerRef.current) {
         abortControllerRef.current.abort();
@@ -460,12 +493,31 @@ export default function PlatformUsersScreen() {
         abortControllerRef.current = controller;
       }
 
+      if (isRefresh && pageToLoad === 1) {
+        tabCacheRef.current.clear();
+      }
+
+      const cached =
+        !isRefresh && !silent && pageToLoad === 1
+          ? tabCacheRef.current.get(currentFilterKey)
+          : undefined;
+
       if (pageToLoad > 1) {
         setIsLoadingMore(true);
-      } else if (isRefresh) {
-        setIsRefreshing(true);
-      } else {
-        setIsLoading(true);
+      } else if (cached) {
+        // Instant 0ms tab render from cache while revalidating silently against backend
+        setAllUsers(cached.items);
+        setTotalCount(cached.total);
+        setPlatformMetrics(cached.metrics);
+        setCurrentPage(1);
+        setIsLoading(false);
+      } else if (!silent) {
+        if (isRefresh) {
+          setIsRefreshing(true);
+        } else {
+          setAllUsers([]);
+          setIsLoading(true);
+        }
       }
       setError(null);
 
@@ -483,19 +535,20 @@ export default function PlatformUsersScreen() {
           role: roleFilter !== 'all' ? roleFilter : undefined,
           applicationStatus:
             applicationStatusFilter !== 'all' ? applicationStatusFilter : undefined,
-          search: searchQuery.trim() || undefined,
+          search: debouncedSearch || undefined,
           signal: controller.signal,
         });
 
         if (seq !== requestSeqRef.current) return;
 
         const items = res.items || [];
+        const resolvedTotal = res.total ?? items.length;
         setCurrentPage(pageToLoad);
         setAllUsers((prev) => (pageToLoad > 1 ? [...prev, ...items] : items));
-        setTotalCount(res.total ?? items.length);
+        setTotalCount(resolvedTotal);
 
         if (res.summary) {
-          setPlatformMetrics({
+          const nextMetrics = {
             total: res.summary.total,
             active: res.summary.active,
             inactive: res.summary.inactive,
@@ -505,7 +558,15 @@ export default function PlatformUsersScreen() {
             applicants: res.summary.club_applicants,
             pendingApplicants: res.summary.pending_club_applicants ?? 0,
             rejectedApplicants: res.summary.rejected_club_applicants ?? 0,
-          });
+          };
+          setPlatformMetrics(nextMetrics);
+          if (pageToLoad === 1) {
+            tabCacheRef.current.set(currentFilterKey, {
+              items,
+              total: resolvedTotal,
+              metrics: nextMetrics,
+            });
+          }
         }
       } catch (err: any) {
         if (seq !== requestSeqRef.current || err?.name === 'AbortError') return;
@@ -519,7 +580,14 @@ export default function PlatformUsersScreen() {
         }
       }
     },
-    [statusFilter, roleFilter, applicationStatusFilter, verificationFilter, searchQuery]
+    [
+      currentFilterKey,
+      statusFilter,
+      roleFilter,
+      applicationStatusFilter,
+      verificationFilter,
+      debouncedSearch,
+    ]
   );
 
   useEffect(() => {
@@ -528,20 +596,28 @@ export default function PlatformUsersScreen() {
     };
   }, []);
 
-  const didMountRef = useRef(false);
   useEffect(() => {
-    didMountRef.current = true;
     fetchUsers(false, 1);
   }, [fetchUsers]);
 
+  const wasBlurredRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      if (!didMountRef.current) return;
-      fetchUsers(true, 1);
+      if (wasBlurredRef.current) {
+        wasBlurredRef.current = false;
+        tabCacheRef.current.clear();
+        fetchUsers(false, 1, true);
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
     }, [fetchUsers])
   );
 
-  usePlatformRealtimeSync(() => fetchUsers(true, 1), true);
+  usePlatformRealtimeSync(() => {
+    tabCacheRef.current.clear();
+    fetchUsers(false, 1, true);
+  }, true);
 
   const filteredUsers = allUsers;
 

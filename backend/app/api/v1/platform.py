@@ -424,7 +424,7 @@ async def _compute_platform_user_summary(
     base_scope_query=None,
     filtered_role: str | None = None,
 ) -> PlatformUsersSummary:
-    from sqlalchemy import and_, func, not_, select
+    from sqlalchemy import and_, case, func, not_, select
 
     owner_emails = _get_platform_owner_emails()
     is_admin_cond, has_staff_cond, is_applicant_cond, is_player_cond = _player_sql_conditions(
@@ -441,81 +441,41 @@ async def _compute_platform_user_summary(
     rejected_cond = _rejected_applicant_sql_condition(owner_emails)
     eligible_active_inactive_cond = _approved_or_non_applicant_sql_condition(owner_emails)
 
-    pending_club_applicants = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                pending_cond,
-            )
-        )
-        or 0
-    )
-    rejected_club_applicants = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                rejected_cond,
-            )
-        )
-        or 0
-    )
+    # Single round-trip aggregate query for all mutually exclusive counts and role totals
+    summary_stmt = select(
+        func.count(func.distinct(case((pending_cond, User.id)))).label("pending_club_applicants"),
+        func.count(func.distinct(case((rejected_cond, User.id)))).label("rejected_club_applicants"),
+        func.count(
+            func.distinct(case((and_(eligible_active_inactive_cond, User.is_active.is_(True)), User.id)))
+        ).label("active"),
+        func.count(
+            func.distinct(case((and_(eligible_active_inactive_cond, User.is_active.is_(False)), User.id)))
+        ).label("inactive"),
+        func.count(func.distinct(case((is_admin_cond, User.id)))).label("platform_admins"),
+        func.count(func.distinct(case((and_(not_(is_admin_cond), has_staff_cond), User.id)))).label(
+            "club_staff"
+        ),
+        func.count(func.distinct(case((is_applicant_cond, User.id)))).label("club_applicants"),
+        func.count(func.distinct(case((is_player_cond, User.id)))).label("registered_players"),
+    ).where(in_scope)
 
-    user_res = await db.execute(
-        select(User.is_active, func.count(func.distinct(User.id)))
-        .where(in_scope, eligible_active_inactive_cond)
-        .group_by(User.is_active)
-    )
-    user_counts = dict(user_res.all())
-    active_users = user_counts.get(True, 0)
-    inactive_users = user_counts.get(False, 0)
-    total_users = active_users + inactive_users + pending_club_applicants + rejected_club_applicants
-
-    platform_admins = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                is_admin_cond,
-            )
-        )
-        or 0
-    )
-    club_staff = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                not_(is_admin_cond),
-                has_staff_cond,
-            )
-        )
-        or 0
-    )
-    club_applicants = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                is_applicant_cond,
-            )
-        )
-        or 0
-    )
-    registered_players = (
-        await db.scalar(
-            select(func.count(func.distinct(User.id))).where(
-                in_scope,
-                is_player_cond,
-            )
-        )
-        or 0
+    row = (await db.execute(summary_stmt)).one()
+    pending_club_applicants = int(row.pending_club_applicants or 0)
+    rejected_club_applicants = int(row.rejected_club_applicants or 0)
+    active_users = int(row.active or 0)
+    inactive_users = int(row.inactive or 0)
+    total_users = (
+        active_users + inactive_users + pending_club_applicants + rejected_club_applicants
     )
 
     return PlatformUsersSummary(
         total=total_users,
         active=active_users,
         inactive=inactive_users,
-        registered_players=registered_players,
-        club_staff=club_staff,
-        platform_admins=platform_admins,
-        club_applicants=club_applicants,
+        registered_players=int(row.registered_players or 0),
+        club_staff=int(row.club_staff or 0),
+        platform_admins=int(row.platform_admins or 0),
+        club_applicants=int(row.club_applicants or 0),
         pending_club_applicants=pending_club_applicants,
         rejected_club_applicants=rejected_club_applicants,
         filtered_role=filtered_role,
@@ -1153,18 +1113,21 @@ async def list_platform_users(
     clean_category = category.strip().lower() if category and category.strip() else None
     if clean_category == "pending_approval":
         base_query = base_query.where(pending_cond)
+        total = user_summary.pending_club_applicants
     elif clean_category == "rejected":
         base_query = base_query.where(rejected_cond)
+        total = user_summary.rejected_club_applicants
     elif clean_category == "active":
         base_query = base_query.where(eligible_active_inactive_cond, User.is_active.is_(True))
+        total = user_summary.active
     elif clean_category == "inactive":
         base_query = base_query.where(eligible_active_inactive_cond, User.is_active.is_(False))
+        total = user_summary.inactive
     elif is_active is not None:
         base_query = base_query.where(eligible_active_inactive_cond, User.is_active == is_active)
-
-    count_query = select(func.count()).select_from(base_query.subquery())
-    total_result = await db.execute(count_query)
-    total = total_result.scalar_one()
+        total = user_summary.active if is_active else user_summary.inactive
+    else:
+        total = user_summary.total
 
     paginated_query = (
         base_query

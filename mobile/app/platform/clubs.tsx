@@ -275,16 +275,20 @@ export default function PlatformClubsScreen() {
     }
   }, []);
 
-  const didMountRef = useRef(false);
   useEffect(() => {
-    didMountRef.current = true;
     fetchClubs();
   }, [fetchClubs]);
 
+  const wasBlurredRef = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      if (!didMountRef.current) return;
-      fetchClubs(true);
+      if (wasBlurredRef.current) {
+        wasBlurredRef.current = false;
+        fetchClubs(true);
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
     }, [fetchClubs])
   );
 
