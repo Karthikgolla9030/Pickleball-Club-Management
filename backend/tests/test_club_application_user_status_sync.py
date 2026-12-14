@@ -150,20 +150,54 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     pub_names_before = {c["name"] for c in pub_before["items"]}
     assert pub_names_before == {existing_club.name}
 
-    # ── 3. Platform Admin -> Users exposes pending status clearly while preserving login account status ──
+    # ── 3. Platform Admin -> Users exposes mutually exclusive counts & categories ──
+    # Total = 5 (3 approved/active: admin, existing_owner, player; 0 inactive; 2 pending: jane, doe)
     users_res = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
-    assert users_res["summary"]["total"] == 5  # admin, existing_owner, player, jane, doe
-    assert users_res["summary"]["active"] == 5
+    assert users_res["summary"]["total"] == 5
+    assert users_res["summary"]["active"] == 3
     assert users_res["summary"]["inactive"] == 0
     assert users_res["summary"]["club_applicants"] == 2
     assert users_res["summary"]["pending_club_applicants"] == 2
     assert users_res["summary"]["rejected_club_applicants"] == 0
     assert users_res["summary"]["club_staff"] == 1
     assert users_res["summary"]["registered_players"] == 1
+    assert (
+        users_res["summary"]["active"]
+        + users_res["summary"]["inactive"]
+        + users_res["summary"]["pending_club_applicants"]
+        == users_res["summary"]["total"]
+    )
+
+    # Pending applicants NEVER appear in Active or Inactive categories
+    active_tab = (
+        await async_client.get("/api/v1/platform/users?category=active", headers=admin_headers)
+    ).json()
+    assert active_tab["total"] == 3
+    assert {u["email"] for u in active_tab["items"]} == {
+        admin.email,
+        existing_owner.email,
+        "regular.player@example.com",
+    }
+    inactive_tab = (
+        await async_client.get("/api/v1/platform/users?category=inactive", headers=admin_headers)
+    ).json()
+    assert inactive_tab["total"] == 0
+    assert inactive_tab["items"] == []
+
+    pending_tab = (
+        await async_client.get("/api/v1/platform/users?category=pending_approval", headers=admin_headers)
+    ).json()
+    assert pending_tab["total"] == 2
+    assert {u["email"] for u in pending_tab["items"]} == {
+        "jane.applicant@example.com",
+        "doe.applicant@example.com",
+    }
+    assert all(u["account_category"] == "pending_approval" for u in pending_tab["items"])
 
     jane_user = next(u for u in users_res["items"] if u["email"] == "jane.applicant@example.com")
     assert jane_user["is_active"] is True
     assert jane_user["account_status"] == "active"
+    assert jane_user["account_category"] == "pending_approval"
     assert jane_user["platform_role"] == "club_applicant"
     assert jane_user["platform_role_label"] == "Club Applicant"
     assert jane_user["club_memberships"] == []
@@ -202,11 +236,21 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     assert approved_data["status"] == "approved"
     assert approved_data["club_id"] is not None
 
-    # Jane is now Club Owner with an active approved club
+    # Jane is now Club Owner with an active approved club: removed from Pending Approval, added to Active, Total unchanged
     users_after_approve = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
+    assert users_after_approve["summary"]["total"] == 5
+    assert users_after_approve["summary"]["active"] == 4
+    assert users_after_approve["summary"]["inactive"] == 0
     assert users_after_approve["summary"]["club_staff"] == 2
     assert users_after_approve["summary"]["club_applicants"] == 1
     assert users_after_approve["summary"]["pending_club_applicants"] == 1
+
+    # Duplicate approval must be rejected
+    dup_approve = await async_client.post(
+        f"/api/v1/platform/club-applications/{jane_app['id']}/approve",
+        headers=admin_headers,
+    )
+    assert dup_approve.status_code == 400
 
     jane_after = next(
         u for u in users_after_approve["items"] if u["email"] == "jane.applicant@example.com"
@@ -275,11 +319,42 @@ async def test_club_applicant_approval_and_rejection_lifecycle_in_platform_users
     assert overview["clubs"]["active"] == 2
     assert overview["users"]["total"] == 5
     assert overview["users"]["active"] == 5
+    assert overview["users"]["inactive"] == 0
     assert overview["users"]["club_staff"] == 2
     assert overview["users"]["club_applicants"] == 1
     assert overview["users"]["pending_club_applicants"] == 0
     assert overview["users"]["rejected_club_applicants"] == 1
     assert overview["users"]["registered_players"] == 1
+
+    # Deactivating an approved user moves them from Active -> Inactive without changing Total
+    jane_id = jane_after["id"]
+    deact_res = await async_client.patch(
+        f"/api/v1/platform/users/{jane_id}/status",
+        json={"is_active": False, "reason": "Temporary compliance check"},
+        headers=admin_headers,
+    )
+    assert deact_res.status_code == 200
+    after_deact = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
+    assert after_deact["summary"]["total"] == 5
+    assert after_deact["summary"]["active"] == 4
+    assert after_deact["summary"]["inactive"] == 1
+    assert after_deact["summary"]["pending_club_applicants"] == 0
+
+    inact_tab = (
+        await async_client.get("/api/v1/platform/users?category=inactive", headers=admin_headers)
+    ).json()
+    assert {u["email"] for u in inact_tab["items"]} == {"jane.applicant@example.com"}
+
+    # Reactivating restores Active count
+    react_res = await async_client.patch(
+        f"/api/v1/platform/users/{jane_id}/status",
+        json={"is_active": True, "reason": "Compliance check completed"},
+        headers=admin_headers,
+    )
+    assert react_res.status_code == 200
+    after_react = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
+    assert after_react["summary"]["active"] == 5
+    assert after_react["summary"]["inactive"] == 0
 
     # ── 6. Existing approved club and unrelated player continue working normally ──
     owner_clubs = (
@@ -340,3 +415,95 @@ async def test_clubs_section_never_treats_unapproved_club_record_as_active(
 
     pub_rogue = await async_client.get(f"/api/v1/clubs/{rogue_club.id}/public")
     assert pub_rogue.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_users_directory_mutually_exclusive_counts_search_and_pagination(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+):
+    """
+    Verify exact invariant Total Accounts (6) = Active (2) + Inactive (0) + Pending Approval (4),
+    plus search within selected category and pagination preserving category without losing summary totals.
+    """
+    admin, existing_club, existing_owner = await _seed_platform_admin_and_existing_club(db_session)
+    admin_headers = make_auth_header(admin.id)
+
+    for idx in range(1, 5):
+        res = await async_client.post(
+            "/api/v1/club-applications",
+            json={
+                "applicant_name": f"Applicant {idx}",
+                "applicant_email": f"club{idx}@example.com",
+                "applicant_phone": f"+1415555090{idx}",
+                "applicant_password": "ClubPassword123!",
+                "club_name": f"Club {idx}",
+                "slug": f"club-{idx}",
+            },
+        )
+        assert res.status_code == 201, res.text
+
+    # Global summary: Total=6, Active=2 (admin + existing_owner), Inactive=0, Pending Approval=4
+    all_res = (await async_client.get("/api/v1/platform/users", headers=admin_headers)).json()
+    assert all_res["summary"]["total"] == 6
+    assert all_res["summary"]["active"] == 2
+    assert all_res["summary"]["inactive"] == 0
+    assert all_res["summary"]["pending_club_applicants"] == 4
+    assert (
+        all_res["summary"]["active"]
+        + all_res["summary"]["inactive"]
+        + all_res["summary"]["pending_club_applicants"]
+        == all_res["summary"]["total"]
+    )
+
+    # Active tab returns only the 2 approved active accounts
+    active_res = (
+        await async_client.get("/api/v1/platform/users?category=active", headers=admin_headers)
+    ).json()
+    assert active_res["total"] == 2
+    assert {u["email"] for u in active_res["items"]} == {admin.email, existing_owner.email}
+
+    # Pending Approval paginated (page_size=2 across 4 pending items): preserves category & full summary
+    p1 = (
+        await async_client.get(
+            "/api/v1/platform/users?category=pending_approval&page=1&page_size=2",
+            headers=admin_headers,
+        )
+    ).json()
+    p2 = (
+        await async_client.get(
+            "/api/v1/platform/users?category=pending_approval&page=2&page_size=2",
+            headers=admin_headers,
+        )
+    ).json()
+    assert len(p1["items"]) == 2
+    assert len(p2["items"]) == 2
+    assert p1["total"] == 4
+    assert p1["summary"]["total"] == 6
+    assert p1["summary"]["active"] == 2
+    assert p1["summary"]["pending_club_applicants"] == 4
+    p_emails = {u["email"] for u in p1["items"]} | {u["email"] for u in p2["items"]}
+    assert p_emails == {"club1@example.com", "club2@example.com", "club3@example.com", "club4@example.com"}
+
+    # Search within selected category: searching "club" in Active returns 0 (no pending leakage),
+    # while searching "club" in Pending Approval returns all 4.
+    search_active = (
+        await async_client.get(
+            "/api/v1/platform/users?category=active&search=club4",
+            headers=admin_headers,
+        )
+    ).json()
+    assert search_active["total"] == 0
+    assert search_active["items"] == []
+
+    search_pending = (
+        await async_client.get(
+            "/api/v1/platform/users?category=pending_approval&search=club4",
+            headers=admin_headers,
+        )
+    ).json()
+    assert search_pending["total"] == 1
+    assert [u["email"] for u in search_pending["items"]] == ["club4@example.com"]
+    assert search_pending["summary"]["total"] == 1
+    assert search_pending["summary"]["active"] == 0
+    assert search_pending["summary"]["pending_club_applicants"] == 1

@@ -42,6 +42,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Eye,
   MoreVertical,
@@ -72,7 +73,7 @@ import {
 import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 
-type StatusFilter = 'all' | 'active' | 'inactive';
+type StatusFilter = 'all' | 'active' | 'inactive' | 'pending_approval';
 type ApplicationStatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
 type RoleFilter =
   | 'all'
@@ -104,6 +105,9 @@ function parseRoleParam(raw?: string | string[]): RoleFilter {
 function parseStatusParam(raw?: string | string[]): StatusFilter {
   const val = Array.isArray(raw) ? raw[0] : raw;
   const clean = typeof val === 'string' ? val.trim().toLowerCase() : '';
+  if (clean === 'pending' || clean === 'pending_approval') {
+    return 'pending_approval';
+  }
   if (clean === 'active' || clean === 'inactive' || clean === 'all') {
     return clean;
   }
@@ -160,8 +164,8 @@ function getRoleSummaryLabels(role: RoleFilter): {
         title: 'Club Applicants',
         subtitle: 'Facility registration applicant accounts',
         totalLabel: 'Total Applicant Accounts',
-        activeLabel: 'Enabled Login Accounts',
-        inactiveLabel: 'Disabled Login Accounts',
+        activeLabel: 'Active Accounts',
+        inactiveLabel: 'Inactive Accounts',
         chipLabel: 'Club Applicants',
       };
     default:
@@ -421,6 +425,23 @@ export default function PlatformUsersScreen() {
   // Advanced filter bottom modal
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
 
+  // Horizontal category tabs auto-scroll refs
+  const tabsScrollRef = useRef<ScrollView | null>(null);
+  const tabsScrollWidthRef = useRef<number>(0);
+  const tabLayoutsRef = useRef<Partial<Record<StatusFilter, { x: number; width: number }>>>({});
+
+  const scrollTabIntoView = useCallback((tabKey: StatusFilter) => {
+    const layout = tabLayoutsRef.current[tabKey];
+    const viewportWidth = tabsScrollWidthRef.current;
+    if (!layout || !tabsScrollRef.current || !viewportWidth) return;
+    const targetX = Math.max(0, layout.x - Math.max(0, (viewportWidth - layout.width) / 2));
+    tabsScrollRef.current.scrollTo({ x: targetX, animated: true });
+  }, []);
+
+  useEffect(() => {
+    scrollTabIntoView(statusFilter);
+  }, [statusFilter, scrollTabIntoView]);
+
   const fetchUsers = useCallback(
     async (isRefresh = false, pageToLoad = 1) => {
       if (pageToLoad > 1) {
@@ -436,12 +457,7 @@ export default function PlatformUsersScreen() {
         const res = await platformApplicationsApi.listUsers({
           page: pageToLoad,
           pageSize: 50,
-          isActive:
-            statusFilter === 'active'
-              ? true
-              : statusFilter === 'inactive'
-                ? false
-                : undefined,
+          category: statusFilter,
           isVerified:
             verificationFilter === 'verified'
               ? true
@@ -470,28 +486,6 @@ export default function PlatformUsersScreen() {
             applicants: res.summary.club_applicants,
             pendingApplicants: res.summary.pending_club_applicants ?? 0,
             rejectedApplicants: res.summary.rejected_club_applicants ?? 0,
-          });
-        } else {
-          const total = res.total ?? items.length;
-          const active = items.filter((u) => u.is_active).length;
-          setPlatformMetrics({
-            total,
-            active,
-            inactive: Math.max(0, total - active),
-            registeredPlayers: items.filter((u) => u.platform_role === 'player').length,
-            staff: items.filter((u) => (u.club_memberships?.length || 0) > 0).length,
-            admins: items.filter((u) => u.is_platform_admin).length,
-            applicants: items.filter((u) => u.platform_role === 'club_applicant').length,
-            pendingApplicants: items.filter(
-              (u) =>
-                (u.club_memberships?.length || 0) === 0 &&
-                getEffectiveApplicationStatus(u) === 'pending'
-            ).length,
-            rejectedApplicants: items.filter(
-              (u) =>
-                (u.club_memberships?.length || 0) === 0 &&
-                getEffectiveApplicationStatus(u) === 'rejected'
-            ).length,
           });
         }
       } catch (err: any) {
@@ -570,7 +564,7 @@ export default function PlatformUsersScreen() {
               </AppText>
             </View>
 
-            {/* 2. Account Summary Cards (Total = Active + Inactive for current role scope) */}
+            {/* 2. Account Summary Cards (Mutually exclusive: Total = Active + Inactive + Pending Approval) */}
             <View style={styles.summaryCardsRow}>
               {/* Total */}
               <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
@@ -600,8 +594,8 @@ export default function PlatformUsersScreen() {
 
               {/* Inactive */}
               <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
-                <View style={[styles.summaryIconBox, { backgroundColor: '#FEF3C7' }]}>
-                  <ShieldAlert size={19} color="#D97706" strokeWidth={2.2} />
+                <View style={[styles.summaryIconBox, { backgroundColor: '#FEE2E2' }]}>
+                  <ShieldAlert size={19} color="#DC2626" strokeWidth={2.2} />
                 </View>
                 <View style={styles.summaryTextBox}>
                   <AppText style={styles.summaryLabel}>
@@ -610,37 +604,60 @@ export default function PlatformUsersScreen() {
                   <AppText style={styles.summaryValue}>{platformMetrics.inactive}</AppText>
                 </View>
               </View>
+
+              {/* Pending Approval */}
+              <View style={[styles.summaryCard, width < 640 && styles.summaryCardCompact]}>
+                <View style={[styles.summaryIconBox, { backgroundColor: '#FEF3C7' }]}>
+                  <Clock size={19} color="#D97706" strokeWidth={2.2} />
+                </View>
+                <View style={styles.summaryTextBox}>
+                  <AppText style={styles.summaryLabel}>
+                    Pending Approval
+                  </AppText>
+                  <AppText style={styles.summaryValue}>{platformMetrics.pendingApplicants}</AppText>
+                </View>
+              </View>
             </View>
 
-            {/* 3. Filter Tabs (Horizontally scrollable if screen is narrow) */}
+            {/* 3. Filter Tabs (Horizontally scrollable & auto-scrolls selected tab into view) */}
             <ScrollView
+              ref={tabsScrollRef}
               horizontal
               showsHorizontalScrollIndicator={false}
               style={styles.tabsScroll}
               contentContainerStyle={styles.filterTabsRow}
+              onLayout={(e) => {
+                tabsScrollWidthRef.current = e.nativeEvent.layout.width;
+                scrollTabIntoView(statusFilter);
+              }}
             >
               {/* All Accounts */}
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  statusFilter === 'all' && applicationStatusFilter === 'all'
-                    ? styles.filterTabActive
-                    : styles.filterTabInactive,
+                  statusFilter === 'all' ? styles.filterTabActive : styles.filterTabInactive,
                 ]}
+                onLayout={(e) => {
+                  tabLayoutsRef.current.all = {
+                    x: e.nativeEvent.layout.x,
+                    width: e.nativeEvent.layout.width,
+                  };
+                  if (statusFilter === 'all') scrollTabIntoView('all');
+                }}
                 onPress={() => {
                   applyStatusFilter('all');
-                  setApplicationStatusFilter('all');
+                  if (applicationStatusFilter === 'pending') {
+                    setApplicationStatusFilter('all');
+                  }
                 }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{
-                  selected: statusFilter === 'all' && applicationStatusFilter === 'all',
-                }}
+                accessibilityState={{ selected: statusFilter === 'all' }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    statusFilter === 'all' && applicationStatusFilter === 'all'
+                    statusFilter === 'all'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -650,7 +667,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    statusFilter === 'all' && applicationStatusFilter === 'all'
+                    statusFilter === 'all'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -658,7 +675,7 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      statusFilter === 'all' && applicationStatusFilter === 'all'
+                      statusFilter === 'all'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
@@ -668,28 +685,33 @@ export default function PlatformUsersScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Active (Login Enabled) */}
+              {/* Active */}
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  statusFilter === 'active' && applicationStatusFilter === 'all'
-                    ? styles.filterTabActive
-                    : styles.filterTabInactive,
+                  statusFilter === 'active' ? styles.filterTabActive : styles.filterTabInactive,
                 ]}
+                onLayout={(e) => {
+                  tabLayoutsRef.current.active = {
+                    x: e.nativeEvent.layout.x,
+                    width: e.nativeEvent.layout.width,
+                  };
+                  if (statusFilter === 'active') scrollTabIntoView('active');
+                }}
                 onPress={() => {
                   applyStatusFilter('active');
-                  setApplicationStatusFilter('all');
+                  if (applicationStatusFilter === 'pending') {
+                    setApplicationStatusFilter('all');
+                  }
                 }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{
-                  selected: statusFilter === 'active' && applicationStatusFilter === 'all',
-                }}
+                accessibilityState={{ selected: statusFilter === 'active' }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    statusFilter === 'active' && applicationStatusFilter === 'all'
+                    statusFilter === 'active'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -699,7 +721,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    statusFilter === 'active' && applicationStatusFilter === 'all'
+                    statusFilter === 'active'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -707,7 +729,7 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      statusFilter === 'active' && applicationStatusFilter === 'all'
+                      statusFilter === 'active'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
@@ -717,28 +739,33 @@ export default function PlatformUsersScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Inactive (Login Disabled) */}
+              {/* Inactive */}
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  statusFilter === 'inactive' && applicationStatusFilter === 'all'
-                    ? styles.filterTabActive
-                    : styles.filterTabInactive,
+                  statusFilter === 'inactive' ? styles.filterTabActive : styles.filterTabInactive,
                 ]}
+                onLayout={(e) => {
+                  tabLayoutsRef.current.inactive = {
+                    x: e.nativeEvent.layout.x,
+                    width: e.nativeEvent.layout.width,
+                  };
+                  if (statusFilter === 'inactive') scrollTabIntoView('inactive');
+                }}
                 onPress={() => {
                   applyStatusFilter('inactive');
-                  setApplicationStatusFilter('all');
+                  if (applicationStatusFilter === 'pending') {
+                    setApplicationStatusFilter('all');
+                  }
                 }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{
-                  selected: statusFilter === 'inactive' && applicationStatusFilter === 'all',
-                }}
+                accessibilityState={{ selected: statusFilter === 'inactive' }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    statusFilter === 'inactive' && applicationStatusFilter === 'all'
+                    statusFilter === 'inactive'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -748,7 +775,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    statusFilter === 'inactive' && applicationStatusFilter === 'all'
+                    statusFilter === 'inactive'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -756,7 +783,7 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      statusFilter === 'inactive' && applicationStatusFilter === 'all'
+                      statusFilter === 'inactive'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
@@ -766,28 +793,35 @@ export default function PlatformUsersScreen() {
                 </View>
               </TouchableOpacity>
 
-              {/* Pending Approval Applicants */}
+              {/* Pending Approval */}
               <TouchableOpacity
                 style={[
                   styles.filterTab,
-                  applicationStatusFilter === 'pending' && statusFilter === 'all'
+                  statusFilter === 'pending_approval'
                     ? styles.filterTabActive
                     : styles.filterTabInactive,
                 ]}
+                onLayout={(e) => {
+                  tabLayoutsRef.current.pending_approval = {
+                    x: e.nativeEvent.layout.x,
+                    width: e.nativeEvent.layout.width,
+                  };
+                  if (statusFilter === 'pending_approval') {
+                    scrollTabIntoView('pending_approval');
+                  }
+                }}
                 onPress={() => {
-                  applyStatusFilter('all');
-                  setApplicationStatusFilter((prev) => (prev === 'pending' ? 'all' : 'pending'));
+                  applyStatusFilter('pending_approval');
+                  setApplicationStatusFilter('all');
                 }}
                 activeOpacity={0.7}
                 accessibilityRole="tab"
-                accessibilityState={{
-                  selected: applicationStatusFilter === 'pending' && statusFilter === 'all',
-                }}
+                accessibilityState={{ selected: statusFilter === 'pending_approval' }}
               >
                 <AppText
                   style={[
                     styles.filterTabText,
-                    applicationStatusFilter === 'pending' && statusFilter === 'all'
+                    statusFilter === 'pending_approval'
                       ? styles.filterTabTextActive
                       : styles.filterTabTextInactive,
                   ]}
@@ -797,7 +831,7 @@ export default function PlatformUsersScreen() {
                 <View
                   style={[
                     styles.filterTabBadge,
-                    applicationStatusFilter === 'pending' && statusFilter === 'all'
+                    statusFilter === 'pending_approval'
                       ? styles.filterTabBadgeActive
                       : styles.filterTabBadgeInactive,
                   ]}
@@ -805,7 +839,7 @@ export default function PlatformUsersScreen() {
                   <AppText
                     style={[
                       styles.filterTabBadgeText,
-                      applicationStatusFilter === 'pending' && statusFilter === 'all'
+                      statusFilter === 'pending_approval'
                         ? styles.filterTabBadgeTextActive
                         : styles.filterTabBadgeTextInactive,
                     ]}
@@ -1328,7 +1362,7 @@ export default function PlatformUsersScreen() {
 
               {/* Status Filter */}
               <AppText style={[styles.filterGroupTitle, { marginTop: 14 }]}>
-                Login Account Status
+                Account Category
               </AppText>
               <View style={styles.filterPillGroup}>
                 <TouchableOpacity
@@ -1344,7 +1378,7 @@ export default function PlatformUsersScreen() {
                       statusFilter === 'all' && styles.modalFilterPillTextActive,
                     ]}
                   >
-                    All Statuses
+                    All Accounts
                   </AppText>
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -1379,6 +1413,22 @@ export default function PlatformUsersScreen() {
                     Inactive Only
                   </AppText>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.modalFilterPill,
+                    statusFilter === 'pending_approval' && styles.modalFilterPillActive,
+                  ]}
+                  onPress={() => applyStatusFilter('pending_approval')}
+                >
+                  <AppText
+                    style={[
+                      styles.modalFilterPillText,
+                      statusFilter === 'pending_approval' && styles.modalFilterPillTextActive,
+                    ]}
+                  >
+                    Pending Approval
+                  </AppText>
+                </TouchableOpacity>
               </View>
 
               {/* Club Application Status Filter */}
@@ -1393,25 +1443,42 @@ export default function PlatformUsersScreen() {
                     { key: 'approved', label: 'Approved' },
                     { key: 'rejected', label: 'Rejected' },
                   ] as const
-                ).map((opt) => (
-                  <TouchableOpacity
-                    key={opt.key}
-                    style={[
-                      styles.modalFilterPill,
-                      applicationStatusFilter === opt.key && styles.modalFilterPillActive,
-                    ]}
-                    onPress={() => setApplicationStatusFilter(opt.key)}
-                  >
-                    <AppText
+                ).map((opt) => {
+                  const isSelected =
+                    opt.key === 'pending'
+                      ? applicationStatusFilter === 'pending' || statusFilter === 'pending_approval'
+                      : applicationStatusFilter === opt.key &&
+                        (opt.key !== 'all' || statusFilter !== 'pending_approval');
+                  return (
+                    <TouchableOpacity
+                      key={opt.key}
                       style={[
-                        styles.modalFilterPillText,
-                        applicationStatusFilter === opt.key && styles.modalFilterPillTextActive,
+                        styles.modalFilterPill,
+                        isSelected && styles.modalFilterPillActive,
                       ]}
+                      onPress={() => {
+                        if (opt.key === 'pending') {
+                          applyStatusFilter('pending_approval');
+                          setApplicationStatusFilter('all');
+                        } else {
+                          if (statusFilter === 'pending_approval') {
+                            applyStatusFilter('all');
+                          }
+                          setApplicationStatusFilter(opt.key);
+                        }
+                      }}
                     >
-                      {opt.label}
-                    </AppText>
-                  </TouchableOpacity>
-                ))}
+                      <AppText
+                        style={[
+                          styles.modalFilterPillText,
+                          isSelected && styles.modalFilterPillTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
 
               {/* Verification Filter */}
@@ -1828,7 +1895,7 @@ const styles = StyleSheet.create({
   },
   summaryCard: {
     flexGrow: 1,
-    flexBasis: '30%',
+    flexBasis: '22%',
     minWidth: 140,
     flexDirection: 'row',
     alignItems: 'center',

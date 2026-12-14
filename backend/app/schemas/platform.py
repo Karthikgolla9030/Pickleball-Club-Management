@@ -89,6 +89,7 @@ class PlatformUserItem(BaseModel):
     full_name: str | None = None
     is_active: bool
     account_status: str = "active"
+    account_category: str = "active"
     is_verified: bool
     is_platform_admin: bool = False
     platform_role: str = "player"
