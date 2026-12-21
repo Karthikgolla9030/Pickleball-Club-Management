@@ -24,6 +24,7 @@ import {
 import { useRouter } from 'expo-router';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Edit2,
   Eye,
@@ -46,6 +47,7 @@ import {
 } from '@/services/api';
 
 import {
+  FormattedLegalText,
   LegalEmptyState,
   LegalFilterToolbar,
   LegalPageHeader,
@@ -57,21 +59,38 @@ type HelpSubTab = 'faqs' | 'articles' | 'categories';
 type AudienceFilter = 'all' | 'player' | 'club';
 type StatusFilter = 'all' | 'published' | 'draft';
 
-export function HelpAndFaqsManager() {
+export interface HelpAndFaqsManagerProps {
+  refreshTrigger?: number;
+  onRefreshingChange?: (refreshing: boolean) => void;
+}
+
+export function HelpAndFaqsManager({
+  refreshTrigger = 0,
+  onRefreshingChange,
+}: HelpAndFaqsManagerProps = {}) {
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const isNarrow = width < 480;
+  const isDesktopOrTablet = width >= 768;
 
   const [activeTab, setActiveTab] = useState<HelpSubTab>('faqs');
   const [audienceFilter, setAudienceFilter] = useState<AudienceFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
+  // Filter Modal State
+  const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+  const [draftAudience, setDraftAudience] = useState<AudienceFilter>('all');
+  const [draftStatus, setDraftStatus] = useState<StatusFilter>('all');
+
   // Data states
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    onRefreshingChange?.(isRefreshing);
+  }, [isRefreshing, onRefreshingChange]);
 
   const [categories, setCategories] = useState<HelpCategoryItem[]>([]);
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
@@ -124,6 +143,37 @@ export function HelpAndFaqsManager() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (refreshTrigger > 0) {
+      loadData(true);
+    }
+  }, [refreshTrigger, loadData]);
+
+  const activeFilterCount =
+    (audienceFilter !== 'all' ? 1 : 0) +
+    (activeTab !== 'categories' && statusFilter !== 'all' ? 1 : 0);
+
+  const openFilterModal = () => {
+    setDraftAudience(audienceFilter);
+    setDraftStatus(statusFilter);
+    setIsFilterModalOpen(true);
+  };
+
+  const applyFilters = () => {
+    setAudienceFilter(draftAudience);
+    setStatusFilter(draftStatus);
+    setIsFilterModalOpen(false);
+  };
+
+  const clearFilters = () => {
+    setAudienceFilter('all');
+    setStatusFilter('all');
+    setSearchQuery('');
+    setDraftAudience('all');
+    setDraftStatus('all');
+    setIsFilterModalOpen(false);
+  };
 
   // Filtered FAQs
   const filteredFaqs = useMemo(() => {
@@ -464,10 +514,10 @@ export function HelpAndFaqsManager() {
       contentContainerStyle={styles.contentContainer}
       showsVerticalScrollIndicator={false}
     >
-      {/* ─── Compact Action Header ────────────────────────────────────── */}
+      {/* ─── Compact Action Header (Zero Redundant Counts) ────────────── */}
       <LegalPageHeader
         title="Help & FAQs"
-        subtitle={`${faqs.length} FAQs · ${articles.length} Articles`}
+        subtitle="Portal help guides & knowledge base"
         icon={HelpCircle}
         onBack={() => router.push('/platform/settings' as any)}
         primaryAction={{
@@ -548,18 +598,58 @@ export function HelpAndFaqsManager() {
         </View>
       </View>
 
-      {/* ─── Standardized Content Toolbar ───────────────────────────────── */}
+      {/* ─── Search + Filter Button Toolbar ────────────────────────────── */}
       <LegalFilterToolbar
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder={`Search ${activeTab}...`}
-        audienceFilter={audienceFilter}
-        onAudienceChange={setAudienceFilter}
-        statusFilter={activeTab !== 'categories' ? statusFilter : undefined}
-        onStatusChange={activeTab !== 'categories' ? setStatusFilter : undefined}
-        onRefresh={() => loadData(true)}
-        isRefreshing={isRefreshing}
+        onOpenFilters={openFilterModal}
+        activeFilterCount={activeFilterCount}
       />
+
+      {/* Active Filter Chips (Only visible when filtered) */}
+      {(activeFilterCount > 0 || searchQuery.trim().length > 0) && (
+        <View style={styles.activeFiltersWrap}>
+          <View style={styles.activeFilterPillsRow}>
+            {audienceFilter !== 'all' && (
+              <TouchableOpacity
+                style={styles.activeFilterPill}
+                onPress={() => setAudienceFilter('all')}
+              >
+                <AppText style={styles.activeFilterPillText}>
+                  Audience: {audienceFilter === 'player' ? 'Players' : 'Clubs'}
+                </AppText>
+                <X size={12} color="#15803D" />
+              </TouchableOpacity>
+            )}
+            {activeTab !== 'categories' && statusFilter !== 'all' && (
+              <TouchableOpacity
+                style={styles.activeFilterPill}
+                onPress={() => setStatusFilter('all')}
+              >
+                <AppText style={styles.activeFilterPillText}>
+                  Status: {statusFilter === 'published' ? 'Published' : 'Draft'}
+                </AppText>
+                <X size={12} color="#15803D" />
+              </TouchableOpacity>
+            )}
+            {searchQuery.trim().length > 0 && (
+              <TouchableOpacity
+                style={styles.activeFilterPill}
+                onPress={() => setSearchQuery('')}
+              >
+                <AppText style={styles.activeFilterPillText} numberOfLines={1}>
+                  &quot;{searchQuery.trim()}&quot;
+                </AppText>
+                <X size={12} color="#15803D" />
+              </TouchableOpacity>
+            )}
+          </View>
+          <TouchableOpacity onPress={clearFilters} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+            <AppText style={styles.clearFiltersText}>Clear</AppText>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* ─── Main Content Area ──────────────────────────────────────────── */}
       {isLoading ? (
@@ -617,6 +707,7 @@ export function HelpAndFaqsManager() {
                       icon: Trash2,
                       onPress: () => handleDeleteFaq(faq.id, faq.question),
                       variant: 'danger',
+                      iconOnly: true,
                     },
                   ]}
                 />
@@ -648,7 +739,6 @@ export function HelpAndFaqsManager() {
                 categoryName={art.category_name}
                 audience={art.target_audience}
                 excerpt={art.content.replace(/[#*`_]/g, '')}
-                metaInfo={art.slug ? `/help/articles/${art.slug}` : undefined}
                 actions={[
                   {
                     label: 'Preview',
@@ -670,6 +760,7 @@ export function HelpAndFaqsManager() {
                     icon: Trash2,
                     onPress: () => handleDeleteArticle(art.id, art.title),
                     variant: 'danger',
+                    iconOnly: true,
                   },
                 ]}
               />
@@ -697,7 +788,7 @@ export function HelpAndFaqsManager() {
                   title={cat.name}
                   audience={cat.target_audience}
                   excerpt={cat.description || undefined}
-                  metaInfo={`${faqsCount} FAQs • ${articlesCount} Articles • Order: ${cat.display_order ?? 0}`}
+                  metaInfo={`${faqsCount} FAQs · ${articlesCount} Articles`}
                   actions={[
                     {
                       label: 'Edit',
@@ -712,6 +803,7 @@ export function HelpAndFaqsManager() {
                       icon: Trash2,
                       onPress: () => handleDeleteCategory(cat.id, cat.name),
                       variant: 'danger',
+                      iconOnly: true,
                     },
                   ]}
                 />
@@ -1003,9 +1095,7 @@ export function HelpAndFaqsManager() {
                   <AppText style={styles.previewTitle}>
                     {editingArticle?.title || 'Untitled Article'}
                   </AppText>
-                  <AppText style={styles.previewContent}>
-                    {editingArticle?.content || 'No content written yet.'}
-                  </AppText>
+                  <FormattedLegalText content={editingArticle?.content} />
                 </View>
               )}
 
@@ -1174,6 +1264,119 @@ export function HelpAndFaqsManager() {
             </View>
           </View>
         </View>
+      </Modal>
+
+      {/* ─── MODAL: FILTER HELP CONTENT ───────────────────────────────────── */}
+      <Modal
+        visible={isFilterModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsFilterModalOpen(false)}
+      >
+        <TouchableOpacity
+          style={[styles.filterBackdrop, isDesktopOrTablet && styles.filterBackdropCentered]}
+          activeOpacity={1}
+          onPress={() => setIsFilterModalOpen(false)}
+        >
+          <View
+            style={[styles.filterSheet, isDesktopOrTablet && styles.filterModalDesktop]}
+            onStartShouldSetResponder={() => true}
+          >
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleCol}>
+                <AppText style={styles.modalTitle}>Filter Help Content</AppText>
+                <AppText style={styles.modalSubtitle}>
+                  Narrow results by target audience or status
+                </AppText>
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsFilterModalOpen(false)}
+                style={styles.modalCloseBtn}
+                accessibilityLabel="Close filter modal"
+              >
+                <X size={18} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.filterModalBody}>
+              <View style={styles.formField}>
+                <AppText style={styles.fieldLabel}>Target Audience</AppText>
+                <View style={styles.filterOptionList}>
+                  {([
+                    { value: 'all', label: 'All Audiences' },
+                    { value: 'player', label: 'Players Only' },
+                    { value: 'club', label: 'Clubs Only' },
+                  ] as const).map((opt) => {
+                    const selected = draftAudience === opt.value;
+                    return (
+                      <TouchableOpacity
+                        key={opt.value}
+                        style={[styles.filterOptionRow, selected && styles.filterOptionRowSelected]}
+                        onPress={() => setDraftAudience(opt.value)}
+                        activeOpacity={0.75}
+                      >
+                        <AppText
+                          style={[
+                            styles.filterOptionLabel,
+                            selected && styles.filterOptionLabelSelected,
+                          ]}
+                        >
+                          {opt.label}
+                        </AppText>
+                        {selected && <Check size={16} color="#15803D" strokeWidth={2.4} />}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {activeTab !== 'categories' && (
+                <View style={styles.formField}>
+                  <AppText style={styles.fieldLabel}>Publish Status</AppText>
+                  <View style={styles.filterOptionList}>
+                    {([
+                      { value: 'all', label: 'All Statuses' },
+                      { value: 'published', label: 'Published' },
+                      { value: 'draft', label: 'Draft' },
+                    ] as const).map((opt) => {
+                      const selected = draftStatus === opt.value;
+                      return (
+                        <TouchableOpacity
+                          key={opt.value}
+                          style={[
+                            styles.filterOptionRow,
+                            selected && styles.filterOptionRowSelected,
+                          ]}
+                          onPress={() => setDraftStatus(opt.value)}
+                          activeOpacity={0.75}
+                        >
+                          <AppText
+                            style={[
+                              styles.filterOptionLabel,
+                              selected && styles.filterOptionLabelSelected,
+                            ]}
+                          >
+                            {opt.label}
+                          </AppText>
+                          {selected && <Check size={16} color="#15803D" strokeWidth={2.4} />}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+            </View>
+
+            <View style={styles.modalActionsRow}>
+              <TouchableOpacity style={styles.modalCancelBtn} onPress={clearFilters}>
+                <AppText style={styles.modalCancelText}>Reset</AppText>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.modalSubmitBtn} onPress={applyFilters}>
+                <AppText style={styles.modalSubmitText}>Apply Filters</AppText>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </TouchableOpacity>
       </Modal>
     </ScrollView>
   );
@@ -1498,5 +1701,92 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+
+  // ─── Active Filter Chips & Filter Modal ───────────────────────────────────
+  activeFiltersWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 12,
+  },
+  activeFilterPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    flex: 1,
+  },
+  activeFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#E8F6EC',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  activeFilterPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#15803D',
+  },
+  clearFiltersText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  filterBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.5)',
+    justifyContent: 'flex-end',
+  },
+  filterBackdropCentered: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  filterSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    width: '100%',
+  },
+  filterModalDesktop: {
+    maxWidth: 440,
+    borderRadius: 16,
+  },
+  filterModalBody: {
+    padding: 16,
+    paddingBottom: 6,
+  },
+  filterOptionList: {
+    gap: 6,
+  },
+  filterOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  filterOptionRowSelected: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#86EFAC',
+  },
+  filterOptionLabel: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: '#334155',
+  },
+  filterOptionLabelSelected: {
+    fontWeight: '700',
+    color: '#15803D',
   },
 });

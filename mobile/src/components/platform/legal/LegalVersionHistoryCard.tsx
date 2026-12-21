@@ -62,23 +62,23 @@ export function LegalVersionHistoryCard({
                     <View style={styles.datesRow}>
                       <AppText style={styles.dateText}>
                         {ver.effective_date
-                          ? `Effective ${new Date(ver.effective_date).toLocaleDateString('en-US', {
+                          ? new Date(ver.effective_date).toLocaleDateString('en-US', {
                               month: 'short',
                               day: 'numeric',
                               year: 'numeric',
-                            })}`
-                          : `Created ${new Date(ver.created_at).toLocaleDateString('en-US', {
+                            })
+                          : new Date(ver.created_at).toLocaleDateString('en-US', {
                               month: 'short',
                               day: 'numeric',
                               year: 'numeric',
-                            })}`}
+                            })}
                       </AppText>
                       {ver.requires_renewed_acceptance && (
                         <AppText style={styles.renewedTag}>· Re-acceptance</AppText>
                       )}
                     </View>
 
-                    {ver.change_summary ? (
+                    {(isDraft || versions.length > 1) && ver.change_summary ? (
                       <AppText style={styles.summaryText} numberOfLines={2}>
                         {ver.change_summary}
                       </AppText>
@@ -193,16 +193,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   versionChip: {
-    backgroundColor: '#F1F5F9',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+    paddingHorizontal: 2,
+    paddingVertical: 2,
     flexShrink: 0,
   },
   versionChipText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: '#0F2E28',
   },
@@ -222,9 +218,9 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   dateText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#0F2E28',
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#64748B',
   },
   renewedTag: {
     fontSize: 11.5,

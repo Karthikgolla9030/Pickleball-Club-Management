@@ -27,19 +27,15 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
-  Calendar,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   ChevronUp,
-  Clock,
   Eye,
   FileText,
-  Filter,
   Plus,
   RefreshCw,
-  Search,
   Send,
+  SlidersHorizontal,
   X,
 } from 'lucide-react-native';
 
@@ -133,6 +129,117 @@ export function LegalPageHeader({
   );
 }
 
+// ─── 1B. FORMATTED MARKDOWN TEXT RENDERER ────────────────────────────────────
+
+function renderInlineSpans(line: string): React.ReactNode {
+  const parts: React.ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = regex.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(line.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <AppText key={`b-${keyIdx++}`} style={styles.mdInlineBold}>
+          {token.slice(2, -2)}
+        </AppText>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      parts.push(
+        <AppText key={`i-${keyIdx++}`} style={styles.mdInlineItalic}>
+          {token.slice(1, -1)}
+        </AppText>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <AppText key={`c-${keyIdx++}`} style={styles.mdInlineCode}>
+          {token.slice(1, -1)}
+        </AppText>
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < line.length) {
+    parts.push(line.slice(lastIndex));
+  }
+  return parts.length > 0 ? parts : line;
+}
+
+export function FormattedLegalText({
+  content,
+  maxBlocks,
+}: {
+  content?: string | null;
+  maxBlocks?: number;
+}) {
+  if (!content || !content.trim()) {
+    return (
+      <AppText style={styles.mdParagraph}>No content available.</AppText>
+    );
+  }
+
+  const rawLines = content.replace(/\r\n/g, '\n').split('\n');
+  const blocks: { kind: 'h1' | 'h2' | 'bullet' | 'para'; text: string }[] = [];
+
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('### ') || trimmed.startsWith('## ')) {
+      blocks.push({ kind: 'h2', text: trimmed.replace(/^#{2,3}\s+/, '') });
+    } else if (trimmed.startsWith('# ')) {
+      blocks.push({ kind: 'h1', text: trimmed.replace(/^#\s+/, '') });
+    } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      blocks.push({ kind: 'bullet', text: trimmed.slice(2).trim() });
+    } else {
+      blocks.push({ kind: 'para', text: trimmed });
+    }
+  }
+
+  const visibleBlocks = maxBlocks ? blocks.slice(0, maxBlocks) : blocks;
+
+  return (
+    <View style={styles.mdContainer}>
+      {visibleBlocks.map((blk, idx) => {
+        if (blk.kind === 'h1') {
+          return (
+            <AppText key={idx} style={styles.mdH1}>
+              {renderInlineSpans(blk.text)}
+            </AppText>
+          );
+        }
+        if (blk.kind === 'h2') {
+          return (
+            <AppText key={idx} style={styles.mdH2}>
+              {renderInlineSpans(blk.text)}
+            </AppText>
+          );
+        }
+        if (blk.kind === 'bullet') {
+          return (
+            <View key={idx} style={styles.mdBulletRow}>
+              <AppText style={styles.mdBulletDot}>•</AppText>
+              <AppText style={styles.mdBulletText}>{renderInlineSpans(blk.text)}</AppText>
+            </View>
+          );
+        }
+        return (
+          <AppText key={idx} style={styles.mdParagraph}>
+            {renderInlineSpans(blk.text)}
+          </AppText>
+        );
+      })}
+      {maxBlocks && blocks.length > maxBlocks && (
+        <AppText style={styles.mdTruncatedHint}>...</AppText>
+      )}
+    </View>
+  );
+}
+
 // ─── 2. STATUS BADGE ─────────────────────────────────────────────────────────
 
 export interface LegalStatusBadgeProps {
@@ -157,11 +264,16 @@ export function LegalStatusBadge({ status, size = 'sm' }: LegalStatusBadgeProps)
             : styles.badgeArchived,
       ]}
     >
-      {isPublished ? (
-        <CheckCircle2 size={size === 'md' ? 12 : 10} color="#15803D" strokeWidth={2.4} />
-      ) : isDraft ? (
-        <Clock size={size === 'md' ? 12 : 10} color="#D97706" strokeWidth={2.4} />
-      ) : null}
+      <View
+        style={[
+          styles.badgeDot,
+          isPublished
+            ? styles.badgeDotPublished
+            : isDraft
+              ? styles.badgeDotDraft
+              : styles.badgeDotArchived,
+        ]}
+      />
       <AppText
         style={[
           styles.badgeText,
@@ -203,10 +315,8 @@ export interface LegalFilterToolbarProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   searchPlaceholder?: string;
-  audienceFilter?: 'all' | 'player' | 'club';
-  onAudienceChange?: (aud: 'all' | 'player' | 'club') => void;
-  statusFilter?: 'all' | 'published' | 'draft';
-  onStatusChange?: (st: 'all' | 'published' | 'draft') => void;
+  onOpenFilters?: () => void;
+  activeFilterCount?: number;
   onRefresh?: () => void;
   isRefreshing?: boolean;
 }
@@ -215,16 +325,14 @@ export function LegalFilterToolbar({
   searchQuery,
   onSearchChange,
   searchPlaceholder = 'Search records...',
-  audienceFilter,
-  onAudienceChange,
-  statusFilter,
-  onStatusChange,
+  onOpenFilters,
+  activeFilterCount = 0,
   onRefresh,
   isRefreshing = false,
 }: LegalFilterToolbarProps) {
   return (
     <View style={styles.toolbarContainer}>
-      {/* Clean Search Row */}
+      {/* Search Bar + Filter Button Row */}
       <View style={styles.searchRow}>
         <SearchInput
           containerStyle={styles.searchBar}
@@ -241,7 +349,25 @@ export function LegalFilterToolbar({
           clearAccessibilityLabel="Clear records search"
         />
 
-        {onRefresh && (
+        {onOpenFilters ? (
+          <TouchableOpacity
+            style={[
+              styles.filterIconButton,
+              activeFilterCount > 0 && styles.filterIconButtonActive,
+            ]}
+            onPress={onOpenFilters}
+            activeOpacity={0.75}
+            accessibilityLabel="Filter help content"
+            accessibilityRole="button"
+          >
+            <SlidersHorizontal size={18} color="#15803D" strokeWidth={2} />
+            {activeFilterCount > 0 && (
+              <View style={styles.filterCountDot}>
+                <AppText style={styles.filterCountDotText}>{activeFilterCount}</AppText>
+              </View>
+            )}
+          </TouchableOpacity>
+        ) : onRefresh ? (
           <TouchableOpacity
             style={styles.refreshBtn}
             onPress={onRefresh}
@@ -255,53 +381,8 @@ export function LegalFilterToolbar({
               style={isRefreshing ? styles.spinningIcon : undefined}
             />
           </TouchableOpacity>
-        )}
+        ) : null}
       </View>
-
-      {/* Single-Row Scrollable Filter Chips */}
-      {(onAudienceChange || onStatusChange) && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterPillsScrollContent}
-        >
-          {onAudienceChange &&
-            (['all', 'player', 'club'] as const).map((aud) => {
-              const isSel = (audienceFilter || 'all') === aud;
-              return (
-                <TouchableOpacity
-                  key={`aud-${aud}`}
-                  style={[styles.pillBtn, isSel && styles.pillBtnActive]}
-                  onPress={() => onAudienceChange(aud)}
-                  activeOpacity={0.7}
-                >
-                  <AppText style={[styles.pillBtnText, isSel && styles.pillBtnTextActive]}>
-                    {aud === 'all' ? 'All Audiences' : aud === 'player' ? 'Players' : 'Clubs'}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-
-          {onAudienceChange && onStatusChange && <View style={styles.filterDivider} />}
-
-          {onStatusChange &&
-            (['all', 'published', 'draft'] as const).map((st) => {
-              const isSel = (statusFilter || 'all') === st;
-              return (
-                <TouchableOpacity
-                  key={`st-${st}`}
-                  style={[styles.pillBtn, isSel && styles.pillBtnActive]}
-                  onPress={() => onStatusChange(st)}
-                  activeOpacity={0.7}
-                >
-                  <AppText style={[styles.pillBtnText, isSel && styles.pillBtnTextActive]}>
-                    {st === 'all' ? 'All Status' : st === 'published' ? 'Published' : 'Draft'}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-        </ScrollView>
-      )}
     </View>
   );
 }
@@ -313,6 +394,7 @@ export interface CardActionItem {
   icon?: any;
   onPress: () => void;
   variant?: 'default' | 'primary' | 'danger';
+  iconOnly?: boolean;
 }
 
 export interface LegalRecordCardProps {
@@ -412,6 +494,7 @@ export function LegalRecordCard({
                 key={idx}
                 style={[
                   styles.cardActionBtn,
+                  act.iconOnly && styles.cardActionBtnIconOnly,
                   isDanger && styles.cardActionBtnDanger,
                   isPrimary && styles.cardActionBtnPrimary,
                 ]}
@@ -421,20 +504,22 @@ export function LegalRecordCard({
               >
                 {IconC && (
                   <IconC
-                    size={13}
+                    size={act.iconOnly ? 14 : 13}
                     color={isDanger ? '#DC2626' : isPrimary ? '#15803D' : '#475569'}
                     strokeWidth={2}
                   />
                 )}
-                <AppText
-                  style={[
-                    styles.cardActionBtnText,
-                    isDanger && styles.cardActionBtnTextDanger,
-                    isPrimary && styles.cardActionBtnTextPrimary,
-                  ]}
-                >
-                  {act.label}
-                </AppText>
+                {!act.iconOnly && (
+                  <AppText
+                    style={[
+                      styles.cardActionBtnText,
+                      isDanger && styles.cardActionBtnTextDanger,
+                      isPrimary && styles.cardActionBtnTextPrimary,
+                    ]}
+                  >
+                    {act.label}
+                  </AppText>
+                )}
               </TouchableOpacity>
             );
           })}
@@ -508,9 +593,7 @@ export function LegalPreviewModal({
           </View>
 
           <ScrollView style={styles.previewModalBody} showsVerticalScrollIndicator={false}>
-            <AppText style={styles.previewBodyText}>
-              {content || 'No content available to preview.'}
-            </AppText>
+            <FormattedLegalText content={content} />
           </ScrollView>
 
           <View style={styles.previewModalFooter}>
@@ -701,14 +784,28 @@ const styles = StyleSheet.create({
   badgeBase: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
     borderRadius: 999,
   },
   badgeMedium: {
-    paddingHorizontal: 9,
-    paddingVertical: 3.5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  badgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  badgeDotPublished: {
+    backgroundColor: '#16A34A',
+  },
+  badgeDotDraft: {
+    backgroundColor: '#D97706',
+  },
+  badgeDotArchived: {
+    backgroundColor: '#64748B',
   },
   badgePublished: {
     backgroundColor: '#E8F6EC',
@@ -758,15 +855,74 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
 
+  // ─── Markdown Formatted Content ───────────────────────────────────────────
+  mdContainer: {
+    gap: 6,
+  },
+  mdH1: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F2E28',
+    lineHeight: 21,
+  },
+  mdH2: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#0F2E28',
+    lineHeight: 19,
+    marginTop: 4,
+  },
+  mdParagraph: {
+    fontSize: 13.5,
+    color: '#475569',
+    lineHeight: 20,
+  },
+  mdInlineBold: {
+    fontWeight: '700',
+    color: '#0F2E28',
+  },
+  mdInlineItalic: {
+    fontStyle: 'italic',
+    color: '#64748B',
+  },
+  mdInlineCode: {
+    fontFamily: Platform.select({ ios: 'Courier', default: 'monospace' }),
+    fontSize: 12.5,
+    backgroundColor: '#F1F5F9',
+    color: '#0F2E28',
+  },
+  mdBulletRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 7,
+    paddingLeft: 4,
+  },
+  mdBulletDot: {
+    fontSize: 14,
+    color: '#15803D',
+    lineHeight: 20,
+    fontWeight: '700',
+  },
+  mdBulletText: {
+    flex: 1,
+    fontSize: 13.5,
+    color: '#475569',
+    lineHeight: 20,
+  },
+  mdTruncatedHint: {
+    fontSize: 13,
+    color: '#94A3B8',
+    fontWeight: '600',
+  },
+
   // ─── Toolbar ──────────────────────────────────────────────────────────────
   toolbarContainer: {
-    gap: 10,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   searchBar: {
     flex: 1,
@@ -777,7 +933,7 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     borderRadius: 12,
     paddingHorizontal: 12,
-    height: 42,
+    height: 44,
     gap: 8,
   },
   searchInput: {
@@ -789,42 +945,44 @@ const styles = StyleSheet.create({
   searchClearBtn: {
     padding: 4,
   },
-  filterPillsScrollContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingRight: 8,
-  },
-  filterDivider: {
-    width: 1,
-    height: 18,
-    backgroundColor: '#E2E8F0',
-    marginHorizontal: 4,
-  },
-  pillBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#FFFFFF',
+  filterIconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: '#E8F6EC',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#BBF7D0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+    flexShrink: 0,
   },
-  pillBtnActive: {
-    backgroundColor: '#ECFDF5',
-    borderColor: '#86EFAC',
+  filterIconButtonActive: {
+    backgroundColor: '#DCFCE7',
+    borderColor: '#15803D',
   },
-  pillBtnText: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: '#64748B',
+  filterCountDot: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: '#15803D',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
-  pillBtnTextActive: {
-    color: '#15803D',
-    fontWeight: '600',
+  filterCountDotText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   refreshBtn: {
-    width: 42,
-    height: 42,
+    width: 44,
+    height: 44,
     borderRadius: 12,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
@@ -910,6 +1068,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
+  },
+  cardActionBtnIconOnly: {
+    paddingHorizontal: 8,
+    width: 32,
+    height: 32,
+    justifyContent: 'center',
   },
   cardActionBtnPrimary: {
     backgroundColor: '#F0FDF4',

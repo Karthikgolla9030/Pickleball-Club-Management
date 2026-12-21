@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { PlatformShell } from '@/components/platform/PlatformShell';
 import { HelpAndFaqsManager } from '@/components/platform/HelpAndFaqsManager';
@@ -7,6 +7,8 @@ import { LegalDocumentManager, LegalDocType } from '@/components/platform/LegalD
 export default function PlatformLegalDynamicScreen() {
   const params = useLocalSearchParams<{ type?: string }>();
   const rawType = (params.type || '').toLowerCase().replace(/-/g, '_');
+  const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   if (rawType === 'help_faqs' || rawType === 'help' || rawType === 'faqs') {
     return (
@@ -15,9 +17,14 @@ export default function PlatformLegalDynamicScreen() {
         title="Help & FAQs"
         showBack
         fallbackRoute="/platform/settings"
+        onRefresh={() => setRefreshTrigger((c) => c + 1)}
+        isRefreshing={isRefreshing}
         scrollable={false}
       >
-        <HelpAndFaqsManager />
+        <HelpAndFaqsManager
+          refreshTrigger={refreshTrigger}
+          onRefreshingChange={setIsRefreshing}
+        />
       </PlatformShell>
     );
   }
@@ -44,9 +51,15 @@ export default function PlatformLegalDynamicScreen() {
       title={pageTitle}
       showBack
       fallbackRoute="/platform/settings"
+      onRefresh={() => setRefreshTrigger((c) => c + 1)}
+      isRefreshing={isRefreshing}
       scrollable={false}
     >
-      <LegalDocumentManager documentType={docType} />
+      <LegalDocumentManager
+        documentType={docType}
+        refreshTrigger={refreshTrigger}
+        onRefreshingChange={setIsRefreshing}
+      />
     </PlatformShell>
   );
 }

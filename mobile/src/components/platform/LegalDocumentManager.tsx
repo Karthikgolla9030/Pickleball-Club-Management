@@ -43,6 +43,7 @@ import {
 } from '@/services/api';
 
 import {
+  FormattedLegalText,
   LegalAudienceBadge,
   LegalEmptyState,
   LegalPageHeader,
@@ -61,6 +62,8 @@ export type LegalDocType = 'player_terms' | 'club_terms' | 'privacy_policy' | 'c
 interface LegalDocumentManagerProps {
   documentType: LegalDocType;
   onBack?: () => void;
+  refreshTrigger?: number;
+  onRefreshingChange?: (refreshing: boolean) => void;
 }
 
 interface DocMetaConfig {
@@ -73,25 +76,25 @@ interface DocMetaConfig {
 const DOC_CONFIGS: Record<LegalDocType, DocMetaConfig> = {
   player_terms: {
     title: 'Player Terms of Service',
-    subtitle: 'Active player agreement & version history',
+    subtitle: 'Players · Active portal terms',
     icon: FileText,
     defaultTitle: 'Player Terms of Service',
   },
   club_terms: {
     title: 'Club Terms of Service',
-    subtitle: 'Active facility terms & version history',
+    subtitle: 'Club Staff · Facility operating terms',
     icon: FileText,
     defaultTitle: 'Club & Facility Terms of Service',
   },
   privacy_policy: {
     title: 'Privacy Policy',
-    subtitle: 'Platform data policy & version history',
+    subtitle: 'All Users · Platform-wide policy',
     icon: Shield,
     defaultTitle: 'Platform Privacy Policy',
   },
   club_agreement: {
     title: 'Club Agreement',
-    subtitle: 'Required on club registration',
+    subtitle: 'Club Owners · Required at registration',
     icon: FileCheck,
     defaultTitle: 'Club/Facility Operating Agreement',
   },
@@ -112,7 +115,12 @@ function formatLegalDate(iso?: string | null, fallback = 'Immediate'): string {
   }
 }
 
-export function LegalDocumentManager({ documentType, onBack }: LegalDocumentManagerProps) {
+export function LegalDocumentManager({
+  documentType,
+  onBack,
+  refreshTrigger = 0,
+  onRefreshingChange,
+}: LegalDocumentManagerProps) {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isNarrow = width < 480;
@@ -126,6 +134,10 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    onRefreshingChange?.(isRefreshing);
+  }, [isRefreshing, onRefreshingChange]);
 
   // Content reading toggle
   const [isContentExpanded, setIsContentExpanded] = useState(false);
@@ -191,6 +203,12 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
   useEffect(() => {
     loadDocument();
   }, [loadDocument]);
+
+  useEffect(() => {
+    if (refreshTrigger > 0) {
+      loadDocument(true);
+    }
+  }, [refreshTrigger, loadDocument]);
 
   // Derived versions
   const publishedVersion = docDetail?.current_version || null;
@@ -355,12 +373,6 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
           icon: Plus,
           onPress: () => handleOpenNewDraft(publishedVersion),
         }}
-        secondaryAction={{
-          label: 'Refresh',
-          icon: RefreshCw,
-          onPress: () => loadDocument(true),
-          disabled: isRefreshing,
-        }}
       />
 
       {/* ─── Status Alerts ─────────────────────────────────────────────── */}
@@ -425,7 +437,7 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
 
             {publishedVersion ? (
               <>
-                {/* Flat Metadata Strip (Zero nested boxes) */}
+                {/* Clean 2-Column Metadata Strip (Matches Reference) */}
                 <View style={styles.metaStrip}>
                   <View style={styles.metaCell}>
                     <AppText style={styles.metaCellLabel}>Effective</AppText>
@@ -442,39 +454,26 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                       {formatLegalDate(publishedVersion.published_at, '—')}
                     </AppText>
                   </View>
-
-                  <View style={styles.metaVerticalDivider} />
-
-                  <View style={styles.metaCell}>
-                    <AppText style={styles.metaCellLabel}>Re-acceptance</AppText>
-                    <AppText style={styles.metaCellValue}>
-                      {publishedVersion.requires_renewed_acceptance ? 'Mandatory' : 'Optional'}
-                    </AppText>
-                  </View>
                 </View>
 
-                {/* Clean Key-Value Rows */}
+                {/* Change Summary Row */}
                 {publishedVersion.change_summary ? (
                   <View style={styles.infoLineRow}>
-                    <AppText style={styles.infoLineLabel}>Summary</AppText>
+                    <AppText style={styles.infoLineLabel}>Change Summary</AppText>
                     <AppText style={styles.infoLineValue}>{publishedVersion.change_summary}</AppText>
                   </View>
                 ) : null}
 
-                {docDetail?.applicable_roles && docDetail.applicable_roles.length > 0 ? (
+                {publishedVersion.requires_renewed_acceptance ? (
                   <View style={styles.infoLineRow}>
-                    <AppText style={styles.infoLineLabel}>
-                      Applies to ({docDetail.is_mandatory === false ? 'Optional' : 'Mandatory'})
-                    </AppText>
+                    <AppText style={styles.infoLineLabel}>Re-acceptance</AppText>
                     <AppText style={styles.infoLineValue}>
-                      {docDetail.applicable_roles
-                        .map((r) => r.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()))
-                        .join(' · ')}
+                      Mandatory for active accounts
                     </AppText>
                   </View>
                 ) : null}
 
-                {/* Content Preview with Expand Toggle */}
+                {/* Formatted Document Content Preview with Expand Toggle */}
                 <View style={styles.contentPreviewSection}>
                   <TouchableOpacity
                     style={styles.previewToggleRow}
@@ -484,7 +483,7 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                     <AppText style={styles.previewToggleTitle}>Document Content</AppText>
                     <View style={styles.previewToggleRight}>
                       <AppText style={styles.previewToggleActionText}>
-                        {isContentExpanded ? 'Collapse' : 'Expand full text'}
+                        {isContentExpanded ? 'Collapse' : 'Expand'}
                       </AppText>
                       {isContentExpanded ? (
                         <ChevronUp size={15} color="#15803D" />
@@ -495,12 +494,10 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                   </TouchableOpacity>
 
                   <View style={styles.contentTextBox}>
-                    <AppText
-                      style={styles.contentText}
-                      numberOfLines={isContentExpanded ? undefined : 4}
-                    >
-                      {publishedVersion.content}
-                    </AppText>
+                    <FormattedLegalText
+                      content={publishedVersion.content}
+                      maxBlocks={isContentExpanded ? undefined : 3}
+                    />
                   </View>
                 </View>
               </>
