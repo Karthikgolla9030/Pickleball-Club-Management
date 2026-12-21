@@ -113,6 +113,7 @@ class EventType(str, Enum):
 
     # Platform Banners & Promotional Ads
     PLATFORM_BANNER_UPDATED = "platform.banner_updated"
+    PLATFORM_SETTINGS_UPDATED = "platform_settings.updated"
     PROMOTIONAL_AD_UPDATED = "promotional_ad.updated"
 
 
@@ -224,8 +225,10 @@ def classify_event(
         return (EventPrivacy.ROLE_RESTRICTED, perm, False)
     if event_name.startswith(("player.membership.", "membership.", "club.membership_request.")):
         return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_MEMBERS, True)
-    if event_name.startswith("club.staff."):
+    if event_name.startswith("club.staff.") or event_name.startswith("custom_role."):
         return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_ROLES, True)
+    if event_name.startswith("platform_settings."):
+        return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True)
     if event_name.startswith("club_application."):
         return (EventPrivacy.ROLE_RESTRICTED, Permission.MANAGE_CLUB, True)
     if event_name.startswith("user."):

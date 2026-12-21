@@ -9,6 +9,10 @@ const PLATFORM_SYNC_EVENT_PREFIXES = [
   'player.membership.',
   'membership.',
   'support.',
+  'support_ticket.',
+  'platform_settings.',
+  'custom_role.',
+  'staff_role.',
 ];
 
 const _localListeners = new Set<() => void>();

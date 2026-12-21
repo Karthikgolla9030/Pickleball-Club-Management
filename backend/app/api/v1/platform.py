@@ -1491,6 +1491,110 @@ async def update_platform_club_status(
     )
 
 
+_PLATFORM_AUDIT_ENTITY_TYPES = (
+    "club_application",
+    "club",
+    "user",
+    "platform_settings",
+    "support_ticket",
+    "club_membership",
+    "club_custom_role",
+)
+_EXCLUDED_AUDIT_ENTITY_TYPES = ("payment", "platform_payments", "tournament", "league")
+
+
+def _platform_audit_scope_conditions():
+    """Return SQLAlchemy filter clauses restricting PlatformAuditLog to platform governance events."""
+    from sqlalchemy import func
+
+    norm_et = func.lower(func.trim(PlatformAuditLog.entity_type))
+    norm_act = func.lower(func.trim(PlatformAuditLog.action))
+    return (
+        norm_et.in_(_PLATFORM_AUDIT_ENTITY_TYPES),
+        norm_et.notin_(_EXCLUDED_AUDIT_ENTITY_TYPES),
+        ~norm_act.like("payment.%"),
+        ~norm_act.like("tournament.%"),
+        ~norm_act.like("league.%"),
+    )
+
+
+async def _build_enriched_audit_items(
+    db: AsyncSession,
+    logs: list[PlatformAuditLog],
+) -> list[PlatformAuditLogItem]:
+    """
+    Serialize immutable PlatformAuditLog records and non-destructively enrich
+    missing actor_name (from User) and club_name inside details (from Club) for display.
+    """
+    from sqlalchemy import select
+    from app.models.club import Club
+    from app.services.platform_audit_service import get_action_label
+
+    missing_actor_ids = {
+        entry.actor_id
+        for entry in logs
+        if entry.actor_id is not None and not (entry.actor_name and entry.actor_name.strip())
+    }
+    actor_name_map: dict[UUID, str] = {}
+    if missing_actor_ids:
+        actor_rows = (
+            await db.execute(select(User.id, User.full_name).where(User.id.in_(missing_actor_ids)))
+        ).all()
+        for uid, fname in actor_rows:
+            if fname and fname.strip():
+                actor_name_map[uid] = fname.strip()
+
+    raw_club_ids: set[UUID] = set()
+    for entry in logs:
+        det = entry.details or {}
+        if isinstance(det, dict) and det.get("club_id") and not det.get("club_name"):
+            try:
+                raw_club_ids.add(UUID(str(det["club_id"])))
+            except Exception:
+                pass
+    club_name_map: dict[str, str] = {}
+    if raw_club_ids:
+        club_rows = (
+            await db.execute(select(Club.id, Club.name).where(Club.id.in_(raw_club_ids)))
+        ).all()
+        for cid, cname in club_rows:
+            if cname and cname.strip():
+                club_name_map[str(cid)] = cname.strip()
+
+    result_items: list[PlatformAuditLogItem] = []
+    for entry in logs:
+        resolved_actor_name = (
+            entry.actor_name.strip()
+            if entry.actor_name and entry.actor_name.strip()
+            else actor_name_map.get(entry.actor_id) if entry.actor_id else None
+        )
+        details_out = dict(entry.details) if isinstance(entry.details, dict) else entry.details
+        if isinstance(details_out, dict) and details_out.get("club_id") and not details_out.get("club_name"):
+            cname = club_name_map.get(str(details_out["club_id"]))
+            if cname:
+                details_out["club_name"] = cname
+
+        result_items.append(
+            PlatformAuditLogItem(
+                id=entry.id,
+                created_at=entry.created_at,
+                actor_id=entry.actor_id,
+                actor_email=entry.actor_email,
+                actor_name=resolved_actor_name,
+                action=entry.action,
+                action_label=get_action_label(entry.action),
+                entity_type=entry.entity_type,
+                entity_id=entry.entity_id,
+                entity_name=entry.entity_name,
+                outcome=entry.outcome,
+                reason=entry.reason,
+                details=details_out,
+                ip_address=entry.ip_address,
+            )
+        )
+    return result_items
+
+
 @router.get(
     "/audit-logs",
     response_model=PlatformAuditLogsListResponse,
@@ -1505,8 +1609,8 @@ async def list_platform_audit_logs(
     page: int = Query(default=1, ge=1, description="Page number"),
     page_size: int = Query(default=50, ge=1, le=100, description="Items per page"),
     action: str | None = Query(default=None, description="Filter by exact action type"),
-    entity_type: str | None = Query(default=None, description="Filter by entity type (club, club_application, or comma-separated)"),
-    category: str | None = Query(default=None, description="Logical audit category: all, applications, club_status, settings_support, roles"),
+    entity_type: str | None = Query(default=None, description="Filter by entity type (club, club_application, user, or comma-separated)"),
+    category: str | None = Query(default=None, description="Logical audit category: all, applications, club_status, user_access, settings_support, roles"),
     outcome: str | None = Query(default=None, description="Filter by execution outcome: success or failure"),
     actor: str | None = Query(default=None, description="Filter by administrator email or name"),
     entity_id: str | None = Query(default=None, description="Filter by affected entity ID"),
@@ -1519,12 +1623,9 @@ async def list_platform_audit_logs(
     """Retrieve platform-wide audit logs with server-side filtering and consistent scoped counts."""
     from sqlalchemy import func, or_, select
 
-    base_non_payment = select(PlatformAuditLog).where(
-        PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
-        ~PlatformAuditLog.action.like("payment.%"),
-    )
+    base_platform_query = select(PlatformAuditLog).where(*_platform_audit_scope_conditions())
 
-    scoped_query = base_non_payment
+    scoped_query = base_platform_query
     if action:
         scoped_query = scoped_query.where(PlatformAuditLog.action == action.strip().lower())
     if entity_id:
@@ -1581,6 +1682,7 @@ async def list_platform_audit_logs(
         "all": 0,
         "applications": 0,
         "club_status": 0,
+        "user_access": 0,
         "settings_support": 0,
         "roles": 0,
     }
@@ -1593,6 +1695,8 @@ async def list_platform_audit_logs(
             category_counts["applications"] += cnt
         elif et == "club":
             category_counts["club_status"] += cnt
+        elif et == "user":
+            category_counts["user_access"] += cnt
         elif et in ("platform_settings", "support_ticket"):
             category_counts["settings_support"] += cnt
         elif et in ("club_membership", "club_custom_role"):
@@ -1605,6 +1709,8 @@ async def list_platform_audit_logs(
             filtered_query = filtered_query.where(PlatformAuditLog.entity_type == "club_application")
         elif norm_cat == "club_status":
             filtered_query = filtered_query.where(PlatformAuditLog.entity_type == "club")
+        elif norm_cat == "user_access":
+            filtered_query = filtered_query.where(PlatformAuditLog.entity_type == "user")
         elif norm_cat == "settings_support":
             filtered_query = filtered_query.where(
                 PlatformAuditLog.entity_type.in_(["platform_settings", "support_ticket"])
@@ -1676,8 +1782,7 @@ async def list_platform_audit_logs(
                 func.max(PlatformAuditLog.actor_name),
             )
             .where(
-                PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
-                ~PlatformAuditLog.action.like("payment.%"),
+                *_platform_audit_scope_conditions(),
                 PlatformAuditLog.actor_email.isnot(None),
                 func.lower(func.trim(PlatformAuditLog.actor_email)).in_(owner_emails),
             )
@@ -1692,35 +1797,14 @@ async def list_platform_audit_logs(
         for email in sorted(admin_map.keys())
     ]
 
-    items = [
-        PlatformAuditLogItem(
-            id=entry.id,
-            created_at=entry.created_at,
-            actor_id=entry.actor_id,
-            actor_email=entry.actor_email,
-            actor_name=entry.actor_name,
-            action=entry.action,
-            action_label=get_action_label(entry.action),
-            entity_type=entry.entity_type,
-            entity_id=entry.entity_id,
-            entity_name=entry.entity_name,
-            outcome=entry.outcome,
-            reason=entry.reason,
-            details=entry.details,
-            ip_address=entry.ip_address,
-        )
-        for entry in logs
-    ]
+    items = await _build_enriched_audit_items(db, list(logs))
 
     from app.services.platform_audit_service import ACTION_LABELS
 
-    # Distinct actions recorded in DB + official platform audit action registry
+    # Distinct platform-scoped actions recorded in DB + official platform audit action registry
     recorded_actions_res = await db.execute(
         select(PlatformAuditLog.action)
-        .where(
-            PlatformAuditLog.entity_type.notin_(["payment", "platform_payments"]),
-            ~PlatformAuditLog.action.like("payment.%"),
-        )
+        .where(*_platform_audit_scope_conditions())
         .distinct()
     )
     all_action_keys = set(ACTION_LABELS.keys()) | {
@@ -1761,28 +1845,18 @@ async def get_platform_audit_log(
 ) -> PlatformAuditLogItem:
     """Retrieve detailed audit log entry."""
     entry = await db.get(PlatformAuditLog, log_id)
-    if not entry or entry.entity_type in ("payment", "platform_payments") or str(entry.action).startswith("payment."):
+    if (
+        not entry
+        or (entry.entity_type or "").strip().lower() not in _PLATFORM_AUDIT_ENTITY_TYPES
+        or str(entry.action or "").strip().lower().startswith(("payment.", "tournament.", "league."))
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Audit log entry not found.",
         )
 
-    return PlatformAuditLogItem(
-        id=entry.id,
-        created_at=entry.created_at,
-        actor_id=entry.actor_id,
-        actor_email=entry.actor_email,
-        actor_name=entry.actor_name,
-        action=entry.action,
-        action_label=get_action_label(entry.action),
-        entity_type=entry.entity_type,
-        entity_id=entry.entity_id,
-        entity_name=entry.entity_name,
-        outcome=entry.outcome,
-        reason=entry.reason,
-        details=entry.details,
-        ip_address=entry.ip_address,
-    )
+    enriched = await _build_enriched_audit_items(db, [entry])
+    return enriched[0]
 
 
 # ─── Platform Support Ticket Management ─────────────────────────────────────

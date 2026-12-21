@@ -166,6 +166,18 @@ class PlatformSettingsService:
         await self.db.commit()
         await self.db.refresh(setting)
 
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.PLATFORM_SETTINGS_UPDATED,
+                data={
+                    "changed_keys": changed_keys,
+                    "maintenance_mode": setting.maintenance_mode,
+                },
+            )
+        except Exception:
+            pass
+
         logger.info(
             "Platform owner %s updated platform settings: %s",
             admin_actor.email,

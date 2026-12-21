@@ -57,7 +57,7 @@ import {
   PlatformShell,
   SearchInput,
 } from '@/components';
-import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
+import { notifyPlatformDataChanged, usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import {
   platformApplicationsApi,
   PlatformSupportTicketDetailResponse,
@@ -332,6 +332,7 @@ export default function PlatformSupportScreen() {
       setSelectedTicket(updated);
       setReplyMessage('');
       setActionSuccessMessage('Reply sent successfully.');
+      notifyPlatformDataChanged();
       await fetchTickets(true, page);
     } catch (err: any) {
       setReplyError(err.response?.data?.detail || err.message || 'Failed to submit administrative reply.');
@@ -350,6 +351,7 @@ export default function PlatformSupportScreen() {
       });
       setSelectedTicket(updated);
       setActionSuccessMessage(`Ticket status updated to ${updated.status_label}.`);
+      notifyPlatformDataChanged();
       await fetchTickets(true, page);
     } catch (err: any) {
       alert(err.response?.data?.detail || err.message || 'Failed to update ticket status.');
@@ -368,6 +370,7 @@ export default function PlatformSupportScreen() {
       });
       setSelectedTicket(updated);
       setActionSuccessMessage(`Priority updated to ${updated.priority_label}.`);
+      notifyPlatformDataChanged();
       await fetchTickets(true, page);
     } catch (err: any) {
       alert(err.response?.data?.detail || err.message || 'Failed to update ticket priority.');

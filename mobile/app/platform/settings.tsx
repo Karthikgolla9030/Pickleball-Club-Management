@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import { setCachedPlatformBranding } from '@/services/platformBrandingStorage';
 import { PLATFORM_BRANDING_QUERY_KEY } from '@/hooks/usePlatformBranding';
+import { notifyPlatformDataChanged } from '@/hooks/usePlatformRealtimeSync';
 import { QUERY_KEYS } from '@/constants';
 import {
   AlertCircle,
@@ -285,6 +286,7 @@ export default function PlatformSettingsScreen() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLATFORM_BANNERS });
       queryClient.invalidateQueries({ queryKey: ['platform-banner'] });
       queryClient.invalidateQueries({ queryKey: ['platform-settings'] });
+      notifyPlatformDataChanged();
     } catch (err: any) {
       const msg = err?.response?.data?.detail || err?.message || 'Failed to update platform settings';
       setError(msg);

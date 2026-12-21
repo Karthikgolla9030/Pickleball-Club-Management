@@ -1652,12 +1652,22 @@ class ClubService:
                 reason=f"Created custom role '{new_role.name}' with {len(new_role.permissions or [])} permissions",
                 details={
                     "club_id": str(club_id),
+                    "club_name": club.name,
                     "name": new_role.name,
                     "permissions": new_role.permissions,
                 },
             )
         )
         await self.db.commit()
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.CLUB_STAFF_UPDATED,
+                data={"club_id": club_id, "custom_role_id": new_role.id, "action": "custom_role.created"},
+                club_id=club_id,
+            )
+        except Exception:
+            pass
 
         return CustomRoleResponse(
             id=new_role.id,
@@ -1731,6 +1741,15 @@ class ClubService:
             )
         )
         await self.db.commit()
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.CLUB_STAFF_UPDATED,
+                data={"club_id": club_id, "custom_role_id": updated.id, "action": "custom_role.updated"},
+                club_id=club_id,
+            )
+        except Exception:
+            pass
 
         staff_count = await self.custom_role_repo.count_assigned_staff(updated.id)
         return CustomRoleResponse(
@@ -1815,6 +1834,15 @@ class ClubService:
             )
         )
         await self.db.commit()
+        try:
+            from app.core.events import EventType, dispatch_event_background
+            dispatch_event_background(
+                event_type=EventType.CLUB_STAFF_UPDATED,
+                data={"club_id": club_id, "custom_role_id": role_id, "action": "custom_role.deleted"},
+                club_id=club_id,
+            )
+        except Exception:
+            pass
 
         return {
             "success": True,

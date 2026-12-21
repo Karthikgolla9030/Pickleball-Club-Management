@@ -28,6 +28,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
@@ -71,9 +72,16 @@ import {
   PlatformAuditLogItem,
   platformApplicationsApi,
 } from '@/services/api/clubApplications';
+import { usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
 
-type CategoryFilter = 'all' | 'applications' | 'club_status' | 'settings_support' | 'roles';
+type CategoryFilter =
+  | 'all'
+  | 'applications'
+  | 'club_status'
+  | 'user_access'
+  | 'settings_support'
+  | 'roles';
 type OutcomeFilter = 'all' | 'success' | 'failure';
 type DateRangePreset = 'all' | 'today' | '7d' | '30d' | 'custom';
 type ActivePickerKind = null | 'date' | 'category' | 'action' | 'actor' | 'outcome';
@@ -103,6 +111,7 @@ const CATEGORY_OPTIONS: { value: CategoryFilter; label: string }[] = [
   { value: 'applications', label: 'Applications' },
   { value: 'roles', label: 'Club Roles' },
   { value: 'club_status', label: 'Club Status' },
+  { value: 'user_access', label: 'User Access' },
   { value: 'settings_support', label: 'Settings & Support' },
 ];
 
@@ -319,6 +328,7 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
     case 'staff_role.assigned':
     case 'staff_role.reassigned': {
       const roleVal = details.role ? String(details.role).replace(/_/g, ' ') : 'staff role';
+      const clubSuffix = details.club_name ? ` at "${details.club_name}"` : '';
       return {
         entityTitle:
           action === 'staff_role.assigned'
@@ -336,8 +346,8 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
         icon: <Users size={19} color="#D97706" strokeWidth={2} />,
         description:
           action === 'staff_role.assigned'
-            ? `Assigned a ${roleVal} role to ${entityName || 'a club member'}.`
-            : `Updated ${roleVal} assignment for ${entityName || 'a club member'}.`,
+            ? `Assigned a ${roleVal} role to ${entityName || 'a club member'}${clubSuffix}.`
+            : `Updated ${roleVal} assignment for ${entityName || 'a club member'}${clubSuffix}.`,
       };
     }
 
@@ -350,6 +360,7 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
           : action === 'custom_role.deleted'
           ? 'Deleted'
           : 'Updated';
+      const clubSuffix = details.club_name ? ` at "${details.club_name}"` : '';
       return {
         entityTitle: entityName || `Custom Role ${verb}`,
         categoryLabel: 'Club Roles',
@@ -367,9 +378,57 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
         accentColor: '#2563EB',
         iconBgColor: '#E0F2FE',
         icon: <ShieldCheck size={19} color="#2563EB" strokeWidth={2} />,
-        description: `${verb} custom club role "${entityName || 'role'}".`,
+        description: `${verb} custom club role "${entityName || 'role'}"${clubSuffix}.`,
       };
     }
+
+    case 'user.suspended':
+      return {
+        entityTitle: entityName || 'User Account',
+        categoryLabel: 'User Access',
+        categoryBgColor: '#E0F2FE',
+        categoryTextColor: '#0369A1',
+        statusLabel: 'Suspended',
+        statusBgColor: '#FEE2E2',
+        statusTextColor: '#B91C1C',
+        statusIcon: <AlertTriangle size={12} color="#DC2626" strokeWidth={2.2} />,
+        accentColor: '#0284C7',
+        iconBgColor: '#FEE2E2',
+        icon: <User size={19} color="#DC2626" strokeWidth={2} />,
+        description: `Suspended account access and revoked active sessions for "${entityName || 'user'}".`,
+      };
+
+    case 'user.reactivated':
+      return {
+        entityTitle: entityName || 'User Account',
+        categoryLabel: 'User Access',
+        categoryBgColor: '#E0F2FE',
+        categoryTextColor: '#0369A1',
+        statusLabel: 'Reactivated',
+        statusBgColor: '#E8F6EC',
+        statusTextColor: '#15803D',
+        statusIcon: <CheckCircle2 size={12} color="#15803D" strokeWidth={2.2} />,
+        accentColor: '#0284C7',
+        iconBgColor: '#E8F6EC',
+        icon: <User size={19} color="#15803D" strokeWidth={2} />,
+        description: `Restored account access for "${entityName || 'user'}".`,
+      };
+
+    case 'user.sessions_revoked':
+      return {
+        entityTitle: entityName || 'User Account',
+        categoryLabel: 'User Access',
+        categoryBgColor: '#E0F2FE',
+        categoryTextColor: '#0369A1',
+        statusLabel: 'Sessions Revoked',
+        statusBgColor: '#FEF3C7',
+        statusTextColor: '#92400E',
+        statusIcon: <Lock size={11.5} color="#B45309" strokeWidth={2.2} />,
+        accentColor: '#0284C7',
+        iconBgColor: '#E0F2FE',
+        icon: <User size={19} color="#0284C7" strokeWidth={2} />,
+        description: `Force-revoked all active tokens and live sessions for "${entityName || 'user'}".`,
+      };
 
     default: {
       const fallbackLabel =
@@ -412,6 +471,13 @@ function getEventPresentation(item: PlatformAuditLogItem): EventPresentation {
         accentColor = '#2563EB';
         iconBgColor = '#E0F2FE';
         iconNode = <Users size={19} color="#2563EB" strokeWidth={2} />;
+      } else if (entityType === 'user') {
+        categoryLabel = 'User Access';
+        categoryBgColor = '#E0F2FE';
+        categoryTextColor = '#0369A1';
+        accentColor = '#0284C7';
+        iconBgColor = '#E0F2FE';
+        iconNode = <User size={19} color="#0284C7" strokeWidth={2} />;
       }
 
       return {
@@ -453,12 +519,30 @@ function cleanReasonText(reason: string | null | undefined): string | null {
 export default function PlatformAuditLogScreen() {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{
+    search?: string;
+    category?: string;
+    action?: string;
+  }>();
   const listRef = useRef<FlatList<PlatformAuditLogItem>>(null);
+  const fetchSeqRef = useRef(0);
+  const wasBlurredRef = useRef(false);
   const pageSize = 25;
 
   const isDesktopOrTablet = width >= 768;
   const isUltraNarrow = width < 350;
   const showInlineMetaDivider = width >= 380;
+
+  const initialSearch = typeof params.search === 'string' ? params.search.trim() : '';
+  const initialCategory =
+    typeof params.category === 'string' &&
+    ['all', 'applications', 'roles', 'club_status', 'user_access', 'settings_support'].includes(
+      params.category.trim().toLowerCase()
+    )
+      ? (params.category.trim().toLowerCase() as CategoryFilter)
+      : 'all';
+  const initialAction =
+    typeof params.action === 'string' && params.action.trim() ? params.action.trim() : 'all';
 
   const [logs, setLogs] = useState<PlatformAuditLogItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -471,15 +555,15 @@ export default function PlatformAuditLogScreen() {
   const [availableActions, setAvailableActions] = useState<PlatformAuditActionOption[]>([]);
 
   // Applied filters
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>(initialCategory);
   const [dateRange, setDateRange] = useState<DateRangePreset>('all');
   const [customFromDate, setCustomFromDate] = useState('');
   const [customToDate, setCustomToDate] = useState('');
-  const [actionFilter, setActionFilter] = useState<string>('all');
+  const [actionFilter, setActionFilter] = useState<string>(initialAction);
   const [actorFilter, setActorFilter] = useState<string>('');
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
 
   // Structured filter panel state
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
@@ -488,8 +572,8 @@ export default function PlatformAuditLogScreen() {
   const [draftDateRange, setDraftDateRange] = useState<DateRangePreset>('all');
   const [draftCustomFrom, setDraftCustomFrom] = useState('');
   const [draftCustomTo, setDraftCustomTo] = useState('');
-  const [draftCategory, setDraftCategory] = useState<CategoryFilter>('all');
-  const [draftAction, setDraftAction] = useState<string>('all');
+  const [draftCategory, setDraftCategory] = useState<CategoryFilter>(initialCategory);
+  const [draftAction, setDraftAction] = useState<string>(initialAction);
   const [draftActor, setDraftActor] = useState<string>('');
   const [draftOutcome, setDraftOutcome] = useState<OutcomeFilter>('all');
   const [dateError, setDateError] = useState<string | null>(null);
@@ -501,23 +585,53 @@ export default function PlatformAuditLogScreen() {
   // Detail modal
   const [selectedLog, setSelectedLog] = useState<PlatformAuditLogItem | null>(null);
   const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
+  const selectedLogIdRef = useRef<string | null>(null);
+  selectedLogIdRef.current = selectedLog?.id ?? null;
 
   useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed === debouncedSearch) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchQuery.trim());
+      setDebouncedSearch(trimmed);
       setPage(1);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, debouncedSearch]);
+
+  // Sync deep-link route params when navigating from Settings or Overview shortcuts
+  useEffect(() => {
+    if (typeof params.search === 'string') {
+      const nextSearch = params.search.trim();
+      setSearchQuery(nextSearch);
+      setDebouncedSearch(nextSearch);
+      setPage(1);
+    }
+    if (
+      typeof params.category === 'string' &&
+      ['all', 'applications', 'roles', 'club_status', 'user_access', 'settings_support'].includes(
+        params.category.trim().toLowerCase()
+      )
+    ) {
+      setCategoryFilter(params.category.trim().toLowerCase() as CategoryFilter);
+      setPage(1);
+    }
+    if (typeof params.action === 'string' && params.action.trim()) {
+      setActionFilter(params.action.trim());
+      setPage(1);
+    }
+  }, [params.search, params.category, params.action]);
 
   const fetchLogs = useCallback(
-    async (isRefresh = false, targetPage = page) => {
-      if (isRefresh) {
-        setIsRefreshing(true);
-      } else {
-        setIsLoading(true);
+    async (isRefresh = false, targetPage = page, isSilent = false) => {
+      const reqSeq = ++fetchSeqRef.current;
+      if (!isSilent) {
+        if (isRefresh) {
+          setIsRefreshing(true);
+        } else {
+          setIsLoading(true);
+        }
+        setError(null);
       }
-      setError(null);
 
       try {
         const bounds = computeDateBounds(dateRange, customFromDate, customToDate);
@@ -533,8 +647,18 @@ export default function PlatformAuditLogScreen() {
           toDate: bounds.toDate,
         });
 
-        setLogs(res.items || []);
-        setTotal(res.total || 0);
+        if (reqSeq !== fetchSeqRef.current) return;
+
+        const nextItems = res.items || [];
+        const nextTotal = res.total || 0;
+        const maxPage = Math.max(1, Math.ceil(nextTotal / pageSize));
+        if (nextTotal > 0 && nextItems.length === 0 && targetPage > maxPage) {
+          setPage(maxPage);
+          return;
+        }
+
+        setLogs(nextItems);
+        setTotal(nextTotal);
         setActionCounts(res.action_counts || {});
         setServerCategoryCounts(res.category_counts || null);
         if (Array.isArray(res.actors)) {
@@ -543,13 +667,26 @@ export default function PlatformAuditLogScreen() {
         if (Array.isArray(res.available_actions)) {
           setAvailableActions(res.available_actions);
         }
+
+        const activeLogId = selectedLogIdRef.current;
+        if (activeLogId) {
+          const updatedSelected = nextItems.find((i) => i.id === activeLogId);
+          if (updatedSelected) {
+            setSelectedLog(updatedSelected);
+          }
+        }
       } catch (err: any) {
-        const msg =
-          err?.response?.data?.detail || err?.message || 'Failed to fetch platform audit logs';
-        setError(msg);
+        if (reqSeq !== fetchSeqRef.current) return;
+        if (!isSilent) {
+          const msg =
+            err?.response?.data?.detail || err?.message || 'Failed to fetch platform audit logs';
+          setError(msg);
+        }
       } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
+        if (reqSeq === fetchSeqRef.current && !isSilent) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
       }
     },
     [
@@ -567,8 +704,24 @@ export default function PlatformAuditLogScreen() {
   );
 
   useEffect(() => {
-    fetchLogs(false, page);
+    fetchLogs(false, page, false);
   }, [fetchLogs, page]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (wasBlurredRef.current) {
+        wasBlurredRef.current = false;
+        fetchLogs(false, page, true);
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
+    }, [fetchLogs, page])
+  );
+
+  usePlatformRealtimeSync(() => {
+    fetchLogs(false, page, true);
+  }, true);
 
   // Scoped category counts matching actual backend classifications
   const categoryCounts = useMemo(() => {
@@ -578,6 +731,7 @@ export default function PlatformAuditLogScreen() {
         applications: serverCategoryCounts.applications ?? 0,
         roles: serverCategoryCounts.roles ?? 0,
         club_status: serverCategoryCounts.club_status ?? 0,
+        user_access: serverCategoryCounts.user_access ?? 0,
         settings_support: serverCategoryCounts.settings_support ?? 0,
       };
     }
@@ -593,29 +747,35 @@ export default function PlatformAuditLogScreen() {
       (actionCounts['custom_role.deleted'] || 0);
     const clubs =
       (actionCounts['club.suspended'] || 0) + (actionCounts['club.reactivated'] || 0);
+    const userAccess =
+      (actionCounts['user.suspended'] || 0) +
+      (actionCounts['user.reactivated'] || 0) +
+      (actionCounts['user.sessions_revoked'] || 0);
     const settingsSupport =
       (actionCounts['platform_settings.updated'] || 0) +
       (actionCounts['support_ticket.status_updated'] || 0) +
       (actionCounts['support_ticket.replied'] || 0) +
       (actionCounts['support_ticket.assigned'] || 0);
-    const sum = Object.values(actionCounts).reduce((a, b) => a + b, 0);
+    const sum = apps + roles + clubs + userAccess + settingsSupport;
 
     return {
       all: sum || total,
       applications: apps,
       roles,
       club_status: clubs,
+      user_access: userAccess,
       settings_support: settingsSupport,
     };
   }, [serverCategoryCounts, actionCounts, total]);
 
   const summaryCategoryRows = useMemo(
     () => [
-      { key: 'applications', label: 'Applications', dotColor: '#16A34A', count: categoryCounts.applications },
-      { key: 'roles', label: 'Club Roles', dotColor: '#2563EB', count: categoryCounts.roles },
-      { key: 'club_status', label: 'Club Status', dotColor: '#D97706', count: categoryCounts.club_status },
+      { key: 'applications' as CategoryFilter, label: 'Applications', dotColor: '#16A34A', count: categoryCounts.applications },
+      { key: 'roles' as CategoryFilter, label: 'Club Roles', dotColor: '#2563EB', count: categoryCounts.roles },
+      { key: 'club_status' as CategoryFilter, label: 'Club Status', dotColor: '#D97706', count: categoryCounts.club_status },
+      { key: 'user_access' as CategoryFilter, label: 'User Access', dotColor: '#0284C7', count: categoryCounts.user_access },
       {
-        key: 'settings_support',
+        key: 'settings_support' as CategoryFilter,
         label: 'Settings & Support',
         dotColor: '#9333EA',
         count: categoryCounts.settings_support,
@@ -847,8 +1007,19 @@ export default function PlatformAuditLogScreen() {
 
             {/* Two-Section Spacious Audit Metrics Summary Card */}
             <View style={[styles.summaryCard, isUltraNarrow && styles.summaryCardStacked]}>
-              {/* Left Section: Clipboard Icon + Total Events */}
-              <View style={[styles.summaryLeftSection, isUltraNarrow && styles.summaryLeftStacked]}>
+              {/* Left Section: Clipboard Icon + Total Events (tap to show all categories) */}
+              <TouchableOpacity
+                style={[styles.summaryLeftSection, isUltraNarrow && styles.summaryLeftStacked]}
+                onPress={() => {
+                  if (categoryFilter !== 'all') {
+                    setCategoryFilter('all');
+                    setPage(1);
+                  }
+                }}
+                activeOpacity={categoryFilter !== 'all' ? 0.7 : 1}
+                accessibilityRole="button"
+                accessibilityLabel="Show all event categories"
+              >
                 <View style={styles.summaryIconBox}>
                   <ClipboardList size={22} color="#16A34A" strokeWidth={2} />
                 </View>
@@ -856,24 +1027,48 @@ export default function PlatformAuditLogScreen() {
                   <AppText style={styles.summaryTotalLabel}>Total Events</AppText>
                   <AppText style={styles.summaryTotalValue}>{categoryCounts.all}</AppText>
                 </View>
-              </View>
+              </TouchableOpacity>
 
               {/* Subtle Vertical (or Horizontal when stacked) Divider */}
               <View
                 style={isUltraNarrow ? styles.summaryHorizontalDivider : styles.summaryVerticalDivider}
               />
 
-              {/* Right Section: Color-Coded Category Rows */}
+              {/* Right Section: Interactive Color-Coded Category Rows */}
               <View style={styles.summaryRightSection}>
-                {summaryCategoryRows.map((row) => (
-                  <View key={row.key} style={styles.summaryCategoryRow}>
-                    <View style={styles.summaryCategoryLeft}>
-                      <View style={[styles.categoryDot, { backgroundColor: row.dotColor }]} />
-                      <AppText style={styles.summaryCategoryLabel}>{row.label}</AppText>
-                    </View>
-                    <AppText style={styles.summaryCategoryCount}>{row.count}</AppText>
-                  </View>
-                ))}
+                {summaryCategoryRows.map((row) => {
+                  const isActiveRow = categoryFilter === row.key;
+                  return (
+                    <TouchableOpacity
+                      key={row.key}
+                      style={[
+                        styles.summaryCategoryRow,
+                        isActiveRow && styles.summaryCategoryRowActive,
+                      ]}
+                      onPress={() => {
+                        setCategoryFilter((prev) => (prev === row.key ? 'all' : row.key));
+                        setPage(1);
+                      }}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Filter by ${row.label} (${row.count})`}
+                      accessibilityState={{ selected: isActiveRow }}
+                    >
+                      <View style={styles.summaryCategoryLeft}>
+                        <View style={[styles.categoryDot, { backgroundColor: row.dotColor }]} />
+                        <AppText
+                          style={[
+                            styles.summaryCategoryLabel,
+                            isActiveRow && styles.summaryCategoryLabelActive,
+                          ]}
+                        >
+                          {row.label}
+                        </AppText>
+                      </View>
+                      <AppText style={styles.summaryCategoryCount}>{row.count}</AppText>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
 
@@ -1654,18 +1849,7 @@ export default function PlatformAuditLogScreen() {
                                       : 'Disabled'
                                     : String(details.after[key] ?? 'None');
 
-                                const isPlatformActor = Boolean(
-                  selectedLog.actor_email &&
-                    actorOptions.some(
-                      (a) =>
-                        a.actor_email.trim().toLowerCase() ===
-                        selectedLog.actor_email!.trim().toLowerCase()
-                    )
-                );
-                const actorRoleNoun = isPlatformActor ? 'Administrator' : 'Performed By';
-                const actorEmailNoun = isPlatformActor ? 'Admin Email' : 'Actor Email';
-
-                return (
+                                return (
                                   <View key={key} style={styles.diffRow}>
                                     <AppText style={styles.diffKey}>{label}</AppText>
                                     <View style={styles.diffValuesCol}>
@@ -1906,6 +2090,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    marginHorizontal: -6,
+    borderRadius: 6,
+  },
+  summaryCategoryRowActive: {
+    backgroundColor: '#F0FDF4',
   },
   summaryCategoryLeft: {
     flexDirection: 'row',
@@ -1925,6 +2116,10 @@ const styles = StyleSheet.create({
     color: '#475569',
     fontWeight: '500',
     flexShrink: 1,
+  },
+  summaryCategoryLabelActive: {
+    color: '#15803D',
+    fontWeight: '700',
   },
   summaryCategoryCount: {
     fontSize: 13.5,

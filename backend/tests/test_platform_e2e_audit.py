@@ -843,3 +843,92 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
     collected_ids = [i["id"] for i in (p1["items"] + p2["items"] + p3["items"])]
     assert len(collected_ids) == 5
     assert len(set(collected_ids)) == 5
+
+    # 6. Competition lifecycle logs (league / tournament) are excluded from platform governance audit,
+    #    while user access events are classified under user_access and sum matches category_counts["all"]
+    user_event = PlatformAuditLog(
+        actor_id=admin_a.id,
+        actor_email=admin_a.email,
+        actor_name="Admin Alpha",
+        action="user.suspended",
+        entity_type="user",
+        entity_id=str(uuid.uuid4()),
+        entity_name="locked@player.local",
+        outcome="success",
+        reason="Abuse prevention",
+        created_at=now - timedelta(minutes=30),
+    )
+    comp_league_event = PlatformAuditLog(
+        actor_email="system@scheduler.local",
+        actor_name="System Lifecycle Processor",
+        action="league.lifecycle_cancelled",
+        entity_type="league",
+        entity_id=str(uuid.uuid4()),
+        entity_name="Spring League",
+        outcome="success",
+        reason="Minimum teams not met",
+        created_at=now - timedelta(minutes=15),
+    )
+    comp_tourn_event = PlatformAuditLog(
+        actor_email="system@scheduler.local",
+        actor_name="System Lifecycle Processor",
+        action="tournament.lifecycle_completed",
+        entity_type="tournament",
+        entity_id=str(uuid.uuid4()),
+        entity_name="Summer Open",
+        outcome="success",
+        created_at=now - timedelta(minutes=10),
+    )
+    role_for_real_club = PlatformAuditLog(
+        actor_id=club_owner.id,
+        actor_email=club_owner.email,
+        actor_name=None,
+        action="staff_role.assigned",
+        entity_type="club_membership",
+        entity_id=str(uuid.uuid4()),
+        entity_name="coach@alexo.local",
+        outcome="success",
+        details={"club_id": str(club_for_role.id), "role": "club_manager"},
+        created_at=now - timedelta(minutes=5),
+    )
+    db_session.add_all([user_event, comp_league_event, comp_tourn_event, role_for_real_club])
+    await db_session.commit()
+
+    res_reconciled = await async_client.get("/api/v1/platform/audit-logs?page=1&page_size=20", headers=headers)
+    assert res_reconciled.status_code == 200
+    rec_json = res_reconciled.json()
+    rec_counts = rec_json["category_counts"]
+    assert rec_counts["user_access"] == 1
+    assert rec_counts["roles"] == 2
+    assert (
+        rec_counts["applications"]
+        + rec_counts["roles"]
+        + rec_counts["club_status"]
+        + rec_counts["user_access"]
+        + rec_counts["settings_support"]
+        == rec_counts["all"]
+        == rec_json["total"]
+        == 7
+    )
+    assert all(i["entity_type"] not in ("league", "tournament") for i in rec_json["items"])
+
+    # Direct detail lookup for competition audit entry returns 404 in platform audit endpoint
+    res_comp_detail = await async_client.get(
+        f"/api/v1/platform/audit-logs/{comp_league_event.id}",
+        headers=headers,
+    )
+    assert res_comp_detail.status_code == 404
+
+    # Category filter for user_access returns the user event cleanly
+    res_user_cat = await async_client.get(
+        "/api/v1/platform/audit-logs?category=user_access",
+        headers=headers,
+    )
+    assert res_user_cat.status_code == 200
+    assert res_user_cat.json()["total"] == 1
+    assert res_user_cat.json()["items"][0]["action"] == "user.suspended"
+
+    # Non-destructive enrichment attaches actor_name and club_name from related records
+    enriched_role = next(i for i in rec_json["items"] if i["id"] == str(role_for_real_club.id))
+    assert enriched_role["actor_name"] == "Alexo Owner"
+    assert enriched_role["details"]["club_name"] == "Alexo Club"
