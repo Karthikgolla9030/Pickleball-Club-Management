@@ -13,6 +13,7 @@ export { SelectionChips } from './SelectionChips';
 export type { SelectionChipsProps } from './SelectionChips';
 export {
   REGISTRATION_MAX_WIDTH,
+  RegistrationHeader,
   RegistrationSectionCard,
   registrationSharedStyles,
 } from './registration/RegistrationUI';

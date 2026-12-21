@@ -443,13 +443,13 @@ const styles = StyleSheet.create({
     gap: Spacing[1.5],
   },
   label: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '600',
     color: Colors.text.primary,
     letterSpacing: 0.1,
   },
   labelLg: {
-    fontSize: 14,
+    fontSize: 14.5,
   },
   inputRow: {
     flexDirection: 'row',
@@ -482,7 +482,7 @@ const styles = StyleSheet.create({
   },
   valueText: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 15,
     color: Colors.text.primary,
     fontWeight: Typography.weight.medium,
   },
@@ -490,7 +490,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   placeholderText: {
-    fontSize: 14,
+    fontSize: 15,
     color: Colors.text.tertiary,
     fontWeight: Typography.weight.regular,
   },

@@ -256,13 +256,13 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
 const styles = StyleSheet.create({
   container: { gap: Spacing[1.5] },
   label: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '600',
     color: Colors.text.primary, // near-black label
     letterSpacing: 0.1,
   },
   labelLg: {
-    fontSize: 14,
+    fontSize: 14.5,
   },
   input: {
     height: Dimensions.inputHeight,          // 48px
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.surface.border,      // #E2EAE6
     paddingHorizontal: Spacing[3.5],         // 14px horizontal
     paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],
-    fontSize: 14,
+    fontSize: 15,
     color: Colors.text.primary,
     minWidth: 0,
     overflow: 'hidden',
@@ -296,7 +296,7 @@ const styles = StyleSheet.create({
   innerInput: {
     flex: 1,
     height: '100%',
-    fontSize: 14,
+    fontSize: 15,
     color: Colors.text.primary,
     minWidth: 0,
     paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],

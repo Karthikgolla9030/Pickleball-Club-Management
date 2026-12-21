@@ -447,13 +447,13 @@ const styles = StyleSheet.create({
     gap: Spacing[1.5],
   },
   label: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '600',
     color: Colors.text.primary,
     letterSpacing: 0.1,
   },
   labelLg: {
-    fontSize: 14,
+    fontSize: 14.5,
   },
   inputRow: {
     flexDirection: 'row',
@@ -494,7 +494,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   dialCodeText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: '600',
     color: Colors.text.primary,
   },
@@ -516,7 +516,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     paddingHorizontal: Spacing[2],
-    fontSize: 14,
+    fontSize: 15,
     color: Colors.text.primary,
     minWidth: 0,
     ...(Platform.OS === 'web'

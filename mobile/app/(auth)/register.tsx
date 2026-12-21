@@ -12,7 +12,6 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -29,6 +28,7 @@ import {
   FormRow,
   Input,
   InternationalPhoneInput,
+  RegistrationHeader,
   RegistrationSectionCard,
   registrationSharedStyles,
   Screen,
@@ -54,6 +54,12 @@ const STEP_TITLES: Record<SignupStep, string> = {
   1: 'Account & Identity',
   2: 'Personal Information',
   3: 'Playing Details',
+};
+
+const STEP_SUBTITLES: Record<SignupStep, string> = {
+  1: 'Enter your name, email, and password to get started.',
+  2: 'Add your contact details and a short player bio.',
+  3: 'Share your playing style and current skill rating.',
 };
 
 export default function RegisterScreen() {
@@ -251,6 +257,19 @@ export default function RegisterScreen() {
 
   return (
     <Screen style={registrationSharedStyles.screen}>
+      <RegistrationHeader
+        title="Create Player Account"
+        fallbackRoute="/(auth)/login"
+        onBack={step > 1 ? () => goToStep((step - 1) as SignupStep) : undefined}
+        rightElement={
+          <View style={registrationSharedStyles.stepPill}>
+            <AppText style={registrationSharedStyles.stepPillText}>
+              Step {step} of 3
+            </AppText>
+          </View>
+        }
+      />
+
       <KeyboardAvoidingView
         style={styles.keyboard}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -260,34 +279,18 @@ export default function RegisterScreen() {
           contentContainerStyle={[
             styles.scroll,
             {
-              paddingTop: Math.max(insets.top, 16) + Spacing[2],
-              paddingBottom: Math.max(insets.bottom, 24) + Spacing[4],
+              paddingTop: Spacing[4],
+              paddingBottom: Math.max(insets.bottom, 20) + Spacing[4],
             },
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           <View style={[registrationSharedStyles.contentColumn, styles.columnGap]}>
-            {/* Brand Header */}
-            <View style={styles.header}>
-              <Image
-                source={require('../../assets/pickleball_logo_transparent.png')}
-                style={styles.logoImage}
-                resizeMode="contain"
-                accessibilityLabel="Pickleball"
-              />
-              <AppText style={styles.portalLabel}>Player Portal</AppText>
-            </View>
-
             {/* Registration Card */}
             <RegistrationSectionCard style={styles.card}>
-              {/* Compact Progress & Step Header */}
+              {/* Compact 3-Step Progress & Step Heading */}
               <View style={styles.progressSection}>
-                <View style={styles.titleRow}>
-                  <AppText style={styles.pageTitle}>Create Player Account</AppText>
-                  <AppText style={styles.stepIndicator}>Step {step} of 3</AppText>
-                </View>
-
                 <View style={styles.progressTrack}>
                   {([1, 2, 3] as const).map((idx) => (
                     <View
@@ -302,17 +305,17 @@ export default function RegisterScreen() {
 
                 <View style={styles.stepTitleRow}>
                   <AppText style={styles.stepTitle}>{STEP_TITLES[step]}</AppText>
+                  <AppText style={styles.stepSubtitle}>{STEP_SUBTITLES[step]}</AppText>
                 </View>
               </View>
 
               <View style={styles.form}>
                 {step === 1 && (
                   <>
-                    <FormRow breakpoint={350}>
+                    <FormRow breakpoint={390}>
                       <Input
                         testID="register-first-name"
                         label="First Name *"
-                        inputSize="lg"
                         value={firstName}
                         onChangeText={handleFirstNameChange}
                         placeholder="Alex"
@@ -322,7 +325,6 @@ export default function RegisterScreen() {
                       <Input
                         testID="register-last-name"
                         label="Last Name *"
-                        inputSize="lg"
                         value={lastName}
                         onChangeText={handleLastNameChange}
                         placeholder="Morgan"
@@ -334,7 +336,6 @@ export default function RegisterScreen() {
                     <Input
                       testID="register-name"
                       label="Full Name *"
-                      inputSize="lg"
                       value={fullName}
                       onChangeText={(val) => {
                         setFullNameTouched(true);
@@ -349,7 +350,6 @@ export default function RegisterScreen() {
                     <Input
                       testID="register-display-name"
                       label="Display Name *"
-                      inputSize="lg"
                       value={displayName}
                       onChangeText={(val) => {
                         setDisplayName(val);
@@ -362,7 +362,6 @@ export default function RegisterScreen() {
                     <Input
                       testID="register-email"
                       label="Email Address *"
-                      inputSize="lg"
                       value={email}
                       onChangeText={(val) => {
                         setEmail(val);
@@ -379,7 +378,6 @@ export default function RegisterScreen() {
                     <Input
                       testID="register-password"
                       label="Password *"
-                      inputSize="lg"
                       value={password}
                       onChangeText={(val) => {
                         setPassword(val);
@@ -395,7 +393,6 @@ export default function RegisterScreen() {
                     <Input
                       testID="register-confirm-password"
                       label="Confirm Password *"
-                      inputSize="lg"
                       value={confirmPassword}
                       onChangeText={(val) => {
                         setConfirmPassword(val);
@@ -412,7 +409,7 @@ export default function RegisterScreen() {
                       <Button
                         testID="register-next-1"
                         label="Next"
-                        size="lg"
+                        size="md"
                         fullWidth
                         onPress={handleNext}
                         style={registrationSharedStyles.primaryButton}
@@ -426,7 +423,6 @@ export default function RegisterScreen() {
                     <InternationalPhoneInput
                       label="Phone Number"
                       required
-                      inputSize="lg"
                       value={phone}
                       onChangeText={(val) => {
                         setPhone(val);
@@ -450,7 +446,6 @@ export default function RegisterScreen() {
                     <DatePickerInput
                       label="Date of Birth"
                       required
-                      inputSize="lg"
                       value={dateOfBirth}
                       onChange={(val) => {
                         setDateOfBirth(val);
@@ -472,7 +467,6 @@ export default function RegisterScreen() {
                     <Input
                       testID="register-bio"
                       label="Short Bio *"
-                      inputSize="lg"
                       value={bio}
                       onChangeText={(val) => {
                         setBio(val);
@@ -489,7 +483,7 @@ export default function RegisterScreen() {
                       <Button
                         label="Back"
                         variant="secondary"
-                        size="lg"
+                        size="md"
                         fullWidth={false}
                         onPress={() => goToStep(1)}
                         style={styles.backBtn}
@@ -497,7 +491,7 @@ export default function RegisterScreen() {
                       <Button
                         testID="register-next-2"
                         label="Next"
-                        size="lg"
+                        size="md"
                         fullWidth={false}
                         onPress={handleNext}
                         style={styles.nextBtn}
@@ -590,7 +584,7 @@ export default function RegisterScreen() {
                       <Button
                         label="Back"
                         variant="secondary"
-                        size="lg"
+                        size="md"
                         fullWidth={false}
                         onPress={() => goToStep(2)}
                         disabled={isLoading}
@@ -599,7 +593,7 @@ export default function RegisterScreen() {
                       <Button
                         testID="register-submit"
                         label={isLoading ? 'Signing Up...' : 'Sign Up'}
-                        size="lg"
+                        size="md"
                         fullWidth={false}
                         onPress={handleRegister}
                         loading={isLoading}
@@ -642,46 +636,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing[4],
   },
   columnGap: {
-    gap: Spacing[4],
-  },
-  header: {
-    alignItems: 'center',
-    gap: Spacing[1],
-  },
-  logoImage: {
-    width: 172,
-    height: 54,
-  },
-  portalLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.text.secondary,
-    letterSpacing: 0.2,
+    gap: Spacing[3.5],
   },
   card: {
     gap: Spacing[3.5],
   },
   progressSection: {
-    gap: Spacing[2.5],
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: Spacing[2],
-    flexWrap: 'wrap',
-  },
-  pageTitle: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: Colors.text.primary,
-    lineHeight: 28,
-    letterSpacing: -0.3,
-  },
-  stepIndicator: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: Colors.brand.primary,
+    gap: Spacing[3],
   },
   progressTrack: {
     flexDirection: 'row',
@@ -697,16 +658,23 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.brand.primary,
   },
   stepTitleRow: {
-    paddingTop: Spacing[1],
     paddingBottom: Spacing[2.5],
     borderBottomWidth: 1,
     borderBottomColor: Colors.surface.borderLight,
+    gap: 2,
   },
   stepTitle: {
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '600',
     color: Colors.text.primary,
-    lineHeight: 22,
+    lineHeight: 23,
+    letterSpacing: -0.2,
+  },
+  stepSubtitle: {
+    fontSize: 13.5,
+    fontWeight: '400',
+    color: Colors.text.secondary,
+    lineHeight: 19,
   },
   form: {
     gap: Spacing[3.5],
@@ -754,6 +722,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   footer: {
-    marginTop: Spacing[1],
+    marginTop: Spacing[0.5],
   },
 });
