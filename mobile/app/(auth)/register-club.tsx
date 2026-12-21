@@ -28,6 +28,7 @@ import {
   FormField,
   FormRow,
   InternationalPhoneInput,
+  OperatingDaysSelector,
   RegistrationHeader,
   RegistrationSectionCard,
   registrationSharedStyles,
@@ -38,6 +39,11 @@ import {
 } from '@/components';
 import { clubApplicationsApi, type SubmitClubApplicationPayload } from '@/services/api';
 import { Colors, Spacing } from '@/theme';
+import {
+  DEFAULT_OPERATING_DAYS_STRING,
+  parseOperatingDays,
+  serializeOperatingDays,
+} from '@/utils';
 
 const CLUB_GENDER_OPTIONS = ['Male', 'Female', 'Other', 'Prefer not to say'] as const;
 
@@ -92,7 +98,7 @@ export default function PublicRegisterClubScreen() {
   const [country, setCountry] = useState('United States');
 
   // Operating info
-  const [operatingDays, setOperatingDays] = useState('Mon,Tue,Wed,Thu,Fri,Sat,Sun');
+  const [operatingDays, setOperatingDays] = useState(DEFAULT_OPERATING_DAYS_STRING);
   const [openingTime, setOpeningTime] = useState('06:00:00');
   const [closingTime, setClosingTime] = useState('22:00:00');
   const [timezone, setTimezone] = useState('UTC');
@@ -202,8 +208,8 @@ export default function PublicRegisterClubScreen() {
     }
 
     // Operating Hours validations (mandatory)
-    if (!operatingDays.trim()) {
-      nextErrors.operatingDays = 'Operating days are required';
+    if (parseOperatingDays(operatingDays, false).length === 0) {
+      nextErrors.operatingDays = 'Please select at least one operating day';
     }
     if (!openingTime.trim()) {
       nextErrors.openingTime = 'Opening time is required';
@@ -290,7 +296,7 @@ export default function PublicRegisterClubScreen() {
         postal_code: postalCode.trim() || undefined,
         country: country.trim() || 'United States',
 
-        operating_days: operatingDays.trim() || 'Mon,Tue,Wed,Thu,Fri,Sat,Sun',
+        operating_days: serializeOperatingDays(operatingDays) || DEFAULT_OPERATING_DAYS_STRING,
         opening_time: openingTime.trim() || '06:00:00',
         closing_time: closingTime.trim() || '22:00:00',
         timezone: timezone.trim() || 'UTC',
@@ -345,7 +351,11 @@ export default function PublicRegisterClubScreen() {
     addressLine1.trim() && city.trim() && state.trim() && postalCode.trim() && country.trim() && !locationHasError
   );
   const operatingDone = Boolean(
-    operatingDays.trim() && openingTime.trim() && closingTime.trim() && timezone.trim() && !operatingHasError
+    parseOperatingDays(operatingDays, false).length > 0 &&
+      openingTime.trim() &&
+      closingTime.trim() &&
+      timezone.trim() &&
+      !operatingHasError
   );
 
   return (
@@ -672,17 +682,16 @@ export default function PublicRegisterClubScreen() {
               badge={operatingHasError ? 'Needs attention' : operatingDone ? 'Done' : 'Required'}
               badgeTone={operatingHasError ? 'error' : 'required'}
             >
-              <FormField
+              <OperatingDaysSelector
                 label="Operating Days"
                 required
-                variant="soft"
                 value={operatingDays}
-                onChangeText={(val) => {
+                onChange={(val) => {
                   setOperatingDays(val);
                   clearFieldError('operatingDays');
                 }}
-                placeholder="Mon, Tue, Wed, Thu, Fri, Sat, Sun"
                 error={errors.operatingDays}
+                testIDPrefix="register-club-day"
               />
 
               <FormRow breakpoint={420}>

@@ -39,6 +39,7 @@ import {
   FormField,
   FormRow,
   InternationalPhoneInput,
+  OperatingDaysSelector,
   TimePickerInput,
   Screen,
 } from '@/components';
@@ -47,6 +48,11 @@ import { useActiveClub, usePlayerProfile } from '@/hooks';
 import { useAuthStore } from '@/store';
 import { Colors, Radius, Spacing } from '@/theme';
 import type { CreateClubPayload, MembershipInfo } from '@/types';
+import {
+  DEFAULT_OPERATING_DAYS_STRING,
+  parseOperatingDays,
+  serializeOperatingDays,
+} from '@/utils';
 
 function generateSlug(text: string): string {
   return text
@@ -81,7 +87,7 @@ export default function RegisterClubScreen() {
   const [postalCode, setPostalCode] = useState('');
   const [country, setCountry] = useState('United States');
 
-  const [operatingDays, setOperatingDays] = useState('Mon,Tue,Wed,Thu,Fri,Sat,Sun');
+  const [operatingDays, setOperatingDays] = useState(DEFAULT_OPERATING_DAYS_STRING);
   const [openingTime, setOpeningTime] = useState('06:00:00');
   const [closingTime, setClosingTime] = useState('22:00:00');
   const [timezone, setTimezone] = useState('UTC');
@@ -136,6 +142,10 @@ export default function RegisterClubScreen() {
       }
     }
 
+    if (parseOperatingDays(operatingDays, false).length === 0) {
+      errs.operatingDays = 'Please select at least one operating day';
+    }
+
     if (!agreedLegal) {
       errs.legal = 'Please agree to the Club Terms of Service, Operating Agreement, and Privacy Policy.';
     }
@@ -171,7 +181,7 @@ export default function RegisterClubScreen() {
         state: state.trim() || undefined,
         postal_code: postalCode.trim() || undefined,
         country: country.trim() || 'United States',
-        operating_days: operatingDays.trim() || 'Mon,Tue,Wed,Thu,Fri,Sat,Sun',
+        operating_days: serializeOperatingDays(operatingDays) || DEFAULT_OPERATING_DAYS_STRING,
         opening_time: openingTime.trim() || '06:00:00',
         closing_time: closingTime.trim() || '22:00:00',
         timezone: timezone.trim() || 'UTC',
@@ -388,11 +398,18 @@ export default function RegisterClubScreen() {
               </AppText>
             </View>
 
-            <FormField
+            <OperatingDaysSelector
               label="Operating Days"
+              required
               value={operatingDays}
-              onChangeText={setOperatingDays}
-              placeholder="Monday - Sunday"
+              onChange={(val) => {
+                setOperatingDays(val);
+                if (errors.operatingDays) {
+                  setErrors((prev) => ({ ...prev, operatingDays: '' }));
+                }
+              }}
+              error={errors.operatingDays}
+              testIDPrefix="portal-register-club-day"
             />
 
             <FormRow stackOnMobile={false}>

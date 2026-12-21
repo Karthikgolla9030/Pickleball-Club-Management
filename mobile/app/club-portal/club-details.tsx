@@ -58,6 +58,7 @@ import {
   FormRow,
   InternationalPhoneInput,
   LoadingState,
+  OperatingDaysSelector,
   PlayerClubDetailsPreview,
   PortalSectionHeader,
   Screen,
@@ -66,7 +67,12 @@ import {
 import { useActiveClub, useClubBranding, useClubDetails } from '@/hooks';
 import { Radius, Shadows, Spacing } from '@/theme';
 import type { UpdateClubPayload } from '@/types';
-import { resolveMediaUrl } from '@/utils';
+import {
+  formatOperatingDaysSummary,
+  parseOperatingDays,
+  resolveMediaUrl,
+  serializeOperatingDays,
+} from '@/utils';
 
 // Common US timezones
 const TIMEZONE_OPTIONS = [
@@ -80,69 +86,9 @@ const TIMEZONE_OPTIONS = [
   { value: 'UTC', label: 'UTC' },
 ];
 
-const DAYS_OF_WEEK = [
-  { key: 'Mon', label: 'Mon' },
-  { key: 'Tue', label: 'Tue' },
-  { key: 'Wed', label: 'Wed' },
-  { key: 'Thu', label: 'Thu' },
-  { key: 'Fri', label: 'Fri' },
-  { key: 'Sat', label: 'Sat' },
-  { key: 'Sun', label: 'Sun' },
-];
-
 function getFullImageUrl(url: string | null | undefined): string | null {
   if (!url || !url.trim()) return null;
   return resolveMediaUrl(url);
-}
-
-function parseDaysList(rawDays: string | null | undefined): string[] {
-  const allDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  if (!rawDays || !rawDays.trim()) return allDays;
-
-  const normalized = rawDays.trim().toLowerCase();
-  if (
-    normalized === 'monday - sunday' ||
-    normalized === 'mon - sun' ||
-    normalized === 'mon-sun' ||
-    normalized === 'daily' ||
-    normalized === 'every day' ||
-    normalized === 'all week'
-  ) {
-    return allDays;
-  }
-  if (normalized === 'monday - friday' || normalized === 'mon - fri' || normalized === 'mon-fri' || normalized === 'weekdays') {
-    return ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-  }
-  if (normalized === 'saturday - sunday' || normalized === 'sat - sun' || normalized === 'weekends') {
-    return ['Sat', 'Sun'];
-  }
-
-  const dayMap: Record<string, string> = {
-    mon: 'Mon',
-    monday: 'Mon',
-    tue: 'Tue',
-    tues: 'Tue',
-    tuesday: 'Tue',
-    wed: 'Wed',
-    wednesday: 'Wed',
-    thu: 'Thu',
-    thur: 'Thu',
-    thurs: 'Thu',
-    thursday: 'Thu',
-    fri: 'Fri',
-    friday: 'Fri',
-    sat: 'Sat',
-    saturday: 'Sat',
-    sun: 'Sun',
-    sunday: 'Sun',
-  };
-
-  const parsed = rawDays
-    .split(',')
-    .map((d) => dayMap[d.trim().toLowerCase()] || '')
-    .filter(Boolean);
-
-  return parsed.length > 0 ? Array.from(new Set(parsed)) : allDays;
 }
 
 export default function ClubDetailsScreen() {
@@ -234,7 +180,7 @@ export default function ClubDetailsScreen() {
       setPostalCode(club.postal_code || '');
       setCountry(club.country || 'United States');
 
-      setSelectedDays(parseDaysList(club.operating_days));
+      setSelectedDays(parseOperatingDays(club.operating_days));
       setOpeningTime(club.opening_time ? club.opening_time.slice(0, 5) : '06:00');
       setClosingTime(club.closing_time ? club.closing_time.slice(0, 5) : '22:00');
       setTimezone(club.timezone || 'America/New_York');
@@ -252,20 +198,17 @@ export default function ClubDetailsScreen() {
     setRefreshing(false);
   };
 
-  // Toggle Day Selection
-  const toggleDay = (dayKey: string) => {
+  // Update selected days from standardized selector
+  const handleOperatingDaysChange = (serializedDays: string) => {
     if (!isOwner) return;
-    setSelectedDays((prev) => {
-      if (prev.includes(dayKey)) {
-        if (prev.length === 1) {
-          Alert.alert('Required', 'The club must operate on at least one day per week.');
-          return prev;
-        }
-        return prev.filter((d) => d !== dayKey);
-      } else {
-        return [...prev, dayKey];
-      }
-    });
+    setSelectedDays(parseOperatingDays(serializedDays, false));
+    if (validationErrors.operatingDays) {
+      setValidationErrors((prev) => {
+        const next = { ...prev };
+        delete next.operatingDays;
+        return next;
+      });
+    }
   };
 
   // Form validation
@@ -297,6 +240,10 @@ export default function ClubDetailsScreen() {
       }
     }
 
+    if (selectedDays.length === 0) {
+      errors.operatingDays = 'Please select at least one operating day.';
+    }
+
     const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
     if (openingTime.trim() && !timeRegex.test(openingTime.trim())) {
       errors.openingTime = 'Format must be HH:MM (e.g. 06:00)';
@@ -326,7 +273,7 @@ export default function ClubDetailsScreen() {
       setState(club.state || '');
       setPostalCode(club.postal_code || '');
       setCountry(club.country || 'United States');
-      setSelectedDays(parseDaysList(club.operating_days));
+      setSelectedDays(parseOperatingDays(club.operating_days));
       setOpeningTime(club.opening_time ? club.opening_time.slice(0, 5) : '06:00');
       setClosingTime(club.closing_time ? club.closing_time.slice(0, 5) : '22:00');
       setTimezone(club.timezone || 'America/New_York');
@@ -363,7 +310,7 @@ export default function ClubDetailsScreen() {
       state: state.trim() || null,
       postal_code: postalCode.trim() || null,
       country: country.trim() || 'United States',
-      operating_days: selectedDays.join(','),
+      operating_days: serializeOperatingDays(selectedDays),
       opening_time: openingTime.trim() ? `${openingTime.trim()}:00` : undefined,
       closing_time: closingTime.trim() ? `${closingTime.trim()}:00` : undefined,
       timezone: timezone,
@@ -390,8 +337,8 @@ export default function ClubDetailsScreen() {
   const hasUnsavedEdits = useMemo(() => {
     if (!club) return false;
     const norm = (val?: string | null) => (val ?? '').trim();
-    const savedDays = parseDaysList(club.operating_days).slice().sort().join(',');
-    const draftDays = selectedDays.slice().sort().join(',');
+    const savedDays = serializeOperatingDays(parseOperatingDays(club.operating_days));
+    const draftDays = serializeOperatingDays(selectedDays);
     return (
       norm(name) !== norm(club.name) ||
       norm(shortDescription) !== norm(club.short_description) ||
@@ -754,11 +701,10 @@ export default function ClubDetailsScreen() {
                           icon={<Calendar size={15} color="#49635E" />}
                           label="Operating Days"
                           value={
-                            selectedDays.length === 7
-                              ? 'Every day (Mon – Sun)'
-                              : selectedDays.length > 0
-                                ? selectedDays.join(', ')
-                                : club?.operating_days || 'Mon – Sun'
+                            formatOperatingDaysSummary(
+                              selectedDays.length > 0 ? selectedDays : club?.operating_days,
+                              { fullWeekLabel: 'Every day (Mon – Sun)', emptyLabel: 'Mon – Sun' }
+                            )
                           }
                         />
                         <ClubInfoRow
@@ -1014,35 +960,15 @@ export default function ClubDetailsScreen() {
 
                     {/* 4. OPERATING INFORMATION CARD */}
                     <ClubSectionCard title="Operating Hours & Schedule">
-                      <View style={styles.fieldBlock}>
-                        <AppText style={styles.fieldLabel}>Operating Days</AppText>
-                        <View style={styles.daysRow}>
-                          {DAYS_OF_WEEK.map((day) => {
-                            const isSelected = selectedDays.includes(day.key);
-                            return (
-                              <TouchableOpacity
-                                key={day.key}
-                                style={[
-                                  styles.dayPill,
-                                  isSelected && styles.dayPillSelected,
-                                  !isOwner && styles.dayPillDisabled,
-                                ]}
-                                onPress={() => toggleDay(day.key)}
-                                activeOpacity={0.7}
-                              >
-                                <AppText
-                                  style={[
-                                    styles.dayPillText,
-                                    isSelected && styles.dayPillTextSelected,
-                                  ]}
-                                >
-                                  {day.label}
-                                </AppText>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-                      </View>
+                      <OperatingDaysSelector
+                        label="Operating Days"
+                        required
+                        value={selectedDays}
+                        onChange={handleOperatingDaysChange}
+                        disabled={!isOwner}
+                        error={validationErrors.operatingDays}
+                        testIDPrefix="club-details-day"
+                      />
 
                       <FormRow stackOnMobile={false}>
                         <TimePickerInput
@@ -1446,34 +1372,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#2A4540',
     letterSpacing: 0.1,
-  },
-  daysRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing[2],
-  },
-  dayPill: {
-    paddingHorizontal: Spacing[3],
-    paddingVertical: Spacing[2],
-    borderRadius: Radius.full,
-    backgroundColor: '#F0F5F2',
-    borderWidth: 1,
-    borderColor: '#D4E5DE',
-  },
-  dayPillSelected: {
-    backgroundColor: '#176B57',
-    borderColor: '#176B57',
-  },
-  dayPillDisabled: {
-    opacity: 0.8,
-  },
-  dayPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#49635E',
-  },
-  dayPillTextSelected: {
-    color: '#FFFFFF',
   },
   selectTrigger: {
     flexDirection: 'row',

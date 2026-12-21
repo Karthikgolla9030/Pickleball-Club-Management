@@ -11,6 +11,8 @@ export { SearchInput } from './SearchInput';
 export type { SearchInputProps } from './SearchInput';
 export { SelectionChips } from './SelectionChips';
 export type { SelectionChipsProps } from './SelectionChips';
+export { OperatingDaysSelector } from './OperatingDaysSelector';
+export type { OperatingDaysSelectorProps } from './OperatingDaysSelector';
 export {
   REGISTRATION_MAX_WIDTH,
   RegistrationHeader,

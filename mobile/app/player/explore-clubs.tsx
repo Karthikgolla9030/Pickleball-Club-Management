@@ -46,7 +46,7 @@ import {
   SearchInput,
 } from '@/components';
 import { useClubDiscovery } from '@/hooks';
-import { resolveMediaUrl } from '@/utils';
+import { formatOperatingDaysSummary, resolveMediaUrl } from '@/utils';
 import type { Club } from '@/types';
 
 function formatClubHours(
@@ -67,14 +67,15 @@ function formatClubHours(
     return `${h}:${m} ${ampm}`;
   };
 
+  const daysStr = formatOperatingDaysSummary(days, { fullWeekLabel: 'Every day' });
   const openStr = formatTime12h(open);
   const closeStr = formatTime12h(close);
   const timeWindow = openStr && closeStr ? `${openStr} - ${closeStr}` : null;
 
-  if (days && timeWindow) {
-    return `${days}  |  ${timeWindow}`;
+  if (daysStr && timeWindow) {
+    return `${daysStr}  |  ${timeWindow}`;
   }
-  if (days) return days;
+  if (daysStr) return daysStr;
   if (timeWindow) return timeWindow;
   return null;
 }

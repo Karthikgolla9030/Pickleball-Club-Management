@@ -64,6 +64,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { notifyPlatformDataChanged, usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Colors, Radius, Spacing } from '@/theme';
+import { formatOperatingDaysSummary } from '@/utils';
 
 type FilterTab = 'pending' | 'approved' | 'rejected' | 'all';
 
@@ -687,7 +688,11 @@ export default function PlatformApplicationsScreen() {
                       {selectedApp.operating_days && (
                         <View style={styles.gridRow}>
                           <AppText variant="caption" color="secondary" style={styles.gridKey}>Operating Days:</AppText>
-                          <AppText variant="body" color="primary" style={styles.gridVal}>{selectedApp.operating_days}</AppText>
+                          <AppText variant="body" color="primary" style={styles.gridVal}>
+                            {formatOperatingDaysSummary(selectedApp.operating_days, {
+                              fullWeekLabel: 'Every day (Mon – Sun)',
+                            })}
+                          </AppText>
                         </View>
                       )}
                       {selectedApp.contact_email && (

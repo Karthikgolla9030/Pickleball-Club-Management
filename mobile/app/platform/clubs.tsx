@@ -80,7 +80,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { notifyPlatformDataChanged, usePlatformRealtimeSync } from '@/hooks/usePlatformRealtimeSync';
 import { Radius, Spacing } from '@/theme';
-import { resolveMediaUrl } from '@/utils';
+import { resolveMediaUrl, formatOperatingDaysSummary } from '@/utils';
 
 type StatusFilter = 'all' | 'active' | 'inactive';
 
@@ -91,64 +91,12 @@ function formatRegistrationDate(dateStr?: string | null): string {
   return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 }
 
-const ORDERED_WEEKDAYS = [
-  { abbr: 'mon', full: 'Monday' },
-  { abbr: 'tue', full: 'Tuesday' },
-  { abbr: 'wed', full: 'Wednesday' },
-  { abbr: 'thu', full: 'Thursday' },
-  { abbr: 'fri', full: 'Friday' },
-  { abbr: 'sat', full: 'Saturday' },
-  { abbr: 'sun', full: 'Sunday' },
-] as const;
-
 function formatOperatingDays(raw?: string | null): string {
-  if (!raw || !raw.trim()) return 'Schedule not configured';
-  const trimmed = raw.trim();
-  if (/closed/i.test(trimmed)) return 'Closed';
-
-  // Handle comma/array-like lists such as "Mon,Tue,Wed,Thu,Fri,Sat,Sun" or '["Mon","Tue"]'
-  const cleaned = trimmed.replace(/[\[\]"']/g, '');
-  const parts = cleaned
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (parts.length <= 1) {
-    return cleaned.replace(/\s*-\s*/g, ' – ');
-  }
-
-  const indices: number[] = [];
-  for (const part of parts) {
-    const key = part.toLowerCase().slice(0, 3);
-    const idx = ORDERED_WEEKDAYS.findIndex((d) => d.abbr === key);
-    if (idx === -1) {
-      return parts.join(', ');
-    }
-    if (!indices.includes(idx)) indices.push(idx);
-  }
-  indices.sort((a, b) => a - b);
-
-  if (indices.length === 7) return 'Monday – Sunday';
-  if (
-    indices.length === 5 &&
-    indices[0] === 0 &&
-    indices[4] === 4
-  ) {
-    return 'Monday – Friday';
-  }
-  if (indices.length === 2 && indices[0] === 5 && indices[1] === 6) {
-    return 'Saturday – Sunday';
-  }
-
-  // Contiguous multi-day span (>= 3 days)
-  const isContiguous =
-    indices.length >= 3 &&
-    indices.every((v, i) => i === 0 || v === indices[i - 1] + 1);
-  if (isContiguous) {
-    return `${ORDERED_WEEKDAYS[indices[0]].full} – ${ORDERED_WEEKDAYS[indices[indices.length - 1]].full}`;
-  }
-
-  return indices.map((i) => ORDERED_WEEKDAYS[i].full).join(', ');
+  return formatOperatingDaysSummary(raw, {
+    emptyLabel: 'Schedule not configured',
+    fullWeekLabel: 'Monday – Sunday',
+    longNames: true,
+  });
 }
 
 function formatOperatingHours(opening?: string | null, closing?: string | null): string {
