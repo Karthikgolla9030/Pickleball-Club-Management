@@ -1,19 +1,11 @@
 /**
- * Aught2 Pickleball — Standardized Platform Admin Legal Document Manager
+ * Pickleball — Standardized Platform Admin Legal Document Manager
  *
  * Dedicated administrative interface for managing:
  * - Player Terms of Service (player_terms)
  * - Club Terms of Service (club_terms)
  * - Privacy Policy (privacy_policy)
  * - Club Agreement (club_agreement)
- *
- * Uses the shared Platform Admin legal design system:
- * - Standard LegalPageHeader with compact typography and back navigation
- * - Standard Active Published Version Card with preview & draft update actions
- * - Standard Draft Version Card (if draft exists) with edit & publish actions
- * - Standard Version History Card with immutable audit records
- * - Standard LegalDocumentEditorModal with markdown authoring & preview
- * - Standard LegalPublishConfirmModal and LegalPreviewModal
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -29,12 +21,9 @@ import {
 import { useRouter } from 'expo-router';
 import {
   AlertCircle,
-  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
-  Copy,
   Edit2,
   Eye,
   FileCheck,
@@ -43,7 +32,6 @@ import {
   RefreshCw,
   Send,
   Shield,
-  ShieldCheck,
   X,
 } from 'lucide-react-native';
 
@@ -85,29 +73,44 @@ interface DocMetaConfig {
 const DOC_CONFIGS: Record<LegalDocType, DocMetaConfig> = {
   player_terms: {
     title: 'Player Terms of Service',
-    subtitle: 'Manage player terms, draft updates, version history, and acceptance requirements.',
+    subtitle: 'Active player agreement & version history',
     icon: FileText,
     defaultTitle: 'Player Terms of Service',
   },
   club_terms: {
     title: 'Club Terms of Service',
-    subtitle: 'Manage club operating terms, version updates, and facility compliance.',
+    subtitle: 'Active facility terms & version history',
     icon: FileText,
     defaultTitle: 'Club & Facility Terms of Service',
   },
   privacy_policy: {
     title: 'Privacy Policy',
-    subtitle: 'Manage platform privacy policy disclosures, updates, and user version tracking.',
+    subtitle: 'Platform data policy & version history',
     icon: Shield,
     defaultTitle: 'Platform Privacy Policy',
   },
   club_agreement: {
     title: 'Club Agreement',
-    subtitle: 'Manage club registration agreements, acceptance requirements and agreement version history.',
+    subtitle: 'Required on club registration',
     icon: FileCheck,
     defaultTitle: 'Club/Facility Operating Agreement',
   },
 };
+
+function formatLegalDate(iso?: string | null, fallback = 'Immediate'): string {
+  if (!iso) return fallback;
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return fallback;
+    return d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return fallback;
+  }
+}
 
 export function LegalDocumentManager({ documentType, onBack }: LegalDocumentManagerProps) {
   const router = useRouter();
@@ -341,14 +344,14 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
       contentContainerStyle={styles.contentContainer}
       showsVerticalScrollIndicator={false}
     >
-      {/* ─── Standard Shared Page Header ───────────────────────────────── */}
+      {/* ─── Compact Toolbar Header ───────────────────────────────────── */}
       <LegalPageHeader
         title={config.title}
         subtitle={config.subtitle}
         icon={IconComponent}
         onBack={handleBack}
         primaryAction={{
-          label: 'Create New Version',
+          label: 'New Version',
           icon: Plus,
           onPress: () => handleOpenNewDraft(publishedVersion),
         }}
@@ -389,25 +392,6 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
         </View>
       ) : (
         <View style={styles.cardsStack}>
-          {/* Club Agreement Compliance Banner */}
-          {documentType === 'club_agreement' && (
-            <View style={styles.agreementInfoBanner}>
-              <View style={styles.agreementIconWrap}>
-                <ShieldCheck size={16} color="#15803D" strokeWidth={2.4} />
-              </View>
-              <View style={styles.agreementInfoTextCol}>
-                <AppText style={styles.agreementInfoTitle}>
-                  Club Registration Agreement Enforcement
-                </AppText>
-                <AppText style={styles.agreementInfoDesc}>
-                  Facility operators are required to review and accept this agreement during club
-                  registration. Acceptance records, timestamps, and accepted versions are permanently
-                  logged for regulatory audit trails.
-                </AppText>
-              </View>
-            </View>
-          )}
-
           {/* ─── 1. ACTIVE PUBLISHED VERSION CARD ──────────────────────────── */}
           <View style={styles.card}>
             <View style={styles.cardHeader}>
@@ -416,7 +400,7 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                 {publishedVersion && (
                   <View style={styles.versionBadge}>
                     <AppText style={styles.versionBadgeText}>
-                      Version {publishedVersion.version}
+                      v{publishedVersion.version}
                     </AppText>
                   </View>
                 )}
@@ -432,17 +416,8 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                     onPress={() => setPreviewVersion(publishedVersion)}
                     activeOpacity={0.7}
                   >
-                    <Eye size={13} color="#0F172A" />
+                    <Eye size={13.5} color="#0F2E28" />
                     <AppText style={styles.btnSecondaryText}>Preview</AppText>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.btnSecondary}
-                    onPress={() => handleOpenNewDraft(publishedVersion)}
-                    activeOpacity={0.7}
-                  >
-                    <Copy size={13} color="#0F172A" />
-                    <AppText style={styles.btnSecondaryText}>Draft Revision</AppText>
                   </TouchableOpacity>
                 </View>
               )}
@@ -450,60 +425,52 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
 
             {publishedVersion ? (
               <>
-                <AppText style={styles.docTitleText}>{publishedVersion.title}</AppText>
-
-                {/* Metadata Details Row */}
-                <View style={styles.metaDetailsGrid}>
+                {/* Flat Metadata Strip (Zero nested boxes) */}
+                <View style={styles.metaStrip}>
                   <View style={styles.metaCell}>
-                    <AppText style={styles.metaCellLabel}>Effective Date</AppText>
+                    <AppText style={styles.metaCellLabel}>Effective</AppText>
                     <AppText style={styles.metaCellValue}>
-                      {publishedVersion.effective_date
-                        ? new Date(publishedVersion.effective_date).toLocaleDateString()
-                        : 'Immediate'}
+                      {formatLegalDate(publishedVersion.effective_date, 'Immediate')}
                     </AppText>
                   </View>
 
+                  <View style={styles.metaVerticalDivider} />
+
                   <View style={styles.metaCell}>
-                    <AppText style={styles.metaCellLabel}>Published On</AppText>
+                    <AppText style={styles.metaCellLabel}>Published</AppText>
                     <AppText style={styles.metaCellValue}>
-                      {publishedVersion.published_at
-                        ? new Date(publishedVersion.published_at).toLocaleDateString()
-                        : 'N/A'}
+                      {formatLegalDate(publishedVersion.published_at, '—')}
                     </AppText>
                   </View>
 
+                  <View style={styles.metaVerticalDivider} />
+
                   <View style={styles.metaCell}>
-                    <AppText style={styles.metaCellLabel}>Renewed Acceptance</AppText>
+                    <AppText style={styles.metaCellLabel}>Re-acceptance</AppText>
                     <AppText style={styles.metaCellValue}>
-                      {publishedVersion.requires_renewed_acceptance ? 'Enforced' : 'Standard'}
+                      {publishedVersion.requires_renewed_acceptance ? 'Mandatory' : 'Optional'}
                     </AppText>
                   </View>
                 </View>
 
-                {/* Summary of Changes */}
+                {/* Clean Key-Value Rows */}
                 {publishedVersion.change_summary ? (
-                  <View style={styles.summaryBox}>
-                    <AppText style={styles.summaryBoxLabel}>Summary of Changes</AppText>
-                    <AppText style={styles.summaryBoxText}>{publishedVersion.change_summary}</AppText>
+                  <View style={styles.infoLineRow}>
+                    <AppText style={styles.infoLineLabel}>Summary</AppText>
+                    <AppText style={styles.infoLineValue}>{publishedVersion.change_summary}</AppText>
                   </View>
                 ) : null}
 
-                {/* Role Applicability & Scope Metadata */}
                 {docDetail?.applicable_roles && docDetail.applicable_roles.length > 0 ? (
-                  <View style={styles.rolesWrap}>
-                    <AppText style={styles.rolesLabel}>
-                      Applicable Roles ({docDetail.is_mandatory === false ? 'Optional' : 'Mandatory'}
-                      {docDetail.requires_club_scope ? ' · Club-Scoped' : ' · Global'}):
+                  <View style={styles.infoLineRow}>
+                    <AppText style={styles.infoLineLabel}>
+                      Applies to ({docDetail.is_mandatory === false ? 'Optional' : 'Mandatory'})
                     </AppText>
-                    <View style={styles.rolesChips}>
-                      {docDetail.applicable_roles.map((r) => (
-                        <View key={r} style={styles.rolePill}>
-                          <AppText style={styles.rolePillText}>
-                            {r.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())}
-                          </AppText>
-                        </View>
-                      ))}
-                    </View>
+                    <AppText style={styles.infoLineValue}>
+                      {docDetail.applicable_roles
+                        .map((r) => r.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase()))
+                        .join(' · ')}
+                    </AppText>
                   </View>
                 ) : null}
 
@@ -520,9 +487,9 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                         {isContentExpanded ? 'Collapse' : 'Expand full text'}
                       </AppText>
                       {isContentExpanded ? (
-                        <ChevronUp size={15} color="#64748B" />
+                        <ChevronUp size={15} color="#15803D" />
                       ) : (
-                        <ChevronDown size={15} color="#64748B" />
+                        <ChevronDown size={15} color="#15803D" />
                       )}
                     </View>
                   </TouchableOpacity>
@@ -541,7 +508,7 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
               <LegalEmptyState
                 icon={FileText}
                 title="No Published Version"
-                description="There is currently no active published version for this document. Create and publish a draft version to activate it."
+                description="Create and publish a draft version to activate this document."
                 actionLabel="Create Initial Version"
                 onAction={() => handleOpenNewDraft(null)}
               />
@@ -555,7 +522,7 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                 <View style={styles.cardHeaderLeft}>
                   <LegalStatusBadge status="draft" size="md" />
                   <View style={styles.versionBadge}>
-                    <AppText style={styles.versionBadgeText}>Version {activeDraft.version}</AppText>
+                    <AppText style={styles.versionBadgeText}>v{activeDraft.version}</AppText>
                   </View>
                 </View>
 
@@ -565,8 +532,8 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                     onPress={() => setPreviewVersion(activeDraft)}
                     activeOpacity={0.7}
                   >
-                    <Eye size={13} color="#0F172A" />
-                    <AppText style={styles.btnSecondaryText}>Preview Draft</AppText>
+                    <Eye size={13.5} color="#0F2E28" />
+                    <AppText style={styles.btnSecondaryText}>Preview</AppText>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -574,8 +541,8 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                     onPress={() => handleEditDraft(activeDraft)}
                     activeOpacity={0.7}
                   >
-                    <Edit2 size={13} color="#0F172A" />
-                    <AppText style={styles.btnSecondaryText}>Edit Draft</AppText>
+                    <Edit2 size={13.5} color="#0F2E28" />
+                    <AppText style={styles.btnSecondaryText}>Edit</AppText>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -586,43 +553,43 @@ export function LegalDocumentManager({ documentType, onBack }: LegalDocumentMana
                     }}
                     activeOpacity={0.8}
                   >
-                    <Send size={12} color="#FFFFFF" />
+                    <Send size={12.5} color="#FFFFFF" />
                     <AppText style={styles.btnPublishPrimaryText}>Publish</AppText>
                   </TouchableOpacity>
                 </View>
               </View>
 
-              <AppText style={styles.docTitleText}>{activeDraft.title}</AppText>
-
-              <View style={styles.metaDetailsGrid}>
+              <View style={styles.metaStrip}>
                 <View style={styles.metaCell}>
-                  <AppText style={styles.metaCellLabel}>Created Date</AppText>
+                  <AppText style={styles.metaCellLabel}>Created</AppText>
                   <AppText style={styles.metaCellValue}>
-                    {new Date(activeDraft.created_at).toLocaleDateString()}
+                    {formatLegalDate(activeDraft.created_at, '—')}
                   </AppText>
                 </View>
 
+                <View style={styles.metaVerticalDivider} />
+
                 <View style={styles.metaCell}>
-                  <AppText style={styles.metaCellLabel}>Planned Effective Date</AppText>
+                  <AppText style={styles.metaCellLabel}>Effective</AppText>
                   <AppText style={styles.metaCellValue}>
-                    {activeDraft.effective_date
-                      ? new Date(activeDraft.effective_date).toLocaleDateString()
-                      : 'Immediate'}
+                    {formatLegalDate(activeDraft.effective_date, 'Immediate')}
                   </AppText>
                 </View>
 
+                <View style={styles.metaVerticalDivider} />
+
                 <View style={styles.metaCell}>
-                  <AppText style={styles.metaCellLabel}>Renewed Acceptance</AppText>
+                  <AppText style={styles.metaCellLabel}>Re-acceptance</AppText>
                   <AppText style={styles.metaCellValue}>
-                    {activeDraft.requires_renewed_acceptance ? 'Yes (Mandatory)' : 'No'}
+                    {activeDraft.requires_renewed_acceptance ? 'Mandatory' : 'Optional'}
                   </AppText>
                 </View>
               </View>
 
               {activeDraft.change_summary ? (
-                <View style={styles.summaryBox}>
-                  <AppText style={styles.summaryBoxLabel}>Planned Changes</AppText>
-                  <AppText style={styles.summaryBoxText}>{activeDraft.change_summary}</AppText>
+                <View style={styles.infoLineRow}>
+                  <AppText style={styles.infoLineLabel}>Planned Changes</AppText>
+                  <AppText style={styles.infoLineValue}>{activeDraft.change_summary}</AppText>
                 </View>
               ) : null}
             </View>
@@ -690,7 +657,7 @@ const styles = StyleSheet.create({
   contentContainer: {
     paddingHorizontal: 0,
     paddingTop: 4,
-    paddingBottom: 80,
+    paddingBottom: 96,
     maxWidth: 780,
     width: '100%',
     alignSelf: 'center',
@@ -749,68 +716,32 @@ const styles = StyleSheet.create({
 
   // ─── Card Stack ───────────────────────────────────────────────────────────
   cardsStack: {
-    gap: 12,
-  },
-  agreementInfoBanner: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-    borderLeftWidth: 4,
-    borderLeftColor: '#15803D',
-    borderRadius: 8,
-    padding: 10,
-    gap: 8,
-    marginBottom: 2,
-  },
-  agreementIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 6,
-    backgroundColor: '#DCFCE7',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 1,
-    flexShrink: 0,
-  },
-  agreementInfoTextCol: {
-    flex: 1,
-  },
-  agreementInfoTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 2,
-  },
-  agreementInfoDesc: {
-    fontSize: 11,
-    color: '#475569',
-    lineHeight: 15,
+    gap: 14,
   },
   card: {
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 14,
+    borderRadius: 14,
+    padding: 16,
     ...Platform.select({
-      web: { boxShadow: '0 1px 2px rgba(0,0,0,0.03)' },
+      web: { boxShadow: '0 1px 3px rgba(15, 46, 40, 0.04)' },
       default: { elevation: 1 },
     }),
   },
   draftCard: {
-    borderColor: '#FCD34D',
-    backgroundColor: '#FFFDF5',
+    borderColor: '#FDE68A',
+    borderLeftWidth: 3.5,
+    borderLeftColor: '#D97706',
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
-    marginBottom: 10,
+    marginBottom: 12,
     flexWrap: 'wrap',
     gap: 8,
   },
@@ -821,14 +752,14 @@ const styles = StyleSheet.create({
   },
   versionBadge: {
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
   },
   versionBadgeText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
-    color: '#334155',
+    color: '#0F2E28',
   },
   cardHeaderActions: {
     flexDirection: 'row',
@@ -838,133 +769,95 @@ const styles = StyleSheet.create({
   btnSecondary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    height: 30,
-    paddingHorizontal: 9,
-    borderRadius: 6,
-    backgroundColor: '#FFFFFF',
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: 8,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E2E8F0',
   },
   btnSecondaryText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   btnPublishPrimary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    height: 30,
-    paddingHorizontal: 10,
-    borderRadius: 6,
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     backgroundColor: '#15803D',
   },
   btnPublishPrimaryText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
     color: '#FFFFFF',
   },
-  rolesWrap: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    gap: 6,
-  },
-  rolesLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  rolesChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  rolePill: {
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  rolePillText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#166534',
-  },
 
-  docTitleText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginBottom: 8,
-  },
-
-  // ─── Metadata Grid ────────────────────────────────────────────────────────
-  metaDetailsGrid: {
+  // ─── Flat Metadata Strip & Info Rows ──────────────────────────────────────
+  metaStrip: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 8,
+    alignItems: 'center',
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
   },
   metaCell: {
     flex: 1,
-    minWidth: 110,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    borderRadius: 7,
-    padding: 8,
+    minWidth: 0,
+  },
+  metaVerticalDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: '#E2E8F0',
+    marginHorizontal: 12,
   },
   metaCellLabel: {
-    fontSize: 10.5,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontWeight: '500',
     color: '#64748B',
     marginBottom: 2,
   },
   metaCellValue: {
-    fontSize: 12,
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
-
-  summaryBox: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 7,
-    padding: 9,
-    marginBottom: 8,
+  infoLineRow: {
+    paddingVertical: 11,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    gap: 3,
   },
-  summaryBoxLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#475569',
-    marginBottom: 2,
+  infoLineLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#64748B',
   },
-  summaryBoxText: {
-    fontSize: 12,
-    color: '#334155',
-    lineHeight: 16,
+  infoLineValue: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: '#0F2E28',
+    lineHeight: 19,
   },
 
   // ─── Preview Section ──────────────────────────────────────────────────────
   contentPreviewSection: {
-    marginTop: 4,
+    marginTop: 12,
   },
   previewToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 4,
+    paddingVertical: 2,
   },
   previewToggleTitle: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   previewToggleRight: {
     flexDirection: 'row',
@@ -972,7 +865,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   previewToggleActionText: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
     color: '#15803D',
   },
@@ -980,13 +873,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 7,
-    padding: 10,
-    marginTop: 6,
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 8,
   },
   contentText: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#334155',
-    lineHeight: 17,
+    lineHeight: 20,
   },
 });

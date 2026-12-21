@@ -1,12 +1,12 @@
 /**
- * Aught2 Pickleball — Platform Admin Legal & Help Shared UI Components
+ * Pickleball — Platform Admin Legal & Help Shared UI Components
  *
  * Unified design system components shared across all five legal & help management pages:
- * 1. LegalPageHeader: Unobtrusive back-to-settings link, compact heading, subtitle, and primary/secondary action buttons.
+ * 1. LegalPageHeader: Clean compact toolbar with optional meta label and primary/icon actions.
  * 2. LegalStatusBadge: Standardized status pills for Published, Draft, Archived, and Active states.
- * 3. LegalAudienceBadge: Clean pills for Player, Club, and All-Audience tags.
- * 4. LegalFilterToolbar: Responsive search bar with clear button, audience filters, status filters, and refresh button.
- * 5. LegalRecordCard: Standardized list card with clear three-level hierarchy (header, preview, footer actions).
+ * 3. LegalAudienceBadge: Clean muted pills for Player, Club, and All-Audience tags.
+ * 4. LegalFilterToolbar: Clean search bar, refresh icon, and single-row horizontal filter pills.
+ * 5. LegalRecordCard: Clean card with status + inline context, title, excerpt, and balanced actions.
  * 6. LegalEmptyState: Consistent empty-state indicator with icon, title, description, and action button.
  * 7. LegalPreviewModal: Full reading modal for articles and legal documents.
  * 8. LegalPublishConfirmModal: Confirmation modal prior to releasing terms/policy updates live.
@@ -76,27 +76,28 @@ export function LegalPageHeader({
 }: LegalPageHeaderProps) {
   return (
     <View style={styles.headerContainer}>
-      {/* Compact Subtitle & Action Toolbar Row (Title & Back rendered by PortalSectionHeader) */}
       <View style={styles.headerContentRow}>
-        <View style={styles.headerTextGroup}>
-          <AppText style={styles.headerSubtitle}>{subtitle}</AppText>
-        </View>
+        {subtitle ? (
+          <View style={styles.headerTextGroup}>
+            <AppText style={styles.headerSubtitle}>{subtitle}</AppText>
+          </View>
+        ) : (
+          <View style={styles.headerSpacer} />
+        )}
 
-        {/* Action Buttons Group */}
         {(primaryAction || secondaryAction) && (
           <View style={styles.headerActionsGroup}>
             {secondaryAction && (
               <TouchableOpacity
-                style={styles.btnSecondary}
+                style={styles.btnIconSecondary}
                 onPress={secondaryAction.onPress}
                 disabled={secondaryAction.disabled}
                 activeOpacity={0.7}
                 accessibilityLabel={secondaryAction.label}
               >
                 {secondaryAction.icon && (
-                  <secondaryAction.icon size={13} color="#0F172A" strokeWidth={2} />
+                  <secondaryAction.icon size={15} color="#475569" strokeWidth={2} />
                 )}
-                <AppText style={styles.btnSecondaryText}>{secondaryAction.label}</AppText>
               </TouchableOpacity>
             )}
 
@@ -223,14 +224,14 @@ export function LegalFilterToolbar({
 }: LegalFilterToolbarProps) {
   return (
     <View style={styles.toolbarContainer}>
-      {/* Search Input Row with optional refresh */}
+      {/* Clean Search Row */}
       <View style={styles.searchRow}>
         <SearchInput
           containerStyle={styles.searchBar}
           inputStyle={styles.searchInput}
-          iconSize={14}
+          iconSize={16}
           iconColor="#94A3B8"
-          clearIconSize={13}
+          clearIconSize={14}
           clearIconColor="#94A3B8"
           clearButtonStyle={styles.searchClearBtn}
           placeholder={searchPlaceholder}
@@ -249,7 +250,7 @@ export function LegalFilterToolbar({
             accessibilityLabel="Refresh records"
           >
             <RefreshCw
-              size={13}
+              size={15}
               color="#475569"
               style={isRefreshing ? styles.spinningIcon : undefined}
             />
@@ -257,51 +258,49 @@ export function LegalFilterToolbar({
         )}
       </View>
 
-      {/* Filter Pills Row */}
+      {/* Single-Row Scrollable Filter Chips */}
       {(onAudienceChange || onStatusChange) && (
-        <View style={styles.filterPillsRow}>
-          {/* Audience Filter Pills */}
-          {onAudienceChange && (
-            <View style={styles.pillsGroup}>
-              {(['all', 'player', 'club'] as const).map((aud) => {
-                const isSel = (audienceFilter || 'all') === aud;
-                return (
-                  <TouchableOpacity
-                    key={aud}
-                    style={[styles.pillBtn, isSel && styles.pillBtnActive]}
-                    onPress={() => onAudienceChange(aud)}
-                    activeOpacity={0.7}
-                  >
-                    <AppText style={[styles.pillBtnText, isSel && styles.pillBtnTextActive]}>
-                      {aud === 'all' ? 'All' : aud === 'player' ? 'Players' : 'Clubs'}
-                    </AppText>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterPillsScrollContent}
+        >
+          {onAudienceChange &&
+            (['all', 'player', 'club'] as const).map((aud) => {
+              const isSel = (audienceFilter || 'all') === aud;
+              return (
+                <TouchableOpacity
+                  key={`aud-${aud}`}
+                  style={[styles.pillBtn, isSel && styles.pillBtnActive]}
+                  onPress={() => onAudienceChange(aud)}
+                  activeOpacity={0.7}
+                >
+                  <AppText style={[styles.pillBtnText, isSel && styles.pillBtnTextActive]}>
+                    {aud === 'all' ? 'All Audiences' : aud === 'player' ? 'Players' : 'Clubs'}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
 
-          {/* Status Filter Pills */}
-          {onStatusChange && (
-            <View style={styles.pillsGroup}>
-              {(['all', 'published', 'draft'] as const).map((st) => {
-                const isSel = (statusFilter || 'all') === st;
-                return (
-                  <TouchableOpacity
-                    key={st}
-                    style={[styles.pillBtn, isSel && styles.pillBtnActive]}
-                    onPress={() => onStatusChange(st)}
-                    activeOpacity={0.7}
-                  >
-                    <AppText style={[styles.pillBtnText, isSel && styles.pillBtnTextActive]}>
-                      {st === 'all' ? 'All Status' : st === 'published' ? 'Published' : 'Draft'}
-                    </AppText>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          )}
-        </View>
+          {onAudienceChange && onStatusChange && <View style={styles.filterDivider} />}
+
+          {onStatusChange &&
+            (['all', 'published', 'draft'] as const).map((st) => {
+              const isSel = (statusFilter || 'all') === st;
+              return (
+                <TouchableOpacity
+                  key={`st-${st}`}
+                  style={[styles.pillBtn, isSel && styles.pillBtnActive]}
+                  onPress={() => onStatusChange(st)}
+                  activeOpacity={0.7}
+                >
+                  <AppText style={[styles.pillBtnText, isSel && styles.pillBtnTextActive]}>
+                    {st === 'all' ? 'All Status' : st === 'published' ? 'Published' : 'Draft'}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+        </ScrollView>
       )}
     </View>
   );
@@ -339,26 +338,23 @@ export function LegalRecordCard({
   onPressTitle,
   isExpanded,
 }: LegalRecordCardProps) {
+  const audienceText =
+    audience === 'player' ? 'Players' : audience === 'club' ? 'Clubs' : audience ? 'All Users' : null;
+  const contextParts = [categoryName, audienceText, metaInfo].filter(Boolean);
+
   return (
     <View style={styles.recordCard}>
-      {/* 1. Header Metadata Row */}
-      <View style={styles.cardHeaderRow}>
-        <View style={styles.cardBadgesGroup}>
+      {/* 1. Header Metadata Row (Status Pill + Clean Inline Context) */}
+      {(status || contextParts.length > 0) && (
+        <View style={styles.cardHeaderRow}>
           {status && <LegalStatusBadge status={status} size="sm" />}
-          {categoryName && (
-            <View style={styles.categoryChip}>
-              <AppText style={styles.categoryChipText}>{categoryName}</AppText>
-            </View>
+          {contextParts.length > 0 && (
+            <AppText style={styles.cardContextText} numberOfLines={1}>
+              {contextParts.join(' · ')}
+            </AppText>
           )}
-          {audience && <LegalAudienceBadge audience={audience} />}
         </View>
-
-        {metaInfo && (
-          <View style={styles.cardMetaWrap}>
-            <AppText style={styles.cardMetaText}>{metaInfo}</AppText>
-          </View>
-        )}
-      </View>
+      )}
 
       {/* 2. Title / Question */}
       {onPressTitle ? (
@@ -385,7 +381,7 @@ export function LegalRecordCard({
         </AppText>
       ) : null}
 
-      {/* 4. Footer Actions Row */}
+      {/* 4. Clean Footer Actions Row */}
       <View style={styles.cardFooterActionsRow}>
         {onPressTitle ? (
           <TouchableOpacity
@@ -393,9 +389,13 @@ export function LegalRecordCard({
             onPress={onPressTitle}
             activeOpacity={0.7}
           >
-            <Eye size={12} color="#15803D" strokeWidth={2} />
+            {isExpanded ? (
+              <ChevronUp size={14} color="#15803D" strokeWidth={2.2} />
+            ) : (
+              <ChevronDown size={14} color="#15803D" strokeWidth={2.2} />
+            )}
             <AppText style={styles.cardExpandToggleText}>
-              {isExpanded ? 'Collapse' : 'View Content'}
+              {isExpanded ? 'Hide' : 'Read more'}
             </AppText>
           </TouchableOpacity>
         ) : (
@@ -421,8 +421,8 @@ export function LegalRecordCard({
               >
                 {IconC && (
                   <IconC
-                    size={12}
-                    color={isDanger ? '#DC2626' : isPrimary ? '#15803D' : '#334155'}
+                    size={13}
+                    color={isDanger ? '#DC2626' : isPrimary ? '#15803D' : '#475569'}
                     strokeWidth={2}
                   />
                 )}
@@ -618,7 +618,7 @@ export function LegalPublishConfirmModal({
 const styles = StyleSheet.create({
   // ─── Header ───────────────────────────────────────────────────────────────
   headerContainer: {
-    marginBottom: 12,
+    marginBottom: 14,
   },
   headerContentRow: {
     flexDirection: 'row',
@@ -629,18 +629,21 @@ const styles = StyleSheet.create({
   },
   headerTextGroup: {
     flex: 1,
-    minWidth: 200,
+    minWidth: 160,
+  },
+  headerSpacer: {
+    flex: 1,
   },
   headerSubtitle: {
-    fontSize: 13,
-    color: '#4B6358',
-    lineHeight: 18,
+    fontSize: 13.5,
+    color: '#64748B',
+    lineHeight: 19,
     fontWeight: '400',
   },
   headerActionsGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     flexShrink: 0,
   },
 
@@ -649,33 +652,43 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    height: 32,
-    paddingHorizontal: 11,
-    borderRadius: 6,
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 10,
     backgroundColor: '#15803D',
   },
   btnPrimaryText: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
     color: '#FFFFFF',
+  },
+  btnIconSecondary: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   btnSecondary: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    height: 32,
-    paddingHorizontal: 10,
-    borderRadius: 6,
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 9,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E2E8F0',
   },
   btnSecondaryText: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   btnDisabled: {
     opacity: 0.6,
@@ -688,18 +701,17 @@ const styles = StyleSheet.create({
   badgeBase: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3.5,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
   },
   badgeMedium: {
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
   },
   badgePublished: {
-    backgroundColor: '#DCFCE7',
+    backgroundColor: '#E8F6EC',
   },
   badgeDraft: {
     backgroundColor: '#FEF3C7',
@@ -708,118 +720,113 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
   },
   badgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: '600',
   },
   badgeTextMedium: {
-    fontSize: 11,
+    fontSize: 11.5,
   },
   badgeTextPublished: {
     color: '#15803D',
   },
   badgeTextDraft: {
-    color: '#D97706',
+    color: '#B45309',
   },
   badgeTextArchived: {
     color: '#64748B',
   },
   categoryChip: {
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
   },
   categoryChipText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '600',
     color: '#475569',
   },
   audienceBadge: {
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 4,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
   },
   audienceBadgeText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: '600',
-    color: '#2563EB',
+    color: '#475569',
   },
 
   // ─── Toolbar ──────────────────────────────────────────────────────────────
   toolbarContainer: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
-    padding: 8,
-    gap: 8,
-    marginBottom: 10,
+    gap: 10,
+    marginBottom: 14,
   },
   searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   searchBar: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    height: 34,
-    gap: 6,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 42,
+    gap: 8,
   },
   searchInput: {
     flex: 1,
-    fontSize: 12,
-    color: '#0F172A',
+    fontSize: 14,
+    color: '#0F2E28',
     height: '100%',
   },
   searchClearBtn: {
-    padding: 2,
+    padding: 4,
   },
-  filterPillsRow: {
+  filterPillsScrollContent: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
     gap: 6,
+    paddingRight: 8,
   },
-  pillsGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
+  filterDivider: {
+    width: 1,
+    height: 18,
+    backgroundColor: '#E2E8F0',
+    marginHorizontal: 4,
   },
   pillBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 5,
-    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   pillBtnActive: {
-    backgroundColor: '#1E6F43',
-    borderColor: '#1E6F43',
+    backgroundColor: '#ECFDF5',
+    borderColor: '#86EFAC',
   },
   pillBtnText: {
-    fontSize: 11,
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '500',
     color: '#64748B',
   },
   pillBtnTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: '#15803D',
+    fontWeight: '600',
   },
   refreshBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 6,
-    backgroundColor: '#F8FAFC',
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
     alignItems: 'center',
@@ -834,88 +841,78 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 9,
-    padding: 12,
-    gap: 6,
+    borderRadius: 14,
+    padding: 16,
+    gap: 8,
     ...Platform.select({
-      web: { boxShadow: '0 1px 2px rgba(0,0,0,0.03)' },
+      web: { boxShadow: '0 1px 3px rgba(15, 46, 40, 0.04)' },
       default: { elevation: 1 },
     }),
   },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
+    gap: 8,
   },
-  cardBadgesGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    flexWrap: 'wrap',
+  cardContextText: {
     flex: 1,
-  },
-  cardMetaWrap: {
-    flexShrink: 0,
-  },
-  cardMetaText: {
-    fontSize: 11,
-    color: '#94A3B8',
-    fontWeight: '600',
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#64748B',
   },
   cardTitleWrap: {
     marginTop: 2,
   },
   cardTitleText: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
-    color: '#0F172A',
-    lineHeight: 19,
+    color: '#0F2E28',
+    lineHeight: 21,
   },
   cardExcerptText: {
-    fontSize: 12,
+    fontSize: 13.5,
     color: '#475569',
-    lineHeight: 16.5,
+    lineHeight: 19.5,
   },
   cardFooterActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
-    marginTop: 2,
+    paddingTop: 10,
+    marginTop: 4,
     borderTopWidth: 1,
-    borderTopColor: '#F8FAFC',
-    gap: 6,
+    borderTopColor: '#F1F5F9',
+    gap: 8,
   },
   cardExpandToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 3,
+    paddingVertical: 4,
   },
   cardExpandToggleText: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
     color: '#15803D',
   },
   cardActionButtonsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
   },
   cardActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 5,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F8FAFC',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#E2E8F0',
   },
   cardActionBtnPrimary: {
-    backgroundColor: '#EAF8F0',
+    backgroundColor: '#F0FDF4',
     borderColor: '#BBF7D0',
   },
   cardActionBtnDanger: {
@@ -923,7 +920,7 @@ const styles = StyleSheet.create({
     borderColor: '#FECACA',
   },
   cardActionBtnText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     color: '#334155',
   },

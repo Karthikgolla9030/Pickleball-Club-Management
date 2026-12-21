@@ -1,5 +1,5 @@
 /**
- * Aught2 Pickleball — Standardized Platform Admin Legal Document Editor
+ * Pickleball — Standardized Platform Admin Legal Document Editor
  *
  * Shared editor modal for Player Terms, Club Terms, Privacy Policy, and Club Agreement:
  * - Version identifier, title, effective date, and change summary

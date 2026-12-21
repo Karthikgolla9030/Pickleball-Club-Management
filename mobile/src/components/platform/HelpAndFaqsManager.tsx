@@ -1,16 +1,10 @@
 /**
- * Aught2 Pickleball — Help & FAQs Management Screen Component
+ * Pickleball — Help & FAQs Management Screen Component
  *
  * Dedicated administrative interface for managing:
  * - FAQs (Create, Edit, Delete, Toggle Publish/Unpublish, Audience filter)
  * - Help Articles (Create, Edit, Delete, Preview modal, Markdown content)
  * - Help Categories (Audience classification, display ordering, topic management)
- *
- * Redesigned using the shared Platform Admin legal design system:
- * - Standard LegalPageHeader with compact typography and back navigation
- * - Standard LegalFilterToolbar with search, audience filter, and status filter
- * - Standard LegalRecordCard with clean hierarchy and compact action buttons
- * - Zero oversized buttons, zero horizontal overflow, mobile-first responsiveness
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -31,12 +25,12 @@ import { useRouter } from 'expo-router';
 import {
   AlertCircle,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Edit2,
   Eye,
+  EyeOff,
   FileText,
   Folder,
+  Globe,
   HelpCircle,
   Plus,
   Trash2,
@@ -52,13 +46,11 @@ import {
 } from '@/services/api';
 
 import {
-  LegalAudienceBadge,
   LegalEmptyState,
   LegalFilterToolbar,
   LegalPageHeader,
   LegalPreviewModal,
   LegalRecordCard,
-  LegalStatusBadge,
 } from './legal/LegalSharedComponents';
 
 type HelpSubTab = 'faqs' | 'articles' | 'categories';
@@ -472,10 +464,10 @@ export function HelpAndFaqsManager() {
       contentContainerStyle={styles.contentContainer}
       showsVerticalScrollIndicator={false}
     >
-      {/* ─── Standard Shared Page Header ───────────────────────────────── */}
+      {/* ─── Compact Action Header ────────────────────────────────────── */}
       <LegalPageHeader
         title="Help & FAQs"
-        subtitle="Manage frequently asked questions and support articles across player and club portals."
+        subtitle={`${faqs.length} FAQs · ${articles.length} Articles`}
         icon={HelpCircle}
         onBack={() => router.push('/platform/settings' as any)}
         primaryAction={{
@@ -506,7 +498,7 @@ export function HelpAndFaqsManager() {
         </View>
       )}
 
-      {/* ─── Compact Internal Tabs ──────────────────────────────────────── */}
+      {/* ─── Refined Segmented Tabs ─────────────────────────────────────── */}
       <View style={styles.tabsRow}>
         <View style={styles.tabSegmentBar}>
           <TouchableOpacity
@@ -514,7 +506,7 @@ export function HelpAndFaqsManager() {
             onPress={() => setActiveTab('faqs')}
             activeOpacity={0.8}
           >
-            <HelpCircle size={14} color={activeTab === 'faqs' ? '#FFFFFF' : '#64748B'} />
+            <HelpCircle size={14} color={activeTab === 'faqs' ? '#0F2E28' : '#64748B'} />
             <AppText
               style={[styles.segmentBtnText, activeTab === 'faqs' && styles.segmentBtnTextActive]}
             >
@@ -527,7 +519,7 @@ export function HelpAndFaqsManager() {
             onPress={() => setActiveTab('articles')}
             activeOpacity={0.8}
           >
-            <FileText size={14} color={activeTab === 'articles' ? '#FFFFFF' : '#64748B'} />
+            <FileText size={14} color={activeTab === 'articles' ? '#0F2E28' : '#64748B'} />
             <AppText
               style={[
                 styles.segmentBtnText,
@@ -543,7 +535,7 @@ export function HelpAndFaqsManager() {
             onPress={() => setActiveTab('categories')}
             activeOpacity={0.8}
           >
-            <Folder size={14} color={activeTab === 'categories' ? '#FFFFFF' : '#64748B'} />
+            <Folder size={14} color={activeTab === 'categories' ? '#0F2E28' : '#64748B'} />
             <AppText
               style={[
                 styles.segmentBtnText,
@@ -601,7 +593,6 @@ export function HelpAndFaqsManager() {
                   categoryName={faq.category_name}
                   audience={faq.target_audience}
                   excerpt={faq.answer}
-                  metaInfo={`Order: ${faq.display_order ?? 0}`}
                   isExpanded={isExpanded}
                   onPressTitle={() =>
                     setExpandedFaqIds((p) => ({ ...p, [faq.id]: !p[faq.id] }))
@@ -609,9 +600,9 @@ export function HelpAndFaqsManager() {
                   actions={[
                     {
                       label: faq.is_published ? 'Unpublish' : 'Publish',
-                      icon: Eye,
+                      icon: faq.is_published ? EyeOff : Globe,
                       onPress: () => toggleFaqPublish(faq),
-                      variant: faq.is_published ? 'primary' : 'default',
+                      variant: faq.is_published ? 'default' : 'primary',
                     },
                     {
                       label: 'Edit',
@@ -1252,12 +1243,12 @@ const styles = StyleSheet.create({
   tabSegmentBar: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#EDF2EF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    padding: 3,
-    borderRadius: 8,
-    gap: 3,
+    padding: 3.5,
+    borderRadius: 11,
+    gap: 4,
   },
   segmentBtn: {
     flex: 1,
@@ -1265,23 +1256,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    paddingVertical: 6,
-    borderRadius: 6,
+    paddingVertical: 7.5,
+    borderRadius: 8,
   },
   segmentBtnActive: {
-    backgroundColor: '#15803D',
+    backgroundColor: '#FFFFFF',
     ...Platform.select({
-      web: { boxShadow: '0 1px 2px rgba(0,0,0,0.08)' },
+      web: { boxShadow: '0 1px 3px rgba(15, 46, 40, 0.08)' },
       default: { elevation: 1 },
     }),
   },
   segmentBtnText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     color: '#64748B',
   },
   segmentBtnTextActive: {
-    color: '#FFFFFF',
+    color: '#0F2E28',
     fontWeight: '700',
   },
 

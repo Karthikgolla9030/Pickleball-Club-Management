@@ -1,7 +1,7 @@
 /**
- * Aught2 Pickleball — Standardized Platform Admin Legal Version History Card
+ * Pickleball — Standardized Platform Admin Legal Version History Card
  *
- * Reusable version history table/list for Player Terms, Club Terms, Privacy Policy, and Club Agreement.
+ * Reusable version history list for Player Terms, Club Terms, Privacy Policy, and Club Agreement.
  */
 
 import React from 'react';
@@ -59,18 +59,22 @@ export function LegalVersionHistoryCard({
                   <LegalStatusBadge status={ver.status} size="sm" />
 
                   <View style={styles.metaCol}>
-                    <AppText style={styles.versionTitle} numberOfLines={1}>
-                      {ver.title}
-                    </AppText>
-
                     <View style={styles.datesRow}>
                       <AppText style={styles.dateText}>
                         {ver.effective_date
-                          ? `Effective: ${new Date(ver.effective_date).toLocaleDateString()}`
-                          : `Created: ${new Date(ver.created_at).toLocaleDateString()}`}
+                          ? `Effective ${new Date(ver.effective_date).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}`
+                          : `Created ${new Date(ver.created_at).toLocaleDateString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}`}
                       </AppText>
                       {ver.requires_renewed_acceptance && (
-                        <AppText style={styles.renewedTag}>• Re-acceptance</AppText>
+                        <AppText style={styles.renewedTag}>· Re-acceptance</AppText>
                       )}
                     </View>
 
@@ -127,17 +131,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 14,
+    borderRadius: 14,
+    padding: 16,
   },
   cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: 10,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#F1F5F9',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -145,25 +149,25 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   countBadge: {
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
   },
   countBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontSize: 11.5,
+    fontWeight: '600',
     color: '#475569',
   },
   emptyNote: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#94A3B8',
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   list: {
     gap: 0,
@@ -172,13 +176,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 9,
+    paddingVertical: 11,
     borderBottomWidth: 1,
-    borderBottomColor: '#F8FAFC',
+    borderBottomColor: '#F1F5F9',
     gap: 10,
   },
   rowLast: {
     borderBottomWidth: 0,
+    paddingBottom: 2,
   },
   rowLeft: {
     flexDirection: 'row',
@@ -188,47 +193,49 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   versionChip: {
-    backgroundColor: '#0F172A',
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 5,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
     flexShrink: 0,
   },
   versionChipText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: '#0F2E28',
   },
   metaCol: {
     flex: 1,
     minWidth: 0,
   },
   versionTitle: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '600',
-    color: '#0F172A',
+    color: '#0F2E28',
   },
   datesRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 1,
     flexWrap: 'wrap',
   },
   dateText: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#0F2E28',
   },
   renewedTag: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: '#D97706',
     fontWeight: '600',
   },
   summaryText: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#64748B',
     marginTop: 2,
-    lineHeight: 15,
+    lineHeight: 17,
   },
   rowActions: {
     flexDirection: 'row',
@@ -241,9 +248,9 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   actionIconBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: 6,
+    width: 32,
+    height: 32,
+    borderRadius: 8,
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',
