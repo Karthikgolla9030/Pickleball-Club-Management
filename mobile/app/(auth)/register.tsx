@@ -403,6 +403,7 @@ export default function RegisterScreen() {
                       }}
                       placeholder="Re-enter password"
                       showPasswordToggle
+                      autoComplete="new-password"
                       textContentType="newPassword"
                       error={fieldErrors.confirmPassword}
                     />

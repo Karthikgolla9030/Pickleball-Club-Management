@@ -36,8 +36,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Check,
   Edit3,
-  Eye,
-  EyeOff,
   Mail,
   Menu,
   MoreVertical,
@@ -60,6 +58,7 @@ import {
   AppText,
   EmptyState,
   ErrorState,
+  Input,
   InternationalPhoneInput,
   LoadingState,
   PortalSectionHeader,
@@ -512,7 +511,6 @@ export default function ClubMembersScreen() {
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffPhone, setNewStaffPhone] = useState('');
   const [newStaffPassword, setNewStaffPassword] = useState('');
-  const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
   const [selectedRoleChoice, setSelectedRoleChoice] = useState<
     { type: 'builtin'; role: 'club_manager' | 'tournament_director' } | { type: 'custom'; roleId: string }
   >({ type: 'builtin', role: 'club_manager' });
@@ -823,7 +821,6 @@ export default function ClubMembersScreen() {
       setNewStaffName('');
       setNewStaffPhone('');
       setNewStaffPassword('');
-      setShowNewStaffPassword(false);
       setSelectedRoleChoice({ type: 'builtin', role: 'club_manager' });
     } catch (err: unknown) {
       const msg = (err as any)?.response?.data?.detail || (err instanceof Error ? err.message : 'Failed to add staff member');
@@ -1719,31 +1716,25 @@ export default function ClubMembersScreen() {
               </View>
 
               <View style={styles.formGroup}>
-                <AppText style={styles.formLabel}>Password *</AppText>
-                <View style={styles.passwordInputContainer}>
-                  <TextInput
-                    style={styles.passwordInput}
-                    placeholder="••••••••"
-                    placeholderTextColor="#8C9BA5"
-                    secureTextEntry={!showNewStaffPassword}
-                    value={newStaffPassword}
-                    onChangeText={setNewStaffPassword}
-                  />
-                  <TouchableOpacity
-                    style={styles.eyeIconBtn}
-                    onPress={() => setShowNewStaffPassword((prev) => !prev)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    {showNewStaffPassword ? (
-                      <EyeOff size={18} color="#647570" />
-                    ) : (
-                      <Eye size={18} color="#647570" />
-                    )}
-                  </TouchableOpacity>
-                </View>
-                <AppText style={styles.fieldHelperText}>
-                  Minimum 6 characters. Staff member will use this to sign in.
-                </AppText>
+                <Input
+                  key={addStaffModalVisible ? 'staff-pw-open' : 'staff-pw-closed'}
+                  testID="add-staff-password"
+                  label="Password *"
+                  placeholder="••••••••"
+                  placeholderTextColor="#8C9BA5"
+                  secureTextEntry
+                  showPasswordToggle
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  value={newStaffPassword}
+                  onChangeText={setNewStaffPassword}
+                  inputSize="sm"
+                  labelStyle={styles.formLabel}
+                  inputContainerStyle={styles.passwordInputContainer}
+                  style={styles.passwordInput}
+                  hint="Minimum 6 characters. Staff member will use this to sign in."
+                  hintStyle={styles.fieldHelperText}
+                />
               </View>
 
               <View style={styles.formGroup}>
@@ -3315,24 +3306,18 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
   passwordInputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: '#F8FAF9',
     borderWidth: 1,
     borderColor: '#E0E8E4',
     borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 6,
     height: 44,
   },
   passwordInput: {
-    flex: 1,
-    height: 44,
     fontSize: 13.5,
     color: '#102F2A',
     paddingVertical: 0,
-  },
-  eyeIconBtn: {
-    padding: 6,
   },
   fieldHelperText: {
     fontSize: 11,

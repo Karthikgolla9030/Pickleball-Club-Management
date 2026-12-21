@@ -48,6 +48,19 @@ export function setupWebA11yPolyfill(): void {
   }
   (window as unknown as { __a11yPolyfillInitialized?: boolean }).__a11yPolyfillInitialized = true;
 
+  // 0. Suppress browser-native duplicate password reveal/clear controls (e.g. Edge ::-ms-reveal)
+  if (document.head && !document.getElementById('aught2-password-control-reset')) {
+    try {
+      const styleEl = document.createElement('style');
+      styleEl.id = 'aught2-password-control-reset';
+      styleEl.textContent =
+        'input::-ms-reveal, input::-ms-clear { display: none !important; width: 0 !important; height: 0 !important; }';
+      document.head.appendChild(styleEl);
+    } catch {
+      // Ignore if head injection is blocked
+    }
+  }
+
   // 1. Intercept Element.prototype.setAttribute
   if (typeof Element !== 'undefined' && Element.prototype.setAttribute) {
     const originalSetAttribute = Element.prototype.setAttribute;

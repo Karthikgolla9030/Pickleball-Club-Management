@@ -97,19 +97,26 @@ export default function ResetPasswordScreen() {
                 maxLength={12}
               />
               <Input
+                testID="reset-password-new"
                 label="New Password"
                 value={password}
                 onChangeText={setPassword}
                 placeholder="At least 8 chars (letter + number)"
                 secureTextEntry
+                showPasswordToggle
+                autoComplete="new-password"
                 textContentType="newPassword"
               />
               <Input
+                testID="reset-password-confirm"
                 label="Confirm Password"
                 value={confirm}
                 onChangeText={setConfirm}
                 placeholder="Repeat your password"
                 secureTextEntry
+                showPasswordToggle
+                autoComplete="new-password"
+                textContentType="newPassword"
                 error={error}
               />
               <Button

@@ -8,15 +8,18 @@
  * - Label in near-black, hint/error in appropriate muted colors
  */
 
-import React, { useState } from 'react';
+import React, { forwardRef, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import {
   Platform,
+  Pressable,
+  StyleProp,
   StyleSheet,
   Text,
   TextInput,
   TextInputProps,
-  TouchableOpacity,
+  TextStyle,
   View,
+  ViewStyle,
 } from 'react-native';
 import { Eye, EyeOff } from 'lucide-react-native';
 import { Colors, Dimensions, Radius, Spacing } from '@/theme';
@@ -26,29 +29,122 @@ export interface InputProps extends TextInputProps {
   error?: string;
   hint?: string;
   testID?: string;
-  inputSize?: 'md' | 'lg';
+  inputSize?: 'sm' | 'md' | 'lg';
   showPasswordToggle?: boolean;
+  containerStyle?: StyleProp<ViewStyle>;
+  labelStyle?: StyleProp<TextStyle>;
+  inputContainerStyle?: StyleProp<ViewStyle>;
+  hintStyle?: StyleProp<TextStyle>;
+  iconSize?: number;
 }
 
-export function Input({
-  label,
-  error,
-  hint,
-  style,
-  testID,
-  multiline,
-  inputSize = 'md',
-  showPasswordToggle = false,
-  secureTextEntry,
-  onFocus,
-  onBlur,
-  ...props
-}: InputProps) {
+type WebSelectionSnapshot = {
+  focused: boolean;
+  start: number | null;
+  end: number | null;
+};
+
+export const Input = forwardRef<TextInput, InputProps>(function Input(
+  {
+    label,
+    error,
+    hint,
+    style,
+    testID,
+    multiline,
+    inputSize = 'md',
+    showPasswordToggle,
+    secureTextEntry,
+    containerStyle,
+    labelStyle,
+    inputContainerStyle,
+    hintStyle,
+    iconSize = 18,
+    onFocus,
+    onBlur,
+    ...props
+  },
+  forwardedRef
+) {
   const [focused, setFocused] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
 
+  const innerInputRef = useRef<TextInput | null>(null);
+  const pointerSnapshotRef = useRef<WebSelectionSnapshot | null>(null);
+  const pendingRestoreRef = useRef<WebSelectionSnapshot | null>(null);
+
+  const setMergedRef = useCallback(
+    (node: TextInput | null) => {
+      innerInputRef.current = node;
+      if (typeof forwardedRef === 'function') {
+        forwardedRef(node);
+      } else if (forwardedRef) {
+        forwardedRef.current = node;
+      }
+    },
+    [forwardedRef]
+  );
+
+  const isSm = inputSize === 'sm';
   const isLg = inputSize === 'lg';
-  const effectiveSecure = showPasswordToggle ? !passwordVisible : secureTextEntry;
+  const isPasswordField = Boolean(
+    !multiline && (showPasswordToggle === true || (secureTextEntry && showPasswordToggle !== false))
+  );
+  const effectiveSecure = isPasswordField ? !passwordVisible : Boolean(secureTextEntry);
+
+  const captureWebSelection = useCallback((): WebSelectionSnapshot | null => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+      return null;
+    }
+    const el = innerInputRef.current as unknown as HTMLInputElement | null;
+    if (!el) return null;
+    return {
+      focused: document.activeElement === el,
+      start: typeof el.selectionStart === 'number' ? el.selectionStart : null,
+      end: typeof el.selectionEnd === 'number' ? el.selectionEnd : null,
+    };
+  }, []);
+
+  const handleTogglePointerDown = useCallback(() => {
+    pointerSnapshotRef.current = captureWebSelection();
+  }, [captureWebSelection]);
+
+  const handleTogglePassword = useCallback(
+    (e?: any) => {
+      e?.stopPropagation?.();
+      if (Platform.OS === 'web') {
+        const snapshot = pointerSnapshotRef.current ?? captureWebSelection();
+        pointerSnapshotRef.current = null;
+        if (snapshot?.focused) {
+          pendingRestoreRef.current = snapshot;
+        }
+      }
+      setPasswordVisible((prev) => !prev);
+    },
+    [captureWebSelection]
+  );
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web' || !pendingRestoreRef.current || typeof document === 'undefined') {
+      return;
+    }
+    const { focused: wasFocused, start, end } = pendingRestoreRef.current;
+    pendingRestoreRef.current = null;
+
+    const el = innerInputRef.current as unknown as HTMLInputElement | null;
+    if (!el || !wasFocused) return;
+
+    if (document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+    }
+    if (start !== null) {
+      try {
+        el.setSelectionRange(start, end ?? start);
+      } catch {
+        // Ignore if browser rejects setSelectionRange during type transition
+      }
+    }
+  }, [passwordVisible]);
 
   const handleFocus = (e: any) => {
     setFocused(true);
@@ -61,20 +157,23 @@ export function Input({
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, containerStyle]}>
       {label && (
-        <Text style={[styles.label, isLg && styles.labelLg]}>{label}</Text>
+        <Text style={[styles.label, isLg && styles.labelLg, labelStyle]}>{label}</Text>
       )}
-      {showPasswordToggle && !multiline ? (
+      {isPasswordField ? (
         <View
           style={[
             styles.inputWrapper,
+            isSm && styles.inputSm,
             isLg && styles.inputLg,
+            inputContainerStyle,
             focused && styles.inputFocused,
             !!error && styles.inputError,
           ]}
         >
           <TextInput
+            ref={setMergedRef}
             testID={testID}
             style={[
               styles.innerInput,
@@ -89,27 +188,44 @@ export function Input({
             secureTextEntry={effectiveSecure}
             textAlignVertical="center"
             {...props}
+            keyboardType={props.keyboardType ?? 'default'}
           />
-          <TouchableOpacity
-            style={styles.eyeButton}
-            onPress={() => setPasswordVisible((prev) => !prev)}
-            activeOpacity={0.7}
+          <Pressable
+            testID={testID ? `${testID}-toggle` : undefined}
+            onPress={handleTogglePassword}
             accessibilityRole="button"
             accessibilityLabel={passwordVisible ? 'Hide password' : 'Show password'}
+            accessibilityState={{ selected: passwordVisible }}
+            aria-pressed={passwordVisible}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            {...(Platform.OS === 'web'
+              ? ({
+                  type: 'button',
+                  onMouseDown: (e: any) => e.preventDefault(),
+                  onPointerDown: handleTogglePointerDown,
+                } as any)
+              : {})}
+            style={({ pressed, hovered, focused: buttonFocused }: any) => [
+              styles.eyeButton,
+              hovered && styles.eyeButtonHovered,
+              pressed && styles.eyeButtonPressed,
+              buttonFocused && styles.eyeButtonFocused,
+            ]}
           >
             {passwordVisible ? (
-              <EyeOff size={18} color={Colors.text.secondary} />
+              <EyeOff size={iconSize} color={Colors.text.secondary} />
             ) : (
-              <Eye size={18} color={Colors.text.secondary} />
+              <Eye size={iconSize} color={Colors.text.secondary} />
             )}
-          </TouchableOpacity>
+          </Pressable>
         </View>
       ) : (
         <TextInput
+          ref={setMergedRef}
           testID={testID}
           style={[
             styles.input,
+            isSm && styles.inputSm,
             isLg && styles.inputLg,
             isLg && styles.inputTextLg,
             multiline && styles.inputMultiline,
@@ -131,11 +247,11 @@ export function Input({
       {error ? (
         <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
       ) : hint ? (
-        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
+        <Text style={[styles.hintText, isLg && styles.helperLg, hintStyle]}>{hint}</Text>
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: { gap: Spacing[1.5] },
@@ -161,7 +277,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     overflow: 'hidden',
     ...(Platform.OS === 'web'
-      ? ({ outlineStyle: 'none', boxSizing: 'border-box' } as any)
+      ? ({ outlineStyle: 'none', outlineWidth: 0, boxShadow: 'none', boxSizing: 'border-box' } as any)
       : {}),
   },
   inputWrapper: {
@@ -171,9 +287,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.surface.border,
     paddingLeft: Spacing[3.5],
-    paddingRight: Spacing[2],
+    paddingRight: Spacing[1.5],
     flexDirection: 'row',
     alignItems: 'center',
+    gap: Spacing[1.5],
     overflow: 'hidden',
   },
   innerInput: {
@@ -184,14 +301,35 @@ const styles = StyleSheet.create({
     minWidth: 0,
     paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],
     ...(Platform.OS === 'web'
-      ? ({ outlineStyle: 'none', boxSizing: 'border-box' } as any)
+      ? ({ outlineStyle: 'none', outlineWidth: 0, boxShadow: 'none', boxSizing: 'border-box' } as any)
       : {}),
   },
   eyeButton: {
-    padding: Spacing[1.5],
+    width: 36,
+    height: 36,
+    borderRadius: Radius.md,
     justifyContent: 'center',
     alignItems: 'center',
     flexShrink: 0,
+    backgroundColor: 'transparent',
+    ...(Platform.OS === 'web'
+      ? ({ outlineStyle: 'none', outlineWidth: 0, cursor: 'pointer' } as any)
+      : {}),
+  },
+  eyeButtonHovered: {
+    backgroundColor: Colors.surface.elevated,
+  },
+  eyeButtonPressed: {
+    backgroundColor: Colors.brand.primaryLight,
+    opacity: 0.85,
+  },
+  eyeButtonFocused: {
+    borderWidth: 1.5,
+    borderColor: Colors.brand.primary,
+  },
+  inputSm: {
+    height: 44,
+    borderRadius: Radius.md,
   },
   inputLg: {
     height: 52,

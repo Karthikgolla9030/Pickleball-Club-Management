@@ -19,7 +19,7 @@ interface FormFieldProps extends TextInputProps {
   required?: boolean;
   testID?: string;
   containerStyle?: ViewProps['style'];
-  inputSize?: 'md' | 'lg';
+  inputSize?: 'sm' | 'md' | 'lg';
   showPasswordToggle?: boolean;
 }
 

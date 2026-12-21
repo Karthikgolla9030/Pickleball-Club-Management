@@ -221,6 +221,7 @@ export default function LoginScreen() {
                 onChangeText={setPassword}
                 placeholder="••••••••"
                 secureTextEntry
+                showPasswordToggle
                 autoComplete="password"
                 textContentType="password"
                 error={passwordError}

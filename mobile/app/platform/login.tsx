@@ -155,6 +155,7 @@ export default function PlatformLoginScreen() {
               />
 
               <Input
+                testID="platform-login-password"
                 label="Password"
                 value={password}
                 onChangeText={(val) => {
@@ -164,6 +165,9 @@ export default function PlatformLoginScreen() {
                 }}
                 placeholder="••••••••••••"
                 secureTextEntry
+                showPasswordToggle
+                autoComplete="password"
+                textContentType="password"
                 error={passwordError}
               />
 

@@ -26,8 +26,6 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronRight,
-  Eye,
-  EyeOff,
   KeyRound,
   Mail,
   ShieldCheck,
@@ -40,6 +38,7 @@ import {
   Badge,
   Button,
   Card,
+  Input,
   Screen,
 } from '@/components';
 import { useActiveClub, useAuth, usePlayerProfile } from '@/hooks';
@@ -94,9 +93,7 @@ export function AccountSecurityView({ mode }: AccountSecurityViewProps) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordResetVersion, setPasswordResetVersion] = useState(0);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
@@ -258,6 +255,7 @@ export function AccountSecurityView({ mode }: AccountSecurityViewProps) {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setPasswordResetVersion((v) => v + 1);
       const msg = res?.message || 'Password updated successfully.';
       setPasswordSuccess(msg);
       Alert.alert('Success', msg);
@@ -563,89 +561,59 @@ export function AccountSecurityView({ mode }: AccountSecurityViewProps) {
               </View>
             ) : null}
 
-            <View style={styles.fieldGroup}>
-              <AppText style={styles.inputLabel}>Current Password</AppText>
-              <View style={styles.inputBox}>
-                <TextInput
-                  style={[styles.textInput, WEB_INPUT_RESET]}
-                  value={currentPassword}
-                  onChangeText={setCurrentPassword}
-                  placeholder="Enter current password"
-                  placeholderTextColor={Colors.text.tertiary}
-                  secureTextEntry={!showCurrentPassword}
-                  autoCapitalize="none"
-                />
-                <TouchableOpacity
-                  style={styles.eyeBtn}
-                  onPress={() => setShowCurrentPassword((p) => !p)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Toggle current password visibility"
-                >
-                  {showCurrentPassword ? (
-                    <EyeOff size={17} color={Colors.text.secondary} />
-                  ) : (
-                    <Eye size={17} color={Colors.text.secondary} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
+            <Input
+              key={`current-pw-${passwordResetVersion}`}
+              testID="security-current-password"
+              label="Current Password"
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              placeholder="Enter current password"
+              secureTextEntry
+              showPasswordToggle
+              autoComplete="current-password"
+              textContentType="password"
+              inputSize="sm"
+              iconSize={17}
+              containerStyle={styles.fieldGroup}
+              labelStyle={styles.inputLabel}
+              inputContainerStyle={styles.passwordInputBox}
+            />
 
-            <View style={styles.fieldGroup}>
-              <AppText style={styles.inputLabel}>New Password</AppText>
-              <View style={styles.inputBox}>
-                <TextInput
-                  style={[styles.textInput, WEB_INPUT_RESET]}
-                  value={newPassword}
-                  onChangeText={setNewPassword}
-                  placeholder="Min. 8 chars (letters and numbers)"
-                  placeholderTextColor={Colors.text.tertiary}
-                  secureTextEntry={!showNewPassword}
-                  autoCapitalize="none"
-                />
-                <TouchableOpacity
-                  style={styles.eyeBtn}
-                  onPress={() => setShowNewPassword((p) => !p)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Toggle new password visibility"
-                >
-                  {showNewPassword ? (
-                    <EyeOff size={17} color={Colors.text.secondary} />
-                  ) : (
-                    <Eye size={17} color={Colors.text.secondary} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
+            <Input
+              key={`new-pw-${passwordResetVersion}`}
+              testID="security-new-password"
+              label="New Password"
+              value={newPassword}
+              onChangeText={setNewPassword}
+              placeholder="Min. 8 chars (letters and numbers)"
+              secureTextEntry
+              showPasswordToggle
+              autoComplete="new-password"
+              textContentType="newPassword"
+              inputSize="sm"
+              iconSize={17}
+              containerStyle={styles.fieldGroup}
+              labelStyle={styles.inputLabel}
+              inputContainerStyle={styles.passwordInputBox}
+            />
 
-            <View style={styles.fieldGroup}>
-              <AppText style={styles.inputLabel}>Confirm New Password</AppText>
-              <View style={styles.inputBox}>
-                <TextInput
-                  style={[styles.textInput, WEB_INPUT_RESET]}
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
-                  placeholder="Re-enter new password"
-                  placeholderTextColor={Colors.text.tertiary}
-                  secureTextEntry={!showConfirmPassword}
-                  autoCapitalize="none"
-                />
-                <TouchableOpacity
-                  style={styles.eyeBtn}
-                  onPress={() => setShowConfirmPassword((p) => !p)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Toggle confirm password visibility"
-                >
-                  {showConfirmPassword ? (
-                    <EyeOff size={17} color={Colors.text.secondary} />
-                  ) : (
-                    <Eye size={17} color={Colors.text.secondary} />
-                  )}
-                </TouchableOpacity>
-              </View>
-            </View>
+            <Input
+              key={`confirm-pw-${passwordResetVersion}`}
+              testID="security-confirm-password"
+              label="Confirm New Password"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              placeholder="Re-enter new password"
+              secureTextEntry
+              showPasswordToggle
+              autoComplete="new-password"
+              textContentType="newPassword"
+              inputSize="sm"
+              iconSize={17}
+              containerStyle={styles.fieldGroup}
+              labelStyle={styles.inputLabel}
+              inputContainerStyle={styles.passwordInputBox}
+            />
 
             <Button
               label="Update Password"
@@ -902,15 +870,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     height: 44,
   },
+  passwordInputBox: {
+    backgroundColor: Colors.surface.default,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.md,
+    paddingLeft: 12,
+    paddingRight: 6,
+    height: 44,
+  },
   textInput: {
     flex: 1,
     fontSize: 14,
     color: Colors.text.primary,
     paddingVertical: 0,
-  },
-  eyeBtn: {
-    padding: 4,
-    marginLeft: 6,
   },
   primaryActionBtn: {
     marginTop: 4,

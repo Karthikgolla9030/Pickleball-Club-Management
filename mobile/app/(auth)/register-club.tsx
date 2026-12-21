@@ -305,6 +305,7 @@ export default function PublicRegisterClubScreen() {
               />
 
               <FormField
+                testID="register-club-password"
                 label="Password"
                 required
                 inputSize="lg"
