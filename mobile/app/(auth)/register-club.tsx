@@ -145,16 +145,13 @@ export default function PublicRegisterClubScreen() {
     if (applicantPhone.trim() && !validateInternationalPhone(applicantPhone)) {
       nextErrors.applicantPhone = 'Please enter a valid mobile number.';
     }
-    if (contactPhone.trim() && !validateInternationalPhone(contactPhone)) {
-      nextErrors.contactPhone = 'Please enter a valid mobile number.';
-    }
     if (!applicantPassword) {
       nextErrors.applicantPassword = 'Password is required to create your account';
     } else if (applicantPassword.length < 8) {
       nextErrors.applicantPassword = 'Password must be at least 8 characters';
     }
 
-    // Club validations
+    // Club Information validations
     if (!name.trim()) {
       nextErrors.name = 'Club name is required';
     } else if (name.trim().length < 2) {
@@ -175,6 +172,49 @@ export default function PublicRegisterClubScreen() {
       }
     }
 
+    // Club Contact validations (mandatory)
+    if (!contactEmail.trim()) {
+      nextErrors.contactEmail = 'Facility email is required';
+    } else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactEmail.trim().toLowerCase())) {
+      nextErrors.contactEmail = 'Enter a valid facility email address';
+    }
+    if (!contactPhone.trim()) {
+      nextErrors.contactPhone = 'Facility phone number is required';
+    } else if (!validateInternationalPhone(contactPhone)) {
+      nextErrors.contactPhone = 'Please enter a valid mobile number.';
+    }
+
+    // Club Address & Location validations (mandatory)
+    if (!addressLine1.trim()) {
+      nextErrors.addressLine1 = 'Address line 1 is required';
+    }
+    if (!city.trim()) {
+      nextErrors.city = 'City is required';
+    }
+    if (!state.trim()) {
+      nextErrors.state = 'State is required';
+    }
+    if (!postalCode.trim()) {
+      nextErrors.postalCode = 'Postal code is required';
+    }
+    if (!country.trim()) {
+      nextErrors.country = 'Country is required';
+    }
+
+    // Operating Hours validations (mandatory)
+    if (!operatingDays.trim()) {
+      nextErrors.operatingDays = 'Operating days are required';
+    }
+    if (!openingTime.trim()) {
+      nextErrors.openingTime = 'Opening time is required';
+    }
+    if (!closingTime.trim()) {
+      nextErrors.closingTime = 'Closing time is required';
+    }
+    if (!timezone.trim()) {
+      nextErrors.timezone = 'Timezone is required';
+    }
+
     setErrors(nextErrors);
 
     // Automatically expand any section containing validation errors so messages are immediately visible
@@ -192,7 +232,26 @@ export default function PublicRegisterClubScreen() {
         clubInfo:
           prev.clubInfo ||
           Boolean(nextErrors.name || nextErrors.slug || nextErrors.establishedYear),
-        contact: prev.contact || Boolean(nextErrors.contactPhone),
+        contact:
+          prev.contact ||
+          Boolean(nextErrors.contactEmail || nextErrors.contactPhone),
+        location:
+          prev.location ||
+          Boolean(
+            nextErrors.addressLine1 ||
+              nextErrors.city ||
+              nextErrors.state ||
+              nextErrors.postalCode ||
+              nextErrors.country
+          ),
+        operating:
+          prev.operating ||
+          Boolean(
+            nextErrors.operatingDays ||
+              nextErrors.openingTime ||
+              nextErrors.closingTime ||
+              nextErrors.timezone
+          ),
       }));
       return false;
     }
@@ -269,12 +328,31 @@ export default function PublicRegisterClubScreen() {
     errors.applicantName || errors.applicantEmail || errors.applicantPhone || errors.applicantPassword
   );
   const clubInfoHasError = Boolean(errors.name || errors.slug || errors.establishedYear);
-  const contactHasError = Boolean(errors.contactPhone);
+  const contactHasError = Boolean(errors.contactEmail || errors.contactPhone);
+  const locationHasError = Boolean(
+    errors.addressLine1 || errors.city || errors.state || errors.postalCode || errors.country
+  );
+  const operatingHasError = Boolean(
+    errors.operatingDays || errors.openingTime || errors.closingTime || errors.timezone
+  );
+
+  const applicantDone = Boolean(
+    applicantName.trim() && applicantEmail.trim() && applicantPassword.length >= 8 && !applicantHasError
+  );
+  const clubInfoDone = Boolean(name.trim().length >= 2 && slug.trim().length >= 2 && !clubInfoHasError);
+  const contactDone = Boolean(contactEmail.trim() && contactPhone.trim() && !contactHasError);
+  const locationDone = Boolean(
+    addressLine1.trim() && city.trim() && state.trim() && postalCode.trim() && country.trim() && !locationHasError
+  );
+  const operatingDone = Boolean(
+    operatingDays.trim() && openingTime.trim() && closingTime.trim() && timezone.trim() && !operatingHasError
+  );
 
   return (
     <Screen style={registrationSharedStyles.screen}>
       <RegistrationHeader
         title="Register a Club"
+        subtitle="Register your facility to manage courts, bookings and competitions."
         fallbackRoute="/(auth)/login"
       />
 
@@ -292,20 +370,13 @@ export default function PublicRegisterClubScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={[registrationSharedStyles.contentColumn, styles.columnGap]}>
-            {/* Restrained Page Introduction */}
-            <View style={styles.introBlock}>
-              <AppText style={styles.introTitle}>Club Registration</AppText>
-              <AppText style={styles.introSubtitle}>
-                Register your facility to manage courts, bookings and competitions.
-              </AppText>
-            </View>
-
             {/* Section 1: Applicant Details (always immediately accessible by default) */}
             <RegistrationSectionCard
               icon={<Building2 size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Applicant Details"
-              badge={applicantHasError ? 'Needs attention' : 'Required'}
-              badgeTone={applicantHasError ? 'error' : 'required'}
+              required
+              badge={applicantHasError ? 'Fix' : applicantDone ? 'Done' : undefined}
+              badgeTone={applicantHasError ? 'error' : applicantDone ? 'required' : 'neutral'}
             >
               <FormField
                 label="Full Name"
@@ -385,14 +456,9 @@ export default function PublicRegisterClubScreen() {
               icon={<Trophy size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Information"
               subtitle="Public profile details shown to players."
-              badge={
-                clubInfoHasError
-                  ? 'Needs attention'
-                  : name.trim() && slug.trim()
-                    ? 'Completed'
-                    : 'Required'
-              }
-              badgeTone={clubInfoHasError ? 'error' : 'required'}
+              required
+              badge={clubInfoHasError ? 'Fix' : clubInfoDone ? 'Done' : undefined}
+              badgeTone={clubInfoHasError ? 'error' : clubInfoDone ? 'required' : 'neutral'}
             >
               <FormField
                 label="Club Name"
@@ -460,22 +526,29 @@ export default function PublicRegisterClubScreen() {
               icon={<Mail size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Contact"
               subtitle="Facility channels for member inquiries."
-              badge={contactHasError ? 'Needs attention' : 'Optional'}
-              badgeTone={contactHasError ? 'error' : 'neutral'}
+              required
+              badge={contactHasError ? 'Fix' : contactDone ? 'Done' : undefined}
+              badgeTone={contactHasError ? 'error' : contactDone ? 'required' : 'neutral'}
             >
               <FormRow breakpoint={480}>
                 <FormField
                   label="Facility Email"
+                  required
                   variant="soft"
                   value={contactEmail}
-                  onChangeText={setContactEmail}
+                  onChangeText={(val) => {
+                    setContactEmail(val);
+                    clearFieldError('contactEmail');
+                  }}
                   placeholder="info@austinpickleball.com"
                   keyboardType="email-address"
                   autoCapitalize="none"
+                  error={errors.contactEmail}
                 />
 
                 <InternationalPhoneInput
                   label="Facility Phone"
+                  required
                   variant="soft"
                   value={contactPhone}
                   onChangeText={(val) => {
@@ -506,16 +579,22 @@ export default function PublicRegisterClubScreen() {
               icon={<MapPin size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Address & Location"
               subtitle="Where players can find your courts."
-              badge="Optional"
-              badgeTone="neutral"
+              required
+              badge={locationHasError ? 'Fix' : locationDone ? 'Done' : undefined}
+              badgeTone={locationHasError ? 'error' : locationDone ? 'required' : 'neutral'}
             >
               <FormField
                 label="Address Line 1"
+                required
                 variant="soft"
                 value={addressLine1}
-                onChangeText={setAddressLine1}
+                onChangeText={(val) => {
+                  setAddressLine1(val);
+                  clearFieldError('addressLine1');
+                }}
                 placeholder="1200 S Congress Ave"
                 autoCapitalize="words"
+                error={errors.addressLine1}
               />
 
               <FormField
@@ -530,37 +609,57 @@ export default function PublicRegisterClubScreen() {
               <FormRow breakpoint={420}>
                 <FormField
                   label="City"
+                  required
                   variant="soft"
                   value={city}
-                  onChangeText={setCity}
+                  onChangeText={(val) => {
+                    setCity(val);
+                    clearFieldError('city');
+                  }}
                   placeholder="Austin"
                   autoCapitalize="words"
+                  error={errors.city}
                 />
                 <FormField
                   label="State"
+                  required
                   variant="soft"
                   value={state}
-                  onChangeText={setState}
+                  onChangeText={(val) => {
+                    setState(val);
+                    clearFieldError('state');
+                  }}
                   placeholder="TX"
                   autoCapitalize="characters"
+                  error={errors.state}
                 />
               </FormRow>
 
               <FormRow breakpoint={420}>
                 <FormField
                   label="Postal Code"
+                  required
                   variant="soft"
                   value={postalCode}
-                  onChangeText={setPostalCode}
+                  onChangeText={(val) => {
+                    setPostalCode(val);
+                    clearFieldError('postalCode');
+                  }}
                   placeholder="78704"
+                  error={errors.postalCode}
                 />
                 <FormField
                   label="Country"
+                  required
                   variant="soft"
                   value={country}
-                  onChangeText={setCountry}
+                  onChangeText={(val) => {
+                    setCountry(val);
+                    clearFieldError('country');
+                  }}
                   placeholder="United States"
                   autoCapitalize="words"
+                  error={errors.country}
                 />
               </FormRow>
             </RegistrationSectionCard>
@@ -574,40 +673,61 @@ export default function PublicRegisterClubScreen() {
               icon={<Clock size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Operating Hours & Facilities"
               subtitle="Schedule and available amenities."
-              badge="Optional"
-              badgeTone="neutral"
+              required
+              badge={operatingHasError ? 'Fix' : operatingDone ? 'Done' : undefined}
+              badgeTone={operatingHasError ? 'error' : operatingDone ? 'required' : 'neutral'}
             >
               <FormField
                 label="Operating Days"
+                required
                 variant="soft"
                 value={operatingDays}
-                onChangeText={setOperatingDays}
+                onChangeText={(val) => {
+                  setOperatingDays(val);
+                  clearFieldError('operatingDays');
+                }}
                 placeholder="Mon, Tue, Wed, Thu, Fri, Sat, Sun"
+                error={errors.operatingDays}
               />
 
               <FormRow breakpoint={420}>
                 <TimePickerInput
                   label="Opening Time"
+                  required
                   variant="soft"
                   value={openingTime}
-                  onChange={setOpeningTime}
+                  onChange={(val) => {
+                    setOpeningTime(val);
+                    clearFieldError('openingTime');
+                  }}
                   includeSeconds={true}
+                  error={errors.openingTime}
                 />
                 <TimePickerInput
                   label="Closing Time"
+                  required
                   variant="soft"
                   value={closingTime}
-                  onChange={setClosingTime}
+                  onChange={(val) => {
+                    setClosingTime(val);
+                    clearFieldError('closingTime');
+                  }}
                   includeSeconds={true}
+                  error={errors.closingTime}
                 />
               </FormRow>
 
               <FormField
                 label="Timezone"
+                required
                 variant="soft"
                 value={timezone}
-                onChangeText={setTimezone}
+                onChangeText={(val) => {
+                  setTimezone(val);
+                  clearFieldError('timezone');
+                }}
                 placeholder="UTC"
+                error={errors.timezone}
               />
 
               <FormField
@@ -682,23 +802,6 @@ const styles = StyleSheet.create({
   },
   columnGap: {
     gap: Spacing[3.5],
-  },
-  introBlock: {
-    gap: 4,
-    paddingHorizontal: Spacing[0.5],
-    marginBottom: Spacing[0.5],
-  },
-  introTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: Colors.text.primary,
-    lineHeight: 23,
-    letterSpacing: -0.2,
-  },
-  introSubtitle: {
-    fontSize: 13.5,
-    color: Colors.text.secondary,
-    lineHeight: 19,
   },
   submitContainer: {
     gap: Spacing[3],

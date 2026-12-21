@@ -284,11 +284,6 @@ export default function RegisterScreen() {
         title="Create Player Account"
         fallbackRoute="/(auth)/login"
         onBack={step > 1 ? () => goToStep((step - 1) as SignupStep) : undefined}
-        rightElement={
-          <AppText style={registrationSharedStyles.stepText}>
-            Step {step} of 3
-          </AppText>
-        }
       />
 
       <KeyboardAvoidingView

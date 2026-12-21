@@ -178,6 +178,7 @@ interface RegistrationSectionCardProps {
   title?: string;
   subtitle?: string;
   icon?: React.ReactNode;
+  required?: boolean;
   badge?: string;
   badgeTone?: 'neutral' | 'required' | 'error';
   collapsible?: boolean;
@@ -192,6 +193,7 @@ export function RegistrationSectionCard({
   title,
   subtitle,
   icon,
+  required = false,
   badge,
   badgeTone = 'neutral',
   collapsible = false,
@@ -210,8 +212,12 @@ export function RegistrationSectionCard({
       {icon ? <View style={styles.sectionIconWrap}>{icon}</View> : null}
       <View style={styles.sectionHeaderTextCol}>
         <View style={styles.sectionTitleLine}>
-          <AppText style={[styles.sectionTitle, !isOpen && styles.sectionTitleCompact]}>
+          <AppText
+            style={[styles.sectionTitle, !isOpen && styles.sectionTitleCompact]}
+            numberOfLines={1}
+          >
             {title}
+            {required ? <AppText style={styles.requiredMark}> *</AppText> : null}
           </AppText>
           {badge ? (
             <View
@@ -227,6 +233,7 @@ export function RegistrationSectionCard({
                   badgeTone === 'required' && styles.badgeTextRequired,
                   badgeTone === 'error' && styles.badgeTextError,
                 ]}
+                numberOfLines={1}
               >
                 {badge}
               </AppText>
@@ -503,10 +510,11 @@ const styles = StyleSheet.create({
   sectionTitleLine: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     gap: Spacing[2],
   },
   sectionTitle: {
+    flexShrink: 1,
     fontSize: 18,
     fontWeight: '600',
     color: Colors.text.primary,
@@ -516,6 +524,10 @@ const styles = StyleSheet.create({
   sectionTitleCompact: {
     fontSize: 15.5,
     lineHeight: 21,
+  },
+  requiredMark: {
+    color: Colors.brand.primary,
+    fontWeight: '700',
   },
   sectionSubtitle: {
     fontSize: 13.5,
@@ -528,6 +540,7 @@ const styles = StyleSheet.create({
     paddingLeft: Spacing[1],
   },
   badgePill: {
+    flexShrink: 0,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: Radius.full,
@@ -598,11 +611,5 @@ export const registrationSharedStyles = StyleSheet.create({
   primaryButton: {
     borderRadius: Radius.lg,
     height: 48,
-  },
-  stepText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.brand.primary,
-    lineHeight: 18,
   },
 });
