@@ -235,9 +235,6 @@ export default function RegisterClubScreen() {
               <AppText variant="heading3" color="primary">
                 Establish Your Club
               </AppText>
-              <AppText variant="caption" color="secondary" style={styles.headerSub}>
-                Register your facility to manage courts, bookings, tournaments, and welcome players.
-              </AppText>
             </View>
           </Card>
 

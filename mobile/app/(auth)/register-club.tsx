@@ -362,7 +362,6 @@ export default function PublicRegisterClubScreen() {
     <Screen style={registrationSharedStyles.screen}>
       <RegistrationHeader
         title="Register a Club"
-        subtitle="Register your facility to manage courts, bookings and competitions."
         fallbackRoute="/(auth)/login"
       />
 
@@ -464,7 +463,6 @@ export default function PublicRegisterClubScreen() {
               onToggle={() => toggleSection('clubInfo')}
               icon={<Trophy size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Information"
-              subtitle="Public profile details shown to players."
               badge={clubInfoHasError ? 'Needs attention' : clubInfoDone ? 'Done' : 'Required'}
               badgeTone={clubInfoHasError ? 'error' : 'required'}
             >
@@ -533,7 +531,6 @@ export default function PublicRegisterClubScreen() {
               onToggle={() => toggleSection('contact')}
               icon={<Mail size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Contact"
-              subtitle="Facility channels for member inquiries."
               badge={contactHasError ? 'Needs attention' : contactDone ? 'Done' : 'Required'}
               badgeTone={contactHasError ? 'error' : 'required'}
             >
@@ -585,7 +582,6 @@ export default function PublicRegisterClubScreen() {
               onToggle={() => toggleSection('location')}
               icon={<MapPin size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Address & Location"
-              subtitle="Where players can find your courts."
               badge={locationHasError ? 'Needs attention' : locationDone ? 'Done' : 'Required'}
               badgeTone={locationHasError ? 'error' : 'required'}
             >
@@ -678,7 +674,6 @@ export default function PublicRegisterClubScreen() {
               onToggle={() => toggleSection('operating')}
               icon={<Clock size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Operating Hours & Facilities"
-              subtitle="Schedule and available amenities."
               badge={operatingHasError ? 'Needs attention' : operatingDone ? 'Done' : 'Required'}
               badgeTone={operatingHasError ? 'error' : 'required'}
             >

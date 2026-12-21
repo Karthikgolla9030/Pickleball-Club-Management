@@ -58,22 +58,10 @@ const PLAYER_STEPS = [
   { step: 3, label: 'Complete' },
 ] as const;
 
-const STEP_META: Record<
-  SignupStep,
-  { title: string; subtitle: string }
-> = {
-  1: {
-    title: 'Account & Identity',
-    subtitle: 'Tell us about yourself',
-  },
-  2: {
-    title: 'Profile Details',
-    subtitle: 'Add your contact and personal info',
-  },
-  3: {
-    title: 'Complete Profile',
-    subtitle: 'Share your playing style and skill rating',
-  },
+const STEP_META: Record<SignupStep, { title: string }> = {
+  1: { title: 'Account & Identity' },
+  2: { title: 'Profile Details' },
+  3: { title: 'Complete Profile' },
 };
 
 export default function RegisterScreen() {
@@ -318,7 +306,6 @@ export default function RegisterScreen() {
             <RegistrationSectionCard
               icon={stepIcon}
               title={STEP_META[step].title}
-              subtitle={STEP_META[step].subtitle}
             >
               {step === 1 && (
                 <>
