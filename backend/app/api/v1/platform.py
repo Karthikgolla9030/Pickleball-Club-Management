@@ -1518,6 +1518,79 @@ def _platform_audit_scope_conditions():
     )
 
 
+async def _live_entity_audit_integrity_clause(db: AsyncSession):
+    """
+    Ensure audit records reflect live/retained database relationships and exclude
+    orphaned rows left behind when QA or cleaned-up clubs, applications, memberships,
+    users, or support tickets were deleted directly from PostgreSQL.
+    """
+    from sqlalchemy import and_, func, or_, select
+    from app.models.club import Club
+    from app.models.club_application import ClubApplication
+    from app.models.club_custom_role import ClubCustomRole
+    from app.models.club_membership import ClubMembership
+    from app.models.platform_setting import PlatformSetting
+    from app.models.support_ticket import SupportTicket
+
+    live_club_ids = {str(r[0]).lower() for r in (await db.execute(select(Club.id))).all()}
+    live_app_ids = {str(r[0]).lower() for r in (await db.execute(select(ClubApplication.id))).all()}
+    live_user_ids = {str(r[0]).lower() for r in (await db.execute(select(User.id))).all()}
+    live_membership_ids = {str(r[0]).lower() for r in (await db.execute(select(ClubMembership.id))).all()}
+    live_custom_role_ids = {str(r[0]).lower() for r in (await db.execute(select(ClubCustomRole.id))).all()}
+    live_ticket_ids = {str(r[0]).lower() for r in (await db.execute(select(SupportTicket.id))).all()}
+    live_settings_ids = {str(r[0]).lower() for r in (await db.execute(select(PlatformSetting.id))).all()}
+
+    role_audit_rows = (
+        await db.execute(
+            select(
+                PlatformAuditLog.id,
+                PlatformAuditLog.entity_type,
+                PlatformAuditLog.entity_id,
+                PlatformAuditLog.details,
+            ).where(
+                func.lower(func.trim(PlatformAuditLog.entity_type)).in_(
+                    ("club_membership", "club_custom_role")
+                )
+            )
+        )
+    ).all()
+
+    valid_membership_audit_ids: list[UUID] = []
+    valid_custom_role_audit_ids: list[UUID] = []
+    for audit_id, raw_et, raw_eid, raw_det in role_audit_rows:
+        et = (raw_et or "").strip().lower()
+        eid_norm = (str(raw_eid or "").strip()).lower()
+        det = raw_det if isinstance(raw_det, dict) else {}
+        club_id_str = str(det.get("club_id")).strip().lower() if det.get("club_id") else None
+        if et == "club_membership":
+            if eid_norm in live_membership_ids and (
+                club_id_str is None or club_id_str in live_club_ids
+            ):
+                valid_membership_audit_ids.append(audit_id)
+        elif et == "club_custom_role":
+            if club_id_str is not None:
+                if club_id_str in live_club_ids:
+                    valid_custom_role_audit_ids.append(audit_id)
+            elif eid_norm in live_custom_role_ids:
+                valid_custom_role_audit_ids.append(audit_id)
+
+    norm_et = func.lower(func.trim(PlatformAuditLog.entity_type))
+    norm_eid = func.lower(func.trim(PlatformAuditLog.entity_id))
+
+    return or_(
+        and_(norm_et == "club_application", norm_eid.in_(live_app_ids)),
+        and_(norm_et == "club", norm_eid.in_(live_club_ids)),
+        and_(norm_et == "user", norm_eid.in_(live_user_ids)),
+        and_(norm_et == "club_membership", PlatformAuditLog.id.in_(valid_membership_audit_ids)),
+        and_(norm_et == "club_custom_role", PlatformAuditLog.id.in_(valid_custom_role_audit_ids)),
+        and_(norm_et == "support_ticket", norm_eid.in_(live_ticket_ids)),
+        and_(
+            norm_et == "platform_settings",
+            or_(norm_eid == "global", norm_eid.in_(live_settings_ids)),
+        ),
+    )
+
+
 async def _build_enriched_audit_items(
     db: AsyncSession,
     logs: list[PlatformAuditLog],
@@ -1623,7 +1696,11 @@ async def list_platform_audit_logs(
     """Retrieve platform-wide audit logs with server-side filtering and consistent scoped counts."""
     from sqlalchemy import func, or_, select
 
-    base_platform_query = select(PlatformAuditLog).where(*_platform_audit_scope_conditions())
+    live_integrity_clause = await _live_entity_audit_integrity_clause(db)
+    base_platform_query = select(PlatformAuditLog).where(
+        *_platform_audit_scope_conditions(),
+        live_integrity_clause,
+    )
 
     scoped_query = base_platform_query
     if action:
@@ -1783,6 +1860,7 @@ async def list_platform_audit_logs(
             )
             .where(
                 *_platform_audit_scope_conditions(),
+                live_integrity_clause,
                 PlatformAuditLog.actor_email.isnot(None),
                 func.lower(func.trim(PlatformAuditLog.actor_email)).in_(owner_emails),
             )
@@ -1804,7 +1882,7 @@ async def list_platform_audit_logs(
     # Distinct platform-scoped actions recorded in DB + official platform audit action registry
     recorded_actions_res = await db.execute(
         select(PlatformAuditLog.action)
-        .where(*_platform_audit_scope_conditions())
+        .where(*_platform_audit_scope_conditions(), live_integrity_clause)
         .distinct()
     )
     all_action_keys = set(ACTION_LABELS.keys()) | {
@@ -1844,12 +1922,19 @@ async def get_platform_audit_log(
     db: AsyncSession = Depends(get_db),
 ) -> PlatformAuditLogItem:
     """Retrieve detailed audit log entry."""
-    entry = await db.get(PlatformAuditLog, log_id)
-    if (
-        not entry
-        or (entry.entity_type or "").strip().lower() not in _PLATFORM_AUDIT_ENTITY_TYPES
-        or str(entry.action or "").strip().lower().startswith(("payment.", "tournament.", "league."))
-    ):
+    from sqlalchemy import select
+
+    live_integrity_clause = await _live_entity_audit_integrity_clause(db)
+    entry = (
+        await db.execute(
+            select(PlatformAuditLog).where(
+                PlatformAuditLog.id == log_id,
+                *_platform_audit_scope_conditions(),
+                live_integrity_clause,
+            )
+        )
+    ).scalar_one_or_none()
+    if not entry:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Audit log entry not found.",

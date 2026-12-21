@@ -703,16 +703,62 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
     admin_b = await _create_user(db_session, email="audit_admin_b@platform.local", full_name="Admin Beta")
     admin_b.registration_source = "platform_admin"
     club_for_role = await _create_club(db_session, name="Alexo Club")
+    beta_club = await _create_club(db_session, name="Beta Facility")
     club_owner = await _create_user(db_session, email="alexo@club.local", full_name="Alexo Owner")
     club_owner.registration_source = "club_application"
-    db_session.add(
-        ClubMembership(
-            user_id=club_owner.id,
-            club_id=club_for_role.id,
-            role=ClubRole.CLUB_OWNER,
-            is_active=True,
-        )
+    staff_user = await _create_user(db_session, email="staff@alpha.local", full_name="Alpha Staff")
+    coach_user = await _create_user(db_session, email="coach@alexo.local", full_name="Alexo Coach")
+    locked_player = await _create_user(db_session, email="locked@player.local", full_name="Locked Player")
+
+    staff_membership = ClubMembership(
+        user_id=staff_user.id,
+        club_id=club_for_role.id,
+        role=ClubRole.CLUB_MANAGER,
+        is_active=True,
     )
+    coach_membership = ClubMembership(
+        user_id=coach_user.id,
+        club_id=club_for_role.id,
+        role=ClubRole.CLUB_MANAGER,
+        is_active=True,
+    )
+    alpha_app = ClubApplication(
+        reference_number=f"APP-{uuid.uuid4().hex[:8].upper()}",
+        applicant_name="Alpha Applicant",
+        applicant_email=f"alpha_{uuid.uuid4().hex[:6]}@apply.local",
+        club_name="Alpha Reserve",
+        slug=f"alpha-res-{uuid.uuid4().hex[:6]}",
+        status=ClubApplicationStatus.APPROVED,
+        club_id=club_for_role.id,
+    )
+    tkt_102 = SupportTicket(
+        reference_number="TKT-102",
+        requester_id=club_owner.id,
+        requester_email=club_owner.email,
+        requester_name=club_owner.full_name,
+        source_portal="club",
+        club_id=club_for_role.id,
+        category=TicketCategory.GENERAL.value,
+        priority=TicketPriority.MEDIUM.value,
+        status=TicketStatus.OPEN.value,
+        subject="Relay help",
+        description="Testing audit log ticket visibility",
+    )
+    db_session.add_all(
+        [
+            ClubMembership(
+                user_id=club_owner.id,
+                club_id=club_for_role.id,
+                role=ClubRole.CLUB_OWNER,
+                is_active=True,
+            ),
+            staff_membership,
+            coach_membership,
+            alpha_app,
+            tkt_102,
+        ]
+    )
+    await db_session.flush()
     now = datetime.now(timezone.utc)
 
     seed_entries = [
@@ -722,7 +768,7 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
             actor_name="Admin Alpha",
             action="club_application.approved",
             entity_type="club_application",
-            entity_id=str(uuid.uuid4()),
+            entity_id=str(alpha_app.id),
             entity_name="Alpha Reserve",
             outcome="success",
             reason="Verified documents",
@@ -734,7 +780,7 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
             actor_name="Admin Beta",
             action="club.suspended",
             entity_type="club",
-            entity_id=str(uuid.uuid4()),
+            entity_id=str(beta_club.id),
             entity_name="Beta Facility",
             outcome="success",
             reason="Compliance pause",
@@ -758,7 +804,7 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
             actor_name="Admin Beta",
             action="support_ticket.replied",
             entity_type="support_ticket",
-            entity_id=str(uuid.uuid4()),
+            entity_id=str(tkt_102.id),
             entity_name="Ticket #TKT-102",
             outcome="failure",
             reason="Notification relay failed",
@@ -770,7 +816,7 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
             actor_name=None,
             action="staff_role.assigned",
             entity_type="club_membership",
-            entity_id=str(uuid.uuid4()),
+            entity_id=str(staff_membership.id),
             entity_name="staff@alpha.local",
             outcome="success",
             reason="Assigned manager role",
@@ -852,11 +898,23 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
         actor_name="Admin Alpha",
         action="user.suspended",
         entity_type="user",
-        entity_id=str(uuid.uuid4()),
+        entity_id=str(locked_player.id),
         entity_name="locked@player.local",
         outcome="success",
         reason="Abuse prevention",
         created_at=now - timedelta(minutes=30),
+    )
+    orphan_deleted_qa_club = PlatformAuditLog(
+        actor_id=admin_a.id,
+        actor_email=admin_a.email,
+        actor_name="Admin Alpha",
+        action="club.suspended",
+        entity_type="club",
+        entity_id=str(uuid.uuid4()),
+        entity_name="QA Deleted Club 1796923834",
+        outcome="success",
+        reason="Stale orphaned QA record",
+        created_at=now - timedelta(minutes=20),
     )
     comp_league_event = PlatformAuditLog(
         actor_email="system@scheduler.local",
@@ -885,13 +943,15 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
         actor_name=None,
         action="staff_role.assigned",
         entity_type="club_membership",
-        entity_id=str(uuid.uuid4()),
+        entity_id=str(coach_membership.id),
         entity_name="coach@alexo.local",
         outcome="success",
         details={"club_id": str(club_for_role.id), "role": "club_manager"},
         created_at=now - timedelta(minutes=5),
     )
-    db_session.add_all([user_event, comp_league_event, comp_tourn_event, role_for_real_club])
+    db_session.add_all(
+        [user_event, orphan_deleted_qa_club, comp_league_event, comp_tourn_event, role_for_real_club]
+    )
     await db_session.commit()
 
     res_reconciled = await async_client.get("/api/v1/platform/audit-logs?page=1&page_size=20", headers=headers)
@@ -911,13 +971,19 @@ async def test_platform_audit_log_scoped_counts_filters_and_pagination(
         == 7
     )
     assert all(i["entity_type"] not in ("league", "tournament") for i in rec_json["items"])
+    assert all("QA Deleted Club" not in (i.get("entity_name") or "") for i in rec_json["items"])
 
-    # Direct detail lookup for competition audit entry returns 404 in platform audit endpoint
+    # Direct detail lookup for competition or orphaned entry returns 404 in platform audit endpoint
     res_comp_detail = await async_client.get(
         f"/api/v1/platform/audit-logs/{comp_league_event.id}",
         headers=headers,
     )
     assert res_comp_detail.status_code == 404
+    res_orphan_detail = await async_client.get(
+        f"/api/v1/platform/audit-logs/{orphan_deleted_qa_club.id}",
+        headers=headers,
+    )
+    assert res_orphan_detail.status_code == 404
 
     # Category filter for user_access returns the user event cleanly
     res_user_cat = await async_client.get(
