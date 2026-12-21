@@ -435,6 +435,7 @@ export default function RegisterScreen() {
                       clearFieldError('gender');
                     }}
                     error={fieldErrors.gender}
+                    testIDPrefix="register-player-gender"
                   />
 
                   <DatePickerInput

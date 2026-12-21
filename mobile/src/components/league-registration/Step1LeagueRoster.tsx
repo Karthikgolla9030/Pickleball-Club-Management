@@ -1293,10 +1293,11 @@ const styles = StyleSheet.create({
   },
   choiceChipText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#334155',
+    fontWeight: '400',
+    color: Colors.text.secondary,
   },
   choiceChipTextActive: {
     color: '#FFFFFF',
+    fontWeight: '600',
   },
 });

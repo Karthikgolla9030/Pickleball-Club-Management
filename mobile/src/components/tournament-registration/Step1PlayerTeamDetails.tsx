@@ -54,6 +54,7 @@ import type {
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
 import {
   evaluateIndividualSkillEligibility,
+  GENDER_OPTIONS,
   normalizeGenderOption,
   PLAYER_SKILL_RATING_OPTIONS,
   formatSkillRatingValue,
@@ -426,7 +427,7 @@ export function Step1PlayerTeamDetails({
               ) : null}
             </View>
             <View style={styles.genderPillsRow}>
-              {(['Male', 'Female', 'Other'] as const).map((g) => (
+              {GENDER_OPTIONS.map((g) => (
                 <TouchableOpacity
                   key={g}
                   style={[styles.genderPill, formState.gender === g && styles.genderPillActive]}
@@ -1122,12 +1123,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#064E3B',
   },
   genderPillText: {
-    fontSize: 12,
-    color: '#475569',
-    fontWeight: '600',
+    fontSize: 12.5,
+    color: '#4A655F',
+    fontWeight: '400',
   },
   genderPillTextActive: {
     color: '#FFFFFF',
+    fontWeight: '600',
   },
   selectedPartnerCard: {
     flexDirection: 'row',

@@ -44,8 +44,7 @@ import {
   parseOperatingDays,
   serializeOperatingDays,
 } from '@/utils';
-
-const CLUB_GENDER_OPTIONS = ['Male', 'Female', 'Other', 'Prefer not to say'] as const;
+import { GENDER_OPTIONS } from '@/utils/playerProfile';
 
 type ClubSectionKey = 'applicant' | 'clubInfo' | 'contact' | 'location' | 'operating';
 
@@ -430,10 +429,11 @@ export default function PublicRegisterClubScreen() {
 
               <SelectionChips
                 label="Gender"
-                options={CLUB_GENDER_OPTIONS}
+                options={GENDER_OPTIONS}
                 value={applicantGender}
                 onChange={setApplicantGender}
                 allowDeselect
+                testIDPrefix="register-club-gender"
               />
 
               <FormField

@@ -30,6 +30,7 @@ import {
   InternationalPhoneInput,
   LoadingState,
   Screen,
+  SelectionChips,
   validateInternationalPhone,
 } from '@/components';
 import { authApi } from '@/services/api';
@@ -522,35 +523,14 @@ export default function ClubPersonalInfoScreen() {
                   onChangeText={setEditPhone}
                 />
 
-                <View style={styles.fieldGroup}>
-                  <AppText style={styles.fieldLabel}>Gender</AppText>
-                  <View style={styles.pillSelectionGrid}>
-                    {GENDER_OPTIONS.map((opt) => {
-                      const isSelected =
-                        editGender.trim().toLowerCase() === opt.toLowerCase();
-                      return (
-                        <TouchableOpacity
-                          key={opt}
-                          style={[
-                            styles.selectionPill,
-                            isSelected && styles.selectionPillActive,
-                          ]}
-                          onPress={() => setEditGender(isSelected ? '' : opt)}
-                          activeOpacity={0.75}
-                        >
-                          <AppText
-                            style={[
-                              styles.selectionPillText,
-                              isSelected && styles.selectionPillTextActive,
-                            ]}
-                          >
-                            {opt}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
+                <SelectionChips
+                  label="Gender"
+                  options={GENDER_OPTIONS}
+                  value={normalizeGenderOption(editGender) || editGender}
+                  onChange={setEditGender}
+                  allowDeselect
+                  testIDPrefix="club-personal-gender"
+                />
 
                 <Input
                   label="Short Bio"
@@ -728,40 +708,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.text.secondary,
     fontWeight: '500',
-  },
-  fieldGroup: {
-    gap: 6,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.text.primary,
-  },
-  pillSelectionGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  selectionPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: '#D5E1DB',
-    backgroundColor: '#FFFFFF',
-  },
-  selectionPillActive: {
-    backgroundColor: '#E7F5EE',
-    borderColor: Colors.brand.primary,
-  },
-  selectionPillText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.text.secondary,
-  },
-  selectionPillTextActive: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
   },
   inlineError: {
     fontSize: 12.5,

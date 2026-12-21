@@ -62,6 +62,7 @@ export function SelectionChips({
               activeOpacity={0.75}
               accessibilityRole="radio"
               accessibilityState={{ selected: isSelected }}
+              aria-checked={isSelected}
             >
               <AppText
                 style={[
@@ -121,8 +122,8 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 13.5,
-    fontWeight: '500',
-    color: Colors.text.primary,
+    fontWeight: '400',
+    color: Colors.text.secondary,
   },
   chipTextSelected: {
     color: Colors.brand.primaryDark,

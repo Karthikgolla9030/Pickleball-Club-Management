@@ -31,6 +31,7 @@ import {
   InternationalPhoneInput,
   LoadingState,
   Screen,
+  SelectionChips,
   validateInternationalPhone,
 } from '@/components';
 import { authApi } from '@/services/api';
@@ -620,42 +621,18 @@ export default function PlayerPersonalInfoScreen() {
                   error={personalErrors.phone}
                 />
 
-                <View style={styles.fieldGroup}>
-                  <AppText style={styles.modalSectionLabel}>Gender *</AppText>
-                  <View style={styles.pillSelectionGrid}>
-                    {GENDER_OPTIONS.map((opt) => {
-                      const isSelected = editGender === opt;
-                      return (
-                        <TouchableOpacity
-                          key={opt}
-                          style={[
-                            styles.selectionPill,
-                            isSelected && styles.selectionPillActive,
-                          ]}
-                          onPress={() => {
-                            setEditGender(opt);
-                            setPersonalErrors((p) => ({ ...p, gender: '' }));
-                          }}
-                          activeOpacity={0.75}
-                        >
-                          <AppText
-                            style={[
-                              styles.selectionPillText,
-                              isSelected && styles.selectionPillTextActive,
-                            ]}
-                          >
-                            {opt}
-                          </AppText>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                  {personalErrors.gender ? (
-                    <AppText style={styles.inlineError}>
-                      {personalErrors.gender}
-                    </AppText>
-                  ) : null}
-                </View>
+                <SelectionChips
+                  label="Gender"
+                  required
+                  options={GENDER_OPTIONS}
+                  value={editGender}
+                  onChange={(opt) => {
+                    setEditGender(opt);
+                    setPersonalErrors((p) => ({ ...p, gender: '' }));
+                  }}
+                  error={personalErrors.gender}
+                  testIDPrefix="player-personal-gender"
+                />
 
                 <DatePickerInput
                   label="Date of Birth"
@@ -874,40 +851,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: Colors.text.secondary,
     fontWeight: '500',
-  },
-  fieldGroup: {
-    gap: 6,
-  },
-  modalSectionLabel: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: Colors.text.primary,
-  },
-  pillSelectionGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  selectionPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: '#D5E1DB',
-    backgroundColor: '#FFFFFF',
-  },
-  selectionPillActive: {
-    backgroundColor: '#E7F5EE',
-    borderColor: Colors.brand.primary,
-  },
-  selectionPillText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.text.secondary,
-  },
-  selectionPillTextActive: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
   },
   agePreviewChip: {
     alignSelf: 'flex-start',
