@@ -121,6 +121,7 @@ export interface InternationalPhoneInputProps {
   testID?: string;
   containerStyle?: ViewStyle;
   inputSize?: 'md' | 'lg';
+  variant?: 'default' | 'soft';
 }
 
 export function InternationalPhoneInput({
@@ -136,6 +137,7 @@ export function InternationalPhoneInput({
   testID,
   containerStyle,
   inputSize = 'md',
+  variant = 'default',
 }: InternationalPhoneInputProps) {
   const [selectedCountry, setSelectedCountry] = useState<CountryCode>(defaultCountry);
   const [nationalNumber, setNationalNumber] = useState<string>('');
@@ -306,6 +308,7 @@ export function InternationalPhoneInput({
       <View
         style={[
           styles.inputRow,
+          variant === 'soft' && styles.inputSoft,
           isLg && styles.inputRowLg,
           focused && styles.inputFocused,
           !!error && styles.inputError,
@@ -470,7 +473,12 @@ const styles = StyleSheet.create({
     height: 52,
     paddingHorizontal: Spacing[3],
   },
+  inputSoft: {
+    backgroundColor: '#F8FAF9',
+    borderColor: '#E2EAE6',
+  },
   inputFocused: {
+    backgroundColor: Colors.surface.default,
     borderColor: Colors.brand.primary,
     borderWidth: 1.5,
   },

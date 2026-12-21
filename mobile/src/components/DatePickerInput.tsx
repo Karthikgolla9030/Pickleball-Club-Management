@@ -41,6 +41,7 @@ interface DatePickerInputProps {
   testID?: string;
   containerStyle?: ViewStyle;
   inputSize?: 'md' | 'lg';
+  variant?: 'default' | 'soft';
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -61,6 +62,7 @@ export function DatePickerInput({
   testID,
   containerStyle,
   inputSize = 'md',
+  variant = 'default',
 }: DatePickerInputProps) {
   const [modalVisible, setModalVisible] = useState(false);
   const [viewMode, setViewMode] = useState<'calendar' | 'year'>('calendar');
@@ -175,6 +177,7 @@ export function DatePickerInput({
         testID={testID}
         style={[
           styles.inputRow,
+          variant === 'soft' && styles.inputSoft,
           isLg && styles.inputRowLg,
           modalVisible && styles.inputFocused,
           !!error && styles.inputError,
@@ -439,7 +442,12 @@ const styles = StyleSheet.create({
   inputRowLg: {
     height: 52,
   },
+  inputSoft: {
+    backgroundColor: '#F8FAF9',
+    borderColor: '#E2EAE6',
+  },
   inputFocused: {
+    backgroundColor: Colors.surface.default,
     borderColor: Colors.brand.primary,
     borderWidth: 1.5,
   },

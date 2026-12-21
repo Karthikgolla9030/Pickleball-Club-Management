@@ -40,6 +40,7 @@ export interface TimePickerInputProps {
   testID?: string;
   containerStyle?: ViewStyle;
   inputSize?: 'md' | 'lg';
+  variant?: 'default' | 'soft';
 }
 
 const HOURS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -75,6 +76,7 @@ export function TimePickerInput({
   testID,
   containerStyle,
   inputSize = 'md',
+  variant = 'default',
 }: TimePickerInputProps) {
   const [modalVisible, setModalVisible] = useState(false);
   const [showAllMinutes, setShowAllMinutes] = useState(false);
@@ -168,6 +170,7 @@ export function TimePickerInput({
         testID={testID}
         style={[
           styles.inputRow,
+          variant === 'soft' && styles.inputSoft,
           isLg && styles.inputRowLg,
           modalVisible && styles.inputFocused,
           !!error && styles.inputError,
@@ -465,7 +468,12 @@ const styles = StyleSheet.create({
   inputRowLg: {
     height: 52,
   },
+  inputSoft: {
+    backgroundColor: '#F8FAF9',
+    borderColor: '#E2EAE6',
+  },
   inputFocused: {
+    backgroundColor: Colors.surface.default,
     borderColor: Colors.brand.primary,
     borderWidth: 1.5,
   },

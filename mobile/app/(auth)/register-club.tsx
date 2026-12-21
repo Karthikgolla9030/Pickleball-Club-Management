@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Building2, Clock, Mail, MapPin, Trophy } from 'lucide-react-native';
 
 import {
   AppText,
@@ -40,6 +41,8 @@ import { Colors, Spacing } from '@/theme';
 
 const CLUB_GENDER_OPTIONS = ['Male', 'Female', 'Other', 'Prefer not to say'] as const;
 
+type ClubSectionKey = 'applicant' | 'clubInfo' | 'contact' | 'location' | 'operating';
+
 function generateSlug(text: string): string {
   return text
     .toLowerCase()
@@ -52,6 +55,15 @@ function generateSlug(text: string): string {
 export default function PublicRegisterClubScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+
+  // Section expansion state (Applicant Details open immediately; others collapsible with preserved state)
+  const [openSections, setOpenSections] = useState<Record<ClubSectionKey, boolean>>({
+    applicant: true,
+    clubInfo: false,
+    contact: false,
+    location: false,
+    operating: false,
+  });
 
   // Applicant account info
   const [applicantName, setApplicantName] = useState('');
@@ -88,6 +100,10 @@ export default function PublicRegisterClubScreen() {
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const toggleSection = (key: ClubSectionKey) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const clearFieldError = (key: string) => {
     if (errors[key]) {
@@ -160,7 +176,28 @@ export default function PublicRegisterClubScreen() {
     }
 
     setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
+
+    // Automatically expand any section containing validation errors so messages are immediately visible
+    if (Object.keys(nextErrors).length > 0) {
+      setOpenSections((prev) => ({
+        ...prev,
+        applicant:
+          prev.applicant ||
+          Boolean(
+            nextErrors.applicantName ||
+              nextErrors.applicantEmail ||
+              nextErrors.applicantPhone ||
+              nextErrors.applicantPassword
+          ),
+        clubInfo:
+          prev.clubInfo ||
+          Boolean(nextErrors.name || nextErrors.slug || nextErrors.establishedYear),
+        contact: prev.contact || Boolean(nextErrors.contactPhone),
+      }));
+      return false;
+    }
+
+    return true;
   };
 
   const handleSubmit = async () => {
@@ -217,8 +254,10 @@ export default function PublicRegisterClubScreen() {
       const lower = String(msg).toLowerCase();
       if (lower.includes('mobile') || lower.includes('phone')) {
         setErrors((prev) => ({ ...prev, applicantPhone: msg }));
+        setOpenSections((prev) => ({ ...prev, applicant: true }));
       } else if (lower.includes('email')) {
         setErrors((prev) => ({ ...prev, applicantEmail: msg }));
+        setOpenSections((prev) => ({ ...prev, applicant: true }));
       }
       Alert.alert('Submission Error', msg);
     } finally {
@@ -226,9 +265,18 @@ export default function PublicRegisterClubScreen() {
     }
   };
 
+  const applicantHasError = Boolean(
+    errors.applicantName || errors.applicantEmail || errors.applicantPhone || errors.applicantPassword
+  );
+  const clubInfoHasError = Boolean(errors.name || errors.slug || errors.establishedYear);
+  const contactHasError = Boolean(errors.contactPhone);
+
   return (
     <Screen style={registrationSharedStyles.screen}>
-      <RegistrationHeader title="Register a Club" fallbackRoute="/(auth)/login" />
+      <RegistrationHeader
+        title="Register a Club"
+        fallbackRoute="/(auth)/login"
+      />
 
       <KeyboardAvoidingView
         style={styles.flex}
@@ -246,20 +294,23 @@ export default function PublicRegisterClubScreen() {
           <View style={[registrationSharedStyles.contentColumn, styles.columnGap]}>
             {/* Restrained Page Introduction */}
             <View style={styles.introBlock}>
-              <AppText style={styles.introTitle}>Facility Application</AppText>
+              <AppText style={styles.introTitle}>Club Registration</AppText>
               <AppText style={styles.introSubtitle}>
-                Register your facility to manage courts, bookings, and competitions.
+                Register your facility to manage courts, bookings and competitions.
               </AppText>
             </View>
 
-            {/* Section 1: Applicant Details */}
+            {/* Section 1: Applicant Details (always immediately accessible by default) */}
             <RegistrationSectionCard
+              icon={<Building2 size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Applicant Details"
-              subtitle="Owner account credentials for managing your club."
+              badge={applicantHasError ? 'Needs attention' : 'Required'}
+              badgeTone={applicantHasError ? 'error' : 'required'}
             >
               <FormField
                 label="Full Name"
                 required
+                variant="soft"
                 value={applicantName}
                 onChangeText={(val) => {
                   setApplicantName(val);
@@ -273,6 +324,7 @@ export default function PublicRegisterClubScreen() {
               <FormField
                 label="Email Address"
                 required
+                variant="soft"
                 value={applicantEmail}
                 onChangeText={(val) => {
                   setApplicantEmail(val);
@@ -288,6 +340,7 @@ export default function PublicRegisterClubScreen() {
 
               <InternationalPhoneInput
                 label="Phone Number"
+                variant="soft"
                 value={applicantPhone}
                 onChangeText={(val) => {
                   setApplicantPhone(val);
@@ -308,6 +361,7 @@ export default function PublicRegisterClubScreen() {
                 testID="register-club-password"
                 label="Password"
                 required
+                variant="soft"
                 value={applicantPassword}
                 onChangeText={(val) => {
                   setApplicantPassword(val);
@@ -324,12 +378,26 @@ export default function PublicRegisterClubScreen() {
 
             {/* Section 2: Club Information */}
             <RegistrationSectionCard
+              testID="section-club-info"
+              collapsible
+              expanded={openSections.clubInfo}
+              onToggle={() => toggleSection('clubInfo')}
+              icon={<Trophy size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Information"
               subtitle="Public profile details shown to players."
+              badge={
+                clubInfoHasError
+                  ? 'Needs attention'
+                  : name.trim() && slug.trim()
+                    ? 'Completed'
+                    : 'Required'
+              }
+              badgeTone={clubInfoHasError ? 'error' : 'required'}
             >
               <FormField
                 label="Club Name"
                 required
+                variant="soft"
                 value={name}
                 onChangeText={handleNameChange}
                 placeholder="Austin Pickleball Center"
@@ -340,6 +408,7 @@ export default function PublicRegisterClubScreen() {
               <FormField
                 label="URL Slug"
                 required
+                variant="soft"
                 value={slug}
                 onChangeText={handleSlugChange}
                 placeholder="austin-pickleball-center"
@@ -349,6 +418,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Tagline / Short Summary"
+                variant="soft"
                 value={shortDescription}
                 onChangeText={setShortDescription}
                 placeholder="Premier indoor pickleball facility"
@@ -357,6 +427,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Full Description"
+                variant="soft"
                 value={description}
                 onChangeText={setDescription}
                 placeholder="Courts, amenities, and community"
@@ -367,6 +438,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Established Year"
+                variant="soft"
                 value={establishedYear}
                 onChangeText={(val) => {
                   setEstablishedYear(val);
@@ -381,12 +453,20 @@ export default function PublicRegisterClubScreen() {
 
             {/* Section 3: Club Contact */}
             <RegistrationSectionCard
+              testID="section-club-contact"
+              collapsible
+              expanded={openSections.contact}
+              onToggle={() => toggleSection('contact')}
+              icon={<Mail size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Contact"
               subtitle="Facility channels for member inquiries."
+              badge={contactHasError ? 'Needs attention' : 'Optional'}
+              badgeTone={contactHasError ? 'error' : 'neutral'}
             >
               <FormRow breakpoint={480}>
                 <FormField
                   label="Facility Email"
+                  variant="soft"
                   value={contactEmail}
                   onChangeText={setContactEmail}
                   placeholder="info@austinpickleball.com"
@@ -396,6 +476,7 @@ export default function PublicRegisterClubScreen() {
 
                 <InternationalPhoneInput
                   label="Facility Phone"
+                  variant="soft"
                   value={contactPhone}
                   onChangeText={(val) => {
                     setContactPhone(val);
@@ -407,6 +488,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Official Website"
+                variant="soft"
                 value={website}
                 onChangeText={setWebsite}
                 placeholder="https://austinpickleball.com"
@@ -417,11 +499,19 @@ export default function PublicRegisterClubScreen() {
 
             {/* Section 4: Club Address & Location */}
             <RegistrationSectionCard
+              testID="section-club-location"
+              collapsible
+              expanded={openSections.location}
+              onToggle={() => toggleSection('location')}
+              icon={<MapPin size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Address & Location"
               subtitle="Where players can find your courts."
+              badge="Optional"
+              badgeTone="neutral"
             >
               <FormField
                 label="Address Line 1"
+                variant="soft"
                 value={addressLine1}
                 onChangeText={setAddressLine1}
                 placeholder="1200 S Congress Ave"
@@ -430,6 +520,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Address Line 2"
+                variant="soft"
                 value={addressLine2}
                 onChangeText={setAddressLine2}
                 placeholder="Suite 100"
@@ -439,6 +530,7 @@ export default function PublicRegisterClubScreen() {
               <FormRow breakpoint={420}>
                 <FormField
                   label="City"
+                  variant="soft"
                   value={city}
                   onChangeText={setCity}
                   placeholder="Austin"
@@ -446,6 +538,7 @@ export default function PublicRegisterClubScreen() {
                 />
                 <FormField
                   label="State"
+                  variant="soft"
                   value={state}
                   onChangeText={setState}
                   placeholder="TX"
@@ -456,12 +549,14 @@ export default function PublicRegisterClubScreen() {
               <FormRow breakpoint={420}>
                 <FormField
                   label="Postal Code"
+                  variant="soft"
                   value={postalCode}
                   onChangeText={setPostalCode}
                   placeholder="78704"
                 />
                 <FormField
                   label="Country"
+                  variant="soft"
                   value={country}
                   onChangeText={setCountry}
                   placeholder="United States"
@@ -472,11 +567,19 @@ export default function PublicRegisterClubScreen() {
 
             {/* Section 5: Operating Hours & Facilities */}
             <RegistrationSectionCard
+              testID="section-club-operating"
+              collapsible
+              expanded={openSections.operating}
+              onToggle={() => toggleSection('operating')}
+              icon={<Clock size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Operating Hours & Facilities"
               subtitle="Schedule and available amenities."
+              badge="Optional"
+              badgeTone="neutral"
             >
               <FormField
                 label="Operating Days"
+                variant="soft"
                 value={operatingDays}
                 onChangeText={setOperatingDays}
                 placeholder="Mon, Tue, Wed, Thu, Fri, Sat, Sun"
@@ -485,12 +588,14 @@ export default function PublicRegisterClubScreen() {
               <FormRow breakpoint={420}>
                 <TimePickerInput
                   label="Opening Time"
+                  variant="soft"
                   value={openingTime}
                   onChange={setOpeningTime}
                   includeSeconds={true}
                 />
                 <TimePickerInput
                   label="Closing Time"
+                  variant="soft"
                   value={closingTime}
                   onChange={setClosingTime}
                   includeSeconds={true}
@@ -499,6 +604,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Timezone"
+                variant="soft"
                 value={timezone}
                 onChangeText={setTimezone}
                 placeholder="UTC"
@@ -506,6 +612,7 @@ export default function PublicRegisterClubScreen() {
 
               <FormField
                 label="Facilities Summary"
+                variant="soft"
                 value={facilitiesSummary}
                 onChangeText={setFacilitiesSummary}
                 placeholder="8 indoor courts, pro shop, locker rooms"
@@ -523,7 +630,7 @@ export default function PublicRegisterClubScreen() {
                 onPress={handleSubmit}
                 loading={isSubmitting}
                 disabled={isSubmitting}
-                size="md"
+                size="lg"
                 fullWidth
                 style={registrationSharedStyles.primaryButton}
               />
@@ -570,21 +677,22 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: Spacing[4],
-    paddingTop: Spacing[4],
+    paddingHorizontal: Spacing[5],
+    paddingTop: Spacing[1],
   },
   columnGap: {
     gap: Spacing[3.5],
   },
   introBlock: {
-    gap: 2,
+    gap: 4,
     paddingHorizontal: Spacing[0.5],
+    marginBottom: Spacing[0.5],
   },
   introTitle: {
     fontSize: 18,
     fontWeight: '600',
     color: Colors.text.primary,
-    lineHeight: 24,
+    lineHeight: 23,
     letterSpacing: -0.2,
   },
   introSubtitle: {
@@ -593,7 +701,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
   submitContainer: {
-    gap: Spacing[2.5],
+    gap: Spacing[3],
     marginTop: Spacing[1],
   },
   termsNoticeWrap: {

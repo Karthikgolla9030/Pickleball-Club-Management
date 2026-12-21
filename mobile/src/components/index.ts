@@ -15,6 +15,7 @@ export {
   REGISTRATION_MAX_WIDTH,
   RegistrationHeader,
   RegistrationSectionCard,
+  RegistrationStepper,
   registrationSharedStyles,
 } from './registration/RegistrationUI';
 export { Screen } from './Screen';

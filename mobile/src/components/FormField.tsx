@@ -20,6 +20,7 @@ interface FormFieldProps extends TextInputProps {
   testID?: string;
   containerStyle?: ViewProps['style'];
   inputSize?: 'sm' | 'md' | 'lg';
+  variant?: 'default' | 'soft';
   showPasswordToggle?: boolean;
 }
 
@@ -31,6 +32,7 @@ export function FormField({
   containerStyle,
   testID,
   inputSize,
+  variant,
   showPasswordToggle,
   ...inputProps
 }: FormFieldProps) {
@@ -48,6 +50,7 @@ export function FormField({
         hint={hint}
         testID={testID}
         inputSize={inputSize}
+        variant={variant}
         showPasswordToggle={showPasswordToggle}
         {...inputProps}
       />

@@ -30,6 +30,7 @@ export interface InputProps extends TextInputProps {
   hint?: string;
   testID?: string;
   inputSize?: 'sm' | 'md' | 'lg';
+  variant?: 'default' | 'soft';
   showPasswordToggle?: boolean;
   containerStyle?: StyleProp<ViewStyle>;
   labelStyle?: StyleProp<TextStyle>;
@@ -53,6 +54,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
     testID,
     multiline,
     inputSize = 'md',
+    variant = 'default',
     showPasswordToggle,
     secureTextEntry,
     containerStyle,
@@ -87,6 +89,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
 
   const isSm = inputSize === 'sm';
   const isLg = inputSize === 'lg';
+  const isSoft = variant === 'soft';
   const isPasswordField = Boolean(
     !multiline && (showPasswordToggle === true || (secureTextEntry && showPasswordToggle !== false))
   );
@@ -165,6 +168,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
         <View
           style={[
             styles.inputWrapper,
+            isSoft && styles.inputSoft,
             isSm && styles.inputSm,
             isLg && styles.inputLg,
             inputContainerStyle,
@@ -225,6 +229,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
           testID={testID}
           style={[
             styles.input,
+            isSoft && styles.inputSoft,
             isSm && styles.inputSm,
             isLg && styles.inputLg,
             isLg && styles.inputTextLg,
@@ -345,7 +350,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing[3.5],
     lineHeight: 21,
   },
+  inputSoft: {
+    backgroundColor: '#F8FAF9',
+    borderColor: '#E2EAE6',
+  },
   inputFocused: {
+    backgroundColor: Colors.surface.default,
     borderColor: Colors.brand.primary,       // #176B57 on focus
     borderWidth: 1.5,
   },
