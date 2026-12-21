@@ -2,17 +2,19 @@
  * TimePickerInput — Reusable canonical time picker component.
  *
  * Provides:
- * - Native touchable input with Clock icon and 12h formatted display
- * - Clear button for 1-tap reset
- * - Responsive modal selector supporting hours (1..12), minutes (:00, :15, :30, :45, etc.), and AM/PM
- * - Single-tap quick presets for common operating hours (6 AM, 7 AM, 8 AM, 5 PM, 9 PM, 10 PM)
- * - Emits canonical 24-hour "HH:mm" by default (e.g. "06:00", "22:00")
+ * - Touch-friendly input trigger with Clock icon and 12h formatted display
+ * - 1-tap Clear button for optional/resettable fields
+ * - Compact modal selector with clean AM/PM segmented switch, 4x3 Hour grid (1–12),
+ *   and Minute selector (:00, :15, :30, :45 + optional 5m intervals)
+ * - Emits canonical 24-hour "HH:mm" by default (or "HH:mm:ss" when includeSeconds is true)
  * - Backwards-compatible with 3-part time strings ("06:00:00") and 12-hour strings ("06:00 AM")
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
+  Platform,
+  Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -20,10 +22,10 @@ import {
   View,
   ViewStyle,
 } from 'react-native';
-import { Clock, ChevronDown, X, Check } from 'lucide-react-native';
+import { ChevronDown, Clock, X } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
-import { parseTimeString, toCanonicalTime, toCanonicalTimeWithSec } from '@/utils/timeUtils';
+import { parseTimeString } from '@/utils/timeUtils';
 
 export interface TimePickerInputProps {
   label?: string;
@@ -43,22 +45,17 @@ export interface TimePickerInputProps {
   variant?: 'default' | 'soft';
 }
 
-const HOURS_12 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-const PRIMARY_MINUTES = ['00', '15', '30', '45'];
-const SECONDARY_MINUTES = ['05', '10', '20', '25', '35', '40', '50', '55'];
-
-const AM_PRESETS = [
-  { label: '6:00 AM', hour: 6, min: '00', period: 'AM' as const },
-  { label: '7:00 AM', hour: 7, min: '00', period: 'AM' as const },
-  { label: '8:00 AM', hour: 8, min: '00', period: 'AM' as const },
-  { label: '9:00 AM', hour: 9, min: '00', period: 'AM' as const },
+const HOUR_ROWS: ReadonlyArray<readonly number[]> = [
+  [1, 2, 3, 4],
+  [5, 6, 7, 8],
+  [9, 10, 11, 12],
 ];
 
-const PM_PRESETS = [
-  { label: '5:00 PM', hour: 5, min: '00', period: 'PM' as const },
-  { label: '8:00 PM', hour: 8, min: '00', period: 'PM' as const },
-  { label: '9:00 PM', hour: 9, min: '00', period: 'PM' as const },
-  { label: '10:00 PM', hour: 10, min: '00', period: 'PM' as const },
+const PRIMARY_MINUTES = ['00', '15', '30', '45'] as const;
+
+const SECONDARY_MINUTE_ROWS: ReadonlyArray<readonly string[]> = [
+  ['05', '10', '20', '25'],
+  ['35', '40', '50', '55'],
 ];
 
 export function TimePickerInput({
@@ -81,25 +78,21 @@ export function TimePickerInput({
   const [modalVisible, setModalVisible] = useState(false);
   const [showAllMinutes, setShowAllMinutes] = useState(false);
 
-  // Parse existing value using robust shared time utility
-  const parsedValue = useMemo(() => {
-    return parseTimeString(value);
-  }, [value]);
+  const parsedValue = useMemo(() => parseTimeString(value), [value]);
 
-  // Modal working state
   const [selectedHour, setSelectedHour] = useState<number>(parsedValue ? parsedValue.hour12 : 6);
   const [selectedMinute, setSelectedMinute] = useState<string>(
-    parsedValue ? String(parsedValue.minute).padStart(2, '0') : '00'
+    parsedValue ? String(parsedValue.minute).padStart(2, '0') : '00',
   );
   const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>(
-    parsedValue ? parsedValue.period : 'AM'
+    parsedValue ? parsedValue.period : 'AM',
   );
 
-  // Keep internal state in sync whenever modal opens or value changes
   useEffect(() => {
     if (parsedValue) {
+      const minStr = String(parsedValue.minute).padStart(2, '0');
       setSelectedHour(parsedValue.hour12);
-      setSelectedMinute(String(parsedValue.minute).padStart(2, '0'));
+      setSelectedMinute(minStr);
       setSelectedPeriod(parsedValue.period);
     }
   }, [parsedValue, modalVisible]);
@@ -107,25 +100,25 @@ export function TimePickerInput({
   const handleOpen = () => {
     if (disabled) return;
     if (parsedValue) {
+      const minStr = String(parsedValue.minute).padStart(2, '0');
       setSelectedHour(parsedValue.hour12);
-      setSelectedMinute(String(parsedValue.minute).padStart(2, '0'));
+      setSelectedMinute(minStr);
       setSelectedPeriod(parsedValue.period);
+      setShowAllMinutes(!(PRIMARY_MINUTES as readonly string[]).includes(minStr));
     } else {
       setSelectedHour(6);
       setSelectedMinute('00');
       setSelectedPeriod('AM');
+      setShowAllMinutes(false);
     }
-    setShowAllMinutes(false);
     setModalVisible(true);
   };
 
-  // Formatted display text on the main input row (12-hour: "06:00 AM")
   const displayText = useMemo(() => {
     if (!parsedValue) return '';
     return parsedValue.str12;
   }, [parsedValue]);
 
-  // Real-time preview inside the modal
   const previewText = useMemo(() => {
     const hStr = String(selectedHour).padStart(2, '0');
     return `${hStr}:${selectedMinute} ${selectedPeriod}`;
@@ -148,18 +141,12 @@ export function TimePickerInput({
     setModalVisible(false);
   };
 
-  const handleClear = () => {
+  const handleClear = (e?: { stopPropagation?: () => void }) => {
+    e?.stopPropagation?.();
     triggerChange('');
     setModalVisible(false);
   };
 
-  const handleApplyPreset = (preset: { hour: number; min: string; period: 'AM' | 'PM' }) => {
-    setSelectedHour(preset.hour);
-    setSelectedMinute(preset.min);
-    setSelectedPeriod(preset.period);
-  };
-
-  const activePresets = selectedPeriod === 'AM' ? AM_PRESETS : PM_PRESETS;
   const isLg = inputSize === 'lg';
 
   return (
@@ -183,7 +170,7 @@ export function TimePickerInput({
         accessibilityLabel={label || 'Select Time'}
       >
         <Clock
-          size={18}
+          size={17}
           color={parsedValue ? Colors.brand.primary : Colors.text.tertiary}
           style={styles.leadingIcon}
         />
@@ -208,7 +195,7 @@ export function TimePickerInput({
             accessibilityRole="button"
             accessibilityLabel="Clear time"
           >
-            <X size={16} color={Colors.text.tertiary} />
+            <X size={15} color={Colors.text.tertiary} />
           </TouchableOpacity>
         ) : (
           <ChevronDown size={16} color={Colors.text.tertiary} />
@@ -221,7 +208,6 @@ export function TimePickerInput({
         <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
       ) : null}
 
-      {/* Time Picker Modal */}
       <Modal
         visible={modalVisible}
         transparent
@@ -231,206 +217,233 @@ export function TimePickerInput({
         <TouchableWithoutFeedback onPress={() => setModalVisible(false)}>
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback>
-              <View style={styles.modalContent}>
-                {/* Modal Header */}
+              <View style={styles.modalContent} testID={testID ? `${testID}-modal` : undefined}>
+                {/* Compact Header */}
                 <View style={styles.modalHeader}>
-                  <View>
-                    <Text style={styles.modalTitle}>{label || 'Select Time'}</Text>
-                    <View style={styles.previewContainer}>
-                      <Text style={styles.previewText}>{previewText}</Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.closeBtn}
+                  <Text style={styles.modalTitle} numberOfLines={1}>
+                    {label ? label.replace(/\s*\*$/, '') : 'Select Time'}
+                  </Text>
+                  <Pressable
+                    style={({ hovered, pressed }: any) => [
+                      styles.closeBtn,
+                      hovered && styles.closeBtnHovered,
+                      pressed && styles.btnPressed,
+                    ]}
                     onPress={() => setModalVisible(false)}
-                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     accessibilityRole="button"
                     accessibilityLabel="Close picker"
                   >
-                    <X size={20} color={Colors.text.primary} />
-                  </TouchableOpacity>
+                    <X size={16} color={Colors.text.secondary} />
+                  </Pressable>
                 </View>
 
-                {/* AM / PM Segmented Control */}
-                <View style={styles.periodToggleRow}>
-                  <TouchableOpacity
-                    style={[styles.periodBtn, selectedPeriod === 'AM' && styles.periodBtnActive]}
-                    onPress={() => setSelectedPeriod('AM')}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.periodBtnText,
-                        selectedPeriod === 'AM' && styles.periodBtnTextActive,
-                      ]}
-                    >
-                      AM (Morning)
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.periodBtn, selectedPeriod === 'PM' && styles.periodBtnActive]}
-                    onPress={() => setSelectedPeriod('PM')}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.periodBtnText,
-                        selectedPeriod === 'PM' && styles.periodBtnTextActive,
-                      ]}
-                    >
-                      PM (Afternoon / Evening)
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                {/* Live Preview + Compact AM / PM Segmented Control */}
+                <View style={styles.previewBar}>
+                  <View style={styles.previewValueGroup}>
+                    <Clock size={16} color={Colors.brand.primary} strokeWidth={2} />
+                    <Text style={styles.previewText}>{previewText}</Text>
+                  </View>
 
-                {/* Quick Presets Bar */}
-                <View style={styles.presetsRow}>
-                  {activePresets.map((preset) => {
-                    const isPresetSelected =
-                      selectedHour === preset.hour &&
-                      selectedMinute === preset.min &&
-                      selectedPeriod === preset.period;
-                    return (
-                      <TouchableOpacity
-                        key={preset.label}
-                        style={[
-                          styles.presetChip,
-                          isPresetSelected && styles.presetChipActive,
-                        ]}
-                        onPress={() => handleApplyPreset(preset)}
-                        activeOpacity={0.7}
-                      >
-                        <Text
-                          style={[
-                            styles.presetChipText,
-                            isPresetSelected && styles.presetChipTextActive,
-                          ]}
-                        >
-                          {preset.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                {/* Hours Grid (1 to 12 in natural order) */}
-                <Text style={styles.sectionLabel}>HOUR</Text>
-                <View style={styles.hourGrid}>
-                  {HOURS_12.map((hr) => {
-                    const isSelected = hr === selectedHour;
-                    return (
-                      <TouchableOpacity
-                        key={hr}
-                        style={[styles.hourCell, isSelected && styles.hourCellSelected]}
-                        onPress={() => setSelectedHour(hr)}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={[styles.hourCellText, isSelected && styles.hourCellTextSelected]}>
-                          {hr}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                {/* Minutes Selector */}
-                <View style={styles.minuteHeaderRow}>
-                  <Text style={styles.sectionLabel}>MINUTE</Text>
-                  <TouchableOpacity
-                    onPress={() => setShowAllMinutes((prev) => !prev)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Text style={styles.toggleMinutesText}>
-                      {showAllMinutes ? 'Standard (:00, :15, :30, :45)' : 'Show all 5m intervals'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Primary Minutes (:00, :15, :30, :45) */}
-                <View style={styles.primaryMinuteRow}>
-                  {PRIMARY_MINUTES.map((min) => {
-                    const isSelected = min === selectedMinute;
-                    return (
-                      <TouchableOpacity
-                        key={min}
-                        style={[
-                          styles.primaryMinuteCell,
-                          isSelected && styles.primaryMinuteCellSelected,
-                        ]}
-                        onPress={() => setSelectedMinute(min)}
-                        activeOpacity={0.7}
-                      >
-                        <Text
-                          style={[
-                            styles.primaryMinuteText,
-                            isSelected && styles.primaryMinuteTextSelected,
-                          ]}
-                        >
-                          :{min}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-
-                {/* Secondary Minutes Grid (if toggled) */}
-                {showAllMinutes && (
-                  <View style={styles.secondaryMinuteGrid}>
-                    {SECONDARY_MINUTES.map((min) => {
-                      const isSelected = min === selectedMinute;
+                  <View style={styles.periodTrack} accessibilityRole="radiogroup">
+                    {(['AM', 'PM'] as const).map((period) => {
+                      const isActive = selectedPeriod === period;
                       return (
-                        <TouchableOpacity
-                          key={min}
-                          style={[
-                            styles.secondaryMinuteCell,
-                            isSelected && styles.secondaryMinuteCellSelected,
+                        <Pressable
+                          key={period}
+                          testID={testID ? `${testID}-period-${period.toLowerCase()}` : undefined}
+                          onPress={() => setSelectedPeriod(period)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: isActive }}
+                          aria-checked={isActive}
+                          style={({ pressed }: any) => [
+                            styles.periodSegment,
+                            isActive && styles.periodSegmentActive,
+                            pressed && styles.btnPressed,
                           ]}
-                          onPress={() => setSelectedMinute(min)}
-                          activeOpacity={0.7}
                         >
                           <Text
                             style={[
-                              styles.secondaryMinuteText,
-                              isSelected && styles.secondaryMinuteTextSelected,
+                              styles.periodSegmentText,
+                              isActive && styles.periodSegmentTextActive,
                             ]}
                           >
-                            :{min}
+                            {period}
                           </Text>
-                        </TouchableOpacity>
+                        </Pressable>
                       );
                     })}
                   </View>
-                )}
+                </View>
 
-                {/* Modal Actions */}
+                {/* Hours Grid (3 rows x 4 columns) */}
+                <View style={styles.sectionBlock}>
+                  <Text style={styles.sectionLabel}>Hour</Text>
+                  <View style={styles.gridRows}>
+                    {HOUR_ROWS.map((row, rIdx) => (
+                      <View key={rIdx} style={styles.gridRow}>
+                        {row.map((hr) => {
+                          const isSelected = hr === selectedHour;
+                          return (
+                            <Pressable
+                              key={hr}
+                              testID={testID ? `${testID}-hour-${hr}` : undefined}
+                              onPress={() => setSelectedHour(hr)}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${hr} o'clock`}
+                              accessibilityState={{ selected: isSelected }}
+                              aria-pressed={isSelected}
+                              style={({ hovered, pressed }: any) => [
+                                styles.cell,
+                                isSelected ? styles.cellSelected : styles.cellUnselected,
+                                hovered && !isSelected && styles.cellHovered,
+                                pressed && styles.btnPressed,
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.cellText,
+                                  isSelected && styles.cellTextSelected,
+                                ]}
+                              >
+                                {hr}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ))}
+                  </View>
+                </View>
+
+                {/* Minutes Grid */}
+                <View style={styles.sectionBlock}>
+                  <View style={styles.minuteHeaderRow}>
+                    <Text style={styles.sectionLabel}>Minute</Text>
+                    <Pressable
+                      onPress={() => setShowAllMinutes((prev) => !prev)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.toggleMinutesText}>
+                        {showAllMinutes ? 'Less' : 'More (:05–:55)'}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.gridRows}>
+                    <View style={styles.gridRow}>
+                      {PRIMARY_MINUTES.map((min) => {
+                        const isSelected = min === selectedMinute;
+                        return (
+                          <Pressable
+                            key={min}
+                            testID={testID ? `${testID}-minute-${min}` : undefined}
+                            onPress={() => setSelectedMinute(min)}
+                            accessibilityRole="button"
+                            accessibilityLabel={`:${min} minutes`}
+                            accessibilityState={{ selected: isSelected }}
+                            aria-pressed={isSelected}
+                            style={({ hovered, pressed }: any) => [
+                              styles.cell,
+                              isSelected ? styles.cellSelected : styles.cellUnselected,
+                              hovered && !isSelected && styles.cellHovered,
+                              pressed && styles.btnPressed,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.cellText,
+                                isSelected && styles.cellTextSelected,
+                              ]}
+                            >
+                              :{min}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+
+                    {showAllMinutes &&
+                      SECONDARY_MINUTE_ROWS.map((row, rIdx) => (
+                        <View key={rIdx} style={styles.gridRow}>
+                          {row.map((min) => {
+                            const isSelected = min === selectedMinute;
+                            return (
+                              <Pressable
+                                key={min}
+                                testID={testID ? `${testID}-minute-${min}` : undefined}
+                                onPress={() => setSelectedMinute(min)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`:${min} minutes`}
+                                accessibilityState={{ selected: isSelected }}
+                                aria-pressed={isSelected}
+                                style={({ hovered, pressed }: any) => [
+                                  styles.cellCompact,
+                                  isSelected ? styles.cellSelected : styles.cellSecondaryUnselected,
+                                  hovered && !isSelected && styles.cellHovered,
+                                  pressed && styles.btnPressed,
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.cellCompactText,
+                                    isSelected && styles.cellTextSelected,
+                                  ]}
+                                >
+                                  :{min}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ))}
+                  </View>
+                </View>
+
+                {/* Footer Actions */}
                 <View style={styles.modalActions}>
                   <View style={styles.leftActions}>
-                    <TouchableOpacity
-                      style={styles.cancelBtn}
-                      onPress={() => setModalVisible(false)}
-                      activeOpacity={0.7}
-                    >
-                      <Text style={styles.cancelBtnText}>Cancel</Text>
-                    </TouchableOpacity>
                     {allowClear && (
-                      <TouchableOpacity
-                        style={styles.clearModalBtn}
-                        onPress={handleClear}
-                        activeOpacity={0.7}
+                      <Pressable
+                        style={({ pressed }: any) => [
+                          styles.clearModalBtn,
+                          pressed && styles.btnPressed,
+                        ]}
+                        onPress={() => handleClear()}
+                        accessibilityRole="button"
                       >
                         <Text style={styles.clearModalBtnText}>Clear</Text>
-                      </TouchableOpacity>
+                      </Pressable>
                     )}
                   </View>
 
-                  <TouchableOpacity
-                    style={styles.confirmBtn}
-                    onPress={handleConfirm}
-                    activeOpacity={0.8}
-                  >
-                    <Check size={16} color="#FFFFFF" style={{ marginRight: 4 }} />
-                    <Text style={styles.confirmBtnText}>Confirm Time</Text>
-                  </TouchableOpacity>
+                  <View style={styles.rightActions}>
+                    <Pressable
+                      style={({ hovered, pressed }: any) => [
+                        styles.cancelBtn,
+                        hovered && styles.cancelBtnHovered,
+                        pressed && styles.btnPressed,
+                      ]}
+                      onPress={() => setModalVisible(false)}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.cancelBtnText}>Cancel</Text>
+                    </Pressable>
+
+                    <Pressable
+                      testID={testID ? `${testID}-confirm` : undefined}
+                      style={({ hovered, pressed }: any) => [
+                        styles.confirmBtn,
+                        hovered && styles.confirmBtnHovered,
+                        pressed && styles.btnPressed,
+                      ]}
+                      onPress={handleConfirm}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.confirmBtnText}>Done</Text>
+                    </Pressable>
+                  </View>
                 </View>
               </View>
             </TouchableWithoutFeedback>
@@ -522,254 +535,247 @@ const styles = StyleSheet.create({
     lineHeight: 17,
   },
 
-  // Modal Styles
+  // Compact Modal Styles
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    backgroundColor: 'rgba(19, 52, 46, 0.45)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: Spacing[4],
   },
   modalContent: {
     width: '100%',
-    maxWidth: 390,
-    backgroundColor: '#FFFFFF',
+    maxWidth: 344,
+    backgroundColor: Colors.surface.default,
     borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
     padding: Spacing[4],
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowColor: '#0F2A24',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.14,
+    shadowRadius: 20,
+    elevation: 8,
   },
   modalHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: Spacing[3],
   },
   modalTitle: {
-    fontSize: Typography.size.base,
-    fontWeight: Typography.weight.semibold,
-    color: Colors.text.secondary,
-  },
-  previewContainer: {
-    marginTop: 4,
-  },
-  previewText: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: Colors.brand.primary,
-    letterSpacing: 0.5,
-  },
-  closeBtn: {
-    padding: Spacing[1.5],
-    borderRadius: Radius.full,
-    backgroundColor: '#F3F4F6',
-  },
-  periodToggleRow: {
-    flexDirection: 'row',
-    gap: Spacing[2],
-    marginBottom: Spacing[2.5],
-  },
-  periodBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: Radius.lg,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1.5,
-    borderColor: 'transparent',
-  },
-  periodBtnActive: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  periodBtnText: {
-    fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.medium,
-    color: Colors.text.secondary,
-  },
-  periodBtnTextActive: {
-    color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
-  },
-  presetsRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: Spacing[3],
-  },
-  presetChip: {
-    flex: 1,
-    paddingVertical: 6,
-    alignItems: 'center',
-    borderRadius: Radius.md,
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  presetChipActive: {
-    backgroundColor: '#E6F4EA',
-    borderColor: Colors.brand.primary,
-  },
-  presetChipText: {
-    fontSize: 11,
-    fontWeight: Typography.weight.semibold,
-    color: Colors.text.secondary,
-  },
-  presetChipTextActive: {
-    color: Colors.brand.primary,
-    fontWeight: Typography.weight.bold,
-  },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: Typography.weight.bold,
-    color: Colors.text.tertiary,
-    letterSpacing: 0.5,
-    marginBottom: Spacing[1.5],
-  },
-  hourGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: Spacing[3],
-  },
-  hourCell: {
-    width: '22.8%',
-    height: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: Radius.lg,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  hourCellSelected: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  hourCellText: {
-    fontSize: Typography.size.base,
-    fontWeight: Typography.weight.semibold,
+    fontSize: 15,
+    fontWeight: '600',
     color: Colors.text.primary,
   },
-  hourCellTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: Radius.full,
+    backgroundColor: '#F3F7F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+  },
+  closeBtnHovered: {
+    backgroundColor: '#E6EFEA',
+  },
+  btnPressed: {
+    opacity: 0.82,
+  },
+  previewBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F6FAF8',
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
+    borderRadius: Radius.lg,
+    paddingLeft: 12,
+    paddingRight: 5,
+    paddingVertical: 5,
+    marginBottom: Spacing[3.5],
+  },
+  previewValueGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  previewText: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.text.primary,
+    letterSpacing: 0.2,
+    fontVariant: ['tabular-nums'],
+  },
+  periodTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E7EFEA',
+    borderRadius: 9,
+    padding: 3,
+    gap: 2,
+  },
+  periodSegment: {
+    minWidth: 44,
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
+  },
+  periodSegmentActive: {
+    backgroundColor: Colors.brand.primary,
+  },
+  periodSegmentText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+  },
+  periodSegmentTextActive: {
+    color: Colors.text.inverse,
+    fontWeight: '700',
+  },
+  sectionBlock: {
+    marginBottom: Spacing[3],
+  },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+    marginBottom: 6,
   },
   minuteHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: Spacing[1.5],
+    marginBottom: 6,
   },
   toggleMinutesText: {
-    fontSize: 11,
-    fontWeight: Typography.weight.medium,
-    color: Colors.brand.primary,
-  },
-  primaryMinuteRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: Spacing[2],
-  },
-  primaryMinuteCell: {
-    flex: 1,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: Radius.lg,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  primaryMinuteCellSelected: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  primaryMinuteText: {
-    fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.semibold,
-    color: Colors.text.primary,
-  },
-  primaryMinuteTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
-  },
-  secondaryMinuteGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginBottom: Spacing[2],
-  },
-  secondaryMinuteCell: {
-    width: '23%',
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: Radius.md,
-    backgroundColor: '#F9FAFB',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
-  },
-  secondaryMinuteCellSelected: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  secondaryMinuteText: {
     fontSize: 12,
-    fontWeight: Typography.weight.medium,
-    color: Colors.text.secondary,
+    fontWeight: '500',
+    color: Colors.brand.primary,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
-  secondaryMinuteTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
+  gridRows: {
+    gap: 7,
+  },
+  gridRow: {
+    flexDirection: 'row',
+    gap: 7,
+  },
+  cell: {
+    flex: 1,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
+  },
+  cellCompact: {
+    flex: 1,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
+  },
+  cellUnselected: {
+    backgroundColor: '#F8FAF9',
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
+  },
+  cellSecondaryUnselected: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E7EEEA',
+  },
+  cellSelected: {
+    backgroundColor: Colors.brand.primaryLight,
+    borderWidth: 1.5,
+    borderColor: Colors.brand.primary,
+  },
+  cellHovered: {
+    backgroundColor: Colors.surface.elevated,
+    borderColor: '#9FB9B2',
+  },
+  cellText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.text.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  cellCompactText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: Colors.text.secondary,
+    fontVariant: ['tabular-nums'],
+  },
+  cellTextSelected: {
+    color: Colors.brand.primaryDark,
+    fontWeight: '700',
   },
   modalActions: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: Spacing[2],
+    marginTop: Spacing[1],
     paddingTop: Spacing[3],
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: '#EDF2EE',
   },
   leftActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing[2],
   },
-  cancelBtn: {
-    paddingHorizontal: Spacing[3],
-    paddingVertical: Spacing[2],
-    borderRadius: Radius.md,
-  },
-  cancelBtnText: {
-    fontSize: Typography.size.sm,
-    color: Colors.text.secondary,
-    fontWeight: Typography.weight.medium,
-  },
-  clearModalBtn: {
-    paddingHorizontal: Spacing[2.5],
-    paddingVertical: Spacing[2],
-    borderRadius: Radius.md,
-  },
-  clearModalBtnText: {
-    fontSize: Typography.size.sm,
-    color: Colors.status.error,
-    fontWeight: Typography.weight.medium,
-  },
-  confirmBtn: {
+  rightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing[4],
-    paddingVertical: Spacing[2.5],
-    borderRadius: Radius.lg,
+    gap: Spacing[2],
+  },
+  clearModalBtn: {
+    paddingHorizontal: Spacing[2],
+    paddingVertical: 7,
+    borderRadius: Radius.md,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+  },
+  clearModalBtnText: {
+    fontSize: 13,
+    color: Colors.status.error,
+    fontWeight: '500',
+  },
+  cancelBtn: {
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+  },
+  cancelBtnHovered: {
+    backgroundColor: '#F3F7F5',
+  },
+  cancelBtnText: {
+    fontSize: 13.5,
+    color: Colors.text.secondary,
+    fontWeight: '600',
+  },
+  confirmBtn: {
+    height: 36,
+    paddingHorizontal: 18,
+    borderRadius: 10,
     backgroundColor: Colors.brand.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
+  },
+  confirmBtnHovered: {
+    backgroundColor: Colors.brand.primaryDark,
   },
   confirmBtnText: {
-    fontSize: Typography.size.sm,
+    fontSize: 13.5,
     color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
+    fontWeight: '600',
   },
 });

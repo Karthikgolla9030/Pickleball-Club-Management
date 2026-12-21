@@ -38,6 +38,7 @@ import {
   Screen,
   ScreenHeader,
   DateCalendar,
+  TimePickerInput,
 } from '@/components';
 import {
   useActiveClub,
@@ -54,6 +55,7 @@ import {
   useUnscheduleTournamentMatch,
 } from '@/hooks';
 import { Colors, Layout, Radius, Spacing } from '@/theme';
+import { parseTimeString } from '@/utils/timeUtils';
 import type { ScheduledMatch } from '@/types';
 
 function formatDateIso(d: Date): string {
@@ -69,8 +71,6 @@ function formatTime(isoString?: string | null): string {
 }
 
 const DURATION_OPTIONS = [30, 45, 60, 90, 120];
-const HOUR_OPTIONS = Array.from({ length: 15 }, (_, i) => i + 7); // 7 AM to 9 PM (21:00)
-const MINUTE_OPTIONS = [0, 15, 30, 45];
 
 export default function CompetitionScheduleScreen() {
   const { clubId, clubName } = useActiveClub();
@@ -527,44 +527,21 @@ export default function CompetitionScheduleScreen() {
           />
 
           {/* Start Time Picker */}
-          <AppText variant="bodySmall" style={styles.fieldLabel}>
-            Start Time ({selectedDateStr})
-          </AppText>
-          <View style={styles.timePickerRow}>
-            {/* Hour Scroll */}
-            <FilterChips
-              chips={HOUR_OPTIONS.map((h) => ({
-                key: String(h),
-                label: `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`,
-              }))}
-              activeChip={String(selectedHour)}
-              onChipPress={(k) => setSelectedHour(Number(k))}
-            />
-
-            {/* Minute Selector */}
-            <View style={styles.minuteRow}>
-              {MINUTE_OPTIONS.map((m) => (
-                <TouchableOpacity
-                  key={m}
-                  style={[
-                    styles.minuteChip,
-                    selectedMinute === m && styles.minuteChipSelected,
-                  ]}
-                  onPress={() => setSelectedMinute(m)}
-                >
-                  <AppText
-                    variant="caption"
-                    style={[
-                      styles.minuteChipText,
-                      selectedMinute === m && styles.minuteChipTextSelected,
-                    ]}
-                  >
-                    :{String(m).padStart(2, '0')}
-                  </AppText>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
+          <TimePickerInput
+            label={`Start Time (${selectedDateStr})`}
+            value={`${String(selectedHour).padStart(2, '0')}:${String(selectedMinute).padStart(2, '0')}`}
+            onChange={(timeStr) => {
+              const parsed = parseTimeString(timeStr);
+              if (parsed) {
+                setSelectedHour(parsed.hour24);
+                setSelectedMinute(parsed.minute);
+              }
+            }}
+            allowClear={false}
+            includeSeconds={false}
+            variant="soft"
+            testID="competition-schedule-start-time"
+          />
 
           {/* Duration Selector */}
           <AppText variant="bodySmall" style={styles.fieldLabel}>
@@ -786,59 +763,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   courtChoiceTextSelected: {
-    color: Colors.white,
-    fontWeight: '700',
-  },
-  timePickerRow: {
-    marginBottom: Spacing[1],
-  },
-  timeHourScroll: {
-    flexDirection: 'row',
-  },
-  timeChip: {
-    paddingHorizontal: Spacing[2],
-    paddingVertical: Spacing[1],
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.surface.elevated,
-    marginRight: Spacing[1],
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-  },
-  timeChipSelected: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  timeChipText: {
-    color: Colors.text.secondary,
-    fontWeight: '600',
-  },
-  timeChipTextSelected: {
-    color: Colors.white,
-    fontWeight: '700',
-  },
-  minuteRow: {
-    flexDirection: 'row',
-    gap: Spacing[1],
-    marginBottom: Spacing[2],
-  },
-  minuteChip: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: Spacing[1],
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.surface.elevated,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-  },
-  minuteChipSelected: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  minuteChipText: {
-    color: Colors.text.secondary,
-    fontWeight: '600',
-  },
-  minuteChipTextSelected: {
     color: Colors.white,
     fontWeight: '700',
   },

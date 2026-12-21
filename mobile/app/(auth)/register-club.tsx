@@ -706,6 +706,7 @@ export default function PublicRegisterClubScreen() {
                   }}
                   includeSeconds={true}
                   error={errors.openingTime}
+                  testID="register-club-opening-time"
                 />
                 <TimePickerInput
                   label="Closing Time"
@@ -718,6 +719,7 @@ export default function PublicRegisterClubScreen() {
                   }}
                   includeSeconds={true}
                   error={errors.closingTime}
+                  testID="register-club-closing-time"
                 />
               </FormRow>
 
