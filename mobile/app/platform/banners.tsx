@@ -1,53 +1,35 @@
 /**
- * Aught2 Pickleball — Platform Admin → Home Navigation Banners & Centralized Defaults
+ * Pickleball — Platform Admin → Home Navigation Banners & Centralized Defaults
  *
- * Professional, unified management interface for:
- * 1. Home Navigation Banners (4 independent compact landscape banners):
- *    - Player Side Banners: Tournament Banner, League Banner
- *    - Club Side Banners: Tournament Banner, League Banner
+ * Clean, unified management interface for:
+ * 1. Home Navigation Banners (Player Side & Club Side Tournament / League cards)
  * 2. Tournament Default Banners (General, Round Robin, Pool Play, Scramble, Bracket)
  * 3. Activity Default Banners (Events, Lessons & Coaching, Leagues)
- *
- * Features:
- * - Instant query & cache invalidation synchronizing across Player Side & Club Side without re-login
- * - Live compact landscape preview matching exact home-page display ratio
- * - Independent upload, replace, and restore default per banner
- * - Image dimension & format validation based on actual banner dimensions
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  ImageBackground,
+  Image,
   ImageSourcePropType,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
-  TextInput,
-  TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AlertCircle,
-  ArrowRight,
   Building2,
   Calendar,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Eye,
   Image as ImageIcon,
-  ImagePlus,
-  Info,
   RotateCcw,
-  Save,
-  Sliders,
   Smartphone,
-  Trash2,
   Trophy,
   Upload,
   Users,
@@ -59,6 +41,7 @@ import {
   usePlatformBannerMutations,
   type PlatformBannerType,
 } from '@/hooks';
+import { Colors, Radius, Shadows } from '@/theme';
 import type { PlatformBanner } from '@/types';
 import {
   BUILTIN_FALLBACKS,
@@ -84,7 +67,7 @@ const PLAYER_HOME_NAV_BANNERS: HomeNavBannerSpec[] = [
     bannerType: 'player_home_tournament',
     application: 'player',
     cardTitle: 'Tournament Banner',
-    destinationDesc: 'Opens Player Side Tournaments',
+    destinationDesc: 'Opens Player Tournaments',
     previewCategory: 'COMPETITIONS',
     previewTitle: 'Tournaments',
     previewSubtitle: 'Explore brackets, pools & register',
@@ -93,7 +76,7 @@ const PLAYER_HOME_NAV_BANNERS: HomeNavBannerSpec[] = [
     bannerType: 'player_home_league',
     application: 'player',
     cardTitle: 'League Banner',
-    destinationDesc: 'Opens Player Side Leagues',
+    destinationDesc: 'Opens Player Leagues',
     previewCategory: 'SEASON PLAY',
     previewTitle: 'Leagues',
     previewSubtitle: 'Join weekly seasons & standings',
@@ -105,7 +88,7 @@ const CLUB_HOME_NAV_BANNERS: HomeNavBannerSpec[] = [
     bannerType: 'club_home_tournament',
     application: 'club',
     cardTitle: 'Tournament Banner',
-    destinationDesc: 'Opens Club Tournament Management',
+    destinationDesc: 'Opens Club Tournaments',
     previewCategory: 'COMPETITIONS',
     previewTitle: 'Tournaments',
     previewSubtitle: 'Manage brackets, pools & schedules',
@@ -114,7 +97,7 @@ const CLUB_HOME_NAV_BANNERS: HomeNavBannerSpec[] = [
     bannerType: 'club_home_league',
     application: 'club',
     cardTitle: 'League Banner',
-    destinationDesc: 'Opens Club League Management',
+    destinationDesc: 'Opens Club Leagues',
     previewCategory: 'SEASON PLAY',
     previewTitle: 'Leagues',
     previewSubtitle: 'Manage seasons, teams & standings',
@@ -126,7 +109,7 @@ const HOME_BANNER_MIN_HEIGHT = 200;
 const HOME_BANNER_RECOMMENDED = '1200 × 600 px (2:1 landscape)';
 
 async function getImageDimensions(
-  asset: ImagePicker.ImagePickerAsset
+  asset: ImagePicker.ImagePickerAsset,
 ): Promise<{ width: number; height: number } | null> {
   if (asset.width && asset.height && asset.width > 0 && asset.height > 0) {
     return { width: asset.width, height: asset.height };
@@ -176,15 +159,10 @@ export interface BannerItemConfig {
   key: PlatformBannerType;
   title: string;
   category: PlatformBannerCategory;
-  categoryLabel: string;
   badgeLabel: string;
   description: string;
   aspectRatio?: [number, number];
   recommendedSize: string;
-  defaultTitle: string;
-  defaultSubtitle: string;
-  defaultCtaText: string;
-  defaultCtaDestination: string;
   builtinFallback: ImageSourcePropType | null;
 }
 
@@ -192,161 +170,109 @@ const BANNER_CONFIGS: BannerItemConfig[] = [
   // ─── 1. Tournament Defaults ──────────────────────────────────────────────
   {
     key: 'default_tournament_banner',
-    title: 'General Tournament Default Banner',
+    title: 'General Tournament',
     category: 'tournament',
-    categoryLabel: 'Tournaments',
-    badgeLabel: 'General Tournament',
-    description: 'Global fallback banner for tournaments when neither a custom banner nor a format-specific default is configured.',
+    badgeLabel: 'General',
+    description: 'Fallback cover used when a tournament has no custom or format image.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Tournament Competition',
-    defaultSubtitle: 'Official Club Tournament',
-    defaultCtaText: 'Explore Tournaments',
-    defaultCtaDestination: '/player/tournaments',
     builtinFallback: BUILTIN_FALLBACKS.tournamentGeneric,
   },
   {
     key: 'default_tournament_round_robin',
-    title: 'Round Robin Default Banner',
+    title: 'Round Robin',
     category: 'tournament',
-    categoryLabel: 'Tournaments',
     badgeLabel: 'Round Robin',
-    description: 'Default banner for Round Robin tournaments when no custom banner is uploaded.',
+    description: 'Default cover used for Round Robin tournaments without a custom image.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Round Robin Tournament',
-    defaultSubtitle: 'Official Round Robin Competition',
-    defaultCtaText: 'Explore Tournaments',
-    defaultCtaDestination: '/player/tournaments',
     builtinFallback: BUILTIN_FALLBACKS.tournamentRoundRobin,
   },
   {
     key: 'default_tournament_pool_play',
-    title: 'Pool Play Default Banner',
+    title: 'Pool Play',
     category: 'tournament',
-    categoryLabel: 'Tournaments',
     badgeLabel: 'Pool Play',
-    description: 'Default banner for Pool Play tournaments when no custom banner is uploaded.',
+    description: 'Default cover used for Pool Play tournaments without a custom image.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Pool Play Tournament',
-    defaultSubtitle: 'Official Pool Play Competition',
-    defaultCtaText: 'Explore Tournaments',
-    defaultCtaDestination: '/player/tournaments',
     builtinFallback: BUILTIN_FALLBACKS.tournamentPoolPlay,
   },
   {
     key: 'default_tournament_scramble',
-    title: 'Scramble Default Banner',
+    title: 'Scramble',
     category: 'tournament',
-    categoryLabel: 'Tournaments',
     badgeLabel: 'Scramble',
-    description: 'Default banner for Scramble tournaments when no custom banner is uploaded.',
+    description: 'Default cover used for Scramble tournaments without a custom image.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Scramble Tournament',
-    defaultSubtitle: 'Official Scramble Competition',
-    defaultCtaText: 'Explore Tournaments',
-    defaultCtaDestination: '/player/tournaments',
     builtinFallback: BUILTIN_FALLBACKS.tournamentScramble,
   },
   {
     key: 'default_tournament_bracket',
-    title: 'Bracket Play Default Banner',
+    title: 'Bracket Play',
     category: 'tournament',
-    categoryLabel: 'Tournaments',
     badgeLabel: 'Bracket',
-    description: 'Default banner for Bracket (Single & Double Elimination) tournaments without custom images.',
+    description: 'Default cover used for Bracket tournaments without a custom image.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Bracket Tournament',
-    defaultSubtitle: 'Single and Double Elimination',
-    defaultCtaText: 'Explore Tournaments',
-    defaultCtaDestination: '/player/tournaments',
     builtinFallback: BUILTIN_FALLBACKS.tournamentBracket,
   },
 
-  // ─── 3. Activity Defaults ────────────────────────────────────────────────
+  // ─── 2. Activity Defaults ────────────────────────────────────────────────
   {
     key: 'default_event_banner',
-    title: 'Event Default Banner',
+    title: 'Events',
     category: 'activity',
-    categoryLabel: 'Activities',
     badgeLabel: 'Events',
-    description: 'Default cover image for club events (socials, clinics, community days).',
+    description: 'Default cover used for club events without a custom photo.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Club Event',
-    defaultSubtitle: 'Socials, clinics, and community events',
-    defaultCtaText: 'View Events',
-    defaultCtaDestination: '/player/events',
     builtinFallback: BUILTIN_FALLBACKS.event,
   },
   {
     key: 'default_lesson_banner',
-    title: 'Lessons & Coaching Default Banner',
+    title: 'Lessons & Coaching',
     category: 'activity',
-    categoryLabel: 'Activities',
-    badgeLabel: 'Lessons & Coaching',
-    description: 'Default banner for coaching sessions and group clinics without custom session photos.',
+    badgeLabel: 'Lessons',
+    description: 'Default cover used for coaching sessions without a custom photo.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'Lessons & Coaching',
-    defaultSubtitle: 'Group clinics and private coaching sessions',
-    defaultCtaText: 'Find Lessons',
-    defaultCtaDestination: '/player/lessons',
     builtinFallback: BUILTIN_FALLBACKS.lesson,
   },
   {
     key: 'default_league_banner',
-    title: 'League Default Banner',
+    title: 'Leagues',
     category: 'activity',
-    categoryLabel: 'Activities',
     badgeLabel: 'Leagues',
-    description: 'Default banner for competitive league seasons and ladders.',
+    description: 'Default cover used for leagues and seasons without a custom photo.',
     recommendedSize: '1200 × 675 (16:9)',
-    defaultTitle: 'League Competition',
-    defaultSubtitle: 'Competitive league seasons and ladders',
-    defaultCtaText: 'Join League',
-    defaultCtaDestination: '/player/leagues',
     builtinFallback: BUILTIN_FALLBACKS.league,
   },
 ];
 
 export default function PlatformBannersScreen() {
   const { banners, isLoading, refetch } = usePlatformBanners();
-  const { updateBanner, uploadBannerImage, resetBanner } = usePlatformBannerMutations();
+  const { uploadBannerImage, resetBanner } = usePlatformBannerMutations();
 
   const { width: windowWidth } = useWindowDimensions();
   const isWideScreen = windowWidth >= 640;
 
-  const categoryScrollRef = useRef<ScrollView>(null);
   const subPillScrollRef = useRef<ScrollView>(null);
 
   const [activeCategory, setActiveCategory] = useState<PlatformBannerCategory>('home');
   const [activeBannerKey, setActiveBannerKey] = useState<PlatformBannerType>('default_tournament_banner');
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [showTextSettings, setShowTextSettings] = useState(false);
 
   // Per-banner loading states for the 4 Home Navigation Banners
   const [uploadingHomeKey, setUploadingHomeKey] = useState<HomeNavigationBannerType | null>(null);
   const [resettingHomeKey, setResettingHomeKey] = useState<HomeNavigationBannerType | null>(null);
 
-  // Form states for currently selected default banner
-  const [formTitle, setFormTitle] = useState('');
-  const [formSubtitle, setFormSubtitle] = useState('');
-  const [formCtaText, setFormCtaText] = useState('');
-  const [formCtaDestination, setFormCtaDestination] = useState('');
-  const [formIsActive, setFormIsActive] = useState(true);
-
   const [isUploading, setIsUploading] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
 
   // Filter items belonging to current category (Tournament / Activity defaults)
   const categoryItems = useMemo(
     () => BANNER_CONFIGS.filter((item) => item.category === activeCategory),
-    [activeCategory]
+    [activeCategory],
   );
 
   const currentItemConfig = useMemo(
     () => BANNER_CONFIGS.find((item) => item.key === activeBannerKey) || BANNER_CONFIGS[0],
-    [activeBannerKey]
+    [activeBannerKey],
   );
-
-  const resolvedDefaultTitle = currentItemConfig.defaultTitle;
 
   // Ensure active banner belongs to selected category when category switches
   useEffect(() => {
@@ -361,25 +287,6 @@ export default function PlatformBannersScreen() {
   useEffect(() => {
     subPillScrollRef.current?.scrollTo({ x: 0, animated: true });
   }, [activeCategory]);
-
-  // Synchronize form states when selected banner data arrives or active item changes
-  useEffect(() => {
-    if (activeCategory === 'home') return;
-    const banner = banners[activeBannerKey];
-    if (banner) {
-      setFormTitle(banner.title || resolvedDefaultTitle);
-      setFormSubtitle(banner.subtitle || currentItemConfig.defaultSubtitle);
-      setFormCtaText(banner.cta_text || currentItemConfig.defaultCtaText);
-      setFormCtaDestination(banner.cta_destination || currentItemConfig.defaultCtaDestination);
-      setFormIsActive(banner.is_active ?? true);
-    } else {
-      setFormTitle(resolvedDefaultTitle);
-      setFormSubtitle(currentItemConfig.defaultSubtitle);
-      setFormCtaText(currentItemConfig.defaultCtaText);
-      setFormCtaDestination(currentItemConfig.defaultCtaDestination);
-      setFormIsActive(true);
-    }
-  }, [activeCategory, banners, activeBannerKey, currentItemConfig, resolvedDefaultTitle]);
 
   const showStatus = (type: 'success' | 'error', text: string) => {
     setStatusMessage({ type, text });
@@ -461,7 +368,7 @@ export default function PlatformBannersScreen() {
         });
         await refetch();
         const sideLabel = spec.application === 'player' ? 'Player Side' : 'Club Side';
-        showStatus('success', `${sideLabel} ${spec.cardTitle} updated successfully.`);
+        showStatus('success', `${sideLabel} ${spec.cardTitle} updated.`);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Image upload failed.';
         showStatus('error', msg);
@@ -479,7 +386,7 @@ export default function PlatformBannersScreen() {
     const sideLabel = spec.application === 'player' ? 'Player Side' : 'Club Side';
     Alert.alert(
       `Restore Default for ${sideLabel} ${spec.cardTitle}`,
-      `Are you sure you want to restore the built-in default image for ${sideLabel} ${spec.cardTitle}? Only this banner will be reset.`,
+      `Restore the built-in default image for ${sideLabel} ${spec.cardTitle}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -490,7 +397,7 @@ export default function PlatformBannersScreen() {
             try {
               await resetBanner.mutateAsync(spec.bannerType);
               await refetch();
-              showStatus('success', `${sideLabel} ${spec.cardTitle} restored to built-in default.`);
+              showStatus('success', `${sideLabel} ${spec.cardTitle} restored to default.`);
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : 'Restore failed.';
               showStatus('error', msg);
@@ -500,14 +407,14 @@ export default function PlatformBannersScreen() {
             }
           },
         },
-      ]
+      ],
     );
   };
 
   const currentBanner: PlatformBanner | undefined = banners[activeBannerKey];
   const isCustomImage = Boolean(currentBanner?.image_url);
 
-  // ─── Image Picker & Upload ──────────────────────────────────────────────────
+  // ─── Image Picker & Upload (Default Fallback Banners) ───────────────────────
   const handlePickAndUploadImage = async () => {
     try {
       if (Platform.OS !== 'web') {
@@ -527,8 +434,21 @@ export default function PlatformBannersScreen() {
 
       if (!result.canceled && result.assets && result.assets.length > 0) {
         const asset = result.assets[0];
-        const mime = asset.mimeType || (asset.uri?.endsWith('.png') ? 'image/png' : 'image/jpeg');
-        const ext = mime.includes('png') ? 'png' : 'jpg';
+        if (!isAllowedImageMimeOrUri(asset.mimeType, asset.uri)) {
+          const msg = 'Unsupported file format. Please select a JPG, PNG, or WebP image.';
+          showStatus('error', msg);
+          Alert.alert('Invalid Image Format', msg);
+          return;
+        }
+
+        const mime =
+          asset.mimeType ||
+          (asset.uri?.endsWith('.png')
+            ? 'image/png'
+            : asset.uri?.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/jpeg');
+        const ext = mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
         const fileName = `${activeBannerKey}_${Date.now()}.${ext}`;
 
         setIsUploading(true);
@@ -542,7 +462,7 @@ export default function PlatformBannersScreen() {
             },
           });
           await refetch();
-          showStatus('success', `${currentItemConfig.title} updated successfully!`);
+          showStatus('success', `${currentItemConfig.title} default banner updated.`);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : 'Image upload failed.';
           showStatus('error', msg);
@@ -556,38 +476,11 @@ export default function PlatformBannersScreen() {
     }
   };
 
-  // ─── Save Text & CTA Settings ──────────────────────────────────────────────
-  const handleSaveSettings = async () => {
-    setIsSaving(true);
-    try {
-      const payload = {
-        title: formTitle.trim() || null,
-        subtitle: formSubtitle.trim() || null,
-        cta_text: formCtaText.trim() || null,
-        cta_destination: formCtaDestination.trim() || null,
-        is_active: formIsActive,
-      };
-
-      await updateBanner.mutateAsync({
-        type: activeBannerKey,
-        payload,
-      });
-      await refetch();
-      showStatus('success', `${currentItemConfig.title} configuration saved successfully!`);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save banner settings.';
-      showStatus('error', msg);
-      Alert.alert('Save Error', msg);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   // ─── Reset / Remove Banner Image ──────────────────────────────────────────
   const handleResetBanner = () => {
     Alert.alert(
       `Restore Default for ${currentItemConfig.title}`,
-      `Are you sure you want to restore the built-in default for ${currentItemConfig.title}? The custom uploaded image will be removed.`,
+      `Remove the custom image and restore the built-in default for ${currentItemConfig.title}?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -597,14 +490,14 @@ export default function PlatformBannersScreen() {
             try {
               await resetBanner.mutateAsync(activeBannerKey);
               await refetch();
-              showStatus('success', `${currentItemConfig.title} reset to built-in default.`);
+              showStatus('success', `${currentItemConfig.title} restored to default.`);
             } catch (err: unknown) {
               const msg = err instanceof Error ? err.message : 'Reset failed';
               showStatus('error', msg);
             }
           },
         },
-      ]
+      ],
     );
   };
 
@@ -639,28 +532,28 @@ export default function PlatformBannersScreen() {
           </View>
           <View
             style={[
-              styles.previewBadgePill,
-              !isCustom && styles.previewBadgePillFallback,
+              styles.statusPill,
+              isCustom ? styles.statusPillCustom : styles.statusPillDefault,
             ]}
           >
             <View
               style={[
-                styles.previewBadgeDot,
-                !isCustom && styles.previewBadgeDotFallback,
+                styles.statusDot,
+                isCustom ? styles.statusDotCustom : styles.statusDotDefault,
               ]}
             />
             <AppText
               style={[
-                styles.previewBadgeText,
-                !isCustom && styles.previewBadgeTextFallback,
+                styles.statusPillText,
+                isCustom ? styles.statusPillTextCustom : styles.statusPillTextDefault,
               ]}
             >
-              {isCustom ? 'CUSTOM IMAGE' : 'BUILT-IN DEFAULT'}
+              {isCustom ? 'Custom' : 'Default'}
             </AppText>
           </View>
         </View>
 
-        {/* Live Preview in Actual Compact Landscape Ratio (~2.08:1) */}
+        {/* Live Preview in Compact Landscape Ratio (~2.08:1) */}
         <View style={styles.homeNavPreviewWrap}>
           <HomeNavigationBannerCard
             category={spec.previewCategory}
@@ -675,56 +568,49 @@ export default function PlatformBannersScreen() {
             <View style={styles.uploadingOverlay}>
               <ActivityIndicator size="small" color="#FFFFFF" />
               <AppText style={styles.uploadingText}>
-                {uploadingHomeKey === spec.bannerType
-                  ? 'Uploading banner image...'
-                  : 'Restoring default...'}
+                {uploadingHomeKey === spec.bannerType ? 'Uploading...' : 'Restoring...'}
               </AppText>
             </View>
           )}
         </View>
 
         {/* Action Buttons */}
-        <View style={styles.homeNavActionsRow}>
-          <TouchableOpacity
-            style={[styles.btnUpload, isBusy && styles.btnDisabled]}
+        <View style={styles.actionsRow}>
+          <Pressable
+            style={({ hovered, pressed }: any) => [
+              styles.btnPrimary,
+              hovered && styles.btnPrimaryHovered,
+              pressed && styles.btnPressed,
+              isBusy && styles.btnDisabled,
+            ]}
             onPress={() => handleHomeBannerUpload(spec)}
             disabled={isBusy}
-            activeOpacity={0.85}
             accessibilityRole="button"
             accessibilityLabel={`${isCustom ? 'Replace' : 'Upload'} ${spec.application} ${spec.cardTitle}`}
           >
-            <Upload size={14} color="#FFFFFF" strokeWidth={2.2} />
-            <AppText style={styles.btnUploadText}>
+            <Upload size={14} color="#FFFFFF" strokeWidth={2.1} />
+            <AppText style={styles.btnPrimaryText}>
               {isCustom ? 'Replace Image' : 'Upload Image'}
             </AppText>
-          </TouchableOpacity>
+          </Pressable>
 
-          <TouchableOpacity
-            style={[
-              styles.btnRestore,
-              (!isCustom || isBusy) && styles.btnRestoreDisabled,
-            ]}
-            onPress={() => handleHomeBannerReset(spec)}
-            disabled={!isCustom || isBusy}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel={`Restore default for ${spec.application} ${spec.cardTitle}`}
-            accessibilityState={{ disabled: !isCustom || isBusy }}
-          >
-            <RotateCcw
-              size={13.5}
-              color={isCustom ? '#DC2626' : '#94A3B8'}
-              strokeWidth={2}
-            />
-            <AppText
-              style={[
-                styles.btnRestoreText,
-                { color: isCustom ? '#DC2626' : '#94A3B8' },
+          {isCustom && (
+            <Pressable
+              style={({ hovered, pressed }: any) => [
+                styles.btnRestore,
+                hovered && styles.btnRestoreHovered,
+                pressed && styles.btnPressed,
+                isBusy && styles.btnDisabled,
               ]}
+              onPress={() => handleHomeBannerReset(spec)}
+              disabled={isBusy}
+              accessibilityRole="button"
+              accessibilityLabel={`Restore default for ${spec.application} ${spec.cardTitle}`}
             >
-              Restore Default
-            </AppText>
-          </TouchableOpacity>
+              <RotateCcw size={13.5} color={Colors.status.error} strokeWidth={2} />
+              <AppText style={styles.btnRestoreText}>Restore</AppText>
+            </Pressable>
+          )}
         </View>
       </View>
     );
@@ -739,30 +625,27 @@ export default function PlatformBannersScreen() {
       scrollable
     >
       <View style={styles.container}>
-        {/* ── Intro Subtitle ── */}
-        <View style={styles.introSection}>
-          <AppText style={styles.introText}>
-            Manage the permanent Tournament and League home navigation banners for Player Side and Club Side, plus centralized activity defaults.
-          </AppText>
-        </View>
-
         {/* ── Status Message Alert ── */}
         {statusMessage && (
           <View
             style={[
               styles.statusBanner,
-              statusMessage.type === 'success' ? styles.statusBannerSuccess : styles.statusBannerError,
+              statusMessage.type === 'success'
+                ? styles.statusBannerSuccess
+                : styles.statusBannerError,
             ]}
           >
             {statusMessage.type === 'success' ? (
-              <CheckCircle2 size={15} color="#15803D" />
+              <CheckCircle2 size={15} color={Colors.brand.primary} />
             ) : (
-              <AlertCircle size={15} color="#B91C1C" />
+              <AlertCircle size={15} color={Colors.status.error} />
             )}
             <AppText
               style={[
                 styles.statusBannerText,
-                statusMessage.type === 'success' ? styles.statusTextSuccess : styles.statusTextError,
+                statusMessage.type === 'success'
+                  ? styles.statusTextSuccess
+                  : styles.statusTextError,
               ]}
             >
               {statusMessage.text}
@@ -773,7 +656,6 @@ export default function PlatformBannersScreen() {
         {/* ── 1. Top Category Selector ── */}
         <View style={styles.categoryTabsOuter}>
           <ScrollView
-            ref={categoryScrollRef}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={[
@@ -783,38 +665,44 @@ export default function PlatformBannersScreen() {
             style={styles.categoryTabsScroll}
           >
             {[
-              { key: 'home' as const, label: 'Home Navigation Banners', icon: Smartphone },
-              { key: 'tournament' as const, label: 'Tournament Defaults', icon: Trophy },
-              { key: 'activity' as const, label: 'Activity Defaults', icon: Calendar },
+              { key: 'home' as const, label: 'Home Banners', icon: Smartphone, testID: 'banners-tab-home' },
+              { key: 'tournament' as const, label: 'Tournament Defaults', icon: Trophy, testID: 'banners-tab-tournament' },
+              { key: 'activity' as const, label: 'Activity Defaults', icon: Calendar, testID: 'banners-tab-activity' },
             ].map((cat) => {
               const isSelected = activeCategory === cat.key;
               const IconComp = cat.icon;
               return (
-                <TouchableOpacity
+                <Pressable
                   key={cat.key}
-                  style={[
+                  testID={cat.testID}
+                  style={({ hovered, pressed }: any) => [
                     styles.categoryTab,
                     isWideScreen && styles.categoryTabWide,
                     isSelected && styles.categoryTabActive,
+                    !isSelected && hovered && styles.categoryTabHovered,
+                    pressed && styles.btnPressed,
                   ]}
                   onPress={() => setActiveCategory(cat.key)}
-                  activeOpacity={0.8}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: isSelected }}
+                  aria-selected={isSelected}
                   accessibilityLabel={cat.label}
                 >
                   <IconComp
                     size={15}
-                    color={isSelected ? '#15803D' : '#64748B'}
-                    strokeWidth={2.2}
+                    color={isSelected ? Colors.brand.primaryDark : Colors.text.secondary}
+                    strokeWidth={2}
                     style={{ flexShrink: 0 }}
                   />
                   <AppText
-                    style={[styles.categoryTabText, isSelected && styles.categoryTabTextActive]}
+                    style={[
+                      styles.categoryTabText,
+                      isSelected && styles.categoryTabTextActive,
+                    ]}
                   >
                     {cat.label}
                   </AppText>
-                </TouchableOpacity>
+                </Pressable>
               );
             })}
           </ScrollView>
@@ -822,29 +710,16 @@ export default function PlatformBannersScreen() {
 
         {activeCategory === 'home' ? (
           <View style={styles.homeNavRoot}>
-            {/* ── Image Guidelines & Validation Summary ── */}
-            <View style={styles.infoCard}>
-              <View style={styles.infoIconWrap}>
-                <ImageIcon size={18} color="#15803D" strokeWidth={2.2} />
-              </View>
-              <View style={styles.infoTextCol}>
-                <AppText style={styles.infoTitle}>Home Navigation Banners</AppText>
-                <AppText style={styles.infoDesc}>
-                  Each image updates independently across Player Side and Club Side without requiring re-login. Recommended: {HOME_BANNER_RECOMMENDED} (minimum {HOME_BANNER_MIN_WIDTH} × {HOME_BANNER_MIN_HEIGHT} px landscape). Supports JPG, PNG, WebP.
-                </AppText>
-              </View>
-            </View>
-
             {/* ── Section 1: Player Side Banners ── */}
-            <View style={styles.portalSectionCard}>
+            <View style={styles.sectionCard}>
               <View style={styles.portalSectionHeader}>
                 <View style={styles.portalSectionIconBox}>
-                  <Users size={16} color="#15803D" strokeWidth={2.2} />
+                  <Users size={16} color={Colors.brand.primary} strokeWidth={2} />
                 </View>
                 <View style={styles.portalSectionTitleCol}>
-                  <AppText style={styles.portalSectionTitle}>Player Side Banners</AppText>
+                  <AppText style={styles.portalSectionTitle}>Player Side</AppText>
                   <AppText style={styles.portalSectionSubtitle}>
-                    Displayed on the Player Home Screen below eligible promotional ads
+                    Navigation cards on Player Home · {HOME_BANNER_RECOMMENDED}
                   </AppText>
                 </View>
               </View>
@@ -855,15 +730,15 @@ export default function PlatformBannersScreen() {
             </View>
 
             {/* ── Section 2: Club Side Banners ── */}
-            <View style={styles.portalSectionCard}>
+            <View style={styles.sectionCard}>
               <View style={styles.portalSectionHeader}>
-                <View style={[styles.portalSectionIconBox, { backgroundColor: '#E0F2FE' }]}>
-                  <Building2 size={16} color="#0369A1" strokeWidth={2.2} />
+                <View style={[styles.portalSectionIconBox, { backgroundColor: '#E7F1FC' }]}>
+                  <Building2 size={16} color="#1D4ED8" strokeWidth={2} />
                 </View>
                 <View style={styles.portalSectionTitleCol}>
-                  <AppText style={styles.portalSectionTitle}>Club Side Banners</AppText>
+                  <AppText style={styles.portalSectionTitle}>Club Side</AppText>
                   <AppText style={styles.portalSectionSubtitle}>
-                    Displayed on the Club Home Screen below eligible club promotional ads
+                    Navigation cards on Club Home · {HOME_BANNER_RECOMMENDED}
                   </AppText>
                 </View>
               </View>
@@ -874,7 +749,14 @@ export default function PlatformBannersScreen() {
             </View>
           </View>
         ) : (
-          <>
+          <View style={styles.defaultsRoot}>
+            {/* Concise context line explaining why these defaults exist */}
+            <AppText style={styles.categoryHintText}>
+              {activeCategory === 'tournament'
+                ? 'Fallback images shown on tournament cards when clubs have not uploaded a custom banner.'
+                : 'Fallback images shown on event, lesson, and league cards when no custom photo is set.'}
+            </AppText>
+
             {/* ── 2. Sub-Pill Selector for Selected Default Category ── */}
             <ScrollView
               ref={subPillScrollRef}
@@ -886,292 +768,146 @@ export default function PlatformBannersScreen() {
               {categoryItems.map((item) => {
                 const isSelected = activeBannerKey === item.key;
                 return (
-                  <TouchableOpacity
+                  <Pressable
                     key={item.key}
-                    style={[styles.subPill, isSelected && styles.subPillActive]}
+                    testID={`banner-subpill-${item.key}`}
+                    style={({ hovered, pressed }: any) => [
+                      styles.subPill,
+                      isSelected && styles.subPillActive,
+                      !isSelected && hovered && styles.subPillHovered,
+                      pressed && styles.btnPressed,
+                    ]}
                     onPress={() => setActiveBannerKey(item.key)}
-                    activeOpacity={0.8}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: isSelected }}
+                    aria-selected={isSelected}
                     accessibilityLabel={item.badgeLabel}
                   >
                     <AppText
-                      style={[styles.subPillText, isSelected && styles.subPillTextActive]}
+                      style={[
+                        styles.subPillText,
+                        isSelected && styles.subPillTextActive,
+                      ]}
                     >
                       {item.badgeLabel}
                     </AppText>
-                  </TouchableOpacity>
+                  </Pressable>
                 );
               })}
             </ScrollView>
 
-            {/* ── 3. Live Preview Card ── */}
-            <View style={styles.previewCard}>
-              {/* Responsive Card Header (Heading + Status Badge) */}
-              <View style={[styles.previewHeaderBlock, isWideScreen && styles.previewHeaderBlockWide]}>
-                <View style={styles.previewTitleRow}>
-                  <Eye size={17} color="#15803D" strokeWidth={2.4} style={styles.previewTitleIcon} />
-                  <AppText style={styles.previewTitle}>{currentItemConfig.title}</AppText>
+            {/* ── 3. Clean Default Image Card (No overlay text/buttons) ── */}
+            <View style={styles.sectionCard} testID="default-banner-card">
+              <View style={styles.defaultHeaderRow}>
+                <View style={styles.defaultHeaderLeft}>
+                  <View style={styles.defaultHeaderIconWrap}>
+                    <Eye size={16} color={Colors.brand.primary} strokeWidth={2} />
+                  </View>
+                  <View style={styles.defaultHeaderTextCol}>
+                    <AppText style={styles.defaultCardTitle}>{currentItemConfig.title}</AppText>
+                    <AppText style={styles.defaultCardDesc}>{currentItemConfig.description}</AppText>
+                  </View>
                 </View>
-                <View style={styles.previewBadgeRow}>
+
+                <View
+                  style={[
+                    styles.statusPill,
+                    isCustomImage ? styles.statusPillCustom : styles.statusPillDefault,
+                  ]}
+                >
                   <View
                     style={[
-                      styles.previewBadgePill,
-                      !isCustomImage && styles.previewBadgePillFallback,
+                      styles.statusDot,
+                      isCustomImage ? styles.statusDotCustom : styles.statusDotDefault,
+                    ]}
+                  />
+                  <AppText
+                    style={[
+                      styles.statusPillText,
+                      isCustomImage ? styles.statusPillTextCustom : styles.statusPillTextDefault,
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.previewBadgeDot,
-                        !isCustomImage && styles.previewBadgeDotFallback,
-                      ]}
-                    />
-                    <AppText
-                      style={[
-                        styles.previewBadgeText,
-                        !isCustomImage && styles.previewBadgeTextFallback,
-                      ]}
-                    >
-                      {isCustomImage
-                        ? 'CUSTOM PLATFORM DEFAULT'
-                        : currentItemConfig.builtinFallback
-                        ? 'BUILT-IN DEFAULT'
-                        : 'OPTIONAL (NO DEFAULT)'}
-                    </AppText>
-                  </View>
+                    {isCustomImage ? 'Custom' : 'Built-in Default'}
+                  </AppText>
                 </View>
               </View>
 
-              {/* Description */}
-              <AppText style={styles.previewSubtitle}>{currentItemConfig.description}</AppText>
-
-              {/* 16:9 Aspect Ratio Banner Container */}
-              <View style={styles.imagePreviewWrapper}>
+              {/* Pure 16:9 Default Banner Image Preview (No overlay text or buttons) */}
+              <View style={styles.imagePreviewWrapper} testID="default-banner-image-preview">
                 {previewImageSource ? (
-                  <ImageBackground
+                  <Image
                     source={previewImageSource}
-                    style={styles.heroImageBg}
-                    imageStyle={styles.heroImageBgInner}
+                    style={styles.previewImage}
                     resizeMode="cover"
-                  >
-                    <View style={styles.heroOverlay} />
-                    <View style={styles.heroContentInner}>
-                      <View style={styles.heroUpperBlock}>
-                        <AppText style={styles.heroTag}>{currentItemConfig.badgeLabel.toUpperCase()}</AppText>
-                        <AppText style={styles.heroHeading} numberOfLines={2}>
-                          {formTitle || currentItemConfig.defaultTitle}
-                        </AppText>
-                        <AppText style={styles.heroSupportingText} numberOfLines={2}>
-                          {formSubtitle || currentItemConfig.defaultSubtitle}
-                        </AppText>
-                      </View>
-                      <View style={styles.heroBottomRow}>
-                        <View style={styles.heroCtaPill}>
-                          <AppText style={styles.heroCtaText}>
-                            {formCtaText || currentItemConfig.defaultCtaText}
-                          </AppText>
-                          <ArrowRight size={12} color="#0F172A" strokeWidth={2.5} />
-                        </View>
-                      </View>
-                    </View>
-                  </ImageBackground>
+                    accessibilityLabel={`${currentItemConfig.title} default banner preview`}
+                  />
                 ) : (
-                  <View style={[styles.heroImageBg, { backgroundColor: '#0B332B' }]}>
-                    <View style={styles.heroContentInner}>
-                      <View style={styles.heroUpperBlock}>
-                        <AppText style={styles.heroTag}>{currentItemConfig.badgeLabel.toUpperCase()}</AppText>
-                        <AppText style={styles.heroHeading} numberOfLines={2}>
-                          {formTitle || currentItemConfig.defaultTitle}
-                        </AppText>
-                        <AppText style={styles.heroSupportingText} numberOfLines={2}>
-                          {formSubtitle || currentItemConfig.defaultSubtitle}
-                        </AppText>
-                      </View>
-                      <View style={styles.heroBottomRow}>
-                        <View style={styles.heroCtaPill}>
-                          <AppText style={styles.heroCtaText}>
-                            {formCtaText || currentItemConfig.defaultCtaText}
-                          </AppText>
-                          <ArrowRight size={12} color="#0F172A" strokeWidth={2.5} />
-                        </View>
-                      </View>
-                    </View>
+                  <View style={styles.previewEmptyFallback}>
+                    <ImageIcon size={28} color={Colors.text.tertiary} />
+                    <AppText style={styles.previewEmptyText}>No default image configured</AppText>
                   </View>
                 )}
 
                 {isUploading && (
                   <View style={styles.uploadingOverlay}>
                     <ActivityIndicator size="small" color="#FFFFFF" />
-                    <AppText style={styles.uploadingText}>Uploading banner image...</AppText>
+                    <AppText style={styles.uploadingText}>Uploading image...</AppText>
                   </View>
                 )}
               </View>
 
-              {/* Current Banner Status Info */}
-              <View style={styles.currentBannerRow}>
-                <View style={styles.currentBannerLeft}>
-                  <View style={styles.currentBannerIconWrap}>
-                    <ImagePlus size={15} color="#15803D" strokeWidth={2} />
-                  </View>
-                  <View style={styles.currentBannerTextCol}>
-                    <AppText style={styles.currentBannerTitle}>Current Image Status</AppText>
-                    <AppText style={styles.currentBannerDesc}>
-                      {isCustomImage
-                        ? 'Custom image uploaded. This image is active platform-wide.'
-                        : currentItemConfig.builtinFallback
-                        ? 'Using deliberate built-in platform default asset.'
-                        : 'No custom image configured. Clean neutral UI fallback is active.'}
-                    </AppText>
-                  </View>
-                </View>
+              {/* Compact Spec & Active Source Meta Strip */}
+              <View style={styles.metaStrip}>
+                <AppText style={styles.metaStripSource}>
+                  {isCustomImage ? 'Custom image active' : 'Built-in default active'}
+                </AppText>
+                <AppText style={styles.metaStripSpecs}>
+                  {currentItemConfig.recommendedSize} · JPG, PNG, WebP
+                </AppText>
               </View>
 
               {/* Action Buttons Row */}
               <View style={styles.actionsRow}>
-                <TouchableOpacity
-                  style={styles.btnUpload}
+                <Pressable
+                  testID="default-banner-upload-btn"
+                  style={({ hovered, pressed }: any) => [
+                    styles.btnPrimary,
+                    hovered && styles.btnPrimaryHovered,
+                    pressed && styles.btnPressed,
+                    isUploading && styles.btnDisabled,
+                  ]}
                   onPress={handlePickAndUploadImage}
                   disabled={isUploading}
-                  activeOpacity={0.85}
-                  accessibilityLabel="Upload Image"
+                  accessibilityRole="button"
+                  accessibilityLabel={isCustomImage ? 'Replace Image' : 'Upload Image'}
                 >
-                  <Upload size={14} color="#FFFFFF" strokeWidth={2.2} />
-                  <AppText style={styles.btnUploadText}>
+                  <Upload size={14} color="#FFFFFF" strokeWidth={2.1} />
+                  <AppText style={styles.btnPrimaryText}>
                     {isCustomImage ? 'Replace Image' : 'Upload Image'}
                   </AppText>
-                </TouchableOpacity>
+                </Pressable>
 
-                {isCustomImage ? (
-                  <TouchableOpacity
-                    style={styles.btnRestore}
+                {isCustomImage && (
+                  <Pressable
+                    testID="default-banner-restore-btn"
+                    style={({ hovered, pressed }: any) => [
+                      styles.btnRestore,
+                      hovered && styles.btnRestoreHovered,
+                      pressed && styles.btnPressed,
+                      isUploading && styles.btnDisabled,
+                    ]}
                     onPress={handleResetBanner}
                     disabled={isUploading}
-                    activeOpacity={0.8}
-                    accessibilityLabel="Restore Built-in Default"
+                    accessibilityRole="button"
+                    accessibilityLabel="Restore Default"
                   >
-                    <Trash2 size={13.5} color="#DC2626" strokeWidth={2} />
-                    <AppText style={[styles.btnRestoreText, { color: '#DC2626' }]}>
-                      Restore Default
-                    </AppText>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              {/* Image Guidelines Box */}
-              <View style={styles.guidelinesBox}>
-                <Info size={14} color="#64748B" strokeWidth={2} style={styles.guidelinesIcon} />
-                <View style={styles.guidelinesTextCol}>
-                  <AppText style={styles.guidelinesText}>
-                    Recommended size: {currentItemConfig.recommendedSize}. Supports JPG, PNG, WebP.
-                  </AppText>
-                  <AppText style={styles.guidelinesText}>
-                    Saved changes automatically synchronize across Player Side, Club Side, and Platform Admin.
-                  </AppText>
-                </View>
-              </View>
-            </View>
-
-            {/* ── 4. Banner Text & Link Settings (Collapsible) ── */}
-            <View style={styles.textSettingsContainer}>
-              <TouchableOpacity
-                style={styles.textSettingsHeader}
-                onPress={() => setShowTextSettings((v) => !v)}
-                activeOpacity={0.7}
-                accessibilityLabel="Toggle Banner Text Settings"
-              >
-                <View style={styles.textSettingsHeaderLeft}>
-                  <Sliders size={14} color="#15803D" strokeWidth={2} />
-                  <AppText style={styles.textSettingsHeaderTitle}>
-                    Banner Text & Link Settings (Optional)
-                  </AppText>
-                </View>
-                {showTextSettings ? (
-                  <ChevronUp size={16} color="#64748B" strokeWidth={2} />
-                ) : (
-                  <ChevronDown size={16} color="#64748B" strokeWidth={2} />
+                    <RotateCcw size={13.5} color={Colors.status.error} strokeWidth={2} />
+                    <AppText style={styles.btnRestoreText}>Restore Default</AppText>
+                  </Pressable>
                 )}
-              </TouchableOpacity>
-
-              {showTextSettings && (
-                <View style={styles.textSettingsBody}>
-                  <AppText style={styles.textSettingsHint}>
-                    Optionally customize the headline title, supporting text, and button link for{' '}
-                    {currentItemConfig.title.toLowerCase()}.
-                  </AppText>
-
-                  <AppText style={styles.inputLabel}>Headline Title</AppText>
-                  <TextInput
-                    style={styles.textInput}
-                    value={formTitle}
-                    onChangeText={setFormTitle}
-                    placeholder={currentItemConfig.defaultTitle}
-                    placeholderTextColor="#94A3B8"
-                  />
-
-                  <AppText style={styles.inputLabel}>Subtitle / Supporting Text</AppText>
-                  <TextInput
-                    style={[styles.textInput, styles.textArea]}
-                    value={formSubtitle}
-                    onChangeText={setFormSubtitle}
-                    placeholder={currentItemConfig.defaultSubtitle}
-                    placeholderTextColor="#94A3B8"
-                    multiline
-                    numberOfLines={3}
-                  />
-
-                  <AppText style={styles.inputLabel}>CTA Button Label</AppText>
-                  <TextInput
-                    style={styles.textInput}
-                    value={formCtaText}
-                    onChangeText={setFormCtaText}
-                    placeholder={currentItemConfig.defaultCtaText}
-                    placeholderTextColor="#94A3B8"
-                  />
-
-                  <AppText style={styles.inputLabel}>CTA Destination Route</AppText>
-                  <TextInput
-                    style={styles.textInput}
-                    value={formCtaDestination}
-                    onChangeText={setFormCtaDestination}
-                    placeholder={currentItemConfig.defaultCtaDestination}
-                    placeholderTextColor="#94A3B8"
-                  />
-
-                  <View style={styles.switchRow}>
-                    <View style={{ flex: 1 }}>
-                      <AppText style={styles.switchTitle}>Enable Banner</AppText>
-                      <AppText style={styles.switchSubtitle}>
-                        When enabled, this banner configuration is active.
-                      </AppText>
-                    </View>
-                    <Switch
-                      value={formIsActive}
-                      onValueChange={setFormIsActive}
-                      trackColor={{ false: '#CBD5E1', true: '#86EFAC' }}
-                      thumbColor={formIsActive ? '#15803D' : '#FFFFFF'}
-                    />
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.btnSave}
-                    onPress={handleSaveSettings}
-                    disabled={isSaving}
-                    activeOpacity={0.88}
-                    accessibilityLabel="Save Banner Configuration"
-                  >
-                    {isSaving ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <>
-                        <Save size={14} color="#FFFFFF" strokeWidth={2.2} />
-                        <AppText style={styles.btnSaveText}>Save Configuration</AppText>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                </View>
-              )}
+              </View>
             </View>
-          </>
+          </View>
         )}
       </View>
     </PlatformShell>
@@ -1180,206 +916,62 @@ export default function PlatformBannersScreen() {
 
 const styles = StyleSheet.create({
   container: {
-    paddingBottom: 80,
+    paddingBottom: 72,
     width: '100%',
-    maxWidth: 780,
+    maxWidth: 760,
     alignSelf: 'center',
+    gap: 14,
   },
   homeNavRoot: {
-    gap: 16,
-  },
-  portalSectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    padding: 14,
-    gap: 14,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  portalSectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  portalSectionIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    backgroundColor: '#DCFCE7',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  portalSectionTitleCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  portalSectionTitle: {
-    fontSize: 15.5,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  portalSectionSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 1,
-  },
-  homeNavGrid: {
-    flexDirection: 'column',
     gap: 14,
   },
-  homeNavGridWide: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
+  defaultsRoot: {
+    gap: 12,
   },
-  homeNavCard: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 12,
-    gap: 10,
-  },
-  homeNavCardHalf: {
-    flex: 1,
-    minWidth: 0,
-  },
-  homeNavCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  homeNavCardTitleCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  homeNavCardTitle: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  homeNavCardDest: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 1,
-  },
-  homeNavPreviewWrap: {
-    width: '100%',
-    borderRadius: 20,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  homeNavActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2,
-  },
-  btnDisabled: {
-    opacity: 0.6,
-  },
-  btnRestoreDisabled: {
-    backgroundColor: '#F1F5F9',
-    borderColor: '#E2E8F0',
-  },
-
-  // Intro Subtitle
-  introSection: {
-    marginBottom: 12,
-  },
-  introText: {
+  categoryHintText: {
     fontSize: 13,
-    color: '#4B6358',
+    color: Colors.text.secondary,
     lineHeight: 18,
-    fontWeight: '400',
+    paddingHorizontal: 2,
   },
 
   // Status Alerts
   statusBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 10,
-    borderRadius: 8,
-    marginBottom: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: Radius.lg,
     gap: 8,
+    borderWidth: 1,
   },
   statusBannerSuccess: {
-    backgroundColor: '#DCFCE7',
-    borderWidth: 1,
-    borderColor: '#86EFAC',
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: '#B8E5CC',
   },
   statusBannerError: {
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
   },
   statusBannerText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '500',
     flex: 1,
   },
   statusTextSuccess: {
-    color: '#15803D',
+    color: Colors.brand.primaryDark,
   },
   statusTextError: {
-    color: '#B91C1C',
+    color: Colors.status.error,
   },
 
-  // Info Card
-  infoCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#F0FDF4',
-    borderWidth: 1,
-    borderColor: '#BBF7D0',
-    borderLeftWidth: 4,
-    borderLeftColor: '#15803D',
-    borderRadius: 10,
-    padding: 10,
-    marginBottom: 14,
-    gap: 10,
-  },
-  infoIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 7,
-    backgroundColor: '#DCFCE7',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    marginTop: 1,
-  },
-  infoTextCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  infoTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 2,
-  },
-  infoDesc: {
-    fontSize: 11.5,
-    color: '#334155',
-    lineHeight: 16,
-  },
-
-  // Category Tabs (Outer card wrapper + scrollable inner track)
+  // Top Category Tabs
   categoryTabsOuter: {
-    backgroundColor: '#F1F5F9',
-    borderRadius: 10,
-    padding: 3,
-    marginBottom: 12,
+    backgroundColor: '#EEF3F0',
+    borderRadius: 12,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
   },
   categoryTabsScroll: {
     flexGrow: 0,
@@ -1392,43 +984,135 @@ const styles = StyleSheet.create({
   categoryTabsTrackWide: {
     flex: 1,
     width: '100%',
-    justifyContent: 'space-between',
   },
   categoryTab: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    gap: 7,
-    minHeight: 40,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    gap: 6,
+    minHeight: 38,
     flexShrink: 0,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
   },
   categoryTabWide: {
     flex: 1,
   },
   categoryTabActive: {
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.08,
-    shadowRadius: 2,
-    elevation: 2,
+    backgroundColor: Colors.surface.default,
+    ...Shadows.sm,
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  categoryTabHovered: {
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
   },
   categoryTabText: {
     fontSize: 13,
-    fontWeight: '600',
-    color: '#64748B',
+    fontWeight: '500',
+    color: Colors.text.secondary,
   },
   categoryTabTextActive: {
-    color: '#15803D',
-    fontWeight: '700',
+    color: Colors.brand.primaryDark,
+    fontWeight: '600',
+  },
+
+  // Shared Surface Card
+  sectionCard: {
+    backgroundColor: Colors.surface.default,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.xl,
+    padding: 16,
+    gap: 14,
+    ...Shadows.sm,
+    shadowOpacity: 0.035,
+    shadowRadius: 8,
+    elevation: 1,
+  },
+  portalSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#EEF3F0',
+  },
+  portalSectionIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  portalSectionTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  portalSectionTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.text.primary,
+  },
+  portalSectionSubtitle: {
+    fontSize: 12,
+    color: Colors.text.secondary,
+  },
+  homeNavGrid: {
+    flexDirection: 'column',
+    gap: 12,
+  },
+  homeNavGridWide: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  homeNavCard: {
+    backgroundColor: '#F8FAF9',
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
+  },
+  homeNavCardHalf: {
+    flex: 1,
+    minWidth: 0,
+  },
+  homeNavCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  homeNavCardTitleCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  homeNavCardTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.text.primary,
+  },
+  homeNavCardDest: {
+    fontSize: 12,
+    color: Colors.text.secondary,
+  },
+  homeNavPreviewWrap: {
+    width: '100%',
+    borderRadius: 16,
+    overflow: 'hidden',
+    position: 'relative',
   },
 
   // Sub-Pills Scroll
   subPillsScrollWrapper: {
-    marginBottom: 14,
     flexGrow: 0,
   },
   subPillsScroll: {
@@ -1436,7 +1120,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingVertical: 2,
-    paddingHorizontal: 1,
   },
   subPill: {
     flexDirection: 'row',
@@ -1444,259 +1127,178 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 7,
     paddingHorizontal: 14,
-    borderRadius: 18,
-    backgroundColor: '#F1F5F9',
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surface.default,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: Colors.surface.border,
     minHeight: 36,
     flexShrink: 0,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
+  },
+  subPillHovered: {
+    backgroundColor: Colors.surface.elevated,
+    borderColor: '#9FB9B2',
   },
   subPillActive: {
-    backgroundColor: '#15803D',
-    borderColor: '#15803D',
-    shadowColor: '#15803D',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 3,
-    elevation: 2,
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: Colors.brand.primary,
+    borderWidth: 1.5,
   },
   subPillText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#475569',
+    fontSize: 13,
+    fontWeight: '400',
+    color: Colors.text.secondary,
   },
   subPillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: Colors.brand.primaryDark,
+    fontWeight: '600',
   },
 
-  // Preview Card
-  previewCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  previewHeaderBlock: {
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-    gap: 8,
-    marginBottom: 6,
-    width: '100%',
-  },
-  previewHeaderBlockWide: {
+  // Default Card Header & Status Pill
+  defaultHeaderRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 10,
+    flexWrap: 'wrap',
   },
-  previewTitleRow: {
+  defaultHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 7,
+    gap: 10,
+    flex: 1,
+    minWidth: 200,
+  },
+  defaultHeaderIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    marginTop: 1,
+  },
+  defaultHeaderTextCol: {
     flex: 1,
     minWidth: 0,
+    gap: 2,
   },
-  previewTitleIcon: {
-    marginTop: 2,
-    flexShrink: 0,
+  defaultCardTitle: {
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: Colors.text.primary,
+    lineHeight: 20,
   },
-  previewTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
-    lineHeight: 22,
-    flexShrink: 1,
+  defaultCardDesc: {
+    fontSize: 12.5,
+    color: Colors.text.secondary,
+    lineHeight: 17,
   },
-  previewBadgeRow: {
+  statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexShrink: 0,
-  },
-  previewBadgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#DCFCE7',
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 12,
-    gap: 6,
+    borderRadius: Radius.full,
+    gap: 5,
     borderWidth: 1,
-    borderColor: '#BBF7D0',
-    maxWidth: '100%',
+    alignSelf: 'flex-start',
   },
-  previewBadgePillFallback: {
-    backgroundColor: '#F1F5F9',
-    borderColor: '#E2E8F0',
+  statusPillCustom: {
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: '#B8E5CC',
   },
-  previewBadgeDot: {
+  statusPillDefault: {
+    backgroundColor: '#F3F7F5',
+    borderColor: '#DCE6E1',
+  },
+  statusDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#15803D',
-    flexShrink: 0,
   },
-  previewBadgeDotFallback: {
-    backgroundColor: '#64748B',
+  statusDotCustom: {
+    backgroundColor: Colors.brand.primary,
   },
-  previewBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: '#15803D',
-    letterSpacing: 0.5,
+  statusDotDefault: {
+    backgroundColor: '#6E8580',
   },
-  previewBadgeTextFallback: {
-    color: '#64748B',
+  statusPillText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
-  previewSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
-    marginBottom: 12,
-    lineHeight: 17,
+  statusPillTextCustom: {
+    color: Colors.brand.primaryDark,
+  },
+  statusPillTextDefault: {
+    color: Colors.text.secondary,
   },
 
-  // 16:9 Aspect Ratio Container
+  // Clean 16:9 Image Preview
   imagePreviewWrapper: {
     width: '100%',
     aspectRatio: 16 / 9,
     borderRadius: 12,
     overflow: 'hidden',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#EEF3F0',
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
     position: 'relative',
-    marginBottom: 12,
   },
-  heroImageBg: {
+  previewImage: {
     width: '100%',
     height: '100%',
   },
-  heroImageBgInner: {
-    borderRadius: 12,
-  },
-  heroOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-  },
-  heroContentInner: {
+  previewEmptyFallback: {
     flex: 1,
-    padding: 12,
-    justifyContent: 'space-between',
-  },
-  heroUpperBlock: {
-    maxWidth: '92%',
-  },
-  heroTag: {
-    fontSize: 9.5,
-    fontWeight: '800',
-    color: '#86EFAC',
-    letterSpacing: 1,
-    marginBottom: 2,
-  },
-  heroHeading: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    lineHeight: 21,
-    marginBottom: 2,
-    textShadowColor: 'rgba(0, 0, 0, 0.45)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
-  },
-  heroSupportingText: {
-    fontSize: 11,
-    color: '#E2E8F0',
-    lineHeight: 14,
-    opacity: 0.95,
-  },
-  heroBottomRow: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-start',
+    justifyContent: 'center',
+    gap: 6,
   },
-  heroCtaPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 14,
-    gap: 4,
-    alignSelf: 'flex-start',
+  previewEmptyText: {
+    fontSize: 12.5,
+    color: Colors.text.tertiary,
   },
-  heroCtaText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-
   uploadingOverlay: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+    backgroundColor: 'rgba(19, 52, 46, 0.65)',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
   uploadingText: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#FFFFFF',
     fontWeight: '600',
   },
 
-  // Current Banner Status Info
-  currentBannerRow: {
+  // Inline Meta Strip
+  metaStrip: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-    marginBottom: 12,
-    gap: 10,
-  },
-  currentBannerLeft: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    flex: 1,
-    minWidth: 0,
-  },
-  currentBannerIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: '#F0FDF4',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    marginTop: 1,
+    justifyContent: 'space-between',
+    gap: 6,
+    backgroundColor: '#F8FAF9',
+    borderWidth: 1,
+    borderColor: '#E7EEEA',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
-  currentBannerTextCol: {
-    flex: 1,
-    minWidth: 0,
+  metaStripSource: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.text.primary,
   },
-  currentBannerTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 2,
-  },
-  currentBannerDesc: {
+  metaStripSpecs: {
     fontSize: 11.5,
-    color: '#64748B',
-    lineHeight: 16,
+    color: Colors.text.secondary,
   },
 
   // Action Buttons
@@ -1704,171 +1306,55 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginBottom: 12,
   },
-  btnUpload: {
+  btnPrimary: {
     flex: 1,
-    minWidth: 140,
-    minHeight: 42,
+    minWidth: 136,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#15803D',
-    paddingVertical: 10,
+    backgroundColor: Colors.brand.primary,
+    paddingVertical: 9,
     paddingHorizontal: 14,
-    borderRadius: 8,
+    borderRadius: 10,
     gap: 6,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
   },
-  btnUploadText: {
+  btnPrimaryHovered: {
+    backgroundColor: Colors.brand.primaryDark,
+  },
+  btnPrimaryText: {
     color: '#FFFFFF',
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
   },
   btnRestore: {
-    minHeight: 42,
+    minHeight: 40,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FEE2E2',
+    backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
-    paddingVertical: 10,
+    paddingVertical: 9,
     paddingHorizontal: 14,
-    borderRadius: 8,
+    borderRadius: 10,
     gap: 6,
+    ...(Platform.OS === 'web' ? ({ cursor: 'pointer', userSelect: 'none' } as any) : {}),
+  },
+  btnRestoreHovered: {
+    backgroundColor: '#FEE2E2',
   },
   btnRestoreText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-  },
-
-  // Guidelines Box
-  guidelinesBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#F1F5F9',
-    padding: 10,
-    gap: 8,
-  },
-  guidelinesIcon: {
-    marginTop: 2,
-    flexShrink: 0,
-  },
-  guidelinesTextCol: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
-  },
-  guidelinesText: {
-    fontSize: 11,
-    color: '#64748B',
-    lineHeight: 16,
-  },
-
-  // Collapsible Text Settings
-  textSettingsContainer: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
-    overflow: 'hidden',
-    marginBottom: 20,
-  },
-  textSettingsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    backgroundColor: '#F8FAFC',
-    gap: 8,
-    minHeight: 44,
-  },
-  textSettingsHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-    minWidth: 0,
-  },
-  textSettingsHeaderTitle: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-    flexShrink: 1,
+    fontWeight: '600',
+    color: Colors.status.error,
   },
-  textSettingsBody: {
-    padding: 14,
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
+  btnPressed: {
+    opacity: 0.84,
   },
-  textSettingsHint: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginBottom: 12,
-    lineHeight: 16,
-  },
-  inputLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#334155',
-    marginBottom: 5,
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  textInput: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 13,
-    color: '#0F172A',
-    marginBottom: 12,
-    minHeight: 40,
-  },
-  textArea: {
-    minHeight: 72,
-    textAlignVertical: 'top',
-  },
-  switchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    marginBottom: 14,
-    gap: 12,
-  },
-  switchTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  switchSubtitle: {
-    fontSize: 11.5,
-    color: '#64748B',
-    lineHeight: 15,
-  },
-  btnSave: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#15803D',
-    paddingVertical: 11,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    gap: 6,
-    minHeight: 44,
-  },
-  btnSaveText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+  btnDisabled: {
+    opacity: 0.55,
   },
 });
