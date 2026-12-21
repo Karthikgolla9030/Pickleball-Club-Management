@@ -182,19 +182,24 @@ async function request<T>(
   );
 
   try {
+    const method = (options.method || 'GET').toUpperCase();
     const isFormData =
       (typeof FormData !== 'undefined' && options.body instanceof FormData) ||
       (options.body && typeof options.body === 'object' && typeof (options.body as any).append === 'function');
 
+    const fullUrl =
+      url.startsWith('http://') || url.startsWith('https://')
+        ? url
+        : `${API_ENDPOINTS.BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      'Bypass-Tunnel-Reminder': 'true',
-      'Cache-Control': 'no-cache, no-store',
-      Pragma: 'no-cache',
+      ...(fullUrl.includes('.loca.lt') ? { 'Bypass-Tunnel-Reminder': 'true' } : {}),
       ...(options.headers as Record<string, string>),
     };
 
-    if (!isFormData && !headers['Content-Type']) {
+    const hasBody = options.body !== undefined && options.body !== null;
+    if (!isFormData && hasBody && method !== 'GET' && method !== 'HEAD' && !headers['Content-Type']) {
       headers['Content-Type'] = 'application/json';
     }
 
@@ -230,12 +235,7 @@ async function request<T>(
       }
     }
 
-    const fullUrl =
-      url.startsWith('http://') || url.startsWith('https://')
-        ? url
-        : `${API_ENDPOINTS.BASE}${url.startsWith('/') ? '' : '/'}${url}`;
-
-    if (__DEV__) console.log(`[API REQUEST] ${options.method || 'GET'} ${fullUrl}`);
+    if (__DEV__) console.log(`[API REQUEST] ${method} ${fullUrl}`);
     const response = await fetch(fullUrl, {
       ...options,
       cache: options.cache ?? 'no-store',
