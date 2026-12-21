@@ -178,7 +178,6 @@ interface RegistrationSectionCardProps {
   title?: string;
   subtitle?: string;
   icon?: React.ReactNode;
-  required?: boolean;
   badge?: string;
   badgeTone?: 'neutral' | 'required' | 'error';
   collapsible?: boolean;
@@ -193,7 +192,6 @@ export function RegistrationSectionCard({
   title,
   subtitle,
   icon,
-  required = false,
   badge,
   badgeTone = 'neutral',
   collapsible = false,
@@ -211,39 +209,33 @@ export function RegistrationSectionCard({
     <View style={[styles.sectionHeaderRow, !isOpen && styles.sectionHeaderRowCollapsed]}>
       {icon ? <View style={styles.sectionIconWrap}>{icon}</View> : null}
       <View style={styles.sectionHeaderTextCol}>
-        <View style={styles.sectionTitleLine}>
-          <AppText
-            style={[styles.sectionTitle, !isOpen && styles.sectionTitleCompact]}
-            numberOfLines={1}
-          >
-            {title}
-            {required ? <AppText style={styles.requiredMark}> *</AppText> : null}
-          </AppText>
-          {badge ? (
-            <View
-              style={[
-                styles.badgePill,
-                badgeTone === 'required' && styles.badgePillRequired,
-                badgeTone === 'error' && styles.badgePillError,
-              ]}
-            >
-              <AppText
-                style={[
-                  styles.badgeText,
-                  badgeTone === 'required' && styles.badgeTextRequired,
-                  badgeTone === 'error' && styles.badgeTextError,
-                ]}
-                numberOfLines={1}
-              >
-                {badge}
-              </AppText>
-            </View>
-          ) : null}
-        </View>
+        <AppText style={[styles.sectionTitle, !isOpen && styles.sectionTitleCompact]}>
+          {title}
+        </AppText>
         {isOpen && subtitle ? (
           <AppText style={styles.sectionSubtitle}>{subtitle}</AppText>
         ) : null}
       </View>
+      {badge ? (
+        <View
+          style={[
+            styles.badgePill,
+            badgeTone === 'required' && styles.badgePillRequired,
+            badgeTone === 'error' && styles.badgePillError,
+          ]}
+        >
+          <AppText
+            style={[
+              styles.badgeText,
+              badgeTone === 'required' && styles.badgeTextRequired,
+              badgeTone === 'error' && styles.badgeTextError,
+            ]}
+            numberOfLines={1}
+          >
+            {badge}
+          </AppText>
+        </View>
+      ) : null}
       {collapsible ? (
         <View style={styles.chevronWrap}>
           {isOpen ? (
@@ -507,27 +499,16 @@ const styles = StyleSheet.create({
     minWidth: 0,
     gap: 2,
   },
-  sectionTitleLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing[2],
-  },
   sectionTitle: {
-    flexShrink: 1,
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '600',
     color: Colors.text.primary,
-    lineHeight: 23,
+    lineHeight: 22,
     letterSpacing: -0.2,
   },
   sectionTitleCompact: {
-    fontSize: 15.5,
-    lineHeight: 21,
-  },
-  requiredMark: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
+    fontSize: 15,
+    lineHeight: 20,
   },
   sectionSubtitle: {
     fontSize: 13.5,

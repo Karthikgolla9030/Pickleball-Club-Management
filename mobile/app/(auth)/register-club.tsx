@@ -374,9 +374,8 @@ export default function PublicRegisterClubScreen() {
             <RegistrationSectionCard
               icon={<Building2 size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Applicant Details"
-              required
-              badge={applicantHasError ? 'Fix' : applicantDone ? 'Done' : undefined}
-              badgeTone={applicantHasError ? 'error' : applicantDone ? 'required' : 'neutral'}
+              badge={applicantHasError ? 'Needs attention' : applicantDone ? 'Done' : 'Required'}
+              badgeTone={applicantHasError ? 'error' : 'required'}
             >
               <FormField
                 label="Full Name"
@@ -456,9 +455,8 @@ export default function PublicRegisterClubScreen() {
               icon={<Trophy size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Information"
               subtitle="Public profile details shown to players."
-              required
-              badge={clubInfoHasError ? 'Fix' : clubInfoDone ? 'Done' : undefined}
-              badgeTone={clubInfoHasError ? 'error' : clubInfoDone ? 'required' : 'neutral'}
+              badge={clubInfoHasError ? 'Needs attention' : clubInfoDone ? 'Done' : 'Required'}
+              badgeTone={clubInfoHasError ? 'error' : 'required'}
             >
               <FormField
                 label="Club Name"
@@ -526,9 +524,8 @@ export default function PublicRegisterClubScreen() {
               icon={<Mail size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Contact"
               subtitle="Facility channels for member inquiries."
-              required
-              badge={contactHasError ? 'Fix' : contactDone ? 'Done' : undefined}
-              badgeTone={contactHasError ? 'error' : contactDone ? 'required' : 'neutral'}
+              badge={contactHasError ? 'Needs attention' : contactDone ? 'Done' : 'Required'}
+              badgeTone={contactHasError ? 'error' : 'required'}
             >
               <FormRow breakpoint={480}>
                 <FormField
@@ -579,9 +576,8 @@ export default function PublicRegisterClubScreen() {
               icon={<MapPin size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Club Address & Location"
               subtitle="Where players can find your courts."
-              required
-              badge={locationHasError ? 'Fix' : locationDone ? 'Done' : undefined}
-              badgeTone={locationHasError ? 'error' : locationDone ? 'required' : 'neutral'}
+              badge={locationHasError ? 'Needs attention' : locationDone ? 'Done' : 'Required'}
+              badgeTone={locationHasError ? 'error' : 'required'}
             >
               <FormField
                 label="Address Line 1"
@@ -673,9 +669,8 @@ export default function PublicRegisterClubScreen() {
               icon={<Clock size={17} color={Colors.brand.primary} strokeWidth={2} />}
               title="Operating Hours & Facilities"
               subtitle="Schedule and available amenities."
-              required
-              badge={operatingHasError ? 'Fix' : operatingDone ? 'Done' : undefined}
-              badgeTone={operatingHasError ? 'error' : operatingDone ? 'required' : 'neutral'}
+              badge={operatingHasError ? 'Needs attention' : operatingDone ? 'Done' : 'Required'}
+              badgeTone={operatingHasError ? 'error' : 'required'}
             >
               <FormField
                 label="Operating Days"
