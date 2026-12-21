@@ -47,10 +47,10 @@ export function usePlatformBanners() {
       }
       return data;
     },
-    staleTime: 1000 * 15, // 15 seconds — ensures prompt synchronization without re-login
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    retry: 1,
+    staleTime: 1000 * 60 * 5, // 5 minutes — live updates arrive via WebSocket invalidation
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
 
   return {
@@ -79,10 +79,10 @@ export function usePlatformBanner(bannerType: PlatformBannerType) {
       }
     },
     initialData: cached ?? undefined,
-    staleTime: 1000 * 15,
-    refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
-    retry: 1,
+    staleTime: 1000 * 60 * 5,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
+    retry: false,
   });
 
   const active = query.data ?? cached ?? null;

@@ -169,7 +169,8 @@ async function request<T>(
 
   // Mutations (write operations) get a longer timeout because score saving
   // triggers DB transactions, standings calculations, and tournament completion checks.
-  const isMutation = options.method && options.method !== 'GET';
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = method !== 'GET' && method !== 'HEAD';
   const timeoutMs = isMutation ? APP_CONFIG.API_MUTATION_TIMEOUT_MS : APP_CONFIG.API_TIMEOUT_MS;
 
   let timedOut = false;
@@ -182,7 +183,6 @@ async function request<T>(
   );
 
   try {
-    const method = (options.method || 'GET').toUpperCase();
     const isFormData =
       (typeof FormData !== 'undefined' && options.body instanceof FormData) ||
       (options.body && typeof options.body === 'object' && typeof (options.body as any).append === 'function');
@@ -352,8 +352,12 @@ async function request<T>(
       String(error).includes('Network request failed') ||
       String(error).includes('Load failed');
 
-    if (isNetworkFetchError && !isRetry && !timedOut) {
-      if (__DEV__) console.log(`[API NETWORK RETRY] Transient network connection reset on ${options.method || 'GET'} ${url}. Retrying in 2.5s...`);
+    const isBackgroundBootstrapGet =
+      method === 'GET' &&
+      (url.includes('/platform/branding') || url.includes('/platform/banners'));
+
+    if (isNetworkFetchError && !isRetry && !timedOut && !isBackgroundBootstrapGet) {
+      if (__DEV__) console.log(`[API NETWORK RETRY] Transient network connection reset on ${method} ${url}. Retrying in 2.5s...`);
       await new Promise((resolve) => setTimeout(resolve, 2500));
       return await request<T>(url, options, requireAuth, true);
     }
