@@ -360,23 +360,23 @@ export default function ClubProfileScreen() {
               },
               {
                 key: 'club-terms',
-                title: 'Club & Facility Terms of Service',
+                title: 'Club Terms of Service',
                 icon: FileText,
-                onPress: () => router.push('/legal/club_terms' as any),
-                accessibilityLabel: 'Club and Facility Terms of Service',
+                onPress: () => router.push('/legal/club_terms?audience=club' as any),
+                accessibilityLabel: 'Club Terms of Service',
               },
               {
                 key: 'privacy',
                 title: 'Privacy Policy',
                 icon: ShieldCheck,
-                onPress: () => router.push('/legal/privacy_policy' as any),
+                onPress: () => router.push('/legal/privacy_policy?audience=club' as any),
               },
               {
                 key: 'club-agreement',
-                title: 'Club/Facility Operating Agreement',
+                title: 'Club Operating Agreement',
                 icon: FileCheck,
-                onPress: () => router.push('/legal/club_agreement' as any),
-                accessibilityLabel: 'Club and Facility Operating Agreement',
+                onPress: () => router.push('/legal/club_agreement?audience=club' as any),
+                accessibilityLabel: 'Club Operating Agreement',
               },
             ]}
           />

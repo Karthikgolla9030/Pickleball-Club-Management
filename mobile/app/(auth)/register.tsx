@@ -543,14 +543,14 @@ export default function RegisterScreen() {
                       By signing up, you agree to our{' '}
                       <AppText
                         style={registrationSharedStyles.termsLink}
-                        onPress={() => router.push('/legal/player_terms' as any)}
+                        onPress={() => router.push('/legal/player_terms?audience=player' as any)}
                       >
                         Terms of Service
                       </AppText>
                       {' '}and{' '}
                       <AppText
                         style={registrationSharedStyles.termsLink}
-                        onPress={() => router.push('/legal/privacy_policy' as any)}
+                        onPress={() => router.push('/legal/privacy_policy?audience=player' as any)}
                       >
                         Privacy Policy
                       </AppText>

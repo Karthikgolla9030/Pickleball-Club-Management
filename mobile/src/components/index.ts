@@ -78,6 +78,18 @@ export * from './platform';
 export { LegalAndHelpManager } from './platform/LegalAndHelpManager';
 export { PendingAcceptancesModal } from './legal/PendingAcceptancesModal';
 export { LegalDocumentLayout } from './legal/LegalDocumentLayout';
+export { LegalDocumentViewer } from './legal/LegalDocumentViewer';
+export type { LegalDocumentViewerProps } from './legal/LegalDocumentViewer';
+export {
+  LEGAL_DOCUMENT_CONFIGS,
+  parseLegalSections,
+  resolveLegalDocumentConfig,
+} from './legal/legalDocumentConfig';
+export type {
+  LegalAudience,
+  LegalDocumentConfig,
+  LegalDocumentConfigKey,
+} from './legal/legalDocumentConfig';
 export { LegalMarkdownBody } from './legal/LegalMarkdownBody';
 export { RequesterSupportSection } from './support/RequesterSupportSection';
 export { KnowledgeBaseSection } from './support/KnowledgeBaseSection';

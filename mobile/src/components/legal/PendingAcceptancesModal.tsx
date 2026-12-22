@@ -238,7 +238,13 @@ export function PendingAcceptancesModal() {
 
                     <TouchableOpacity
                       style={styles.reviewBtn}
-                      onPress={() => router.push(`/legal/${doc.document_type}` as any)}
+                      onPress={() =>
+                        router.push(
+                          `/legal/${doc.document_type}?audience=${
+                            resolvedRole === 'player' ? 'player' : 'club'
+                          }` as any
+                        )
+                      }
                       activeOpacity={0.7}
                     >
                       <AppText style={styles.reviewBtnText}>Read Full Document</AppText>

@@ -304,13 +304,13 @@ export default function PlayerProfileScreen() {
                 key: 'terms',
                 title: 'Terms of Service',
                 icon: FileText,
-                onPress: () => router.push('/legal/player_terms' as any),
+                onPress: () => router.push('/legal/player_terms?audience=player' as any),
               },
               {
                 key: 'privacy',
                 title: 'Privacy Policy',
                 icon: Shield,
-                onPress: () => router.push('/legal/privacy_policy' as any),
+                onPress: () => router.push('/legal/privacy_policy?audience=player' as any),
               },
             ]}
           />

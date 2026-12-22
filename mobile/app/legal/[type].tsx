@@ -1,25 +1,35 @@
 /**
  * Pickleball — Centralized Legal Document Reader Route
  *
- * Handles:
+ * Handles Player & Club legal documents through the shared LegalDocumentViewer:
  * - /legal/player_terms (Player Terms of Service)
- * - /legal/privacy_policy (Privacy Policy — shared across Player & Club Side)
- * - /legal/club_terms (Club & Facility Terms of Service)
- * - /legal/club_agreement (Club/Facility Operating Agreement)
+ * - /legal/privacy_policy?audience=player (Player Privacy Policy)
+ * - /legal/club_terms (Club Terms of Service)
+ * - /legal/privacy_policy?audience=club (Club Privacy Policy)
+ * - /legal/club_agreement (Club Operating Agreement)
  */
 
 import React from 'react';
 import { useLocalSearchParams } from 'expo-router';
 
-import { LegalDocumentLayout } from '@/components/legal/LegalDocumentLayout';
+import { LegalDocumentViewer } from '@/components/legal/LegalDocumentViewer';
+import type { LegalAudience } from '@/components/legal/legalDocumentConfig';
 
 export default function LegalDocumentScreen() {
-  const params = useLocalSearchParams<{ type?: string; version?: string }>();
+  const params = useLocalSearchParams<{
+    type?: string;
+    version?: string;
+    audience?: string;
+  }>();
   const documentType = (params.type || 'player_terms').toLowerCase();
+  const rawAudience = (params.audience || '').toLowerCase();
+  const audience: LegalAudience | undefined =
+    rawAudience === 'club' ? 'club' : rawAudience === 'player' ? 'player' : undefined;
 
   return (
-    <LegalDocumentLayout
+    <LegalDocumentViewer
       documentType={documentType}
+      audience={audience}
       version={params.version}
     />
   );
