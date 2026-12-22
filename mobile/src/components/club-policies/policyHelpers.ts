@@ -46,6 +46,27 @@ export function formatPolicyShortDate(iso?: string | null): string {
   });
 }
 
+const MONTH_ABBR = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+export function formatPolicyFieldDate(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!m) return dateStr;
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const mon = MONTH_ABBR[monthIdx] || m[2];
+  return `${day} ${mon} ${year}`;
+}
+
+export function getActivityDisplayLabel(key: string): string {
+  if (key === 'lesson') return 'Other Activities';
+  return CLUB_POLICY_ACTIVITY_OPTIONS.find((a) => a.key === key)?.label || key;
+}
+
 export function getActivityShortLabel(key: string): string {
   return CLUB_POLICY_ACTIVITY_OPTIONS.find((a) => a.key === key)?.shortLabel || key;
 }
@@ -84,8 +105,7 @@ export function buildInitialPolicyFormValues(
       custom_category_name: '',
       title: '',
       short_description: '',
-      content:
-        '## Key Rules\n- State clear terms for players participating at your club.\n- Include timelines, fees, or safety requirements.',
+      content: '',
       applicable_activities: ['court_booking'],
       show_on_club_profile: true,
       is_mandatory: true,

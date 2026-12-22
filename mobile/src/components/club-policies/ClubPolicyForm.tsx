@@ -1,17 +1,17 @@
 /**
  * ClubPolicyForm — Structured 5-section Club Policy authoring form shared by:
- * - Mobile dedicated full-screen page (/club-portal/club-policy-editor)
+ * - Mobile full-screen editor (/club-portal/club-policy-editor)
  * - Desktop modal wrapper (ClubPolicyEditorModal)
  *
  * Sections:
- * A. Policy Information (searchable Category dropdown, Title, Summary, Version, Effective Date)
- * B. Policy Content (Write | Preview tabs, compact formatting bar, Markdown area & live LegalMarkdownBody preview)
- * C. Where This Policy Applies (clean activity selector grid preserving all existing keys)
- * D. Policy Visibility & Acceptance (compact toggle rows with clear descriptions)
+ * A. Policy Information (Category dropdown, Title, Short Summary, Version Label, Effective Date picker)
+ * B. Policy Content (Write | Preview tabs, 5-action formatting toolbar, Markdown area & live Preview)
+ * C. Where This Policy Applies (single multi-select dropdown for all 6 activities + compact chips)
+ * D. Policy Visibility & Acceptance (three clean toggle rows with subtle dividers)
  * E. Revision Information (Revision Notes / Change Summary)
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Platform,
   StyleSheet,
@@ -24,24 +24,33 @@ import {
 import {
   AlertCircle,
   Bold,
+  Calendar,
   Check,
+  ChevronDown,
   Edit3,
   Eye,
-  Heading2,
+  Italic,
+  Link2,
   List,
   Tag,
+  X,
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { DateCalendar } from '@/components/DateCalendar';
 import { Input } from '@/components/Input';
 import { LegalMarkdownBody } from '@/components/legal/LegalMarkdownBody';
-import { SelectPickerInput, SelectPickerOption } from '@/components/SelectPickerInput';
+import { ModalSheet } from '@/components/ModalSheet';
 import {
   CLUB_POLICY_ACTIVITY_OPTIONS,
   CLUB_POLICY_CATEGORY_OPTIONS,
 } from '@/services/api/clubPolicies';
 import { Colors, Radius } from '@/theme';
-import type { ClubPolicyFormValues } from './policyHelpers';
+import {
+  formatPolicyFieldDate,
+  getActivityDisplayLabel,
+  type ClubPolicyFormValues,
+} from './policyHelpers';
 
 export interface ClubPolicyFormProps {
   form: ClubPolicyFormValues;
@@ -65,24 +74,28 @@ export function ClubPolicyForm({
   onInputFocus,
 }: ClubPolicyFormProps) {
   const { width: windowWidth } = useWindowDimensions();
-  const stackRowFields = windowWidth < 380;
-  const singleColActivities = windowWidth < 360;
-  const isUltraNarrow = windowWidth < 360;
+  const stackDateVersionRow = windowWidth < 350;
+  const isNarrowPhone = windowWidth < 360;
 
-  const categoryOptions = useMemo<SelectPickerOption[]>(
+  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
+  const [dateModalVisible, setDateModalVisible] = useState(false);
+  const [activitiesModalVisible, setActivitiesModalVisible] = useState(false);
+  const [draftActivities, setDraftActivities] = useState<string[]>(
+    form.applicable_activities
+  );
+
+  const selectedCategoryLabel = useMemo(() => {
+    return (
+      CLUB_POLICY_CATEGORY_OPTIONS.find((opt) => opt.key === form.category)?.label ||
+      'Select category'
+    );
+  }, [form.category]);
+
+  const activityItems = useMemo(
     () =>
-      CLUB_POLICY_CATEGORY_OPTIONS.map((opt) => ({
-        value: opt.key,
-        label: opt.label,
-        subtitle:
-          opt.key === 'custom'
-            ? 'Define a custom category label for this policy'
-            : `Default scope: ${opt.defaultActivities
-                .map(
-                  (a) =>
-                    CLUB_POLICY_ACTIVITY_OPTIONS.find((item) => item.key === a)?.shortLabel || a
-                )
-                .join(', ')}`,
+      CLUB_POLICY_ACTIVITY_OPTIONS.map((opt) => ({
+        key: opt.key,
+        label: getActivityDisplayLabel(opt.key),
       })),
     []
   );
@@ -99,16 +112,37 @@ export function ClubPolicyForm({
       applicable_activities:
         !isEditing && preset ? [...preset.defaultActivities] : prev.applicable_activities,
     }));
+    setCategoryModalVisible(false);
   };
 
-  const toggleActivity = (activityKey: string) => {
-    onChangeForm((prev) => {
-      const exists = prev.applicable_activities.includes(activityKey);
-      const next = exists
-        ? prev.applicable_activities.filter((a) => a !== activityKey)
-        : [...prev.applicable_activities, activityKey];
-      return { ...prev, applicable_activities: next };
-    });
+  const openActivitiesSheet = () => {
+    if (disabled) return;
+    setDraftActivities([...form.applicable_activities]);
+    setActivitiesModalVisible(true);
+  };
+
+  const toggleDraftActivity = (activityKey: string) => {
+    setDraftActivities((prev) =>
+      prev.includes(activityKey)
+        ? prev.filter((k) => k !== activityKey)
+        : [...prev, activityKey]
+    );
+  };
+
+  const handleApplyActivities = () => {
+    onChangeForm((prev) => ({
+      ...prev,
+      applicable_activities: [...draftActivities],
+    }));
+    setActivitiesModalVisible(false);
+  };
+
+  const removeSelectedActivity = (activityKey: string) => {
+    if (disabled) return;
+    onChangeForm((prev) => ({
+      ...prev,
+      applicable_activities: prev.applicable_activities.filter((k) => k !== activityKey),
+    }));
   };
 
   const appendMarkdownSnippet = (snippet: string) => {
@@ -120,6 +154,18 @@ export function ClubPolicyForm({
     }));
   };
 
+  const formattedEffectiveDate = formatPolicyFieldDate(form.effective_date);
+
+  const activitiesTriggerText = useMemo(() => {
+    if (form.applicable_activities.length === 0) {
+      return 'Select applicable activities';
+    }
+    if (form.applicable_activities.length === 1) {
+      return getActivityDisplayLabel(form.applicable_activities[0]);
+    }
+    return `${form.applicable_activities.length} activities selected`;
+  }, [form.applicable_activities]);
+
   return (
     <View style={styles.formRoot}>
       {errorText ? (
@@ -130,175 +176,228 @@ export function ClubPolicyForm({
       ) : null}
 
       {/* SECTION A: POLICY INFORMATION */}
-      <View style={styles.sectionCard}>
-        <View style={styles.sectionHeader}>
-          <AppText style={styles.sectionTitle}>Policy Information</AppText>
-          <AppText style={styles.sectionRequiredLegend}>* Required</AppText>
-        </View>
+      <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
+        <AppText style={styles.sectionTitle}>Policy Information</AppText>
 
         <View style={styles.fieldsStack}>
-          <SelectPickerInput
-            label="Category"
-            required
-            value={form.category}
-            options={categoryOptions}
-            onChange={handleSelectCategory}
-            modalTitle="Select Policy Category"
-            leadingIcon={<Tag size={16} color={Colors.brand.primary} strokeWidth={2} />}
-            compact
-            disabled={disabled}
-          />
+          {/* 1. Category * */}
+          <View style={styles.fieldGroup}>
+            <AppText style={styles.fieldLabel}>Category *</AppText>
+            <TouchableOpacity
+              style={[styles.selectButton, disabled && styles.controlDisabled]}
+              onPress={() => !disabled && setCategoryModalVisible(true)}
+              activeOpacity={0.78}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityLabel={`Category: ${selectedCategoryLabel}`}
+            >
+              <View style={styles.selectButtonLeft}>
+                <Tag size={17} color="#176B57" strokeWidth={1.85} />
+                <AppText style={styles.selectButtonText} numberOfLines={1}>
+                  {selectedCategoryLabel}
+                </AppText>
+              </View>
+              <ChevronDown size={17} color="#0F2E28" strokeWidth={1.9} />
+            </TouchableOpacity>
+          </View>
 
           {form.category === 'custom' ? (
             <Input
               label="Custom Category Name *"
+              labelStyle={styles.fieldLabel}
               value={form.custom_category_name}
               onChangeText={(t) =>
                 onChangeForm((p) => ({ ...p, custom_category_name: t }))
               }
               placeholder="e.g., Guest & Visitor Policy"
+              placeholderTextColor="#8A9991"
               editable={!disabled}
               autoCapitalize="words"
+              style={styles.textInputClean}
             />
           ) : null}
 
+          {/* 2. Policy Title * */}
           <Input
             label="Policy Title *"
+            labelStyle={styles.fieldLabel}
             value={form.title}
             onChangeText={(t) => onChangeForm((p) => ({ ...p, title: t }))}
             placeholder="e.g., 24-Hour Cancellation Policy"
+            placeholderTextColor="#8A9991"
             editable={!disabled}
             autoCapitalize="sentences"
             style={styles.textInputClean}
           />
 
+          {/* 3. Short Summary (Optional) */}
           <Input
             label="Short Summary (Optional)"
+            labelStyle={styles.fieldLabel}
             value={form.short_description}
             onChangeText={(t) => onChangeForm((p) => ({ ...p, short_description: t }))}
             placeholder="Brief one-line overview"
+            placeholderTextColor="#8A9991"
             editable={!disabled}
             autoCapitalize="sentences"
             style={styles.textInputClean}
           />
 
-          <View style={[styles.rowFields, stackRowFields && styles.rowFieldsStacked]}>
-            <View style={stackRowFields ? styles.fullWidthField : { flex: 1, minWidth: 0 }}>
+          {/* 4. Version Label + 5. Effective Date */}
+          <View
+            style={[styles.rowFields, stackDateVersionRow && styles.rowFieldsStacked]}
+          >
+            <View
+              style={
+                stackDateVersionRow ? styles.fullWidthField : { flex: 1, minWidth: 0 }
+              }
+            >
               <Input
                 label="Version Label"
+                labelStyle={styles.fieldLabel}
                 value={form.version_label}
                 onChangeText={(t) => onChangeForm((p) => ({ ...p, version_label: t }))}
                 placeholder="1.0"
+                placeholderTextColor="#8A9991"
                 editable={!disabled}
                 style={styles.textInputClean}
               />
             </View>
-            <View style={stackRowFields ? styles.fullWidthField : { flex: 1.35, minWidth: 0 }}>
-              <Input
-                label="Effective Date"
-                value={form.effective_date}
-                onChangeText={(t) => onChangeForm((p) => ({ ...p, effective_date: t }))}
-                placeholder="YYYY-MM-DD"
-                maxLength={10}
-                editable={!disabled}
-                style={styles.textInputClean}
-              />
+
+            <View
+              style={
+                stackDateVersionRow ? styles.fullWidthField : { flex: 1.25, minWidth: 0 }
+              }
+            >
+              <View style={styles.fieldGroup}>
+                <AppText style={styles.fieldLabel}>Effective Date</AppText>
+                <TouchableOpacity
+                  style={[styles.dateButton, disabled && styles.controlDisabled]}
+                  onPress={() => !disabled && setDateModalVisible(true)}
+                  activeOpacity={0.78}
+                  disabled={disabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Effective Date: ${formattedEffectiveDate || 'Select date'}`}
+                >
+                  <Calendar size={17} color="#176B57" strokeWidth={1.85} />
+                  <AppText
+                    style={[
+                      styles.dateButtonText,
+                      !formattedEffectiveDate && styles.placeholderText,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {formattedEffectiveDate || 'Select date'}
+                  </AppText>
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
         </View>
       </View>
 
       {/* SECTION B: POLICY CONTENT */}
-      <View style={styles.sectionCard}>
-        <View style={styles.contentHeaderRow}>
-          <View style={styles.contentHeaderLeft}>
-            <AppText style={styles.sectionTitle}>Policy Content *</AppText>
-            <AppText style={styles.sectionSubtleNote}>
-              Supports Markdown headings, bullet lists, and bold emphasis
+      <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
+        <AppText style={styles.sectionTitle}>Policy Content *</AppText>
+
+        {/* Write / Preview Compact Tabs */}
+        <View style={styles.tabsRow}>
+          <TouchableOpacity
+            style={[styles.modeTab, activeTab === 'write' && styles.modeTabActive]}
+            onPress={() => onChangeTab('write')}
+            activeOpacity={0.8}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'write' }}
+          >
+            <Edit3
+              size={14}
+              color={activeTab === 'write' ? '#176B57' : '#475569'}
+              strokeWidth={1.9}
+            />
+            <AppText
+              style={[
+                styles.modeTabText,
+                activeTab === 'write' && styles.modeTabTextActive,
+              ]}
+            >
+              Write
             </AppText>
-          </View>
+          </TouchableOpacity>
 
-          <View style={styles.tabTrack}>
-            <TouchableOpacity
-              style={[styles.tabPill, activeTab === 'write' && styles.tabPillActive]}
-              onPress={() => onChangeTab('write')}
-              activeOpacity={0.8}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'write' }}
+          <TouchableOpacity
+            style={[styles.modeTab, activeTab === 'preview' && styles.modeTabActive]}
+            onPress={() => onChangeTab('preview')}
+            activeOpacity={0.8}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: activeTab === 'preview' }}
+          >
+            <Eye
+              size={14}
+              color={activeTab === 'preview' ? '#176B57' : '#475569'}
+              strokeWidth={1.9}
+            />
+            <AppText
+              style={[
+                styles.modeTabText,
+                activeTab === 'preview' && styles.modeTabTextActive,
+              ]}
             >
-              <Edit3
-                size={13}
-                color={activeTab === 'write' ? '#FFFFFF' : Colors.text.secondary}
-                strokeWidth={2}
-              />
-              <AppText
-                style={[
-                  styles.tabPillText,
-                  activeTab === 'write' && styles.tabPillTextActive,
-                ]}
-              >
-                Write
-              </AppText>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.tabPill, activeTab === 'preview' && styles.tabPillActive]}
-              onPress={() => onChangeTab('preview')}
-              activeOpacity={0.8}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'preview' }}
-            >
-              <Eye
-                size={13}
-                color={activeTab === 'preview' ? '#FFFFFF' : Colors.text.secondary}
-                strokeWidth={2}
-              />
-              <AppText
-                style={[
-                  styles.tabPillText,
-                  activeTab === 'preview' && styles.tabPillTextActive,
-                ]}
-              >
-                Preview
-              </AppText>
-            </TouchableOpacity>
-          </View>
+              Preview
+            </AppText>
+          </TouchableOpacity>
         </View>
 
         {activeTab === 'write' ? (
           <View style={styles.editorSurface}>
             <View style={styles.formatToolbar}>
               <TouchableOpacity
-                style={[styles.toolBtn, isUltraNarrow && styles.toolBtnCompact]}
+                style={styles.toolIconBtn}
                 onPress={() => appendMarkdownSnippet('## Section Title')}
                 disabled={disabled}
                 accessibilityRole="button"
                 accessibilityLabel="Insert heading"
               >
-                <Heading2 size={14} color={Colors.text.primary} strokeWidth={2} />
-                <AppText style={styles.toolBtnText}>Heading</AppText>
+                <AppText style={styles.toolH2Text}>H2</AppText>
               </TouchableOpacity>
-              <View style={styles.toolDivider} />
+
               <TouchableOpacity
-                style={[styles.toolBtn, isUltraNarrow && styles.toolBtnCompact]}
+                style={styles.toolIconBtn}
                 onPress={() => appendMarkdownSnippet('- Bullet item')}
                 disabled={disabled}
                 accessibilityRole="button"
-                accessibilityLabel="Insert bullet item"
+                accessibilityLabel="Insert bullet list item"
               >
-                <List size={14} color={Colors.text.primary} strokeWidth={2} />
-                <AppText style={styles.toolBtnText}>Bullet</AppText>
+                <List size={17} color="#0F2E28" strokeWidth={1.9} />
               </TouchableOpacity>
-              <View style={styles.toolDivider} />
+
               <TouchableOpacity
-                style={[styles.toolBtn, isUltraNarrow && styles.toolBtnCompact]}
-                onPress={() => appendMarkdownSnippet('**Important requirement**')}
+                style={styles.toolIconBtn}
+                onPress={() => appendMarkdownSnippet('**Bold text**')}
                 disabled={disabled}
                 accessibilityRole="button"
                 accessibilityLabel="Insert bold emphasis"
               >
-                <Bold size={13} color={Colors.text.primary} strokeWidth={2.2} />
-                <AppText style={styles.toolBtnText}>Bold</AppText>
+                <Bold size={16} color="#0F2E28" strokeWidth={2.1} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.toolIconBtn}
+                onPress={() => appendMarkdownSnippet('*Italic text*')}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel="Insert italic emphasis"
+              >
+                <Italic size={16} color="#0F2E28" strokeWidth={1.9} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.toolIconBtn}
+                onPress={() => appendMarkdownSnippet('[Link text](https://example.com)')}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel="Insert Markdown link"
+              >
+                <Link2 size={17} color="#0F2E28" strokeWidth={1.9} />
               </TouchableOpacity>
             </View>
 
@@ -309,8 +408,8 @@ export function ClubPolicyForm({
               multiline
               textAlignVertical="top"
               editable={!disabled}
-              placeholder="Write policy rules using headings (##), bullets (-), and bold (**text**)..."
-              placeholderTextColor="#94A3B8"
+              placeholder="Write your policy content here..."
+              placeholderTextColor="#8A9991"
               onFocus={onInputFocus}
             />
           </View>
@@ -327,67 +426,55 @@ export function ClubPolicyForm({
         )}
       </View>
 
-      {/* SECTION C: WHERE THIS POLICY APPLIES */}
-      <View style={styles.sectionCard}>
-        <View style={styles.sectionTitleBlock}>
-          <AppText style={styles.sectionTitle}>Where This Policy Applies</AppText>
-          <AppText style={styles.sectionSubtleNote}>
-            Selected activities determine where the policy is displayed or required during player flows.
-          </AppText>
-        </View>
+      {/* SECTION C: WHERE THIS POLICY APPLIES (SINGLE MULTI-SELECT DROPDOWN) */}
+      <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
+        <AppText style={styles.sectionTitle}>Where This Policy Applies</AppText>
 
-        <View
-          style={[
-            styles.activityGrid,
-            singleColActivities && styles.activityGridSingleCol,
-          ]}
+        <TouchableOpacity
+          style={[styles.selectButton, disabled && styles.controlDisabled]}
+          onPress={openActivitiesSheet}
+          activeOpacity={0.78}
+          disabled={disabled}
+          accessibilityRole="button"
+          accessibilityLabel="Select applicable activities"
         >
-          {CLUB_POLICY_ACTIVITY_OPTIONS.map((act) => {
-            const selected = form.applicable_activities.includes(act.key);
-            return (
+          <AppText
+            style={[
+              styles.selectButtonText,
+              form.applicable_activities.length === 0 && styles.placeholderText,
+            ]}
+            numberOfLines={1}
+          >
+            {activitiesTriggerText}
+          </AppText>
+          <ChevronDown size={17} color="#0F2E28" strokeWidth={1.9} />
+        </TouchableOpacity>
+
+        {form.applicable_activities.length > 0 ? (
+          <View style={styles.selectedChipsWrap}>
+            {form.applicable_activities.map((key) => (
               <TouchableOpacity
-                key={act.key}
-                style={[
-                  styles.activityTile,
-                  singleColActivities ? styles.activityTileFull : styles.activityTileHalf,
-                  selected && styles.activityTileSelected,
-                ]}
-                onPress={() => toggleActivity(act.key)}
+                key={key}
+                style={styles.selectedChip}
+                onPress={() => removeSelectedActivity(key)}
                 disabled={disabled}
-                activeOpacity={0.78}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: selected }}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${getActivityDisplayLabel(key)}`}
               >
-                <View
-                  style={[
-                    styles.checkBox,
-                    selected && styles.checkBoxSelected,
-                  ]}
-                >
-                  {selected ? <Check size={12} color="#FFFFFF" strokeWidth={2.8} /> : null}
-                </View>
-                <AppText
-                  style={[
-                    styles.activityLabel,
-                    selected && styles.activityLabelSelected,
-                  ]}
-                >
-                  {act.label}
+                <AppText style={styles.selectedChipText}>
+                  {getActivityDisplayLabel(key)}
                 </AppText>
+                <X size={13} color="#176B57" strokeWidth={2.2} />
               </TouchableOpacity>
-            );
-          })}
-        </View>
+            ))}
+          </View>
+        ) : null}
       </View>
 
       {/* SECTION D: POLICY VISIBILITY & ACCEPTANCE */}
-      <View style={styles.sectionCard}>
-        <View style={styles.sectionTitleBlock}>
-          <AppText style={styles.sectionTitle}>Policy Visibility & Acceptance</AppText>
-          <AppText style={styles.sectionSubtleNote}>
-            Configure player visibility and acceptance enforcement behavior.
-          </AppText>
-        </View>
+      <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
+        <AppText style={styles.sectionTitle}>Policy Visibility & Acceptance</AppText>
 
         <View style={styles.togglesList}>
           <View style={styles.toggleRow}>
@@ -415,9 +502,7 @@ export function ClubPolicyForm({
             <View style={styles.toggleTextCol}>
               <AppText style={styles.toggleTitle}>Mandatory Player Acceptance</AppText>
               <AppText style={styles.toggleDesc}>
-                {form.is_mandatory
-                  ? 'Players must check and accept before completing applicable actions.'
-                  : 'Informational only — shown without blocking player confirmation.'}
+                Players must accept this policy before completing applicable actions.
               </AppText>
             </View>
             <Switch
@@ -430,62 +515,182 @@ export function ClubPolicyForm({
             />
           </View>
 
-          {form.is_mandatory ? (
-            <>
-              <View style={styles.toggleDivider} />
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleTextCol}>
-                  <AppText style={styles.toggleTitle}>
-                    Require Renewed Acceptance on Update
-                  </AppText>
-                  <AppText style={styles.toggleDesc}>
-                    {form.requires_renewed_acceptance
-                      ? 'Players who accepted an older version must re-accept this updated version.'
-                      : 'Existing acceptances remain valid without re-prompting returning players.'}
-                  </AppText>
-                </View>
-                <Switch
-                  value={form.requires_renewed_acceptance}
-                  disabled={disabled}
-                  onValueChange={(v) =>
-                    onChangeForm((p) => ({ ...p, requires_renewed_acceptance: v }))
-                  }
-                  trackColor={{ false: '#CBD5E1', true: Colors.brand.primary }}
-                  thumbColor="#FFFFFF"
-                  accessibilityLabel="Require Renewed Acceptance on Update"
-                />
-              </View>
-            </>
-          ) : null}
+          <View style={styles.toggleDivider} />
+
+          <View style={styles.toggleRow}>
+            <View style={styles.toggleTextCol}>
+              <AppText style={styles.toggleTitle}>
+                Require Renewed Acceptance on Update
+              </AppText>
+              <AppText style={styles.toggleDesc}>
+                Players who accepted an older version must re-accept the updated version.
+              </AppText>
+            </View>
+            <Switch
+              value={form.requires_renewed_acceptance}
+              disabled={disabled}
+              onValueChange={(v) =>
+                onChangeForm((p) => ({ ...p, requires_renewed_acceptance: v }))
+              }
+              trackColor={{ false: '#CBD5E1', true: Colors.brand.primary }}
+              thumbColor="#FFFFFF"
+              accessibilityLabel="Require Renewed Acceptance on Update"
+            />
+          </View>
         </View>
       </View>
 
       {/* SECTION E: REVISION INFORMATION */}
-      <View style={styles.sectionCard}>
-        <View style={styles.sectionTitleBlock}>
-          <AppText style={styles.sectionTitle}>Revision Information</AppText>
-          <AppText style={styles.sectionSubtleNote}>
-            Describe what changed in this policy version for version history tracking.
-          </AppText>
-        </View>
+      <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
+        <AppText style={styles.sectionTitle}>Revision Information</AppText>
 
         <Input
           label="Revision Notes / Change Summary"
+          labelStyle={styles.fieldLabel}
           value={form.change_summary}
           onChangeText={(t) => onChangeForm((p) => ({ ...p, change_summary: t }))}
-          placeholder="e.g., Clarified 24-hour notice window and credit refunds"
+          placeholder="Initial policy version"
+          placeholderTextColor="#8A9991"
           editable={!disabled}
           autoCapitalize="sentences"
           onFocus={onInputFocus}
+          style={styles.textInputClean}
         />
       </View>
+
+      {/* CATEGORY MODAL SHEET */}
+      <ModalSheet
+        visible={categoryModalVisible}
+        onClose={() => setCategoryModalVisible(false)}
+        title="Category"
+      >
+        <View style={styles.sheetList}>
+          {CLUB_POLICY_CATEGORY_OPTIONS.map((opt) => {
+            const isSelected = form.category === opt.key;
+            return (
+              <TouchableOpacity
+                key={opt.key}
+                style={[styles.sheetOptionRow, isSelected && styles.sheetOptionRowActive]}
+                onPress={() => handleSelectCategory(opt.key)}
+                activeOpacity={0.78}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+              >
+                <AppText
+                  style={[
+                    styles.sheetOptionText,
+                    isSelected && styles.sheetOptionTextActive,
+                  ]}
+                >
+                  {opt.label}
+                </AppText>
+                {isSelected ? (
+                  <Check size={17} color={Colors.brand.primary} strokeWidth={2.3} />
+                ) : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ModalSheet>
+
+      {/* EFFECTIVE DATE CALENDAR MODAL SHEET */}
+      <ModalSheet
+        visible={dateModalVisible}
+        onClose={() => setDateModalVisible(false)}
+        title="Effective Date"
+        actions={[
+          ...(form.effective_date
+            ? [
+                {
+                  label: 'Clear',
+                  variant: 'secondary' as const,
+                  onPress: () => {
+                    onChangeForm((p) => ({ ...p, effective_date: '' }));
+                    setDateModalVisible(false);
+                  },
+                },
+              ]
+            : []),
+          {
+            label: 'Close',
+            variant: 'primary' as const,
+            onPress: () => setDateModalVisible(false),
+          },
+        ]}
+      >
+        <View style={styles.calendarCenterWrap}>
+          <DateCalendar
+            selectedDate={form.effective_date}
+            onSelectDate={(dateStr) => {
+              onChangeForm((p) => ({ ...p, effective_date: dateStr }));
+              setDateModalVisible(false);
+            }}
+          />
+        </View>
+      </ModalSheet>
+
+      {/* WHERE THIS POLICY APPLIES MULTI-SELECT MODAL SHEET */}
+      <ModalSheet
+        visible={activitiesModalVisible}
+        onClose={() => setActivitiesModalVisible(false)}
+        title="Where This Policy Applies"
+        actions={[
+          {
+            label: 'Cancel',
+            variant: 'secondary',
+            onPress: () => setActivitiesModalVisible(false),
+          },
+          {
+            label: 'Apply',
+            variant: 'primary',
+            onPress: handleApplyActivities,
+          },
+        ]}
+      >
+        <View style={styles.sheetList}>
+          {activityItems.map((act) => {
+            const isSelected = draftActivities.includes(act.key);
+            return (
+              <TouchableOpacity
+                key={act.key}
+                style={[styles.sheetOptionRow, isSelected && styles.sheetOptionRowActive]}
+                onPress={() => toggleDraftActivity(act.key)}
+                activeOpacity={0.78}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: isSelected }}
+              >
+                <View style={styles.activityCheckLeft}>
+                  <View
+                    style={[
+                      styles.checkboxSquare,
+                      isSelected && styles.checkboxSquareSelected,
+                    ]}
+                  >
+                    {isSelected ? (
+                      <Check size={13} color="#FFFFFF" strokeWidth={2.6} />
+                    ) : null}
+                  </View>
+                  <AppText
+                    style={[
+                      styles.sheetOptionText,
+                      isSelected && styles.sheetOptionTextActive,
+                    ]}
+                  >
+                    {act.label}
+                  </AppText>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ModalSheet>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   formRoot: {
-    gap: 14,
+    gap: 16,
   },
   errorBanner: {
     flexDirection: 'row',
@@ -500,52 +705,79 @@ const styles = StyleSheet.create({
   },
   errorText: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '500',
     color: Colors.status.error,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   sectionCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    padding: 16,
+    padding: 18,
     gap: 14,
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  sectionTitleBlock: {
-    gap: 3,
+  sectionCardNarrow: {
+    padding: 14,
+    borderRadius: 16,
+    gap: 12,
   },
   sectionTitle: {
-    fontSize: 15.5,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontWeight: '600',
     color: '#0F2E28',
     letterSpacing: -0.2,
-  },
-  sectionRequiredLegend: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    color: Colors.text.tertiary,
-  },
-  sectionSubtleNote: {
-    fontSize: 12.5,
-    fontWeight: '400',
-    color: '#64748B',
-    lineHeight: 18,
   },
   fieldsStack: {
     gap: 14,
   },
+  fieldGroup: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontSize: 14.5,
+    fontWeight: '500',
+    color: '#0F2E28',
+  },
   textInputClean: {
-    borderColor: '#DCE8E2',
+    borderColor: '#E2E8F0',
     borderRadius: 12,
+    fontSize: 15,
+    fontWeight: '400',
+    color: '#0F2E28',
     minWidth: 0,
+  },
+  selectButton: {
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  selectButtonLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  selectButtonText: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '400',
+    color: '#0F2E28',
+  },
+  placeholderText: {
+    color: '#8A9991',
+  },
+  controlDisabled: {
+    opacity: 0.6,
   },
   rowFields: {
     flexDirection: 'row',
@@ -557,160 +789,124 @@ const styles = StyleSheet.create({
   fullWidthField: {
     width: '100%',
   },
-  contentHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  contentHeaderLeft: {
-    flex: 1,
-    minWidth: 170,
-    gap: 2,
-  },
-  tabTrack: {
-    flexDirection: 'row',
-    backgroundColor: '#EAF2ED',
-    borderRadius: 10,
-    padding: 3,
-    gap: 3,
-    flexShrink: 0,
-  },
-  tabPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
+  dateButton: {
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
     paddingHorizontal: 12,
-    height: 32,
-    borderRadius: 7.5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
   },
-  tabPillActive: {
-    backgroundColor: '#176B57',
+  dateButtonText: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '400',
+    color: '#0F2E28',
   },
-  tabPillText: {
-    fontSize: 12.5,
+  tabsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  modeTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#F3F7F5',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  modeTabActive: {
+    backgroundColor: '#E5F4EC',
+    borderColor: '#C3E7D2',
+  },
+  modeTabText: {
+    fontSize: 14,
     fontWeight: '500',
-    color: '#475569',
+    color: '#334155',
   },
-  tabPillTextActive: {
-    color: '#FFFFFF',
+  modeTabTextActive: {
     fontWeight: '600',
+    color: '#176B57',
   },
   editorSurface: {
     borderWidth: 1,
     borderColor: '#DCE8E2',
-    borderRadius: 12,
+    borderRadius: 14,
     overflow: 'hidden',
     backgroundColor: '#FFFFFF',
   },
   formatToolbar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    backgroundColor: '#F6FAF8',
+    backgroundColor: '#F8FAF9',
     borderBottomWidth: 1,
     borderBottomColor: '#E5EFEA',
-    minHeight: 40,
-    paddingHorizontal: 6,
+    height: 44,
+    paddingHorizontal: 8,
+    gap: 6,
   },
-  toolBtn: {
-    flexDirection: 'row',
+  toolIconBtn: {
+    width: 38,
+    height: 36,
+    borderRadius: 8,
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    justifyContent: 'center',
   },
-  toolBtnCompact: {
-    paddingHorizontal: 7,
-    gap: 4,
-  },
-  toolBtnText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: Colors.text.primary,
-  },
-  toolDivider: {
-    width: 1,
-    height: 16,
-    backgroundColor: '#DCE8E2',
+  toolH2Text: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#0F2E28',
   },
   markdownTextArea: {
-    minHeight: 190,
+    minHeight: 175,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    fontSize: 14,
-    lineHeight: 21,
-    color: Colors.text.primary,
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '400',
+    color: '#0F2E28',
     ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as any) : {}),
   },
   previewSurface: {
-    minHeight: 180,
+    minHeight: 175,
     borderWidth: 1,
     borderColor: '#DCE8E2',
-    borderRadius: 12,
+    borderRadius: 14,
     backgroundColor: '#FCFDFC',
-    padding: 16,
+    padding: 14,
   },
   previewEmpty: {
-    fontSize: 13.5,
-    color: Colors.text.tertiary,
+    fontSize: 14,
+    color: '#8A9991',
   },
-  activityGrid: {
+  selectedChipsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  activityGridSingleCol: {
-    flexDirection: 'column',
-  },
-  activityTile: {
+  selectedChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    borderRadius: 10,
+    gap: 5,
+    backgroundColor: '#E5F4EC',
     borderWidth: 1,
-    borderColor: '#DCE8E2',
-    backgroundColor: '#FFFFFF',
+    borderColor: '#C3E7D2',
+    borderRadius: Radius.full,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
   },
-  activityTileHalf: {
-    flexBasis: '48.5%',
-    flexGrow: 1,
-    minWidth: 150,
-  },
-  activityTileFull: {
-    width: '100%',
-  },
-  activityTileSelected: {
-    backgroundColor: '#ECFDF5',
-    borderColor: Colors.brand.primary,
-  },
-  checkBox: {
-    width: 18,
-    height: 18,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: '#CBD5E1',
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  checkBoxSelected: {
-    backgroundColor: Colors.brand.primary,
-    borderColor: Colors.brand.primary,
-  },
-  activityLabel: {
-    flex: 1,
+  selectedChipText: {
     fontSize: 13,
     fontWeight: '500',
-    color: Colors.text.primary,
-  },
-  activityLabelSelected: {
-    color: Colors.brand.primaryDark,
-    fontWeight: '600',
+    color: '#176B57',
   },
   togglesList: {
     gap: 0,
@@ -720,26 +916,78 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 14,
-    paddingVertical: 10,
+    paddingVertical: 11,
   },
   toggleTextCol: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: 3,
   },
   toggleTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.text.primary,
+    fontSize: 14.5,
+    fontWeight: '500',
+    color: '#0F2E28',
   },
   toggleDesc: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '400',
-    color: Colors.text.secondary,
-    lineHeight: 17.5,
+    color: '#64748B',
+    lineHeight: 18.5,
   },
   toggleDivider: {
     height: 1,
     backgroundColor: '#EEF3F0',
+  },
+  sheetList: {
+    gap: 8,
+  },
+  sheetOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 12,
+    backgroundColor: '#F8FAF9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sheetOptionRowActive: {
+    backgroundColor: '#E9F6EE',
+    borderColor: '#C3E7D2',
+  },
+  sheetOptionText: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '400',
+    color: '#0F2E28',
+  },
+  sheetOptionTextActive: {
+    fontWeight: '500',
+    color: '#176B57',
+  },
+  activityCheckLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  checkboxSquare: {
+    width: 20,
+    height: 20,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkboxSquareSelected: {
+    backgroundColor: '#176B57',
+    borderColor: '#176B57',
+  },
+  calendarCenterWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

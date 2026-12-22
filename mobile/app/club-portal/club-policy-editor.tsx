@@ -20,13 +20,12 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Send, ShieldAlert } from 'lucide-react-native';
+import { ArrowLeft, Send, ShieldAlert } from 'lucide-react-native';
 
 import {
   AppText,
   PortalSectionHeader,
   Screen,
-  SECTION_HEADER_CONTENT_GAP,
 } from '@/components';
 import { ClubPolicyForm } from '@/components/club-policies/ClubPolicyForm';
 import { ClubPolicyConfirmModal } from '@/components/club-policies/ClubPolicyReaderAndHistoryModal';
@@ -244,14 +243,23 @@ export default function ClubPolicyEditorScreen() {
 
   return (
     <Screen safeArea edges={['left', 'right']} style={styles.screenRoot}>
-      {/* Standardized Title-Only Section Header matching Tournament & League pages */}
-      <PortalSectionHeader
-        title={isEditing ? 'Edit Club Policy' : 'Create Club Policy'}
-        showBack
-        showMenu={false}
-        onBack={navigateBack}
-        fallbackRoute="/club-portal/club-policies"
-      />
+      {/* Clean Mobile Header */}
+      <View style={[styles.headerContainer, { paddingTop: insets.top + 8 }]}>
+        <View style={styles.headerInner}>
+          <TouchableOpacity
+            style={styles.headerBackBtn}
+            onPress={navigateBack}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Go back"
+            accessibilityRole="button"
+          >
+            <ArrowLeft size={21} color="#0F2E28" strokeWidth={2} />
+          </TouchableOpacity>
+          <AppText style={styles.headerTitle} numberOfLines={1}>
+            {isEditing ? 'Edit Club Policy' : 'Create Club Policy'}
+          </AppText>
+        </View>
+      </View>
 
       {/* Scrollable Editor Workspace */}
       <KeyboardAvoidingView
@@ -268,7 +276,10 @@ export default function ClubPolicyEditorScreen() {
           <ScrollView
             ref={scrollRef}
             style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[
+              styles.scrollContent,
+              isCompactWidth && styles.scrollContentNarrow,
+            ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
@@ -293,10 +304,11 @@ export default function ClubPolicyEditorScreen() {
           </ScrollView>
         )}
 
-        {/* Sticky Bottom Footer */}
+        {/* Fixed Bottom Action Bar */}
         <View
           style={[
             styles.stickyFooter,
+            isCompactWidth && styles.stickyFooterNarrow,
             { paddingBottom: Math.max(insets.bottom, 12) },
           ]}
         >
@@ -309,51 +321,58 @@ export default function ClubPolicyEditorScreen() {
               accessibilityRole="button"
               accessibilityLabel="Cancel"
             >
-              <AppText style={[styles.cancelBtnText, isCompactWidth && styles.footerBtnTextCompact]}>
+              <AppText
+                style={[styles.cancelBtnText, isCompactWidth && styles.footerBtnTextCompact]}
+                numberOfLines={1}
+              >
                 Cancel
               </AppText>
             </TouchableOpacity>
 
-            <View style={[styles.footerPrimaryGroup, isCompactWidth && styles.footerPrimaryGroupCompact]}>
-              <TouchableOpacity
-                style={[
-                  styles.draftBtn,
-                  isCompactWidth && styles.footerBtnCompact,
-                  isSubmitting && styles.btnDisabled,
-                ]}
-                onPress={handleSaveDraft}
-                disabled={isSubmitting}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Save Draft"
-              >
-                {createMutation.isPending || updateMutation.isPending ? (
-                  <ActivityIndicator size="small" color="#176B57" />
-                ) : (
-                  <AppText style={[styles.draftBtnText, isCompactWidth && styles.footerBtnTextCompact]}>
-                    Save Draft
-                  </AppText>
-                )}
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.publishBtn,
-                  isCompactWidth && styles.footerBtnCompact,
-                  isSubmitting && styles.btnDisabled,
-                ]}
-                onPress={handleRequestPublish}
-                disabled={isSubmitting}
-                activeOpacity={0.85}
-                accessibilityRole="button"
-                accessibilityLabel="Publish"
-              >
-                <Send size={isCompactWidth ? 12 : 13} color="#FFFFFF" strokeWidth={2.2} />
-                <AppText style={[styles.publishBtnText, isCompactWidth && styles.footerBtnTextCompact]}>
-                  Publish
+            <TouchableOpacity
+              style={[
+                styles.draftBtn,
+                isCompactWidth && styles.footerBtnCompact,
+                isSubmitting && styles.btnDisabled,
+              ]}
+              onPress={handleSaveDraft}
+              disabled={isSubmitting}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Save Draft"
+            >
+              {createMutation.isPending || updateMutation.isPending ? (
+                <ActivityIndicator size="small" color="#176B57" />
+              ) : (
+                <AppText
+                  style={[styles.draftBtnText, isCompactWidth && styles.footerBtnTextCompact]}
+                  numberOfLines={1}
+                >
+                  Save Draft
                 </AppText>
-              </TouchableOpacity>
-            </View>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.publishBtn,
+                isCompactWidth && styles.footerBtnCompact,
+                isSubmitting && styles.btnDisabled,
+              ]}
+              onPress={handleRequestPublish}
+              disabled={isSubmitting}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="Publish"
+            >
+              <Send size={isCompactWidth ? 13 : 14} color="#FFFFFF" strokeWidth={2} />
+              <AppText
+                style={[styles.publishBtnText, isCompactWidth && styles.footerBtnTextCompact]}
+                numberOfLines={1}
+              >
+                Publish
+              </AppText>
+            </TouchableOpacity>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -377,6 +396,35 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.background.primary,
   },
+  headerContainer: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    zIndex: 10,
+  },
+  headerInner: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    gap: 10,
+  },
+  headerBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 21.5,
+    lineHeight: 27,
+    fontWeight: '600',
+    color: '#0F2E28',
+    letterSpacing: -0.25,
+  },
   keyboardWrap: {
     flex: 1,
   },
@@ -384,9 +432,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: SECTION_HEADER_CONTENT_GAP,
-    paddingBottom: 32,
+    paddingHorizontal: 14,
+    paddingTop: 16,
+    paddingBottom: 28,
+  },
+  scrollContentNarrow: {
+    paddingHorizontal: 12,
   },
   innerContainer: {
     width: '100%',
@@ -408,7 +459,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
     paddingTop: 12,
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     ...Platform.select({
       web: {
         boxShadow: '0 -2px 8px rgba(15, 46, 40, 0.04)',
@@ -418,31 +469,26 @@ const styles = StyleSheet.create({
       },
     }),
   },
+  stickyFooterNarrow: {
+    paddingHorizontal: 12,
+  },
   footerInner: {
     width: '100%',
     maxWidth: 740,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: 10,
   },
   footerInnerCompact: {
-    gap: 6,
-  },
-  footerPrimaryGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexShrink: 0,
-  },
-  footerPrimaryGroupCompact: {
-    gap: 6,
+    gap: 7,
   },
   cancelBtn: {
-    height: 42,
-    paddingHorizontal: 15,
-    borderRadius: 11,
+    flex: 1,
+    minWidth: 0,
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     backgroundColor: '#FFFFFF',
@@ -450,47 +496,52 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '500',
     color: '#475569',
   },
   draftBtn: {
-    height: 42,
-    paddingHorizontal: 15,
-    borderRadius: 11,
-    borderWidth: 1.5,
+    flex: 1.2,
+    minWidth: 0,
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1.25,
     borderColor: '#176B57',
     backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   draftBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '500',
     color: '#176B57',
   },
   publishBtn: {
-    height: 42,
+    flex: 1.2,
+    minWidth: 0,
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 17,
-    borderRadius: 11,
+    paddingHorizontal: 12,
+    borderRadius: 12,
     backgroundColor: '#176B57',
   },
   publishBtnText: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: 14.5,
+    fontWeight: '600',
     color: '#FFFFFF',
   },
   footerBtnCompact: {
-    height: 40,
-    paddingHorizontal: 10,
-    borderRadius: 10,
+    height: 42,
+    paddingHorizontal: 8,
+    borderRadius: 11,
+    gap: 4,
   },
   footerBtnTextCompact: {
-    fontSize: 12.5,
+    fontSize: 13,
   },
   btnDisabled: {
     opacity: 0.65,
