@@ -15,6 +15,7 @@
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   ImageBackground,
@@ -58,7 +59,7 @@ import {
   TournamentRegistrationModal,
 } from '@/components/tournament-registration';
 import { useAuth, useClubDiscovery, usePlayerTournaments, useTournamentFavorites } from '@/hooks';
-import { Colors, Radius, Shadows, Spacing } from '@/theme';
+import { Colors, Radius, Shadows, Spacing, Typography } from '@/theme';
 import type { TournamentDiscoveryItem, TournamentFormat } from '@/types';
 import { getTournamentLifecycle } from '@/utils/competitionLifecycle';
 
@@ -226,7 +227,11 @@ export default function PlayerTournamentsScreen() {
       <FlatList
         data={filteredTournaments}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: Math.max(insets.bottom + 24, 36) },
+          filteredTournaments.length === 0 && styles.listContentEmpty,
+        ]}
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
@@ -597,21 +602,37 @@ export default function PlayerTournamentsScreen() {
             <LoadingState message="Discovering tournaments..." />
           ) : error ? (
             <ErrorState message={error.message} onRetry={() => void refetch()} />
-          ) : (
+          ) : searchQuery || hasExtraFilters ? (
             <EmptyState
-              title={
-                searchQuery || hasExtraFilters
-                  ? 'No Tournaments Found'
-                  : 'No tournaments available right now.'
-              }
-              description={
-                searchQuery || hasExtraFilters
-                  ? "We couldn't find any tournaments matching your search or filters."
-                  : 'Check back later for upcoming tournaments.'
-              }
-              actionLabel={searchQuery || hasExtraFilters ? 'Reset Filters' : 'Refresh'}
-              onAction={searchQuery || hasExtraFilters ? handleClearFilters : () => void refetch()}
+              title="No Tournaments Found"
+              description="We couldn't find any tournaments matching your search or filters."
+              actionLabel="Reset Filters"
+              onAction={handleClearFilters}
             />
+          ) : (
+            <View style={styles.emptyContainer}>
+              <AppText style={styles.emptyIllustration} accessibilityElementsHidden>
+                🎾
+              </AppText>
+              <AppText style={styles.emptyMessage}>
+                No tournaments available right now.
+              </AppText>
+              <TouchableOpacity
+                onPress={() => void refetch()}
+                disabled={isRefetching}
+                activeOpacity={0.75}
+                style={[styles.emptyRefreshButton, isRefetching && styles.emptyRefreshButtonBusy]}
+                accessibilityRole="button"
+                accessibilityLabel="Refresh tournaments"
+                accessibilityState={{ disabled: isRefetching, busy: isRefetching }}
+              >
+                {isRefetching ? (
+                  <ActivityIndicator size="small" color={Colors.brand.primary} />
+                ) : (
+                  <AppText style={styles.emptyRefreshText}>Refresh</AppText>
+                )}
+              </TouchableOpacity>
+            </View>
           )
         }
       />
@@ -1005,9 +1026,56 @@ const styles = StyleSheet.create({
     textDecorationLine: 'underline',
   },
 
-  /* ─── List ─── */
+  /* ─── List & Empty State ─── */
   listContent: {
     paddingBottom: 36,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 32,
+    minHeight: 220,
+  },
+  emptyIllustration: {
+    fontSize: 48,
+    lineHeight: 56,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  emptyMessage: {
+    fontSize: 15.5,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  emptyRefreshButton: {
+    minWidth: 120,
+    height: 44,
+    paddingHorizontal: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.background.secondary,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Shadows.sm,
+  },
+  emptyRefreshButtonBusy: {
+    opacity: 0.75,
+  },
+  emptyRefreshText: {
+    fontSize: Typography.size.base,
+    lineHeight: 20,
+    fontWeight: Typography.weight.medium,
+    color: Colors.brand.primary,
   },
 
   /* ─── Modal Sheet ─── */
