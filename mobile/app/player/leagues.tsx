@@ -14,6 +14,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   Pressable,
@@ -42,7 +43,7 @@ import {
   LeagueRegistrationModal,
 } from '@/components/league-registration';
 import { usePlayerLeagues } from '@/hooks';
-import { Colors, Radius, Spacing } from '@/theme';
+import { Colors, Radius, Shadows, Spacing, Typography } from '@/theme';
 import { getLeagueLifecycle } from '@/utils/competitionLifecycle';
 import type { LeagueSummary } from '@/types';
 
@@ -475,7 +476,9 @@ export default function PlayerLeaguesScreen() {
           keyExtractor={(item) => item.id}
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: Math.max(insets.bottom, 24) + 84 },
+            filteredLeagues.length === 0
+              ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+              : { paddingBottom: Math.max(insets.bottom, 24) + 84 },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -498,16 +501,38 @@ export default function PlayerLeaguesScreen() {
             />
           )}
           ListEmptyComponent={
-            <EmptyState
-              title={hasAnyFilters ? 'No Matching Leagues' : 'No Leagues Available'}
-              description={
-                hasAnyFilters
-                  ? 'No leagues match your search or filter criteria. Try adjusting your filters or search query.'
-                  : 'There are currently no published leagues across active clubs. Check back soon for new seasons!'
-              }
-              actionLabel={hasAnyFilters ? 'Clear All Filters' : undefined}
-              onAction={hasAnyFilters ? handleClearFilters : undefined}
-            />
+            hasAnyFilters ? (
+              <EmptyState
+                title="No Matching Leagues"
+                description="No leagues match your search or filter criteria. Try adjusting your filters or search query."
+                actionLabel="Clear All Filters"
+                onAction={handleClearFilters}
+              />
+            ) : (
+              <View style={styles.emptyContainer}>
+                <AppText style={styles.emptyIllustration} accessibilityElementsHidden>
+                  🎾
+                </AppText>
+                <AppText style={styles.emptyMessage}>
+                  No Leagues Available
+                </AppText>
+                <TouchableOpacity
+                  onPress={() => void refetch()}
+                  disabled={isRefetching}
+                  activeOpacity={0.75}
+                  style={[styles.emptyRefreshButton, isRefetching && styles.emptyRefreshButtonBusy]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Refresh leagues"
+                  accessibilityState={{ disabled: isRefetching, busy: isRefetching }}
+                >
+                  {isRefetching ? (
+                    <ActivityIndicator size="small" color={Colors.brand.primary} />
+                  ) : (
+                    <AppText style={styles.emptyRefreshText}>Refresh</AppText>
+                  )}
+                </TouchableOpacity>
+              </View>
+            )
           }
         />
       )}
@@ -824,6 +849,53 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 680,
     alignSelf: 'center',
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+  },
+  emptyContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 32,
+    minHeight: 220,
+  },
+  emptyIllustration: {
+    fontSize: 48,
+    lineHeight: 56,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  emptyMessage: {
+    fontSize: 15.5,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  emptyRefreshButton: {
+    minWidth: 120,
+    height: 44,
+    paddingHorizontal: 28,
+    borderRadius: 14,
+    backgroundColor: Colors.background.secondary,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...Shadows.sm,
+  },
+  emptyRefreshButtonBusy: {
+    opacity: 0.75,
+  },
+  emptyRefreshText: {
+    fontSize: Typography.size.base,
+    lineHeight: 20,
+    fontWeight: Typography.weight.medium,
+    color: Colors.brand.primary,
   },
   filterBanner: {
     flexDirection: 'row',
