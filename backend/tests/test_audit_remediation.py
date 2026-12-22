@@ -98,6 +98,88 @@ async def test_cors_blocks_untrusted_vercel_and_reflects_only_allowed_origins(
 
 
 @pytest.mark.asyncio
+async def test_cors_preflight_and_429_responses_preserve_allow_origin(
+    async_client: AsyncClient,
+    monkeypatch,
+):
+    from app.core.rate_limit import rate_limiter
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "APP_ENV", "production")
+    prod_origin = "https://pickleball-club-management.vercel.app"
+
+    # 1. Preflight OPTIONS for /auth/refresh and /auth/platform/login must return 200 with CORS + cache header
+    for path in ("/api/v1/auth/refresh", "/api/v1/auth/platform/login"):
+        opt_res = await async_client.options(
+            path,
+            headers={
+                "Origin": prod_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type,authorization",
+            },
+        )
+        assert opt_res.status_code == 200
+        assert opt_res.headers.get("access-control-allow-origin") == prod_origin
+        assert opt_res.headers.get("access-control-allow-credentials") == "true"
+        assert opt_res.headers.get("access-control-max-age") == "3600"
+
+    # 2. Trigger HTTP 429 on /auth/platform/login and verify 429 response STILL carries CORS headers
+    rate_limiter.clear()
+    got_429 = None
+    for _ in range(20):
+        res = await async_client.post(
+            "/api/v1/auth/platform/login",
+            headers={"Origin": prod_origin, "X-Forwarded-For": "198.51.100.88"},
+            json={"email": "admin@pickleball.com", "password": "WrongPassword123!"},
+        )
+        if res.status_code == 429:
+            got_429 = res
+            break
+    assert got_429 is not None
+    assert got_429.headers.get("access-control-allow-origin") == prod_origin
+    assert got_429.headers.get("access-control-allow-credentials") == "true"
+    assert got_429.headers.get("retry-after") is not None
+
+    # 3. Also trigger HTTP 429 on /auth/refresh and verify CORS headers on 429 + subsequent OPTIONS preflight
+    got_refresh_429 = None
+    for _ in range(65):
+        ref_res = await async_client.post(
+            "/api/v1/auth/refresh",
+            headers={"Origin": prod_origin, "X-Forwarded-For": "198.51.100.88"},
+            json={"refresh_token": "invalid.refresh.token"},
+        )
+        if ref_res.status_code == 429:
+            got_refresh_429 = ref_res
+            break
+    assert got_refresh_429 is not None
+    assert got_refresh_429.headers.get("access-control-allow-origin") == prod_origin
+    assert got_refresh_429.headers.get("access-control-allow-credentials") == "true"
+    assert got_refresh_429.headers.get("retry-after") is not None
+
+    # 4. Preflight OPTIONS must still pass after IP rate limit trips
+    post_limit_opt = await async_client.options(
+        "/api/v1/auth/refresh",
+        headers={
+            "Origin": prod_origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+            "X-Forwarded-For": "198.51.100.88",
+        },
+    )
+    assert post_limit_opt.status_code == 200
+    assert post_limit_opt.headers.get("access-control-allow-origin") == prod_origin
+
+    # 5. Public branding and banners endpoints include CORS headers
+    branding_res = await async_client.get("/api/v1/platform/branding", headers={"Origin": prod_origin})
+    assert branding_res.status_code == 200
+    assert branding_res.headers.get("access-control-allow-origin") == prod_origin
+    banners_res = await async_client.get("/api/v1/platform/banners", headers={"Origin": prod_origin})
+    assert banners_res.status_code == 200
+    assert banners_res.headers.get("access-control-allow-origin") == prod_origin
+    rate_limiter.clear()
+
+
+@pytest.mark.asyncio
 async def test_static_uploads_missing_file_returns_json_404(async_client: AsyncClient):
     res = await async_client.get("/uploads/nonexistent-dir/missing-file-12345.png")
     assert res.status_code == 404

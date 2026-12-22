@@ -210,7 +210,13 @@ export default function PlatformApplicationsScreen() {
           'Application Approved',
           `Club "${updated.club_name}" is now active and ${updated.applicant_name} has been granted the Club Owner role.`
         );
-        queryClient.invalidateQueries({ queryKey: ['platform'] });
+        queryClient.invalidateQueries({
+        predicate: (q) =>
+          Array.isArray(q.queryKey) &&
+          q.queryKey[0] === 'platform' &&
+          q.queryKey[1] !== 'branding' &&
+          q.queryKey[1] !== 'banners',
+      });
         notifyPlatformDataChanged();
         fetchApplications(true);
       } catch (err: any) {
@@ -264,7 +270,13 @@ export default function PlatformApplicationsScreen() {
         'Application Rejected',
         `Application for "${updated.club_name}" has been marked as rejected.`
       );
-      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      queryClient.invalidateQueries({
+        predicate: (q) =>
+          Array.isArray(q.queryKey) &&
+          q.queryKey[0] === 'platform' &&
+          q.queryKey[1] !== 'branding' &&
+          q.queryKey[1] !== 'banners',
+      });
       notifyPlatformDataChanged();
       fetchApplications(true);
     } catch (err: any) {

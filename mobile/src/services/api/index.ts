@@ -2,7 +2,17 @@
  * API services barrel export
  */
 
-export { apiClient, ApiClientError, getAccessToken, getValidAccessToken, isJwtExpired, setTokenProvider, setTokenRefreshHandler } from './client';
+export {
+  apiClient,
+  ApiClientError,
+  clearRefreshCooldown,
+  getAccessToken,
+  getValidAccessToken,
+  isJwtExpired,
+  refreshAccessTokenSingleFlight,
+  setTokenProvider,
+  setTokenRefreshHandler,
+} from './client';
 export { authApi } from './auth';
 export { clubsApi } from './clubs';
 export { competitionApi } from './competition';

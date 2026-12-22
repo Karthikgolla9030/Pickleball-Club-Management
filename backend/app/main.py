@@ -333,32 +333,29 @@ def create_app() -> FastAPI:
     _prod_vercel_origin_regex = r"^https://pickleball-club-management(-[a-zA-Z0-9-]+)?\.vercel\.app$"
     _prod_vercel_origin_pattern = re.compile(_prod_vercel_origin_regex)
 
+    def _normalized_allowed_origins(current_settings) -> list[str]:
+        origins: list[str] = []
+        seen: set[str] = set()
+        raw_list = list(current_settings.CORS_ORIGINS or [])
+        if getattr(current_settings, "FRONTEND_BASE_URL", None):
+            raw_list.append(str(current_settings.FRONTEND_BASE_URL))
+        for item in raw_list:
+            cleaned = str(item or "").strip().rstrip("/")
+            if cleaned and cleaned != "*" and cleaned not in seen:
+                seen.add(cleaned)
+                origins.append(cleaned)
+        return origins
+
     def _is_allowed_origin(origin: str) -> bool:
+        clean_origin = (origin or "").strip().rstrip("/")
+        if not clean_origin:
+            return False
         current = get_settings()
         if current.is_development:
-            return bool(re.match(r"^https?://.*", origin))
-        if origin in current.CORS_ORIGINS:
+            return bool(re.match(r"^https?://.*", clean_origin))
+        if clean_origin in _normalized_allowed_origins(current):
             return True
-        return bool(_prod_vercel_origin_pattern.match(origin))
-
-    # ─── CORS ─────────────────────────────────────────────────────────────────
-    if settings.is_development:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origin_regex=r"^https?://.*",
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
-    else:
-        app.add_middleware(
-            CORSMiddleware,
-            allow_origins=settings.CORS_ORIGINS,
-            allow_origin_regex=_prod_vercel_origin_regex,
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
-        )
+        return bool(_prod_vercel_origin_pattern.match(clean_origin))
 
     def _build_security_headers() -> dict[str, str]:
         sec_headers = {
@@ -371,12 +368,52 @@ def create_app() -> FastAPI:
             sec_headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         return sec_headers
 
-    @app.middleware("http")
-    async def security_headers_middleware(request: Request, call_next):
-        response = await call_next(request)
-        for k, v in _build_security_headers().items():
-            response.headers.setdefault(k, v)
-        return response
+    # ─── Security Headers (Pure ASGI, inner to CORSMiddleware) ────────────────
+    class _SecurityHeadersMiddleware:
+        def __init__(self, asgi_app) -> None:
+            self.app = asgi_app
+
+        async def __call__(self, scope, receive, send) -> None:
+            if scope.get("type") != "http":
+                await self.app(scope, receive, send)
+                return
+
+            sec_headers = _build_security_headers()
+
+            async def send_wrapper(message) -> None:
+                if message.get("type") == "http.response.start":
+                    raw_headers = list(message.get("headers", []))
+                    existing_names = {k.lower() for k, _ in raw_headers}
+                    for k, v in sec_headers.items():
+                        if k.lower().encode("latin-1") not in existing_names:
+                            raw_headers.append((k.encode("latin-1"), v.encode("latin-1")))
+                    message = {**message, "headers": raw_headers}
+                await send(message)
+
+            await self.app(scope, receive, send_wrapper)
+
+    app.add_middleware(_SecurityHeadersMiddleware)
+
+    # ─── CORS (Registered LAST so it wraps OUTERMOST around all HTTP routes) ─
+    if settings.is_development:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origin_regex=r"^https?://.*",
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            max_age=3600,
+        )
+    else:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=_normalized_allowed_origins(settings),
+            allow_origin_regex=_prod_vercel_origin_regex,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+            max_age=3600,
+        )
 
     # ─── Static Files for Uploads and Defaults ─────────────────────────────────
     import os
@@ -460,12 +497,28 @@ def create_app() -> FastAPI:
         if not origin or not _is_allowed_origin(origin):
             return {}
         return {
-            "Access-Control-Allow-Origin": origin,
+            "Access-Control-Allow-Origin": origin.strip().rstrip("/"),
             "Access-Control-Allow-Credentials": "true",
             "Access-Control-Allow-Methods": "*",
             "Access-Control-Allow-Headers": "*",
             "Vary": "Origin",
         }
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        """Ensure HTTP errors (including 429 rate-limits & 401/403) always include CORS & security headers."""
+        headers = {
+            **(dict(exc.headers) if exc.headers else {}),
+            **_build_security_headers(),
+            **_build_cors_headers(request),
+        }
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
+            headers=headers,
+        )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(

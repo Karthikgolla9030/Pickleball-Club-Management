@@ -18,7 +18,14 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 
 import { SECURE_STORE_KEYS, isPlatformAdminEmail } from '@/constants';
-import { authApi, isJwtExpired, setTokenProvider, setTokenRefreshHandler } from '@/services/api';
+import {
+  authApi,
+  clearRefreshCooldown,
+  isJwtExpired,
+  refreshAccessTokenSingleFlight,
+  setTokenProvider,
+  setTokenRefreshHandler,
+} from '@/services/api';
 import type { AuthPortal, AuthSession, MembershipInfo, PlayerSignupPayload } from '@/types';
 import { usePreferencesStore } from './preferencesStore';
 
@@ -158,6 +165,7 @@ export async function saveTokens(
   refreshToken: string,
   portalOverride?: AuthPortal | null
 ): Promise<void> {
+  clearRefreshCooldown();
   _memoryAccessToken = accessToken;
   _memoryRefreshToken = refreshToken;
   memoryStorage[SECURE_STORE_KEYS.ACCESS_TOKEN] = accessToken;
@@ -630,13 +638,13 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
         const isTokenExpired = !accessToken || isJwtExpired(accessToken);
 
-        // Step 2: Token refresh if access token missing or expired
+        // Step 2: Token refresh if access token missing or expired (single-flight + cooldown guarded)
         if (isTokenExpired && refreshToken) {
           try {
-            const refreshRes = await authApi.refreshToken(refreshToken);
-            const newRefreshToken = (refreshRes as any).refresh_token || refreshToken;
-            await saveTokens(refreshRes.access_token, newRefreshToken, initialPortal);
-            accessToken = refreshRes.access_token;
+            const refreshed = await refreshAccessTokenSingleFlight();
+            if (refreshed) {
+              accessToken = refreshed;
+            }
           } catch (rErr: any) {
             const status = rErr?.status ?? rErr?.response?.status;
             const msg = String(rErr?.message || '').toLowerCase();
@@ -722,12 +730,12 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
           if (isAuthError) {
             if (refreshToken) {
               try {
-                const refreshRes = await authApi.refreshToken(refreshToken);
-                const newRefreshToken = (refreshRes as any).refresh_token || refreshToken;
-                await saveTokens(refreshRes.access_token, newRefreshToken, initialPortal);
-                const retryResponse = await authApi.getMe();
-                await applyAuthoritativeSession(retryResponse);
-                return;
+                const refreshed = await refreshAccessTokenSingleFlight();
+                if (refreshed) {
+                  const retryResponse = await authApi.getMe();
+                  await applyAuthoritativeSession(retryResponse);
+                  return;
+                }
               } catch (refFail: any) {
                 if (__DEV__) {
                   console.warn('[AUTH] Session refresh failed after auth rejection on getMe:', refFail);
@@ -1000,6 +1008,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       // Best-effort backend session revocation; always clear local session even if offline
     }
     await clearTokens(portalToClear);
+    clearRefreshCooldown();
     await clearActivePortal(portalToClear);
     await clearUserCache(portalToClear);
     await usePreferencesStore.getState().setActiveUser(null);
@@ -1032,6 +1041,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       // Clear local credentials cleanly even if network fails
     }
     await clearTokens(portalToClear);
+    clearRefreshCooldown();
     await clearActivePortal(portalToClear);
     await clearUserCache(portalToClear);
     await usePreferencesStore.getState().setActiveUser(null);

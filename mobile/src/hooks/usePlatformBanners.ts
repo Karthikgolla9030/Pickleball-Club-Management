@@ -48,8 +48,9 @@ export function usePlatformBanners() {
       return data;
     },
     staleTime: 1000 * 60 * 5, // 5 minutes — live updates arrive via WebSocket invalidation
-    refetchOnMount: true,
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
 
@@ -80,8 +81,9 @@ export function usePlatformBanner(bannerType: PlatformBannerType) {
     },
     initialData: cached ?? undefined,
     staleTime: 1000 * 60 * 5,
-    refetchOnMount: true,
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
 

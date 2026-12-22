@@ -110,6 +110,14 @@ export function isJwtExpired(token: string): boolean {
 let _getAccessToken: (() => Promise<string | null>) | null = null;
 let _refreshTokenHandler: (() => Promise<string | null>) | null = null;
 let _refreshPromise: Promise<string | null> | null = null;
+let _refreshCooldownUntil = 0;
+let _refreshFailureStreak = 0;
+let _rateLimitCooldownUntil: Record<string, number> = {};
+
+export function clearRefreshCooldown(): void {
+  _refreshCooldownUntil = 0;
+  _refreshFailureStreak = 0;
+}
 
 export function setTokenProvider(provider: () => Promise<string | null>): void {
   _getAccessToken = provider;
@@ -117,6 +125,40 @@ export function setTokenProvider(provider: () => Promise<string | null>): void {
 
 export function setTokenRefreshHandler(handler: () => Promise<string | null>): void {
   _refreshTokenHandler = handler;
+}
+
+export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
+  if (!_refreshTokenHandler) return null;
+
+  if (Date.now() < _refreshCooldownUntil) {
+    return null;
+  }
+
+  if (!_refreshPromise) {
+    _refreshPromise = _refreshTokenHandler()
+      .then((newToken) => {
+        if (newToken) {
+          _refreshCooldownUntil = 0;
+          _refreshFailureStreak = 0;
+        } else {
+          const backoffMs = Math.min(30000, 8000 * Math.pow(2, Math.min(_refreshFailureStreak, 2)));
+          _refreshFailureStreak += 1;
+          _refreshCooldownUntil = Date.now() + backoffMs;
+        }
+        return newToken;
+      })
+      .catch((err) => {
+        const backoffMs = Math.min(30000, 8000 * Math.pow(2, Math.min(_refreshFailureStreak, 2)));
+        _refreshFailureStreak += 1;
+        _refreshCooldownUntil = Date.now() + backoffMs;
+        throw err;
+      })
+      .finally(() => {
+        _refreshPromise = null;
+      });
+  }
+
+  return _refreshPromise;
 }
 
 export async function getAccessToken(): Promise<string | null> {
@@ -130,12 +172,7 @@ export async function getValidAccessToken(): Promise<string | null> {
   if (isJwtExpired(token)) {
     if (_refreshTokenHandler) {
       try {
-        if (!_refreshPromise) {
-          _refreshPromise = _refreshTokenHandler().finally(() => {
-            _refreshPromise = null;
-          });
-        }
-        const refreshed = await _refreshPromise;
+        const refreshed = await refreshAccessTokenSingleFlight();
         if (refreshed && !isJwtExpired(refreshed)) {
           return refreshed;
         }
@@ -203,18 +240,25 @@ async function request<T>(
       headers['Content-Type'] = 'application/json';
     }
 
+    const isBootstrapRead =
+      method === 'GET' &&
+      (url.includes('/platform/branding') || url.includes('/platform/banners'));
+    const rateLimitBucket = isBootstrapRead ? 'platform_bootstrap' : '';
+    if (rateLimitBucket && Date.now() < (_rateLimitCooldownUntil[rateLimitBucket] || 0)) {
+      throw new ApiClientError(
+        'Temporarily backing off after rate limit. Please try again in a moment.',
+        'RATE_LIMITED',
+        429,
+      );
+    }
+
     if (requireAuth) {
       let token = _getAccessToken ? await _getAccessToken() : null;
 
-      // Proactive refresh: if token is missing or expired, attempt refresh before sending request
+      // Proactive refresh: if token is missing or expired, attempt single-flight refresh before sending request
       if ((!token || isJwtExpired(token)) && _refreshTokenHandler && !isRetry) {
         try {
-          if (!_refreshPromise) {
-            _refreshPromise = _refreshTokenHandler().finally(() => {
-              _refreshPromise = null;
-            });
-          }
-          const refreshed = await _refreshPromise;
+          const refreshed = await refreshAccessTokenSingleFlight();
           if (refreshed) {
             token = refreshed;
           }
@@ -244,16 +288,17 @@ async function request<T>(
     });
     if (__DEV__) console.log(`[API RESPONSE] ${response.status} ${fullUrl}`);
 
-    // If 401 Unauthorized and auth was required, attempt token refresh once
-    if (response.status === 401 && requireAuth && !isRetry && _refreshTokenHandler) {
+    // If 401 Unauthorized and auth was required, attempt token refresh once (skipped on refresh endpoint itself)
+    if (
+      response.status === 401 &&
+      requireAuth &&
+      !isRetry &&
+      _refreshTokenHandler &&
+      !url.includes('/auth/refresh')
+    ) {
       if (__DEV__) console.log(`[AUTH] 401 received for ${fullUrl}. Attempting token refresh...`);
       try {
-        if (!_refreshPromise) {
-          _refreshPromise = _refreshTokenHandler().finally(() => {
-            _refreshPromise = null;
-          });
-        }
-        const newToken = await _refreshPromise;
+        const newToken = await refreshAccessTokenSingleFlight();
         if (newToken) {
           if (__DEV__) console.log(`[AUTH] Token refreshed successfully. Retrying ${url}...`);
           const retryOptions: RequestInit = {
@@ -277,14 +322,17 @@ async function request<T>(
       return await request<T>(url, options, requireAuth, true);
     }
 
-    // Rate-limiting backoff retry for HTTP 429 Too Many Requests
-    if (response.status === 429 && !isRetry) {
+    // Respect HTTP 429 Too Many Requests instead of immediately re-flooding the endpoint
+    if (response.status === 429) {
       const retryAfter = response.headers.get('retry-after');
-      const waitSec = retryAfter ? parseFloat(retryAfter) : 2.5;
-      const waitMs = Math.min(Math.max((isNaN(waitSec) ? 2.5 : waitSec) * 1000, 1500), 5000);
-      if (__DEV__) console.log(`[API RATE LIMIT 429] Rate-limiting detected on ${url}. Retrying in ${waitMs}ms...`);
-      await new Promise((resolve) => setTimeout(resolve, waitMs));
-      return await request<T>(url, options, requireAuth, true);
+      const waitSec = retryAfter ? parseFloat(retryAfter) : 15;
+      const cooldownMs = Math.min(Math.max((isNaN(waitSec) ? 15 : waitSec) * 1000, 5000), 60000);
+      if (rateLimitBucket) {
+        _rateLimitCooldownUntil[rateLimitBucket] = Date.now() + cooldownMs;
+      }
+      if (url.includes('/auth/refresh')) {
+        _refreshCooldownUntil = Math.max(_refreshCooldownUntil, Date.now() + cooldownMs);
+      }
     }
 
     if (!response.ok) {
@@ -356,7 +404,19 @@ async function request<T>(
       method === 'GET' &&
       (url.includes('/platform/branding') || url.includes('/platform/banners'));
 
-    if (isNetworkFetchError && !isRetry && !timedOut && !isBackgroundBootstrapGet) {
+    if (isNetworkFetchError && isBackgroundBootstrapGet) {
+      _rateLimitCooldownUntil['platform_bootstrap'] = Date.now() + 15000;
+    }
+
+    // Never auto-retry non-idempotent mutations (e.g. POST /auth/refresh, /auth/*/login)
+    // on transient/CORS network failures; only retry idempotent GET reads once.
+    if (
+      isNetworkFetchError &&
+      method === 'GET' &&
+      !isRetry &&
+      !timedOut &&
+      !isBackgroundBootstrapGet
+    ) {
       if (__DEV__) console.log(`[API NETWORK RETRY] Transient network connection reset on ${method} ${url}. Retrying in 2.5s...`);
       await new Promise((resolve) => setTimeout(resolve, 2500));
       return await request<T>(url, options, requireAuth, true);

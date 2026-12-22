@@ -281,10 +281,7 @@ export default function PlatformSettingsScreen() {
         maintenance_mode: updated.runtime_settings.maintenance_mode,
       });
 
-      // 3. Invalidate related queries so everything refreshes with latest server state
-      queryClient.invalidateQueries({ queryKey: PLATFORM_BRANDING_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.PLATFORM_BANNERS });
-      queryClient.invalidateQueries({ queryKey: ['platform-banner'] });
+      // 3. Invalidate settings-scoped queries without triggering redundant branding/banner bursts
       queryClient.invalidateQueries({ queryKey: ['platform-settings'] });
       notifyPlatformDataChanged();
     } catch (err: any) {

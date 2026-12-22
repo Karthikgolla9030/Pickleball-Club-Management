@@ -66,8 +66,14 @@ export function useActiveClub() {
   const switchClub = useCallback(
     (membership: MembershipInfo) => {
       setActiveMembership(membership);
-      // Invalidate all queries so fresh data is loaded for the new active club without leaking previous club data
-      queryClient.invalidateQueries();
+      // Invalidate club/operational queries so fresh data is loaded without refetching global branding/banners
+      queryClient.invalidateQueries({
+        predicate: (q) => {
+          const k0 = Array.isArray(q.queryKey) ? q.queryKey[0] : null;
+          const k1 = Array.isArray(q.queryKey) ? q.queryKey[1] : null;
+          return !(k0 === 'platform' && (k1 === 'branding' || k1 === 'banners'));
+        },
+      });
     },
     [setActiveMembership, queryClient],
   );

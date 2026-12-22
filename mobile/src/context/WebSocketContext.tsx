@@ -35,6 +35,9 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
   const clientRef = useRef<WebSocketClient | null>(null);
   const connectedSessionKeyRef = useRef<string | null>(null);
+  const hasConnectedOnceRef = useRef(false);
+  const lastReconnectSyncAtRef = useRef(0);
+  const lastResumeSyncAtRef = useRef(0);
   const activePortal = useAuthStore((s) => s.activePortal);
 
   // Initialize client once with proactive token validation + short-lived single-use WS ticket exchange
@@ -69,6 +72,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isAuthenticated || !userId) {
       connectedSessionKeyRef.current = null;
+      hasConnectedOnceRef.current = false;
       wsClient.disconnect();
       setIsConnected(false);
       return;
@@ -77,6 +81,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     const sessionKey = `${userId}:${activePortal ?? 'default'}`;
     if (connectedSessionKeyRef.current && connectedSessionKeyRef.current !== sessionKey) {
       if (__DEV__) console.log('[WebSocketContext] Session identity changed, reconnecting WebSocket cleanly...');
+      hasConnectedOnceRef.current = false;
       wsClient.forceReconnect();
     } else {
       if (__DEV__) console.log('[WebSocketContext] User authenticated, connecting WebSocket...');
@@ -564,56 +569,52 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     // Check connection state
     const unsubscribeConnect = wsClient.onConnect(() => {
       setIsConnected(true);
-      // Reconnected: invalidate all active queries to resynchronize any missed updates
-      // (bookings, events, lessons, memberships, tournaments, leagues, notifications)
-      queryClient.invalidateQueries({ queryKey: ['bookings'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'activity'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'my-bookings'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'payments'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
-      queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
-      queryClient.invalidateQueries({ queryKey: ['tournaments'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
-      queryClient.invalidateQueries({ queryKey: ['events'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
-      queryClient.invalidateQueries({ queryKey: ['lessons'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
-      queryClient.invalidateQueries({ queryKey: ['leagues'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
-      queryClient.invalidateQueries({ queryKey: ['player-membership-requests'] });
-      queryClient.invalidateQueries({ queryKey: ['my-membership'] });
-      queryClient.invalidateQueries({ queryKey: ['memberships'] });
-      queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
-      queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
-      queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'banners'] });
-      queryClient.invalidateQueries({ queryKey: ['public-club-policies'] });
-      queryClient.invalidateQueries({ queryKey: ['my-club-policy-acceptances'] });
-      queryClient.invalidateQueries({ queryKey: ['legal'] });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'applications'] });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'clubs'] });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'users'] });
-      queryClient.invalidateQueries({ queryKey: ['support-tickets'] });
-      queryClient.invalidateQueries({ queryKey: ['platform', 'support-tickets'] });
+      // Skip massive query invalidation on the initial cold-boot WS connection;
+      // queries were just fetched on mount. Only resynchronize after a real reconnect.
+      if (!hasConnectedOnceRef.current) {
+        hasConnectedOnceRef.current = true;
+        return;
+      }
+      const now = Date.now();
+      if (now - lastReconnectSyncAtRef.current < 15000) {
+        return;
+      }
+      lastReconnectSyncAtRef.current = now;
+      // Reconnected: invalidate active operational queries (excluding static branding/banners)
+      const reconnectKeys: Array<readonly unknown[]> = [
+        ['bookings'],
+        ['player', 'activity'],
+        ['player', 'upcoming-activities'],
+        ['player', 'my-bookings'],
+        ['player', 'payments'],
+        ['notifications'],
+        ['tournaments'],
+        ['player', 'tournaments'],
+        ['events'],
+        ['player', 'events'],
+        ['lessons'],
+        ['player', 'lessons'],
+        ['leagues'],
+        ['player', 'leagues'],
+        ['player', 'membership'],
+        ['player', 'memberships'],
+        ['player-membership-requests'],
+        ['my-membership'],
+        ['memberships'],
+        ['player', 'clubs'],
+        ['platform', 'overview'],
+        ['platform', 'applications'],
+        ['platform', 'clubs'],
+        ['platform', 'users'],
+        ['support-tickets'],
+        ['platform', 'support-tickets'],
+      ];
+      reconnectKeys.forEach((queryKey) => {
+        queryClient.invalidateQueries({ queryKey, refetchType: 'active' });
+      });
       const activeClubId = activeMembership?.club_id;
       if (activeClubId) {
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'player-memberships'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'subscriptions'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'members'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'payments'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'tournaments'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'leagues'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'events'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'lessons'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'availability'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'staff-bookings'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'competition-schedule'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'dashboard'] });
-        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId, 'analytics'] });
+        queryClient.invalidateQueries({ queryKey: ['clubs', activeClubId], refetchType: 'active' });
       }
     });
 
@@ -625,13 +626,36 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
   // Handle AppState (native) and Web Page Lifecycle (bfcache pagehide/pageshow, freeze/resume, visibilitychange)
   useEffect(() => {
+    const syncOperationalQueriesOnResume = () => {
+      if (!isAuthenticated || !userId) return;
+      wsClient.resume();
+      // If WebSocket is already connected, live push handles freshness; still enforce a 30s cooldown
+      // and never trigger blanket queryClient.invalidateQueries() (which refetches static branding/banners).
+      const now = Date.now();
+      if (wsClient.getConnected() || now - lastResumeSyncAtRef.current < 30000) {
+        return;
+      }
+      lastResumeSyncAtRef.current = now;
+      queryClient.invalidateQueries({
+        refetchType: 'active',
+        predicate: (query) => {
+          const key0 = Array.isArray(query.queryKey) ? query.queryKey[0] : null;
+          const key1 = Array.isArray(query.queryKey) ? query.queryKey[1] : null;
+          if (key0 === 'platform' && (key1 === 'branding' || key1 === 'banners')) {
+            return false;
+          }
+          if (key0 === 'platform-banner') {
+            return false;
+          }
+          return true;
+        },
+      });
+    };
+
     // 1. Native & General AppState listener
     const appStateSubscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
       if (nextAppState === 'active') {
-        if (isAuthenticated && userId) {
-          wsClient.resume();
-          queryClient.invalidateQueries();
-        }
+        syncOperationalQueriesOnResume();
       } else if (nextAppState === 'background') {
         wsClient.pause();
       }
@@ -642,17 +666,12 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const handlePageHide = (_event: any) => {
-        // When navigating away or entering Back-Forward Cache (bfcache),
-        // cleanly pause the WebSocket to prevent browser "Page entered Back-Forward Cache" failure.
         wsClient.pause();
       };
 
       const handlePageShow = (event: any) => {
-        // If restored from Back-Forward Cache (event.persisted is true) or fresh navigation
-        if (event?.persisted && isAuthenticated && userId) {
-          if (__DEV__) console.log('[WebSocketContext] Restored from Back-Forward Cache. Resuming WebSocket and resynchronizing queries...');
-          wsClient.resume();
-          queryClient.invalidateQueries();
+        if (event?.persisted) {
+          syncOperationalQueriesOnResume();
         }
       };
 
@@ -661,31 +680,12 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       };
 
       const handleResume = () => {
-        if (isAuthenticated && userId) {
-          wsClient.resume();
-          queryClient.invalidateQueries();
-        }
+        syncOperationalQueriesOnResume();
       };
 
       const handleVisibilityChange = () => {
-        if (typeof document !== 'undefined' && document.visibilityState === 'visible' && isAuthenticated && userId) {
-          wsClient.resume();
-          queryClient.invalidateQueries({ queryKey: ['player', 'membership'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'memberships'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'clubs'] });
-          queryClient.invalidateQueries({ queryKey: ['promotional-ads', 'universal'] });
-          queryClient.invalidateQueries({ queryKey: ['club-carousel-slides'] });
-          queryClient.invalidateQueries({ queryKey: ['platform', 'banners'] });
-          queryClient.invalidateQueries({ queryKey: ['club-promo-ad-destinations'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'upcoming-activities'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'tournaments'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'leagues'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'events'] });
-          queryClient.invalidateQueries({ queryKey: ['player', 'lessons'] });
-          queryClient.invalidateQueries({ queryKey: ['tournaments'] });
-          queryClient.invalidateQueries({ queryKey: ['leagues'] });
-          queryClient.invalidateQueries({ queryKey: ['bookings'] });
-          queryClient.invalidateQueries({ queryKey: ['notifications', 'unread-count'] });
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          syncOperationalQueriesOnResume();
         }
       };
 

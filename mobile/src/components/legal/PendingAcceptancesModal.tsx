@@ -157,7 +157,13 @@ export function PendingAcceptancesModal() {
       }
       setAcceptedKeys({});
       await queryClient.invalidateQueries({ queryKey: ['legal'] });
-      await queryClient.invalidateQueries();
+      await queryClient.invalidateQueries({
+        predicate: (q) => {
+          const k0 = Array.isArray(q.queryKey) ? q.queryKey[0] : null;
+          const k1 = Array.isArray(q.queryKey) ? q.queryKey[1] : null;
+          return !(k0 === 'platform' && (k1 === 'branding' || k1 === 'banners'));
+        },
+      });
     } catch (err: any) {
       setSubmitError(
         err?.response?.data?.detail?.message ||

@@ -34,7 +34,9 @@ export function usePlatformBranding() {
     },
     initialData: cached ?? undefined,
     staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnMount: false,
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
 

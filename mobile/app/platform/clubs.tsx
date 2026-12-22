@@ -188,7 +188,13 @@ export default function PlatformClubsScreen() {
       );
       setStatusTarget(null);
       setStatusReason('');
-      queryClient.invalidateQueries({ queryKey: ['platform'] });
+      queryClient.invalidateQueries({
+        predicate: (q) =>
+          Array.isArray(q.queryKey) &&
+          q.queryKey[0] === 'platform' &&
+          q.queryKey[1] !== 'branding' &&
+          q.queryKey[1] !== 'banners',
+      });
       notifyPlatformDataChanged();
       fetchClubs(true);
     } catch (err: any) {
