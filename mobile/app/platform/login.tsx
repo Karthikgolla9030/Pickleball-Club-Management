@@ -1,54 +1,71 @@
 /**
- * Aught2 Pickleball — Dedicated Platform Owner Login Screen
+ * Pickleball — Dedicated Platform Owner Login Screen
  *
- * Distinct administrative entry point:
+ * Clean, minimal, mobile-first administrative entry point:
  * - Strictly for authorized platform owners
  * - Authenticates via POST /api/v1/auth/platform/login
  * - Rejects any non-platform owner account with HTTP 403
- * - No public quick-fill demo buttons
- * - No role dropdown
+ * - Preserves all validation, redirect handling, session isolation, and error states
  */
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
+  TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Href, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Lock, Mail, ShieldAlert, ShieldCheck } from 'lucide-react-native';
 
-import { AppText, Button, Card, Input, PlatformButton, Screen } from '@/components';
+import { AppText, Input, PlatformButton, Screen } from '@/components';
 import { useAuth } from '@/hooks';
 import { isRedirectAllowedForRole } from '@/utils';
-import { Colors, Radius, Spacing } from '@/theme';
+import { Radius } from '@/theme';
 
 export default function PlatformLoginScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ redirect?: string }>();
   const insets = useSafeAreaInsets();
-  const { loginPlatform, isLoading, isAuthenticated, isPlatformAdmin, error, clearError } = useAuth();
+  const { width } = useWindowDimensions();
+  const isCompactMobile = width < 380;
+
+  const {
+    loginPlatform,
+    isLoading,
+    isAuthenticated,
+    isPlatformAdmin,
+    error,
+    clearError,
+  } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const passwordInputRef = useRef<TextInput | null>(null);
 
   React.useEffect(() => {
     if (isAuthenticated && isPlatformAdmin && !isLoading) {
-      const redirectParam = Array.isArray(params.redirect) ? params.redirect[0] : params.redirect;
+      const redirectParam = Array.isArray(params.redirect)
+        ? params.redirect[0]
+        : params.redirect;
       if (
         redirectParam &&
-        isRedirectAllowedForRole(redirectParam, { isPlatformAdmin: true, hasClubStaff: false })
+        isRedirectAllowedForRole(redirectParam, {
+          isPlatformAdmin: true,
+          hasClubStaff: false,
+        })
       ) {
-        router.replace(redirectParam as any);
+        router.replace(redirectParam as Href);
       } else {
-        router.replace('/platform' as any);
+        router.replace('/platform' as Href);
       }
     }
   }, [isAuthenticated, isPlatformAdmin, isLoading, params.redirect, router]);
@@ -75,21 +92,38 @@ export default function PlatformLoginScreen() {
   };
 
   const handleLogin = async () => {
+    if (isLoading) return;
     if (!validate()) return;
     try {
       await loginPlatform(email.trim(), password);
-      const redirectParam = Array.isArray(params.redirect) ? params.redirect[0] : params.redirect;
+      const redirectParam = Array.isArray(params.redirect)
+        ? params.redirect[0]
+        : params.redirect;
       if (
         redirectParam &&
-        isRedirectAllowedForRole(redirectParam, { isPlatformAdmin: true, hasClubStaff: false })
+        isRedirectAllowedForRole(redirectParam, {
+          isPlatformAdmin: true,
+          hasClubStaff: false,
+        })
       ) {
-        router.replace(redirectParam as any);
+        router.replace(redirectParam as Href);
       } else {
-        router.replace('/platform' as any);
+        router.replace('/platform' as Href);
       }
     } catch {
-      // error is handled by store and displayed below
+      // error is handled by store and displayed inline
     }
+  };
+
+  const handleBackToMainSignIn = () => {
+    if (
+      Platform.OS === 'web' &&
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+    router.replace('/(auth)/login');
   };
 
   return (
@@ -102,87 +136,102 @@ export default function PlatformLoginScreen() {
           contentContainerStyle={[
             styles.scrollContent,
             {
-              paddingTop: insets.top + 24,
-              paddingBottom: Math.max(insets.bottom, 24) + 20,
+              paddingTop: Math.max(insets.top, 20) + 12,
+              paddingBottom: Math.max(insets.bottom, 20) + 16,
+              paddingHorizontal: isCompactMobile ? 16 : 22,
             },
           ]}
           keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          {/* Header & Brand */}
-          <View style={styles.header}>
+          {/* Brand Section */}
+          <View style={styles.brandSection}>
             <Image
               source={require('../../assets/pickleball_logo_transparent.png')}
               style={styles.logo}
               resizeMode="contain"
+              accessibilityLabel="Pickleball"
             />
-            <View style={styles.badgeRow}>
-              <View style={styles.adminBadge}>
-                <ShieldCheck size={14} color="#18794E" />
-                <AppText style={styles.adminBadgeText}>PLATFORM PORTAL</AppText>
-              </View>
+
+            <View style={styles.portalBadge}>
+              <ShieldCheck size={14} color="#15803D" strokeWidth={2.2} />
+              <AppText style={styles.portalBadgeText}>PLATFORM PORTAL</AppText>
             </View>
-            <AppText variant="heading2" color="primary" center style={styles.title}>
+
+            <AppText style={[styles.pageTitle, isCompactMobile && styles.pageTitleCompact]}>
               Platform Administration
-            </AppText>
-            <AppText variant="bodySmall" color="secondary" center style={styles.subtitle}>
-              Dedicated access for authorized Pickleball platform administrators.
             </AppText>
           </View>
 
           {/* Login Card */}
-          <Card style={styles.card}>
-            <AppText variant="heading3" style={styles.cardTitle}>
-              Administrative Sign In
-            </AppText>
-            <AppText variant="caption" color="secondary" style={styles.cardSubtitle}>
-              Sign in with your configured platform owner credentials to review club registrations and manage facilities.
-            </AppText>
+          <View style={[styles.card, isCompactMobile && styles.cardCompact]}>
+            <AppText style={styles.cardHeading}>Sign In</AppText>
 
             <View style={styles.form}>
-              <Input
-                label="Admin Email"
-                value={email}
-                onChangeText={(val) => {
-                  setEmail(val);
-                  if (emailError) setEmailError('');
-                  clearError();
-                }}
-                placeholder="admin@pickleball.com"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoComplete="email"
-                error={emailError}
-              />
+              {/* Admin Email */}
+              <View style={styles.fieldGroup}>
+                <View style={styles.fieldLabelRow}>
+                  <Mail size={15} color="#1E3A34" strokeWidth={2} />
+                  <AppText style={styles.fieldLabel}>Admin Email</AppText>
+                </View>
+                <Input
+                  testID="platform-login-email"
+                  value={email}
+                  onChangeText={(val) => {
+                    setEmail(val);
+                    if (emailError) setEmailError('');
+                    if (error) clearError();
+                  }}
+                  placeholder="admin@pickleball.com"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  returnKeyType="next"
+                  onSubmitEditing={() => passwordInputRef.current?.focus()}
+                  error={emailError}
+                />
+              </View>
 
-              <Input
-                testID="platform-login-password"
-                label="Password"
-                value={password}
-                onChangeText={(val) => {
-                  setPassword(val);
-                  if (passwordError) setPasswordError('');
-                  clearError();
-                }}
-                placeholder="••••••••••••"
-                secureTextEntry
-                showPasswordToggle
-                autoComplete="password"
-                textContentType="password"
-                error={passwordError}
-              />
+              {/* Password */}
+              <View style={styles.fieldGroup}>
+                <View style={styles.fieldLabelRow}>
+                  <Lock size={15} color="#1E3A34" strokeWidth={2} />
+                  <AppText style={styles.fieldLabel}>Password</AppText>
+                </View>
+                <Input
+                  ref={passwordInputRef}
+                  testID="platform-login-password"
+                  value={password}
+                  onChangeText={(val) => {
+                    setPassword(val);
+                    if (passwordError) setPasswordError('');
+                    if (error) clearError();
+                  }}
+                  placeholder="••••••••••••"
+                  secureTextEntry
+                  showPasswordToggle
+                  autoComplete="password"
+                  textContentType="password"
+                  returnKeyType="go"
+                  onSubmitEditing={handleLogin}
+                  error={passwordError}
+                />
+              </View>
 
-              {error && (
+              {error ? (
                 <View style={styles.errorBox}>
                   <ShieldAlert size={16} color="#DC2626" style={styles.errorIcon} />
                   <AppText variant="bodySmall" color="error" style={styles.errorText}>
                     {error}
                   </AppText>
                 </View>
-              )}
+              ) : null}
 
               <PlatformButton
-                size="md"
-                label={isLoading ? 'Verifying Authorization...' : 'Sign In as Platform Owner'}
+                testID="platform-login-submit"
+                size="lg"
+                label="Sign In as Platform Owner"
                 onPress={handleLogin}
                 loading={isLoading}
                 disabled={isLoading}
@@ -190,28 +239,21 @@ export default function PlatformLoginScreen() {
                 style={styles.submitBtn}
               />
             </View>
-          </Card>
+          </View>
 
-          {/* Return Navigation */}
+          {/* Back Navigation */}
           <TouchableOpacity
-            onPress={() => {
-              if (Platform.OS === 'web' && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
-                document.activeElement.blur();
-              }
-              router.replace('/(auth)/login');
-            }}
+            onPress={handleBackToMainSignIn}
             style={styles.returnLink}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Club Management & Player Sign In"
           >
-            <ArrowLeft size={16} color="#18794E" />
-            <AppText variant="bodySmall" style={styles.returnText}>
-              Back to Club Management & Player Sign In
+            <ArrowLeft size={16} color="#15803D" strokeWidth={2.1} />
+            <AppText style={styles.returnText}>
+              Back to Club Management &amp; Player Sign In
             </AppText>
           </TouchableOpacity>
-
-          <AppText variant="caption" color="tertiary" center style={styles.footerNote}>
-            Access to this portal is restricted to authorized identities in PLATFORM_OWNER_EMAILS.
-          </AppText>
         </ScrollView>
       </KeyboardAvoidingView>
     </Screen>
@@ -227,68 +269,94 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: Spacing.lg,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: '100%',
   },
-  header: {
+  brandSection: {
     alignItems: 'center',
-    marginBottom: Spacing.lg,
     width: '100%',
-    maxWidth: 420,
+    maxWidth: 410,
+    marginBottom: 22,
   },
   logo: {
-    width: 170,
-    height: 52,
-    marginBottom: 12,
+    width: 150,
+    height: 48,
+    marginBottom: 14,
   },
-  badgeRow: {
-    flexDirection: 'row',
-    marginBottom: 8,
-  },
-  adminBadge: {
+  portalBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 13,
+    paddingVertical: 5.5,
     borderRadius: Radius.full,
-    backgroundColor: '#EAF6F0',
+    backgroundColor: '#EAF6EF',
     borderWidth: 1,
-    borderColor: '#C3E5D4',
+    borderColor: '#CBEAD6',
+    marginBottom: 14,
   },
-  adminBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#18794E',
-    letterSpacing: 0.6,
+  portalBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#15803D',
+    letterSpacing: 0.5,
   },
-  title: {
-    marginBottom: 4,
+  pageTitle: {
+    fontSize: 24,
+    fontWeight: '600',
+    color: '#0E3B2E',
+    textAlign: 'center',
+    letterSpacing: -0.2,
   },
-  subtitle: {
-    maxWidth: 340,
-    lineHeight: 18,
+  pageTitleCompact: {
+    fontSize: 22,
   },
   card: {
     width: '100%',
-    maxWidth: 420,
-    padding: Spacing.lg,
-    borderRadius: Radius.xl,
+    maxWidth: 410,
     backgroundColor: '#FFFFFF',
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#E5ECE8',
+    paddingHorizontal: 24,
+    paddingVertical: 24,
+    ...Platform.select({
+      web: { boxShadow: '0 8px 24px rgba(15, 46, 40, 0.05)' },
+      default: {
+        shadowColor: '#0F2E28',
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.05,
+        shadowRadius: 12,
+        elevation: 2,
+      },
+    }),
   },
-  cardTitle: {
-    marginBottom: 4,
+  cardCompact: {
+    paddingHorizontal: 18,
+    paddingVertical: 20,
   },
-  cardSubtitle: {
-    marginBottom: Spacing.md,
-    lineHeight: 18,
+  cardHeading: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#0E3B2E',
+    marginBottom: 18,
   },
   form: {
-    gap: Spacing.md,
+    gap: 16,
+  },
+  fieldGroup: {
+    gap: 7,
+  },
+  fieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  fieldLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#0F2E28',
   },
   errorBox: {
     flexDirection: 'row',
@@ -297,32 +365,33 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FECACA',
     borderRadius: Radius.md,
-    padding: Spacing.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
   errorIcon: {
-    marginRight: Spacing.xs,
+    marginRight: 8,
   },
   errorText: {
     flex: 1,
     lineHeight: 18,
   },
   submitBtn: {
-    marginTop: Spacing.xs,
+    marginTop: 4,
+    borderRadius: 12,
+    height: 48,
   },
   returnLink: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    marginTop: Spacing.lg,
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 22,
     paddingVertical: 8,
+    paddingHorizontal: 12,
   },
   returnText: {
-    color: '#18794E',
-    fontWeight: '600',
-  },
-  footerNote: {
-    marginTop: Spacing.md,
-    fontSize: 11,
-    color: '#8FA39E',
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#15803D',
   },
 });
