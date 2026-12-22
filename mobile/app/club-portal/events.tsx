@@ -37,13 +37,12 @@ import {
   FileText,
   MoreVertical,
   SlidersHorizontal,
-  Users,
 } from 'lucide-react-native';
 
 import {
   AppText,
+  ClubEmptyState,
   CreateEventModal,
-  EmptyState,
   EventRosterModal,
   LoadingState,
   MetricGrid,
@@ -335,7 +334,7 @@ export default function ClubEventsScreen() {
   if (!canManageEvents) {
     return (
       <Screen style={styles.container}>
-        <EmptyState
+        <ClubEmptyState
           title="Access Restricted"
           description="Only club owners and managers have permission to manage club events."
         />
@@ -489,31 +488,6 @@ export default function ClubEventsScreen() {
     </>
   );
 
-  // Bottom CTA card rendered in FlatList footer
-  const renderListFooter = () => (
-    <View style={styles.ctaCard}>
-      <View style={styles.ctaIconContainer}>
-        <Users size={20} color="#176B57" />
-      </View>
-      <View style={styles.ctaTextContainer}>
-        <AppText style={styles.ctaTitle}>Host an Event</AppText>
-        <AppText style={styles.ctaSubtitle}>
-          Create social nights, clinics, tournaments and more to keep your community active.
-        </AppText>
-      </View>
-      <TouchableOpacity
-        style={styles.ctaButton}
-        onPress={() => {
-          setEditingEvent(null);
-          setShowCreateModal(true);
-        }}
-        activeOpacity={0.8}
-      >
-        <AppText style={styles.ctaButtonText}>+ Create Event</AppText>
-      </TouchableOpacity>
-    </View>
-  );
-
   return (
     <Screen style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
@@ -543,11 +517,13 @@ export default function ClubEventsScreen() {
           data={filteredEvents}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={renderListHeader()}
-          ListFooterComponent={renderListFooter()}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            filteredEvents.length === 0 && styles.listContentEmpty,
+          ]}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
           ListEmptyComponent={
-            <EmptyState
+            <ClubEmptyState
               title="No Events Found"
               description="Create a new event or adjust your filter selection."
             />
@@ -610,6 +586,10 @@ const styles = StyleSheet.create({
     maxWidth: 760,
     width: '100%',
     alignSelf: 'center',
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+    paddingBottom: 32,
   },
 
   // Header Button
@@ -845,56 +825,5 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '600',
     color: '#176B57',
-  },
-
-  // Bottom CTA
-  ctaCard: {
-    backgroundColor: '#EDF7F2',
-    marginHorizontal: 16,
-    marginTop: 6,
-    marginBottom: 20,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#D5EAE0',
-    padding: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  ctaIconContainer: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#D9EFE4',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    flexShrink: 0,
-  },
-  ctaTextContainer: {
-    flex: 1,
-    marginRight: 8,
-  },
-  ctaTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#102B2A',
-    marginBottom: 2,
-  },
-  ctaSubtitle: {
-    fontSize: 11,
-    color: '#4A605A',
-    lineHeight: 15,
-  },
-  ctaButton: {
-    backgroundColor: '#176B57',
-    paddingVertical: 7,
-    paddingHorizontal: 10,
-    borderRadius: 10,
-    flexShrink: 0,
-  },
-  ctaButtonText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '600',
   },
 });

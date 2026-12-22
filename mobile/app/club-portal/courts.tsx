@@ -63,8 +63,8 @@ import {
   BookingDetailsModal,
   BookingFlowModal,
   Button,
+  ClubEmptyState,
   CourtSchedule,
-  EmptyState,
   ErrorState,
   Input,
   TimePickerInput,
@@ -970,7 +970,10 @@ export default function ClubCourtsScreen() {
                 keyExtractor={(item) => item.id}
                 extraData={{ courts: allCourts, courtImageErrors }}
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={styles.listContent}
+                contentContainerStyle={[
+                  styles.listContent,
+                  displayedCourts.length === 0 && styles.listContentEmpty,
+                ]}
                 refreshControl={
                   <RefreshControl
                     refreshing={isRefetching}
@@ -1068,12 +1071,12 @@ export default function ClubCourtsScreen() {
                   </View>
                 }
                 ListEmptyComponent={
-                  <EmptyState
+                  <ClubEmptyState
                     title="No Courts Found"
                     description={
                       searchQuery.trim() || isFiltered
-                        ? 'No courts matched your search and filter criteria.'
-                        : 'No courts have been added to this club yet.'
+                        ? 'No courts match your search or filter criteria.'
+                        : 'No courts added to this club yet.'
                     }
                   />
                 }
@@ -2210,6 +2213,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 110, // Generous padding to clear fixed AppBottomNav
     gap: 12,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+    paddingBottom: 32,
   },
   managementHeader: {
     gap: 12,

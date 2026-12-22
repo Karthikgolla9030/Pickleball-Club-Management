@@ -69,7 +69,7 @@ import {
   Badge,
   Button,
   Card,
-  EmptyState,
+  ClubEmptyState,
   Input,
   DateTimePickerInput,
   InternationalPhoneInput,
@@ -972,7 +972,7 @@ export default function ClubLessonsScreen() {
     return (
       <Screen style={styles.container}>
         <PortalSectionHeader title="Lessons & Coaching" />
-        <EmptyState
+        <ClubEmptyState
           title="Access Restricted"
           description={`You do not have permission to manage lessons or coaching for ${clubName ?? 'this club'}. Only Club Owners and Managers can access this module.`}
         />
@@ -1112,14 +1112,9 @@ export default function ClubLessonsScreen() {
             isLoadingLessons ? (
               <LoadingState message="Loading lessons..." />
             ) : (
-              <EmptyState
+              <ClubEmptyState
                 title="No Lessons Scheduled"
                 description="Schedule your first coaching lesson or training clinic."
-                actionLabel="+ Schedule Lesson"
-                onAction={() => {
-                  resetLessonForm();
-                  setCreateLessonVisible(true);
-                }}
               />
             )
           }
@@ -1130,7 +1125,10 @@ export default function ClubLessonsScreen() {
               tintColor="#176B57"
             />
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            filteredLessons.length === 0 && styles.listContentEmpty,
+          ]}
           renderItem={renderLessonCard}
         />
       )}
@@ -1145,14 +1143,9 @@ export default function ClubLessonsScreen() {
             isLoadingCoaches ? (
               <LoadingState message="Loading coaches..." />
             ) : (
-              <EmptyState
+              <ClubEmptyState
                 title="No Coaches Found"
                 description="Add coaching personnel to your club."
-                actionLabel="+ Add Coach"
-                onAction={() => {
-                  resetCoachForm();
-                  setCreateCoachVisible(true);
-                }}
               />
             )
           }
@@ -1163,7 +1156,10 @@ export default function ClubLessonsScreen() {
               tintColor="#176B57"
             />
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            (coaches?.length ?? 0) === 0 && styles.listContentEmpty,
+          ]}
           renderItem={({ item }) => (
             <Card style={styles.card}>
               <View style={styles.cardHeader}>
@@ -1272,14 +1268,9 @@ export default function ClubLessonsScreen() {
             isLoadingLessonTypes ? (
               <LoadingState message="Loading lesson types..." />
             ) : (
-              <EmptyState
+              <ClubEmptyState
                 title="No Lesson Types"
-                description="Create lesson types (e.g. Beginner Clinic, 1-on-1, Advanced Dinking)."
-                actionLabel="+ Add Lesson Type"
-                onAction={() => {
-                  resetLessonTypeForm();
-                  setCreateLessonTypeVisible(true);
-                }}
+                description="Create lesson types such as beginner clinics or 1-on-1 sessions."
               />
             )
           }
@@ -1290,7 +1281,10 @@ export default function ClubLessonsScreen() {
               tintColor="#176B57"
             />
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            (lessonTypes?.length ?? 0) === 0 && styles.listContentEmpty,
+          ]}
           renderItem={({ item }) => (
             <Card style={styles.card}>
               <View style={styles.cardHeader}>
@@ -2091,6 +2085,10 @@ const styles = StyleSheet.create({
   listContent: {
     paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 100,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+    paddingBottom: 32,
   },
 
   // Coaches & Types Cards// Coaches & Types Cards

@@ -56,7 +56,7 @@ import {
 import { API_ENDPOINTS } from '@/constants';
 import {
   AppText,
-  EmptyState,
+  ClubEmptyState,
   ErrorState,
   Input,
   InternationalPhoneInput,
@@ -1469,12 +1469,14 @@ export default function ClubMembersScreen() {
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.listContentContainer,
-              { paddingBottom: insets.bottom + 100 },
+              filteredMembers.length === 0
+                ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+                : { paddingBottom: insets.bottom + 100 },
             ]}
             renderItem={renderPlayerItem}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              <EmptyState
+              <ClubEmptyState
                 title={
                   memberFilter === 'paid'
                     ? 'No Paid Members Found'
@@ -1484,8 +1486,8 @@ export default function ClubMembersScreen() {
                   playerSearchQuery.trim()
                     ? `No ${memberFilter === 'paid' ? 'paid' : 'free'} members matched your search.`
                     : memberFilter === 'paid'
-                    ? 'No players currently hold an active paid membership plan in this club.'
-                    : 'No players have joined this club through the free membership process yet.'
+                    ? 'No active paid memberships in this club yet.'
+                    : 'No free club members have joined yet.'
                 }
               />
             }
@@ -1505,14 +1507,16 @@ export default function ClubMembersScreen() {
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={[
               styles.listContentContainer,
-              { paddingBottom: insets.bottom + 100 },
+              filteredStaff.length === 0
+                ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+                : { paddingBottom: insets.bottom + 100 },
             ]}
             renderItem={renderStaffItem}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
-              <EmptyState
+              <ClubEmptyState
                 title="No Staff Found"
-                description="No staff members currently match your search criteria."
+                description="No staff members match your search criteria."
                 actionLabel={canManageRoles ? '+ Add Staff' : undefined}
                 onAction={
                   canManageRoles
@@ -2542,6 +2546,9 @@ const styles = StyleSheet.create({
   // ─── List Content ────────────────────────────────────────────────────────────
   listContentContainer: {
     paddingHorizontal: 16,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
   },
   listHeaderWrapper: {
     marginBottom: 4,

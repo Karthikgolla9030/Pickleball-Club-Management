@@ -28,8 +28,8 @@ import { Check, Clock, Zap } from 'lucide-react-native';
 
 import {
   AppText,
+  ClubEmptyState,
   CreateLeagueModal,
-  EmptyState,
   ErrorState,
   LeagueCard,
   LeagueOptionsMenuModal,
@@ -426,7 +426,13 @@ export default function ClubLeaguesScreen() {
           data={filteredLeagues}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={renderHeader()}
-          contentContainerStyle={styles.listContentContainer}
+          contentContainerStyle={[
+            styles.listContentContainer,
+            filteredLeagues.length === 0 && [
+              styles.listContentEmpty,
+              { paddingBottom: Math.max(insets.bottom + 24, 36) },
+            ],
+          ]}
           renderItem={({ item, index }) => (
             <LeagueCard
               league={item}
@@ -437,7 +443,7 @@ export default function ClubLeaguesScreen() {
             />
           )}
           ListEmptyComponent={
-            <EmptyState
+            <ClubEmptyState
               title={
                 activeTab === 'all'
                   ? 'No Leagues Created Yet'
@@ -451,11 +457,9 @@ export default function ClubLeaguesScreen() {
               }
               description={
                 activeTab === 'all'
-                  ? 'Create your first league to run multi-week regular season round-robins and championship playoffs.'
-                  : 'Check back later or switch filter tabs to view other leagues.'
+                  ? 'Create a league to run multi-week seasons and playoffs.'
+                  : 'Switch filter tabs to view other leagues.'
               }
-              actionLabel={canManage && activeTab === 'all' ? '+ Create League' : undefined}
-              onAction={canManage && activeTab === 'all' ? handleOpenCreateModal : undefined}
             />
           }
           refreshControl={
@@ -597,5 +601,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 110,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
   },
 });

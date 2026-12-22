@@ -50,8 +50,8 @@ import {
   BookingDetailsModal,
   BookingFlowModal,
   Button,
+  ClubEmptyState,
   DateCalendar,
-  EmptyState,
   ErrorState,
   FilterChips,
   ModalSheet,
@@ -675,9 +675,13 @@ export default function ClubStaffBookingsScreen() {
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.listContent,
+          processedBookings.length === 0 && styles.listContentEmpty,
           {
             paddingTop: SECTION_HEADER_CONTENT_GAP,
-            paddingBottom: insets.bottom + 85,
+            paddingBottom:
+              processedBookings.length === 0
+                ? Math.max(insets.bottom + 24, 36)
+                : insets.bottom + 85,
           },
         ]}
         refreshControl={
@@ -692,7 +696,7 @@ export default function ClubStaffBookingsScreen() {
             renderSkeleton()
           ) : (
             <View style={styles.emptyContainer}>
-              <EmptyState
+              <ClubEmptyState
                 title={
                   selectedDateIso
                     ? 'No Bookings on this Date'
@@ -702,13 +706,11 @@ export default function ClubStaffBookingsScreen() {
                 }
                 description={
                   selectedDateIso
-                    ? 'There are no court reservations scheduled for this date.'
+                    ? 'No court reservations scheduled for this date.'
                     : searchQuery
-                      ? 'No reservations match your search criteria. Try a different search.'
-                      : 'Create your first court reservation to get started.'
+                      ? 'No reservations match your search criteria.'
+                      : 'No court reservations scheduled yet.'
                 }
-                actionLabel="+ New Booking"
-                onAction={() => setShowBookingFlow(true)}
               />
             </View>
           )
@@ -866,6 +868,9 @@ const styles = StyleSheet.create({
   },
   listContent: {
     gap: 12,
+  },
+  listContentEmpty: {
+    flexGrow: 1,
   },
   headerContentWrapper: {
     gap: 12,
@@ -1371,8 +1376,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#EDF2F0',
   },
   emptyContainer: {
+    flex: 1,
     paddingHorizontal: 16,
-    paddingTop: 20,
+    justifyContent: 'center',
   },
 
   // Modal Sheet Body

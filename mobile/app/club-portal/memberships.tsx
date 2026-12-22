@@ -56,7 +56,7 @@ import {
 
 import {
   AppText,
-  EmptyState,
+  ClubEmptyState,
   ErrorState,
   LoadingState,
   PortalSectionHeader,
@@ -873,15 +873,15 @@ export default function MembershipsScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContentContainer,
-            { paddingBottom: insets.bottom + 115 },
+            plans.length === 0
+              ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+              : { paddingBottom: insets.bottom + 115 },
           ]}
           renderItem={renderPlanCard}
           ListEmptyComponent={
-            <EmptyState
+            <ClubEmptyState
               title="No Membership Plans"
-              description="Create flexible plans to provide players with structured court booking access."
-              actionLabel="+ New Plan"
-              onAction={handleOpenCreatePlan}
+              description="Create a plan to provide structured court booking access."
             />
           }
           refreshControl={
@@ -900,16 +900,18 @@ export default function MembershipsScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContentContainer,
-            { paddingBottom: insets.bottom + 115 },
+            filteredSubscriptions.length === 0
+              ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+              : { paddingBottom: insets.bottom + 115 },
           ]}
           renderItem={renderSubscriberCard}
           ListEmptyComponent={
-            <EmptyState
+            <ClubEmptyState
               title={subscriberSearch ? 'No Subscribers Found' : 'No Subscribers Yet'}
               description={
                 subscriberSearch
-                  ? `No subscriptions match "${subscriberSearch}". Try a different name, email, or plan.`
-                  : 'No players currently hold subscriptions for this club. Subscribers appear here after players purchase a membership plan.'
+                  ? `No subscriptions match "${subscriberSearch}".`
+                  : 'Subscribers appear here once players purchase a membership plan.'
               }
               actionLabel={subscriberSearch ? 'Clear Search' : undefined}
               onAction={subscriberSearch ? () => setSubscriberSearch('') : undefined}
@@ -1113,6 +1115,9 @@ const styles = StyleSheet.create({
     maxWidth: 720,
     width: '100%',
     alignSelf: 'center',
+  },
+  listContentEmpty: {
+    flexGrow: 1,
   },
 
   // Header Bar

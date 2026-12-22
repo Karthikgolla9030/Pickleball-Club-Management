@@ -42,8 +42,8 @@ import {
   Badge,
   Button,
   Card,
+  ClubEmptyState,
   CompetitionFilterSheet,
-  EmptyState,
   ErrorState,
   Input,
   LoadingState,
@@ -683,22 +683,23 @@ export default function ClubTournamentsScreen() {
           keyExtractor={(item) => item.id}
           ListHeaderComponent={renderListHeader()}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            filteredTournaments.length === 0 && styles.listContentEmpty,
+          ]}
           refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => void refetch()} />}
           ListEmptyComponent={
-            <EmptyState
+            <ClubEmptyState
               title={
                 searchQuery || statusTab !== 'all' || activeAdvancedFiltersCount > 0
                   ? 'No Tournaments Found'
-                  : 'No tournaments created yet.'
+                  : 'No Tournaments Created Yet'
               }
               description={
                 searchQuery || statusTab !== 'all' || activeAdvancedFiltersCount > 0
-                  ? 'No tournaments match your filter criteria.'
+                  ? 'No tournaments match your search or filters.'
                   : 'Create your first tournament to get started.'
               }
-              actionLabel="Create Tournament"
-              onAction={handleOpenCreateModal}
             />
           }
           renderItem={({ item, index }) => {
@@ -950,6 +951,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: SECTION_HEADER_CONTENT_GAP,
     paddingBottom: 110, // Generous padding so last card scrolls cleanly above AppBottomNav
+  },
+  listContentEmpty: {
+    flexGrow: 1,
+    paddingBottom: 32,
   },
 
   // Top Mobile Header Button
