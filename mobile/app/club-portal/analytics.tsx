@@ -11,7 +11,7 @@
  *   - Clean Green/Mint SaaS Aesthetic: cohesive cards, crisp typography, responsive 2-column mobile layout.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   DimensionValue,
@@ -46,7 +46,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  TrendingUp,
   Trophy,
   Users,
   Wallet,
@@ -166,6 +165,43 @@ function AnalyticsKpiCard({
 // COMPONENT: DAILY BOOKINGS BAR CHART (No Duplicate Ribbons, Honest Zero-State)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAY_SHORT_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function formatChartDayDate(isoDate: string): string {
+  try {
+    const parts = isoDate.slice(0, 10).split('-').map(Number);
+    if (parts.length === 3 && !parts.some(isNaN)) {
+      const monthLabel = MONTH_SHORT_NAMES[parts[1] - 1] || '';
+      return `${parts[2]} ${monthLabel}`;
+    }
+    return isoDate.length >= 10 ? isoDate.slice(5) : isoDate;
+  } catch {
+    return isoDate;
+  }
+}
+
+function buildFallbackDailyDays(count = 7): DailyBookingTrend[] {
+  const result: DailyBookingTrend[] = [];
+  const today = new Date();
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    result.push({
+      date: `${yyyy}-${mm}-${dd}`,
+      day_name: DAY_SHORT_NAMES[d.getDay()],
+      count: 0,
+      booked_minutes: 0,
+    });
+  }
+  return result;
+}
+
+const ZERO_SILHOUETTE_HEIGHTS = [18, 28, 42, 28, 60, 28, 16];
+
 interface DailyBookingsChartProps {
   dailyData: DailyBookingTrend[];
   title?: string;
@@ -174,132 +210,110 @@ interface DailyBookingsChartProps {
 
 function DailyBookingsChart({
   dailyData,
-  title = 'Daily Booking Distribution',
-  subtitle = 'Court reservation volume across all active courts',
+  title = 'Daily Bookings',
+  subtitle,
 }: DailyBookingsChartProps) {
   const chartItems = useMemo(() => {
-    return dailyData.slice(-7);
+    const sliced = dailyData.slice(-7);
+    return sliced.length > 0 ? sliced : buildFallbackDailyDays(7);
   }, [dailyData]);
 
-  const { maxCount, isAllZero, peakItem } = useMemo(() => {
+  const { maxCount, isAllZero } = useMemo(() => {
     if (!chartItems.length) {
-      return { maxCount: 0, isAllZero: true, peakItem: null };
+      return { maxCount: 0, isAllZero: true };
     }
     const counts = chartItems.map((d) => Number(d.count) || 0);
     const sum = counts.reduce((acc, curr) => acc + curr, 0);
     const max = Math.max(...counts, 0);
-    const peak = sum > 0 ? chartItems.reduce((prev, curr) => (curr.count > prev.count ? curr : prev), chartItems[0]) : null;
-    return { maxCount: max, isAllZero: sum === 0, peakItem: peak };
+    return { maxCount: max, isAllZero: sum === 0 };
   }, [chartItems]);
-
-  // Distinct Y-axis ticks without duplicates
-  const yAxisTicks = useMemo(() => {
-    if (isAllZero || maxCount <= 0) {
-      return [0];
-    }
-    if (maxCount === 1) {
-      return [1, 0];
-    }
-    if (maxCount === 2) {
-      return [2, 1, 0];
-    }
-    const mid = Math.ceil(maxCount / 2);
-    return [maxCount, mid, 0];
-  }, [maxCount, isAllZero]);
 
   return (
     <Card style={styles.chartCard}>
       {/* Chart Header */}
-      <View style={styles.chartHeader}>
-        <View style={styles.chartTitleCol}>
-          <View style={styles.chartTitleRow}>
-            <View style={styles.chartIconWrap}>
-              <BarChart2 size={15} color={Colors.brand.primary} />
-            </View>
-            <AppText style={styles.chartHeading}>{title}</AppText>
-          </View>
-          <AppText style={styles.chartSubheading}>{subtitle}</AppText>
+      <View style={styles.overviewCardHeader}>
+        <View style={styles.chartIconWrap}>
+          <BarChart2 size={15} color={Colors.brand.primary} />
         </View>
-
-        {peakItem && peakItem.count > 0 && (
-          <View style={styles.peakBadge}>
-            <TrendingUp size={11} color={Colors.brand.primary} />
-            <AppText style={styles.peakBadgeText}>Peak: {peakItem.day_name}</AppText>
-          </View>
-        )}
+        <View>
+          <AppText style={styles.chartHeading}>{title}</AppText>
+          {subtitle ? <AppText style={styles.chartSubheading}>{subtitle}</AppText> : null}
+        </View>
       </View>
 
-      {/* Zero Activity State: Clean notice with flat baseline (no misleading grey bars) */}
       {isAllZero ? (
-        <View style={styles.chartZeroStateWrap}>
-          <View style={styles.chartZeroBanner}>
-            <CalendarCheck size={14} color={Colors.text.secondary} />
-            <AppText style={styles.chartZeroBannerText}>
-              No bookings recorded during this period
-            </AppText>
-          </View>
-
-          {chartItems.length > 0 ? (
-            <View style={styles.chartZeroDaysGrid}>
-              {chartItems.map((item) => (
-                <View key={item.date} style={styles.zeroDayCol}>
-                  <AppText style={styles.zeroDayCount}>0</AppText>
-                  <View style={styles.zeroDayBaselineDot} />
-                  <AppText style={styles.barDayLabel}>{item.day_name.slice(0, 3)}</AppText>
-                  <AppText style={styles.barDateLabel}>
-                    {item.date.length >= 10 ? item.date.slice(5) : item.date}
-                  </AppText>
+        <View style={styles.chartCleanWrap}>
+          <View style={styles.zeroChartBarsArea}>
+            <View style={styles.zeroChartBarsRow}>
+              {chartItems.map((item, idx) => (
+                <View key={item.date} style={styles.zeroChartBarSlot}>
+                  <View
+                    style={[
+                      styles.zeroPlaceholderBar,
+                      {
+                        height:
+                          ZERO_SILHOUETTE_HEIGHTS[idx % ZERO_SILHOUETTE_HEIGHTS.length],
+                      },
+                    ]}
+                  />
                 </View>
               ))}
             </View>
-          ) : null}
-        </View>
-      ) : (
-        <View style={styles.chartViewport}>
-          {/* Grid lines matching yAxisTicks */}
-          <View style={styles.chartGridLines}>
-            {yAxisTicks.map((tick, idx) => (
-              <View key={idx} style={styles.chartGridLine}>
-                <AppText style={styles.gridLineLabel}>{tick}</AppText>
-                <View style={tick === 0 ? styles.gridLineSolid : styles.gridLineDotted} />
+            <View style={styles.zeroChartOverlayLabelWrap} pointerEvents="none">
+              <AppText style={styles.zeroChartOverlayText}>No bookings in this period</AppText>
+            </View>
+          </View>
+
+          <View style={styles.chartBaseline} />
+
+          <View style={styles.chartDaysFooter}>
+            {chartItems.map((item) => (
+              <View key={item.date} style={styles.chartDayCol}>
+                <AppText style={styles.barDayLabel}>{item.day_name.slice(0, 3)}</AppText>
+                <AppText style={styles.barDateLabel}>{formatChartDayDate(item.date)}</AppText>
               </View>
             ))}
           </View>
-
-          {/* Bar Columns */}
-          <View style={styles.barsContainer}>
+        </View>
+      ) : (
+        <View style={styles.chartCleanWrap}>
+          <View style={styles.activeBarsArea}>
             {chartItems.map((item) => {
               const count = Number(item.count) || 0;
-              const heightPercent = count > 0 && maxCount > 0
-                ? Math.max(12, Math.round((count / maxCount) * 100))
-                : 0;
+              const barH =
+                count > 0 && maxCount > 0 ? Math.max(10, Math.round((count / maxCount) * 72)) : 3;
               const isPeak = count === maxCount && count > 0;
-              const shortDate = item.date.length >= 10 ? item.date.slice(5) : item.date;
 
               return (
-                <View key={item.date} style={styles.barCol}>
+                <View key={item.date} style={styles.zeroChartBarSlot}>
                   <AppText style={[styles.barCountTag, isPeak && styles.barCountTagPeak]}>
-                    {count}
+                    {count > 0 ? count : ''}
                   </AppText>
+                  <View
+                    style={[
+                      styles.activeBarFill,
+                      { height: barH },
+                      count === 0 && styles.activeBarEmptyTick,
+                      isPeak && styles.barFillPeak,
+                    ]}
+                  />
+                </View>
+              );
+            })}
+          </View>
 
-                  <View style={styles.barTrack}>
-                    {heightPercent > 0 ? (
-                      <View
-                        style={[
-                          styles.barFill,
-                          { height: `${heightPercent}%` },
-                          isPeak && styles.barFillPeak,
-                        ]}
-                      />
-                    ) : (
-                      <View style={styles.barZeroTick} />
-                    )}
-                  </View>
+          <View style={styles.chartBaseline} />
 
+          <View style={styles.chartDaysFooter}>
+            {chartItems.map((item) => {
+              const count = Number(item.count) || 0;
+              const isPeak = count === maxCount && count > 0;
+              return (
+                <View key={item.date} style={styles.chartDayCol}>
                   <AppText style={[styles.barDayLabel, isPeak && styles.barDayLabelPeak]}>
                     {item.day_name.slice(0, 3)}
                   </AppText>
-                  <AppText style={styles.barDateLabel}>{shortDate}</AppText>
+                  <AppText style={styles.barDateLabel}>{formatChartDayDate(item.date)}</AppText>
                 </View>
               );
             })}
@@ -462,9 +476,6 @@ export default function AnalyticsScreen() {
   const [isFilterModalVisible, setIsFilterModalVisible] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
 
-  const tabsScrollRef = useRef<ScrollView>(null);
-  const tabLayoutsRef = useRef<Record<string, { x: number; width: number }>>({});
-
   const filters = useMemo<AnalyticsQueryFilters>(() => {
     if (preset === 'custom' && customStart && customEnd) {
       return { preset: 'custom', start_date: customStart, end_date: customEnd };
@@ -555,24 +566,7 @@ export default function AnalyticsScreen() {
 
   const handleTabSelect = (tabKey: TabType) => {
     setActiveTab(tabKey);
-    const layout = tabLayoutsRef.current[tabKey];
-    if (layout && tabsScrollRef.current) {
-      const containerWidth = windowWidth - Spacing.md * 2;
-      const targetX = Math.max(0, layout.x - containerWidth / 2 + layout.width / 2);
-      tabsScrollRef.current.scrollTo({ x: targetX, animated: true });
-    }
   };
-
-  useEffect(() => {
-    const layout = tabLayoutsRef.current[activeTab];
-    if (layout && tabsScrollRef.current) {
-      const containerWidth = windowWidth - Spacing.md * 2;
-      const targetX = Math.max(0, layout.x - containerWidth / 2 + layout.width / 2);
-      tabsScrollRef.current.scrollTo({ x: targetX, animated: true });
-    } else if (activeTab === 'overview' && tabsScrollRef.current) {
-      tabsScrollRef.current.scrollTo({ x: 0, animated: false });
-    }
-  }, [activeTab, windowWidth]);
 
   const presetDisplayLabel = useMemo(() => {
     switch (preset) {
@@ -668,7 +662,6 @@ export default function AnalyticsScreen() {
                 <AppText style={styles.summaryClubName} numberOfLines={1}>
                   {clubName || 'Pickleball Club'}
                 </AppText>
-                <AppText style={styles.summarySubtitle}>Operational Intelligence & Reports</AppText>
               </View>
             </View>
 
@@ -752,49 +745,21 @@ export default function AnalyticsScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* ─── 3. ANALYTICS NAVIGATION TABS ─── */}
-        <View style={styles.navTabsOuter}>
-          <ScrollView
-            ref={tabsScrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.navTabsContent}
-            bounces={false}
+        {activeTab !== 'overview' ? (
+          <TouchableOpacity
+            style={styles.activeSectionBanner}
+            onPress={() => setActiveTab('overview')}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Analytics Overview"
           >
-            {tabs.map((tab) => {
-              const isActive = activeTab === tab.key;
-              const IconComp = tab.icon;
-              return (
-                <TouchableOpacity
-                  key={tab.key}
-                  style={[styles.navTabPill, isActive && styles.navTabPillActive]}
-                  onPress={() => handleTabSelect(tab.key)}
-                  onLayout={(e) => {
-                    const { x, width } = e.nativeEvent.layout;
-                    tabLayoutsRef.current[tab.key] = { x, width };
-                  }}
-                  activeOpacity={0.75}
-                  accessibilityRole="tab"
-                  accessibilityLabel={tab.label}
-                  accessibilityState={{ selected: isActive }}
-                >
-                  <IconComp
-                    size={14}
-                    color={isActive ? Colors.white : Colors.text.secondary}
-                    strokeWidth={isActive ? 2.2 : 1.8}
-                  />
-                  <AppText
-                    style={[styles.navTabLabel, isActive && styles.navTabLabelActive]}
-                  >
-                    {tab.label}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
+            <AppText style={styles.activeSectionBannerText}>
+              ← Overview · {tabs.find((t) => t.key === activeTab)?.label || activeTab}
+            </AppText>
+          </TouchableOpacity>
+        ) : null}
 
-        {/* ─── 4. MAIN ANALYTICS CONTENT AREA ─── */}
+        {/* ─── 3. MAIN ANALYTICS CONTENT AREA ─── */}
         {summaryQuery.isLoading && !summary ? (
           <View style={styles.loadingContainer}>
             <LoadingState message="Aggregating club operational analytics..." />
@@ -807,199 +772,169 @@ export default function AnalyticsScreen() {
         ) : (
           <>
             {/* ══════════════════════════════════════════════════════════════════
-                TAB 1: OVERVIEW (De-duplicated & Compact)
+                TAB 1: OVERVIEW (Clean Minimal SaaS Dashboard)
                ══════════════════════════════════════════════════════════════════ */}
             {activeTab === 'overview' && summary && (
               <View style={styles.tabContent}>
-                {/* 4 Balanced Overview KPIs */}
-                <View style={styles.kpiGrid}>
-                  <AnalyticsKpiCard
-                    cardWidth={kpiCardWidth}
-                    icon={<Clock size={17} color={Colors.status.info} strokeWidth={2} />}
-                    iconBgColor={Colors.status.infoBg}
-                    badgeLabel={`${summary.bookings.court_utilization_rate}% Util`}
-                    badgeVariant="info"
-                    value={summary.bookings.total_bookings}
-                    label="Total Court Bookings"
-                    subText={`${summary.bookings.confirmed_count} Active • ${summary.bookings.cancellation_rate}% Cancelled`}
-                  />
-
-                  <AnalyticsKpiCard
-                    cardWidth={kpiCardWidth}
-                    icon={<Users size={17} color={Colors.status.success} strokeWidth={2} />}
-                    iconBgColor={Colors.status.successBg}
-                    badgeLabel={`+${summary.memberships.new_members_in_period} New`}
-                    badgeVariant="success"
-                    value={summary.memberships.active_count}
-                    label="Active Club Players"
-                    subText={`${summary.memberships.pending_requests_count} Pending Applications`}
-                  />
-
-                  <AnalyticsKpiCard
-                    cardWidth={kpiCardWidth}
-                    icon={<Trophy size={17} color={Colors.status.warning} strokeWidth={2} />}
-                    iconBgColor={Colors.status.warningBg}
-                    badgeLabel={`${summary.competitions.active_leagues} Leagues`}
-                    badgeVariant="warning"
-                    value={summary.competitions.total_tournaments + summary.competitions.total_leagues}
-                    label="Competitions Run"
-                    subText={`${summary.competitions.total_tournament_registrations} Players Registered`}
-                  />
-
-                  {canManagePayments && summary.payments ? (
-                    <AnalyticsKpiCard
-                      cardWidth={kpiCardWidth}
-                      icon={<DollarSign size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                      iconBgColor={Colors.brand.primaryLight}
-                      badgeLabel="Settled"
-                      badgeVariant="success"
-                      value={formatCurrency(summary.payments.total_collected_amount)}
-                      label="Revenue Collected"
-                      subText={`${summary.payments.succeeded_count} Paid • ${formatCurrency(summary.payments.pending_amount)} Pending`}
-                    />
-                  ) : (
-                    <AnalyticsKpiCard
-                      cardWidth={kpiCardWidth}
-                      icon={<Sparkles size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                      iconBgColor={Colors.brand.primaryLight}
-                      badgeLabel={`${summary.community.total_event_registrations + summary.community.total_lesson_registrations} Enrolled`}
-                      badgeVariant="default"
-                      value={summary.community.total_events + summary.community.total_lessons}
-                      label="Community Programs"
-                      subText={`${summary.community.total_events} Events • ${summary.community.total_lessons} Lessons`}
-                    />
-                  )}
-                </View>
-
-                {/* Daily Bookings Trend Chart (No duplicate ribbon) */}
-                <DailyBookingsChart dailyData={summary.daily_bookings} />
-
-                {/* Court Capacity & Utilization Card (Collision-free badge & honest progress bar) */}
-                <Card style={styles.sectionCard}>
-                  <View style={styles.utilizationHeaderRow}>
-                    <View style={styles.sectionIconTitle}>
-                      <Activity size={16} color={Colors.brand.primary} strokeWidth={2.2} />
-                      <AppText style={styles.cardTitle}>Court Capacity & Utilization</AppText>
+                {/* 4 Pastel Overview KPI Cards (2x2 Grid) */}
+                <View style={styles.overviewKpiGrid}>
+                  <View style={styles.overviewKpiRow}>
+                    <View
+                      style={[
+                        styles.overviewPastelCard,
+                        { backgroundColor: '#EDF9F1', borderColor: '#DDF2E4' },
+                      ]}
+                    >
+                      <View style={[styles.overviewPastelIcon, { backgroundColor: '#DCFCE7' }]}>
+                        <CalendarCheck size={17} color="#15803D" strokeWidth={2} />
+                      </View>
+                      <View style={styles.overviewPastelTextCol}>
+                        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
+                          {summary.bookings.total_bookings}
+                        </AppText>
+                        <AppText style={styles.overviewPastelLabel}>Court Bookings</AppText>
+                      </View>
                     </View>
-                    <View style={styles.utilizationBadgeContainer}>
-                      <Badge
-                        label={`${summary.bookings.court_utilization_rate.toFixed(1)}% UTILIZATION`}
-                        variant={summary.bookings.court_utilization_rate > 50 ? 'success' : 'default'}
-                        size="sm"
-                      />
+
+                    <View
+                      style={[
+                        styles.overviewPastelCard,
+                        { backgroundColor: '#EEF5FD', borderColor: '#DCE8F9' },
+                      ]}
+                    >
+                      <View style={[styles.overviewPastelIcon, { backgroundColor: '#DBEAFE' }]}>
+                        <Users size={17} color="#2563EB" strokeWidth={2} />
+                      </View>
+                      <View style={styles.overviewPastelTextCol}>
+                        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
+                          {summary.memberships.active_count}
+                        </AppText>
+                        <AppText style={styles.overviewPastelLabel}>Active Players</AppText>
+                      </View>
                     </View>
                   </View>
 
-                  <AppText style={styles.sectionSubtitle}>
-                    Active facility runtime across {summary.bookings.active_courts_count} operational courts
-                  </AppText>
-
-                  {/* Utilization Progress Bar */}
-                  <View style={styles.utilizationProgressSection}>
-                    <View style={styles.progressContainer}>
-                      {summary.bookings.court_utilization_rate > 0 ? (
-                        <View
-                          style={[
-                            styles.progressBarFill,
-                            {
-                              width: `${Math.min(100, Math.max(0, summary.bookings.court_utilization_rate))}%`,
-                              minWidth: 4,
-                              backgroundColor:
-                                summary.bookings.court_utilization_rate > 50
-                                  ? Colors.status.success
-                                  : Colors.brand.primary,
-                            },
-                          ]}
-                        />
-                      ) : null}
+                  <View style={styles.overviewKpiRow}>
+                    <View
+                      style={[
+                        styles.overviewPastelCard,
+                        { backgroundColor: '#FEF8EA', borderColor: '#FBECCF' },
+                      ]}
+                    >
+                      <View style={[styles.overviewPastelIcon, { backgroundColor: '#FEF3C7' }]}>
+                        <Trophy size={17} color="#D97706" strokeWidth={2} />
+                      </View>
+                      <View style={styles.overviewPastelTextCol}>
+                        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
+                          {summary.competitions.total_tournaments + summary.competitions.total_leagues}
+                        </AppText>
+                        <AppText style={styles.overviewPastelLabel}>Competitions</AppText>
+                      </View>
                     </View>
 
-                    <View style={styles.utilizationDetailRow}>
-                      <AppText style={styles.utilizationDetailText}>
-                        {summary.bookings.court_utilization_rate > 0
-                          ? `${summary.bookings.court_utilization_rate.toFixed(1)}% of operational court-hours utilized`
-                          : '0.0% court runtime utilized in period'}
-                      </AppText>
-                      <AppText style={styles.utilizationCapacityText}>
-                        {((summary.bookings.total_operating_minutes || 0) / 60).toFixed(0)} hrs capacity
-                      </AppText>
-                    </View>
-                  </View>
-
-                  {/* Supporting metrics strip */}
-                  <View style={styles.metricStatsStrip}>
-                    <View style={styles.metricStatBox}>
-                      <AppText style={styles.metricStatValue}>
-                        {summary.bookings.active_courts_count}
-                      </AppText>
-                      <AppText style={styles.metricStatLabel}>Active Courts</AppText>
-                    </View>
-                    <View style={styles.metricStatDivider} />
-                    <View style={styles.metricStatBox}>
-                      <AppText style={styles.metricStatValue}>
-                        {(summary.bookings.total_booked_minutes / 60).toFixed(1)} hrs
-                      </AppText>
-                      <AppText style={styles.metricStatLabel}>Booked Time</AppText>
-                    </View>
-                    <View style={styles.metricStatDivider} />
-                    <View style={styles.metricStatBox}>
-                      <AppText
+                    {canManagePayments && summary.payments ? (
+                      <View
                         style={[
-                          styles.metricStatValue,
-                          {
-                            color:
-                              summary.bookings.cancellation_rate > 20
-                                ? Colors.status.error
-                                : Colors.text.primary,
-                          },
+                          styles.overviewPastelCard,
+                          { backgroundColor: '#EDF9F1', borderColor: '#DDF2E4' },
                         ]}
                       >
+                        <View style={[styles.overviewPastelIcon, { backgroundColor: '#DCFCE7' }]}>
+                          <DollarSign size={17} color="#15803D" strokeWidth={2} />
+                        </View>
+                        <View style={styles.overviewPastelTextCol}>
+                          <AppText style={styles.overviewPastelValue} numberOfLines={1}>
+                            {formatCurrency(summary.payments.total_collected_amount)}
+                          </AppText>
+                          <AppText style={styles.overviewPastelLabel}>Revenue</AppText>
+                        </View>
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.overviewPastelCard,
+                          { backgroundColor: '#EDF9F1', borderColor: '#DDF2E4' },
+                        ]}
+                      >
+                        <View style={[styles.overviewPastelIcon, { backgroundColor: '#DCFCE7' }]}>
+                          <Sparkles size={17} color="#15803D" strokeWidth={2} />
+                        </View>
+                        <View style={styles.overviewPastelTextCol}>
+                          <AppText style={styles.overviewPastelValue} numberOfLines={1}>
+                            {summary.community.total_events + summary.community.total_lessons}
+                          </AppText>
+                          <AppText style={styles.overviewPastelLabel}>Programs</AppText>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                </View>
+
+                {/* Daily Bookings Card */}
+                <DailyBookingsChart dailyData={summary.daily_bookings} />
+
+                {/* Court Utilization Card */}
+                <Card style={styles.sectionCard}>
+                  <View style={styles.overviewCardHeader}>
+                    <View style={styles.chartIconWrap}>
+                      <Activity size={15} color={Colors.brand.primary} strokeWidth={2} />
+                    </View>
+                    <AppText style={styles.cardTitle}>Court Utilization</AppText>
+                  </View>
+
+                  <View style={styles.cleanMetricsStrip}>
+                    <View style={styles.metricStatBox}>
+                      <AppText style={styles.cleanMetricStatValue}>
+                        {summary.bookings.active_courts_count}
+                      </AppText>
+                      <AppText style={styles.cleanMetricStatLabel}>Active Courts</AppText>
+                    </View>
+                    <View style={styles.cleanMetricDivider} />
+                    <View style={styles.metricStatBox}>
+                      <AppText style={styles.cleanMetricStatValue}>
+                        {(summary.bookings.total_booked_minutes / 60).toFixed(1)} hrs
+                      </AppText>
+                      <AppText style={styles.cleanMetricStatLabel}>Booked Time</AppText>
+                    </View>
+                    <View style={styles.cleanMetricDivider} />
+                    <View style={styles.metricStatBox}>
+                      <AppText style={styles.cleanMetricStatValue}>
                         {summary.bookings.cancellation_rate}%
                       </AppText>
-                      <AppText style={styles.metricStatLabel}>Cancellation</AppText>
+                      <AppText style={styles.cleanMetricStatLabel}>Cancellation</AppText>
                     </View>
                   </View>
                 </Card>
 
-                {/* Consolidated Community & Coaching Reach */}
+                {/* Community Reach Card */}
                 <Card style={styles.sectionCard}>
-                  <View style={styles.sectionCardHeader}>
-                    <View style={styles.sectionIconTitle}>
-                      <GraduationCap size={16} color={Colors.brand.primary} strokeWidth={2} />
-                      <AppText style={styles.cardTitle}>Community & Coaching Reach</AppText>
+                  <View style={styles.overviewCardHeader}>
+                    <View style={styles.chartIconWrap}>
+                      <GraduationCap size={15} color={Colors.brand.primary} strokeWidth={2} />
                     </View>
+                    <AppText style={styles.cardTitle}>Community Reach</AppText>
                   </View>
-                  <AppText style={styles.sectionSubtitle}>
-                    Social events, clinics, and professional coaching sessions
-                  </AppText>
 
-                  <View style={styles.metricStatsStrip}>
+                  <View style={styles.cleanMetricsStrip}>
                     <View style={styles.metricStatBox}>
-                      <AppText style={styles.metricStatValue}>
+                      <AppText style={styles.cleanMetricStatValue}>
                         {summary.community.total_events}
                       </AppText>
-                      <AppText style={styles.metricStatLabel}>Events</AppText>
+                      <AppText style={styles.cleanMetricStatLabel}>Events</AppText>
                     </View>
-                    <View style={styles.metricStatDivider} />
+                    <View style={styles.cleanMetricDivider} />
                     <View style={styles.metricStatBox}>
-                      <AppText style={styles.metricStatValue}>
-                        {summary.community.total_event_registrations}
-                      </AppText>
-                      <AppText style={styles.metricStatLabel}>Event Players</AppText>
-                    </View>
-                    <View style={styles.metricStatDivider} />
-                    <View style={styles.metricStatBox}>
-                      <AppText style={styles.metricStatValue}>
+                      <AppText style={styles.cleanMetricStatValue}>
                         {summary.community.total_lessons}
                       </AppText>
-                      <AppText style={styles.metricStatLabel}>Lessons</AppText>
+                      <AppText style={styles.cleanMetricStatLabel}>Lessons</AppText>
                     </View>
-                    <View style={styles.metricStatDivider} />
+                    <View style={styles.cleanMetricDivider} />
                     <View style={styles.metricStatBox}>
-                      <AppText style={styles.metricStatValue}>
-                        {summary.community.total_lesson_registrations}
+                      <AppText style={styles.cleanMetricStatValue}>
+                        {summary.community.total_event_registrations + summary.community.total_lesson_registrations}
                       </AppText>
-                      <AppText style={styles.metricStatLabel}>Students</AppText>
+                      <AppText style={styles.cleanMetricStatLabel}>Students</AppText>
                     </View>
                   </View>
                 </Card>
@@ -1960,7 +1895,181 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
-  // 3. Navigation Tabs
+  // Active sub-section return chip
+  activeSectionBanner: {
+    alignSelf: 'flex-start',
+    backgroundColor: Colors.brand.primaryLight,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: '#C3E7D2',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  activeSectionBannerText: {
+    fontSize: 12.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.brand.primary,
+  },
+
+  // Overview Pastel KPI Cards (2x2 Grid)
+  overviewKpiGrid: {
+    gap: 10,
+    width: '100%',
+  },
+  overviewKpiRow: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+  },
+  overviewPastelCard: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 13,
+    minHeight: 74,
+  },
+  overviewPastelIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  overviewPastelTextCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  overviewPastelValue: {
+    fontSize: 20,
+    lineHeight: 24,
+    fontWeight: Typography.weight.bold,
+    color: Colors.text.primary,
+    letterSpacing: -0.3,
+  },
+  overviewPastelLabel: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.secondary,
+    marginTop: 2,
+  },
+  overviewCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  cleanMetricsStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingVertical: 4,
+  },
+  cleanMetricStatValue: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: Typography.weight.bold,
+    color: Colors.text.primary,
+  },
+  cleanMetricStatLabel: {
+    fontSize: 11.5,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
+    marginTop: 3,
+    textAlign: 'center',
+  },
+  cleanMetricDivider: {
+    width: 1,
+    height: 30,
+    backgroundColor: Colors.surface.borderLight,
+  },
+  chartCleanWrap: {
+    width: '100%',
+    paddingTop: 4,
+  },
+  zeroChartBarsArea: {
+    height: 82,
+    justifyContent: 'flex-end',
+    position: 'relative',
+  },
+  zeroChartBarsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-around',
+    height: '100%',
+    paddingHorizontal: 4,
+  },
+  zeroChartBarSlot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  zeroPlaceholderBar: {
+    width: 24,
+    backgroundColor: '#D6F3E3',
+    borderTopLeftRadius: 5,
+    borderTopRightRadius: 5,
+  },
+  zeroChartOverlayLabelWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingBottom: 6,
+  },
+  zeroChartOverlayText: {
+    fontSize: 12.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.secondary,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: Radius.full,
+  },
+  activeBarsArea: {
+    height: 92,
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-around',
+    paddingHorizontal: 4,
+  },
+  activeBarFill: {
+    width: 22,
+    backgroundColor: '#2E8069',
+    borderTopLeftRadius: 5,
+    borderTopRightRadius: 5,
+  },
+  activeBarEmptyTick: {
+    width: 14,
+    backgroundColor: Colors.surface.border,
+    borderRadius: 2,
+  },
+  chartBaseline: {
+    height: 1,
+    backgroundColor: Colors.surface.borderLight,
+    marginTop: 6,
+    marginBottom: 8,
+  },
+  chartDaysFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    alignItems: 'flex-start',
+  },
+  chartDayCol: {
+    flex: 1,
+    alignItems: 'center',
+  },
+
+  // 3. Navigation Tabs (Retained)
   navTabsOuter: {
     marginHorizontal: -Spacing.md,
   },
