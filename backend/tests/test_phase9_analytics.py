@@ -717,3 +717,25 @@ async def test_invalid_date_ranges_rejected(
     )
     assert resp2.status_code == 400
     assert "cannot exceed 366 days" in resp2.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_competitions_report_endpoint_returns_valid_response(
+    async_client: AsyncClient,
+    owner_alpha: tuple[User, ClubMembership],
+    club_alpha: Club,
+):
+    """Test 5: /analytics/competitions returns 200 and valid competitions/community payload."""
+    user_alpha, _ = owner_alpha
+    resp = await async_client.get(
+        f"/api/v1/clubs/{club_alpha.id}/analytics/competitions?preset=30d",
+        headers=make_auth_header(user_alpha),
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["club_name"] == "Club Alpha"
+    assert data["period"]["preset"] == "30d"
+    assert data["competitions"]["total_tournaments"] == 0
+    assert data["competitions"]["total_leagues"] == 0
+    assert data["community"]["total_events"] == 0
+    assert data["community"]["total_lessons"] == 0

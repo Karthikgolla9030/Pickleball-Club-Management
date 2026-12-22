@@ -43,6 +43,7 @@ from app.schemas.analytics import (
     ClubAnalyticsSummaryResponse,
     CommunityAnalyticsSummary,
     CompetitionAnalyticsSummary,
+    CompetitionsReportResponse,
     CourtUtilizationItem,
     DailyBookingTrend,
     DailyRevenueTrend,
