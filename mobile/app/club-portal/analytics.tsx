@@ -14,7 +14,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
-  DimensionValue,
   Platform,
   RefreshControl,
   ScrollView,
@@ -103,60 +102,35 @@ const PRESET_OPTIONS: { id: PresetType; label: string; desc: string }[] = [
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
-// COMPONENT: STANDARDIZED KPI METRIC CARD
+// COMPONENT: UNIFORM PASTEL KPI CARD (Shared Across All Report Sections)
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface AnalyticsKpiCardProps {
+interface ReportPastelCardProps {
   label: string;
   value: string | number;
-  badgeLabel?: string;
-  badgeVariant?: 'success' | 'warning' | 'error' | 'info' | 'default';
-  subText?: string;
   icon: React.ReactNode;
+  bgColor: string;
+  borderColor: string;
   iconBgColor: string;
-  cardWidth?: DimensionValue;
 }
 
-function AnalyticsKpiCard({
+function ReportPastelCard({
   label,
   value,
-  badgeLabel,
-  badgeVariant = 'default',
-  subText,
   icon,
+  bgColor,
+  borderColor,
   iconBgColor,
-  cardWidth,
-}: AnalyticsKpiCardProps) {
+}: ReportPastelCardProps) {
   return (
-    <View style={[styles.kpiCard, cardWidth ? { width: cardWidth } : styles.kpiCardHalf]}>
-      {/* Top Header: Icon + Restrained Badge */}
-      <View style={styles.kpiTopRow}>
-        <View style={[styles.kpiIconBox, { backgroundColor: iconBgColor }]}>
-          {icon}
-        </View>
-        {badgeLabel ? (
-          <Badge label={badgeLabel} variant={badgeVariant} size="sm" />
-        ) : null}
-      </View>
-
-      {/* Value & Label */}
-      <View style={styles.kpiBody}>
-        <AppText style={styles.kpiValueText} numberOfLines={1}>
+    <View style={[styles.overviewPastelCard, { backgroundColor: bgColor, borderColor }]}>
+      <View style={[styles.overviewPastelIcon, { backgroundColor: iconBgColor }]}>{icon}</View>
+      <View style={styles.overviewPastelTextCol}>
+        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
           {value}
         </AppText>
-        <AppText style={styles.kpiLabelText}>
-          {label}
-        </AppText>
+        <AppText style={styles.overviewPastelLabel}>{label}</AppText>
       </View>
-
-      {/* Supporting Subtext */}
-      {subText ? (
-        <View style={styles.kpiFooter}>
-          <AppText style={styles.kpiSubText}>
-            {subText}
-          </AppText>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -333,115 +307,108 @@ interface DailyRevenueChartProps {
 }
 
 function DailyRevenueChart({ dailyRevenue }: DailyRevenueChartProps) {
-  const chartItems = useMemo(() => dailyRevenue.slice(-7), [dailyRevenue]);
+  const chartItems = useMemo(() => {
+    const sliced = dailyRevenue.slice(-7);
+    if (sliced.length > 0) return sliced;
+    return buildFallbackDailyDays(7).map((d) => ({
+      date: d.date,
+      amount: '0',
+      succeeded_count: 0,
+    }));
+  }, [dailyRevenue]);
 
-  const { maxAmount, totalRev, peakDay, isAllZero } = useMemo(() => {
+  const { maxAmount, isAllZero } = useMemo(() => {
     if (!chartItems.length) {
-      return { maxAmount: 0, totalRev: 0, peakDay: null, isAllZero: true };
+      return { maxAmount: 0, isAllZero: true };
     }
     const amounts = chartItems.map((d) => parseFloat(d.amount) || 0);
     const sum = amounts.reduce((acc, curr) => acc + curr, 0);
     const max = Math.max(...amounts, 0);
-    const peak = sum > 0
-      ? chartItems.reduce(
-          (prev, curr) => ((parseFloat(curr.amount) || 0) > (parseFloat(prev.amount) || 0) ? curr : prev),
-          chartItems[0]
-        )
-      : null;
-    return { maxAmount: max, totalRev: sum, peakDay: peak, isAllZero: sum === 0 };
+    return { maxAmount: max, isAllZero: sum === 0 };
   }, [chartItems]);
-
-  const yAxisTicks = useMemo(() => {
-    if (isAllZero || maxAmount <= 0) {
-      return [0];
-    }
-    const mid = Math.round(maxAmount / 2);
-    return [maxAmount, mid, 0];
-  }, [maxAmount, isAllZero]);
 
   return (
     <Card style={styles.chartCard}>
-      <View style={styles.chartHeader}>
-        <View style={styles.chartTitleCol}>
-          <View style={styles.chartTitleRow}>
-            <View style={[styles.chartIconWrap, { backgroundColor: Colors.brand.primaryLight }]}>
-              <DollarSign size={15} color={Colors.brand.primary} />
-            </View>
-            <AppText style={styles.chartHeading}>Daily Revenue Trend</AppText>
-          </View>
-          <AppText style={styles.chartSubheading}>Settled daily transaction volume</AppText>
+      <View style={styles.overviewCardHeader}>
+        <View style={styles.chartIconWrap}>
+          <DollarSign size={15} color={Colors.brand.primary} />
         </View>
-        {totalRev > 0 && (
-          <View style={styles.peakBadge}>
-            <AppText style={styles.peakBadgeText}>{formatCurrency(totalRev)}</AppText>
-          </View>
-        )}
+        <AppText style={styles.chartHeading}>Daily Revenue</AppText>
       </View>
 
       {isAllZero ? (
-        <View style={styles.chartZeroStateWrap}>
-          <View style={styles.chartZeroBanner}>
-            <CreditCard size={14} color={Colors.text.secondary} />
-            <AppText style={styles.chartZeroBannerText}>
-              No revenue recorded during this period
-            </AppText>
-          </View>
-          {chartItems.length > 0 ? (
-            <View style={styles.chartZeroDaysGrid}>
-              {chartItems.map((item) => (
-                <View key={item.date} style={styles.zeroDayCol}>
-                  <AppText style={styles.zeroDayCount}>$0</AppText>
-                  <View style={styles.zeroDayBaselineDot} />
-                  <AppText style={styles.barDayLabel}>
-                    {item.date.length >= 10 ? item.date.slice(5) : item.date}
-                  </AppText>
-                  <AppText style={styles.barDateLabel}>0 txns</AppText>
+        <View style={styles.chartCleanWrap}>
+          <View style={styles.zeroChartBarsArea}>
+            <View style={styles.zeroChartBarsRow}>
+              {chartItems.map((item, idx) => (
+                <View key={item.date} style={styles.zeroChartBarSlot}>
+                  <View
+                    style={[
+                      styles.zeroPlaceholderBar,
+                      {
+                        height:
+                          ZERO_SILHOUETTE_HEIGHTS[idx % ZERO_SILHOUETTE_HEIGHTS.length],
+                      },
+                    ]}
+                  />
                 </View>
               ))}
             </View>
-          ) : null}
-        </View>
-      ) : (
-        <View style={styles.chartViewport}>
-          <View style={styles.chartGridLines}>
-            {yAxisTicks.map((tick, idx) => (
-              <View key={idx} style={styles.chartGridLine}>
-                <AppText style={styles.gridLineLabel}>
-                  {tick > 0 ? formatCurrency(tick).replace('.00', '') : '$0'}
-                </AppText>
-                <View style={tick === 0 ? styles.gridLineSolid : styles.gridLineDotted} />
+            <View style={styles.zeroChartOverlayLabelWrap} pointerEvents="none">
+              <AppText style={styles.zeroChartOverlayText}>No revenue in this period</AppText>
+            </View>
+          </View>
+
+          <View style={styles.chartBaseline} />
+
+          <View style={styles.chartDaysFooter}>
+            {chartItems.map((item) => (
+              <View key={item.date} style={styles.chartDayCol}>
+                <AppText style={styles.barDateLabel}>{formatChartDayDate(item.date)}</AppText>
               </View>
             ))}
           </View>
-
-          <View style={styles.barsContainer}>
+        </View>
+      ) : (
+        <View style={styles.chartCleanWrap}>
+          <View style={styles.activeBarsArea}>
             {chartItems.map((item) => {
               const amountNum = parseFloat(item.amount) || 0;
-              const heightPercent = amountNum > 0 && maxAmount > 0
-                ? Math.max(12, Math.round((amountNum / maxAmount) * 100))
-                : 0;
-              const isPeak = item === peakDay && amountNum > 0;
-              const shortDate = item.date.length >= 10 ? item.date.slice(5) : item.date;
+              const barH =
+                amountNum > 0 && maxAmount > 0
+                  ? Math.max(10, Math.round((amountNum / maxAmount) * 72))
+                  : 3;
+              const isPeak = amountNum === maxAmount && amountNum > 0;
 
               return (
-                <View key={item.date} style={styles.barCol}>
+                <View key={item.date} style={styles.zeroChartBarSlot}>
                   <AppText style={[styles.barCountTag, isPeak && styles.barCountTagPeak]}>
-                    {amountNum > 0 ? `$${Math.round(amountNum)}` : '$0'}
+                    {amountNum > 0 ? `$${Math.round(amountNum)}` : ''}
                   </AppText>
-                  <View style={styles.barTrack}>
-                    {heightPercent > 0 ? (
-                      <View
-                        style={[
-                          styles.barFill,
-                          { height: `${heightPercent}%`, backgroundColor: isPeak ? Colors.brand.primary : '#2E8069' },
-                        ]}
-                      />
-                    ) : (
-                      <View style={styles.barZeroTick} />
-                    )}
-                  </View>
-                  <AppText style={styles.barDayLabel}>{shortDate}</AppText>
-                  <AppText style={styles.barDateLabel}>{item.succeeded_count} txns</AppText>
+                  <View
+                    style={[
+                      styles.activeBarFill,
+                      { height: barH },
+                      amountNum === 0 && styles.activeBarEmptyTick,
+                      isPeak && styles.barFillPeak,
+                    ]}
+                  />
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={styles.chartBaseline} />
+
+          <View style={styles.chartDaysFooter}>
+            {chartItems.map((item) => {
+              const amountNum = parseFloat(item.amount) || 0;
+              const isPeak = amountNum === maxAmount && amountNum > 0;
+              return (
+                <View key={item.date} style={styles.chartDayCol}>
+                  <AppText style={[styles.barDateLabel, isPeak && styles.barDayLabelPeak]}>
+                    {formatChartDayDate(item.date)}
+                  </AppText>
                 </View>
               );
             })}
@@ -462,8 +429,6 @@ export default function AnalyticsScreen() {
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
-  const isDesktop = windowWidth >= 768;
-  const isSmallPhone = windowWidth <= 340;
   const isNarrowPhone = windowWidth < 360;
 
   const [preset, setPreset] = useState<PresetType>('30d');
@@ -589,13 +554,6 @@ export default function AnalyticsScreen() {
     }
     return '';
   }, [summaryQuery.data?.period]);
-
-  const kpiCardWidth = useMemo<DimensionValue>(() => {
-    if (isDesktop) return '23.5%';
-    if (isSmallPhone) return '100%';
-    const availableWidth = windowWidth - Spacing.md * 2 - Spacing.sm;
-    return Math.floor(availableWidth / 2);
-  }, [isDesktop, isSmallPhone, windowWidth]);
 
   const summary = summaryQuery.data;
 
@@ -776,104 +734,59 @@ export default function AnalyticsScreen() {
                ══════════════════════════════════════════════════════════════════ */}
             {activeTab === 'overview' && summary && (
               <View style={styles.tabContent}>
-                {/* 4 Pastel Overview KPI Cards (2x2 Grid) */}
                 <View style={styles.overviewKpiGrid}>
                   <View style={styles.overviewKpiRow}>
-                    <View
-                      style={[
-                        styles.overviewPastelCard,
-                        { backgroundColor: '#EDF9F1', borderColor: '#DDF2E4' },
-                      ]}
-                    >
-                      <View style={[styles.overviewPastelIcon, { backgroundColor: '#DCFCE7' }]}>
-                        <CalendarCheck size={17} color="#15803D" strokeWidth={2} />
-                      </View>
-                      <View style={styles.overviewPastelTextCol}>
-                        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
-                          {summary.bookings.total_bookings}
-                        </AppText>
-                        <AppText style={styles.overviewPastelLabel}>Court Bookings</AppText>
-                      </View>
-                    </View>
-
-                    <View
-                      style={[
-                        styles.overviewPastelCard,
-                        { backgroundColor: '#EEF5FD', borderColor: '#DCE8F9' },
-                      ]}
-                    >
-                      <View style={[styles.overviewPastelIcon, { backgroundColor: '#DBEAFE' }]}>
-                        <Users size={17} color="#2563EB" strokeWidth={2} />
-                      </View>
-                      <View style={styles.overviewPastelTextCol}>
-                        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
-                          {summary.memberships.active_count}
-                        </AppText>
-                        <AppText style={styles.overviewPastelLabel}>Active Players</AppText>
-                      </View>
-                    </View>
+                    <ReportPastelCard
+                      label="Court Bookings"
+                      value={summary.bookings.total_bookings}
+                      bgColor="#EDF9F1"
+                      borderColor="#DDF2E4"
+                      iconBgColor="#DCFCE7"
+                      icon={<CalendarCheck size={17} color="#15803D" strokeWidth={2} />}
+                    />
+                    <ReportPastelCard
+                      label="Active Players"
+                      value={summary.memberships.active_count}
+                      bgColor="#EEF5FD"
+                      borderColor="#DCE8F9"
+                      iconBgColor="#DBEAFE"
+                      icon={<Users size={17} color="#2563EB" strokeWidth={2} />}
+                    />
                   </View>
 
                   <View style={styles.overviewKpiRow}>
-                    <View
-                      style={[
-                        styles.overviewPastelCard,
-                        { backgroundColor: '#FEF8EA', borderColor: '#FBECCF' },
-                      ]}
-                    >
-                      <View style={[styles.overviewPastelIcon, { backgroundColor: '#FEF3C7' }]}>
-                        <Trophy size={17} color="#D97706" strokeWidth={2} />
-                      </View>
-                      <View style={styles.overviewPastelTextCol}>
-                        <AppText style={styles.overviewPastelValue} numberOfLines={1}>
-                          {summary.competitions.total_tournaments + summary.competitions.total_leagues}
-                        </AppText>
-                        <AppText style={styles.overviewPastelLabel}>Competitions</AppText>
-                      </View>
-                    </View>
-
+                    <ReportPastelCard
+                      label="Competitions"
+                      value={summary.competitions.total_tournaments + summary.competitions.total_leagues}
+                      bgColor="#FEF8EA"
+                      borderColor="#FBECCF"
+                      iconBgColor="#FEF3C7"
+                      icon={<Trophy size={17} color="#D97706" strokeWidth={2} />}
+                    />
                     {canManagePayments && summary.payments ? (
-                      <View
-                        style={[
-                          styles.overviewPastelCard,
-                          { backgroundColor: '#EDF9F1', borderColor: '#DDF2E4' },
-                        ]}
-                      >
-                        <View style={[styles.overviewPastelIcon, { backgroundColor: '#DCFCE7' }]}>
-                          <DollarSign size={17} color="#15803D" strokeWidth={2} />
-                        </View>
-                        <View style={styles.overviewPastelTextCol}>
-                          <AppText style={styles.overviewPastelValue} numberOfLines={1}>
-                            {formatCurrency(summary.payments.total_collected_amount)}
-                          </AppText>
-                          <AppText style={styles.overviewPastelLabel}>Revenue</AppText>
-                        </View>
-                      </View>
+                      <ReportPastelCard
+                        label="Revenue"
+                        value={formatCurrency(summary.payments.total_collected_amount)}
+                        bgColor="#EDF9F1"
+                        borderColor="#DDF2E4"
+                        iconBgColor="#DCFCE7"
+                        icon={<DollarSign size={17} color="#15803D" strokeWidth={2} />}
+                      />
                     ) : (
-                      <View
-                        style={[
-                          styles.overviewPastelCard,
-                          { backgroundColor: '#EDF9F1', borderColor: '#DDF2E4' },
-                        ]}
-                      >
-                        <View style={[styles.overviewPastelIcon, { backgroundColor: '#DCFCE7' }]}>
-                          <Sparkles size={17} color="#15803D" strokeWidth={2} />
-                        </View>
-                        <View style={styles.overviewPastelTextCol}>
-                          <AppText style={styles.overviewPastelValue} numberOfLines={1}>
-                            {summary.community.total_events + summary.community.total_lessons}
-                          </AppText>
-                          <AppText style={styles.overviewPastelLabel}>Programs</AppText>
-                        </View>
-                      </View>
+                      <ReportPastelCard
+                        label="Programs"
+                        value={summary.community.total_events + summary.community.total_lessons}
+                        bgColor="#EDF9F1"
+                        borderColor="#DDF2E4"
+                        iconBgColor="#DCFCE7"
+                        icon={<Sparkles size={17} color="#15803D" strokeWidth={2} />}
+                      />
                     )}
                   </View>
                 </View>
 
-                {/* Daily Bookings Card */}
                 <DailyBookingsChart dailyData={summary.daily_bookings} />
 
-                {/* Court Utilization Card */}
                 <Card style={styles.sectionCard}>
                   <View style={styles.overviewCardHeader}>
                     <View style={styles.chartIconWrap}>
@@ -906,7 +819,6 @@ export default function AnalyticsScreen() {
                   </View>
                 </Card>
 
-                {/* Community Reach Card */}
                 <Card style={styles.sectionCard}>
                   <View style={styles.overviewCardHeader}>
                     <View style={styles.chartIconWrap}>
@@ -942,7 +854,7 @@ export default function AnalyticsScreen() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════════
-                TAB 2: BOOKINGS (Performance, Court-by-Court & Trends)
+                TAB 2: BOOKINGS (Matches Overview Clean Minimal Style)
                ══════════════════════════════════════════════════════════════════ */}
             {activeTab === 'bookings' && (
               <View style={styles.tabContent}>
@@ -955,127 +867,91 @@ export default function AnalyticsScreen() {
                   />
                 ) : bookingsQuery.data ? (
                   <>
-                    {/* Operational Booking Status KPIs */}
-                    <View style={styles.kpiGrid}>
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<CalendarDays size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                        iconBgColor={Colors.brand.primaryLight}
-                        value={bookingsQuery.data.summary.total_bookings}
-                        label="Total Bookings"
-                        subText="All reservations in period"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<CheckCircle2 size={17} color={Colors.status.success} strokeWidth={2} />}
-                        iconBgColor={Colors.status.successBg}
-                        value={bookingsQuery.data.summary.confirmed_count}
-                        label="Confirmed"
-                        badgeLabel="Active"
-                        badgeVariant="success"
-                        subText="Scheduled reservations"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Clock size={17} color={Colors.status.info} strokeWidth={2} />}
-                        iconBgColor={Colors.status.infoBg}
-                        value={bookingsQuery.data.summary.completed_count}
-                        label="Completed"
-                        subText="Successfully played"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<XCircle size={17} color={Colors.status.error} strokeWidth={2} />}
-                        iconBgColor={Colors.status.errorBg}
-                        value={bookingsQuery.data.summary.cancelled_count}
-                        label="Cancelled"
-                        badgeLabel={`${bookingsQuery.data.summary.cancellation_rate}%`}
-                        badgeVariant="error"
-                        subText="Cancelled reservations"
-                      />
-                    </View>
-
-                    {/* Court-by-Court Utilization Breakdown */}
-                    <Card style={styles.sectionCard}>
-                      <View style={styles.sectionCardHeader}>
-                        <View style={styles.sectionIconTitle}>
-                          <Layers size={16} color={Colors.brand.primary} strokeWidth={2} />
-                          <AppText style={styles.cardTitle}>Court-by-Court Utilization</AppText>
-                        </View>
-                        <Badge
-                          label={`${bookingsQuery.data.summary.active_courts_count} Courts`}
-                          variant="default"
+                    <View style={styles.overviewKpiGrid}>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Total Bookings"
+                          value={bookingsQuery.data.summary.total_bookings}
+                          bgColor="#EDF9F1"
+                          borderColor="#DDF2E4"
+                          iconBgColor="#DCFCE7"
+                          icon={<CalendarDays size={17} color="#15803D" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Confirmed"
+                          value={bookingsQuery.data.summary.confirmed_count}
+                          bgColor="#EEF5FD"
+                          borderColor="#DCE8F9"
+                          iconBgColor="#DBEAFE"
+                          icon={<CheckCircle2 size={17} color="#2563EB" strokeWidth={2} />}
                         />
                       </View>
-                      <AppText style={styles.sectionSubtitle}>
-                        Capacity utilization across individual club courts
-                      </AppText>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Completed"
+                          value={bookingsQuery.data.summary.completed_count}
+                          bgColor="#FEF8EA"
+                          borderColor="#FBECCF"
+                          iconBgColor="#FEF3C7"
+                          icon={<Clock size={17} color="#D97706" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Cancelled"
+                          value={bookingsQuery.data.summary.cancelled_count}
+                          bgColor="#FEF2F2"
+                          borderColor="#FCDADA"
+                          iconBgColor="#FEE2E2"
+                          icon={<XCircle size={17} color="#DC2626" strokeWidth={2} />}
+                        />
+                      </View>
+                    </View>
+
+                    {bookingsQuery.data.daily_trend ? (
+                      <DailyBookingsChart
+                        dailyData={bookingsQuery.data.daily_trend}
+                        title="Daily Bookings"
+                      />
+                    ) : null}
+
+                    <Card style={styles.sectionCard}>
+                      <View style={styles.overviewCardHeader}>
+                        <View style={styles.chartIconWrap}>
+                          <Layers size={15} color={Colors.brand.primary} strokeWidth={2} />
+                        </View>
+                        <AppText style={styles.cardTitle}>Court Utilization</AppText>
+                      </View>
 
                       {bookingsQuery.data.by_court.length === 0 ? (
-                        <AppText style={styles.emptyInlineText}>
-                          No active courts configured for this club.
+                        <AppText style={styles.cleanEmptyText}>
+                          No active courts in this club.
                         </AppText>
                       ) : (
                         bookingsQuery.data.by_court.map((c: CourtUtilizationItem) => {
-                          const isHighUtil = c.utilization_rate >= 60;
-                          const isMedUtil = c.utilization_rate >= 30;
                           const utilRate = Math.min(100, Math.max(0, c.utilization_rate));
-
                           return (
-                            <View key={c.court_id} style={styles.courtItemCard}>
+                            <View key={c.court_id} style={styles.cleanListItemCard}>
                               <View style={styles.courtMetaRow}>
                                 <View style={styles.courtIdentityGroup}>
-                                  <AppText style={styles.courtNameText}>{c.court_name}</AppText>
-                                  <AppText style={styles.courtSubtitleText}>
-                                    {c.booking_count} {c.booking_count === 1 ? 'booking' : 'bookings'} •{' '}
+                                  <AppText style={styles.cleanListItemTitle}>{c.court_name}</AppText>
+                                  <AppText style={styles.cleanListItemMeta}>
+                                    {c.booking_count} {c.booking_count === 1 ? 'booking' : 'bookings'} ·{' '}
                                     {c.booked_minutes > 0 ? formatDuration(c.booked_minutes) : '0 min'}
                                   </AppText>
                                 </View>
-                                <Badge
-                                  label={`${utilRate}%`}
-                                  variant={isHighUtil ? 'success' : isMedUtil ? 'info' : 'default'}
-                                  size="sm"
-                                />
-                              </View>
-
-                              <View style={styles.courtBarTrack}>
-                                {utilRate > 0 ? (
-                                  <View
-                                    style={[
-                                      styles.courtBarFill,
-                                      {
-                                        width: `${utilRate}%`,
-                                        backgroundColor: isHighUtil
-                                          ? Colors.status.success
-                                          : isMedUtil
-                                          ? Colors.brand.primary
-                                          : '#9CA3AF',
-                                      },
-                                    ]}
-                                  />
-                                ) : null}
+                                <AppText style={styles.cleanListItemMetric}>{utilRate}%</AppText>
                               </View>
                             </View>
                           );
                         })
                       )}
                     </Card>
-
-                    {/* Daily Bookings Trend Chart for Bookings Tab */}
-                    {bookingsQuery.data.daily_trend && (
-                      <DailyBookingsChart
-                        dailyData={bookingsQuery.data.daily_trend}
-                        title="Daily Booking Distribution"
-                        subtitle="Detailed daily reservations breakdown"
-                      />
-                    )}
                   </>
                 ) : null}
               </View>
             )}
 
             {/* ══════════════════════════════════════════════════════════════════
-                TAB 3: MEMBERS (Roster, Standing & Plan Subscriptions)
+                TAB 3: MEMBERS (Matches Overview Clean Minimal Style)
                ══════════════════════════════════════════════════════════════════ */}
             {activeTab === 'memberships' && (
               <View style={styles.tabContent}>
@@ -1088,115 +964,102 @@ export default function AnalyticsScreen() {
                   />
                 ) : membershipsQuery.data ? (
                   <>
-                    {/* Member Core KPIs (De-duplicated) */}
-                    <View style={styles.kpiGrid}>
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Users size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                        iconBgColor={Colors.brand.primaryLight}
-                        value={membershipsQuery.data.summary.total_player_memberships}
-                        label="Total Roster"
-                        subText="All registered club members"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<CheckCircle2 size={17} color={Colors.status.success} strokeWidth={2} />}
-                        iconBgColor={Colors.status.successBg}
-                        value={membershipsQuery.data.summary.active_count}
-                        label="Active Players"
-                        badgeLabel="Active"
-                        badgeVariant="success"
-                        subText="In good standing"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Sparkles size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                        iconBgColor={Colors.brand.primaryLight}
-                        value={`+${membershipsQuery.data.summary.new_members_in_period}`}
-                        label="New in Period"
-                        badgeLabel="Growth"
-                        badgeVariant="success"
-                        subText="New member joins"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<AlertCircle size={17} color={Colors.status.warning} strokeWidth={2} />}
-                        iconBgColor={Colors.status.warningBg}
-                        value={membershipsQuery.data.summary.pending_requests_count}
-                        label="Pending Review"
-                        badgeLabel="Pending"
-                        badgeVariant="warning"
-                        subText="Membership applications"
-                      />
+                    <View style={styles.overviewKpiGrid}>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Total Roster"
+                          value={membershipsQuery.data.summary.total_player_memberships}
+                          bgColor="#EDF9F1"
+                          borderColor="#DDF2E4"
+                          iconBgColor="#DCFCE7"
+                          icon={<Users size={17} color="#15803D" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Active Players"
+                          value={membershipsQuery.data.summary.active_count}
+                          bgColor="#EEF5FD"
+                          borderColor="#DCE8F9"
+                          iconBgColor="#DBEAFE"
+                          icon={<CheckCircle2 size={17} color="#2563EB" strokeWidth={2} />}
+                        />
+                      </View>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="New in Period"
+                          value={`+${membershipsQuery.data.summary.new_members_in_period}`}
+                          bgColor="#FEF8EA"
+                          borderColor="#FBECCF"
+                          iconBgColor="#FEF3C7"
+                          icon={<Sparkles size={17} color="#D97706" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Pending Review"
+                          value={membershipsQuery.data.summary.pending_requests_count}
+                          bgColor="#F6F4FE"
+                          borderColor="#E7E0FC"
+                          iconBgColor="#EDE9FE"
+                          icon={<AlertCircle size={17} color="#7C3AED" strokeWidth={2} />}
+                        />
+                      </View>
                     </View>
 
-                    {/* Member Standing & Retention Breakdown */}
                     <Card style={styles.sectionCard}>
-                      <View style={styles.sectionCardHeader}>
-                        <View style={styles.sectionIconTitle}>
-                          <ShieldCheck size={16} color={Colors.brand.primary} strokeWidth={2} />
-                          <AppText style={styles.cardTitle}>Member Standing & Retention</AppText>
+                      <View style={styles.overviewCardHeader}>
+                        <View style={styles.chartIconWrap}>
+                          <ShieldCheck size={15} color={Colors.brand.primary} strokeWidth={2} />
                         </View>
+                        <AppText style={styles.cardTitle}>Member Standing</AppText>
                       </View>
-                      <AppText style={styles.sectionSubtitle}>
-                        Operational standing across active subscriptions and renewals
-                      </AppText>
 
-                      <View style={styles.metricStatsStrip}>
+                      <View style={styles.cleanMetricsStrip}>
                         <View style={styles.metricStatBox}>
-                          <AppText style={[styles.metricStatValue, { color: Colors.status.warning }]}>
+                          <AppText style={styles.cleanMetricStatValue}>
                             {membershipsQuery.data.summary.suspended_count}
                           </AppText>
-                          <AppText style={styles.metricStatLabel}>Suspended</AppText>
+                          <AppText style={styles.cleanMetricStatLabel}>Suspended</AppText>
                         </View>
-                        <View style={styles.metricStatDivider} />
+                        <View style={styles.cleanMetricDivider} />
                         <View style={styles.metricStatBox}>
-                          <AppText style={[styles.metricStatValue, { color: Colors.text.tertiary }]}>
+                          <AppText style={styles.cleanMetricStatValue}>
                             {membershipsQuery.data.summary.expired_count}
                           </AppText>
-                          <AppText style={styles.metricStatLabel}>Expired</AppText>
+                          <AppText style={styles.cleanMetricStatLabel}>Expired</AppText>
                         </View>
-                        <View style={styles.metricStatDivider} />
+                        <View style={styles.cleanMetricDivider} />
                         <View style={styles.metricStatBox}>
-                          <AppText style={[styles.metricStatValue, { color: Colors.status.success }]}>
+                          <AppText style={styles.cleanMetricStatValue}>
                             {membershipsQuery.data.summary.active_subscriptions_count}
                           </AppText>
-                          <AppText style={styles.metricStatLabel}>Paid Subscriptions</AppText>
+                          <AppText style={styles.cleanMetricStatLabel}>Paid Plans</AppText>
                         </View>
                       </View>
                     </Card>
 
-                    {/* Membership Plan Subscriptions */}
                     <Card style={styles.sectionCard}>
-                      <View style={styles.sectionCardHeader}>
-                        <View style={styles.sectionIconTitle}>
-                          <Wallet size={16} color={Colors.brand.primary} strokeWidth={2} />
-                          <AppText style={styles.cardTitle}>Membership Plans</AppText>
+                      <View style={styles.overviewCardHeader}>
+                        <View style={styles.chartIconWrap}>
+                          <Wallet size={15} color={Colors.brand.primary} strokeWidth={2} />
                         </View>
+                        <AppText style={styles.cardTitle}>Membership Plans</AppText>
                       </View>
-                      <AppText style={styles.sectionSubtitle}>
-                        Active member subscriptions categorized by membership plan
-                      </AppText>
 
                       {membershipsQuery.data.plan_enrollments.length === 0 ? (
-                        <AppText style={styles.emptyInlineText}>
-                          No membership plans created yet for this club.
+                        <AppText style={styles.cleanEmptyText}>
+                          No membership plans created yet.
                         </AppText>
                       ) : (
                         membershipsQuery.data.plan_enrollments.map((plan: PlanEnrollmentItem) => (
-                          <View key={plan.plan_id} style={styles.planCard}>
-                            <View style={styles.planCardHeader}>
-                              <View style={styles.planInfoCol}>
-                                <AppText style={styles.planNameText}>{plan.plan_name}</AppText>
-                                <AppText style={styles.planPriceText}>
-                                  {formatCurrency(plan.price, plan.currency || 'USD')} / period
+                          <View key={plan.plan_id} style={styles.cleanListItemCard}>
+                            <View style={styles.courtMetaRow}>
+                              <View style={styles.courtIdentityGroup}>
+                                <AppText style={styles.cleanListItemTitle}>{plan.plan_name}</AppText>
+                                <AppText style={styles.cleanListItemMeta}>
+                                  {formatCurrency(plan.price, plan.currency || 'USD')}
                                 </AppText>
                               </View>
-                              <Badge
-                                label={`${plan.active_subscribers} ${plan.active_subscribers === 1 ? 'Subscriber' : 'Subscribers'}`}
-                                variant="success"
-                                size="sm"
-                              />
+                              <AppText style={styles.cleanListItemMetric}>
+                                {plan.active_subscribers} {plan.active_subscribers === 1 ? 'Subscriber' : 'Subscribers'}
+                              </AppText>
                             </View>
                           </View>
                         ))
@@ -1208,7 +1071,7 @@ export default function AnalyticsScreen() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════════
-                TAB 4: COMPETITIONS & COMMUNITY (Resilient Multi-Source Data)
+                TAB 4: COMPETITIONS & COMMUNITY (Matches Overview Clean Style)
                ══════════════════════════════════════════════════════════════════ */}
             {activeTab === 'competitions' && (
               <View style={styles.tabContent}>
@@ -1216,85 +1079,73 @@ export default function AnalyticsScreen() {
                   <LoadingState message="Loading tournament and league reports..." />
                 ) : competitionsData ? (
                   <>
-                    {/* 4 Competitive KPIs */}
-                    <View style={styles.kpiGrid}>
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Trophy size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                        iconBgColor={Colors.brand.primaryLight}
-                        value={competitionsData.competitions.total_tournaments}
-                        label="Total Tournaments"
-                        subText={`${competitionsData.competitions.upcoming_tournaments} Upcoming • ${competitionsData.competitions.completed_tournaments} Completed`}
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Users size={17} color={Colors.status.success} strokeWidth={2} />}
-                        iconBgColor={Colors.status.successBg}
-                        value={competitionsData.competitions.total_tournament_registrations}
-                        label="Tournament Players"
-                        badgeLabel="Enrolled"
-                        badgeVariant="success"
-                        subText="Registered tournament participants"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<ShieldCheck size={17} color={Colors.status.warning} strokeWidth={2} />}
-                        iconBgColor={Colors.status.warningBg}
-                        value={competitionsData.competitions.total_leagues}
-                        label="Club Leagues"
-                        badgeLabel={`${competitionsData.competitions.active_leagues} Active`}
-                        badgeVariant="warning"
-                        subText="Organized league divisions"
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Layers size={17} color={Colors.status.info} strokeWidth={2} />}
-                        iconBgColor={Colors.status.infoBg}
-                        value={competitionsData.competitions.total_league_teams}
-                        label="League Teams"
-                        subText="Active competing teams"
-                      />
+                    <View style={styles.overviewKpiGrid}>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Tournaments"
+                          value={competitionsData.competitions.total_tournaments}
+                          bgColor="#EDF9F1"
+                          borderColor="#DDF2E4"
+                          iconBgColor="#DCFCE7"
+                          icon={<Trophy size={17} color="#15803D" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Participants"
+                          value={competitionsData.competitions.total_tournament_registrations}
+                          bgColor="#EEF5FD"
+                          borderColor="#DCE8F9"
+                          iconBgColor="#DBEAFE"
+                          icon={<Users size={17} color="#2563EB" strokeWidth={2} />}
+                        />
+                      </View>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Club Leagues"
+                          value={competitionsData.competitions.total_leagues}
+                          bgColor="#FEF8EA"
+                          borderColor="#FBECCF"
+                          iconBgColor="#FEF3C7"
+                          icon={<ShieldCheck size={17} color="#D97706" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="League Teams"
+                          value={competitionsData.competitions.total_league_teams}
+                          bgColor="#F6F4FE"
+                          borderColor="#E7E0FC"
+                          iconBgColor="#EDE9FE"
+                          icon={<Layers size={17} color="#7C3AED" strokeWidth={2} />}
+                        />
+                      </View>
                     </View>
 
-                    {/* Consolidated Community & Coaching Reach Card */}
                     <Card style={styles.sectionCard}>
-                      <View style={styles.sectionCardHeader}>
-                        <View style={styles.sectionIconTitle}>
-                          <GraduationCap size={16} color={Colors.brand.primary} strokeWidth={2} />
-                          <AppText style={styles.cardTitle}>Community Events & Coaching</AppText>
+                      <View style={styles.overviewCardHeader}>
+                        <View style={styles.chartIconWrap}>
+                          <GraduationCap size={15} color={Colors.brand.primary} strokeWidth={2} />
                         </View>
+                        <AppText style={styles.cardTitle}>Community Reach</AppText>
                       </View>
-                      <AppText style={styles.sectionSubtitle}>
-                        Social clinics, beginner workshops, and private coaching
-                      </AppText>
 
-                      <View style={styles.metricStatsStrip}>
+                      <View style={styles.cleanMetricsStrip}>
                         <View style={styles.metricStatBox}>
-                          <AppText style={styles.metricStatValue}>
+                          <AppText style={styles.cleanMetricStatValue}>
                             {competitionsData.community.total_events}
                           </AppText>
-                          <AppText style={styles.metricStatLabel}>Events</AppText>
+                          <AppText style={styles.cleanMetricStatLabel}>Events</AppText>
                         </View>
-                        <View style={styles.metricStatDivider} />
+                        <View style={styles.cleanMetricDivider} />
                         <View style={styles.metricStatBox}>
-                          <AppText style={styles.metricStatValue}>
-                            {competitionsData.community.total_event_registrations}
-                          </AppText>
-                          <AppText style={styles.metricStatLabel}>Event Players</AppText>
-                        </View>
-                        <View style={styles.metricStatDivider} />
-                        <View style={styles.metricStatBox}>
-                          <AppText style={styles.metricStatValue}>
+                          <AppText style={styles.cleanMetricStatValue}>
                             {competitionsData.community.total_lessons}
                           </AppText>
-                          <AppText style={styles.metricStatLabel}>Lessons</AppText>
+                          <AppText style={styles.cleanMetricStatLabel}>Lessons</AppText>
                         </View>
-                        <View style={styles.metricStatDivider} />
+                        <View style={styles.cleanMetricDivider} />
                         <View style={styles.metricStatBox}>
-                          <AppText style={styles.metricStatValue}>
-                            {competitionsData.community.total_lesson_registrations}
+                          <AppText style={styles.cleanMetricStatValue}>
+                            {competitionsData.community.total_event_registrations + competitionsData.community.total_lesson_registrations}
                           </AppText>
-                          <AppText style={styles.metricStatLabel}>Students</AppText>
+                          <AppText style={styles.cleanMetricStatLabel}>Students</AppText>
                         </View>
                       </View>
                     </Card>
@@ -1309,7 +1160,7 @@ export default function AnalyticsScreen() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════════
-                TAB 5: FINANCE (De-duplicated & Honest Revenue Breakdown)
+                TAB 5: FINANCE (Matches Overview Clean Minimal Style)
                ══════════════════════════════════════════════════════════════════ */}
             {activeTab === 'payments' && canManagePayments && (
               <View style={styles.tabContent}>
@@ -1322,123 +1173,80 @@ export default function AnalyticsScreen() {
                   />
                 ) : paymentsQuery.data ? (
                   <>
-                    {/* 4 Crisp Financial KPIs without duplicate hero billboard */}
-                    <View style={styles.kpiGrid}>
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<CheckCircle2 size={17} color={Colors.status.success} strokeWidth={2} />}
-                        iconBgColor={Colors.status.successBg}
-                        value={formatCurrency(paymentsQuery.data.summary.total_collected_amount)}
-                        label="Revenue Collected"
-                        badgeLabel="Settled"
-                        badgeVariant="success"
-                        subText={`${paymentsQuery.data.summary.succeeded_count} settled transactions`}
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<Clock size={17} color={Colors.status.warning} strokeWidth={2} />}
-                        iconBgColor={Colors.status.warningBg}
-                        value={formatCurrency(paymentsQuery.data.summary.pending_amount)}
-                        label="Pending Settlement"
-                        badgeLabel="Pending"
-                        badgeVariant="warning"
-                        subText={`${paymentsQuery.data.summary.pending_count} pending transactions`}
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<XCircle size={17} color={Colors.status.error} strokeWidth={2} />}
-                        iconBgColor={Colors.status.errorBg}
-                        value={formatCurrency(
-                          Number(paymentsQuery.data.summary.failed_amount) +
-                            Number(paymentsQuery.data.summary.cancelled_amount)
-                        )}
-                        label="Failed / Cancelled"
-                        badgeLabel="Failed"
-                        badgeVariant="error"
-                        subText={`${
-                          paymentsQuery.data.summary.failed_count +
-                          paymentsQuery.data.summary.cancelled_count
-                        } failed transactions`}
-                      />
-                      <AnalyticsKpiCard
-                        cardWidth={kpiCardWidth}
-                        icon={<CreditCard size={17} color={Colors.brand.primary} strokeWidth={2} />}
-                        iconBgColor={Colors.brand.primaryLight}
-                        value={formatCurrency(paymentsQuery.data.summary.total_recorded_amount)}
-                        label="Gross Recorded Volume"
-                        subText={`${paymentsQuery.data.summary.total_recorded_count} total recorded`}
-                      />
-                    </View>
-
-                    {/* Daily Revenue Trend Chart */}
-                    {paymentsQuery.data.daily_trend && (
-                      <DailyRevenueChart dailyRevenue={paymentsQuery.data.daily_trend} />
-                    )}
-
-                    {/* Payment Method Breakdown */}
-                    <Card style={styles.sectionCard}>
-                      <View style={styles.sectionCardHeader}>
-                        <View style={styles.sectionIconTitle}>
-                          <Wallet size={16} color={Colors.brand.primary} strokeWidth={2} />
-                          <AppText style={styles.cardTitle}>Payment Method Breakdown</AppText>
-                        </View>
-                        <Badge
-                          label={`${paymentsQuery.data.summary.by_method.length} Methods`}
-                          variant="default"
+                    <View style={styles.overviewKpiGrid}>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Revenue"
+                          value={formatCurrency(paymentsQuery.data.summary.total_collected_amount)}
+                          bgColor="#EDF9F1"
+                          borderColor="#DDF2E4"
+                          iconBgColor="#DCFCE7"
+                          icon={<CheckCircle2 size={17} color="#15803D" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Pending"
+                          value={formatCurrency(paymentsQuery.data.summary.pending_amount)}
+                          bgColor="#FEF8EA"
+                          borderColor="#FBECCF"
+                          iconBgColor="#FEF3C7"
+                          icon={<Clock size={17} color="#D97706" strokeWidth={2} />}
                         />
                       </View>
-                      <AppText style={styles.sectionSubtitle}>
-                        Distribution of collected revenue by payment method
-                      </AppText>
+                      <View style={styles.overviewKpiRow}>
+                        <ReportPastelCard
+                          label="Failed"
+                          value={formatCurrency(
+                            Number(paymentsQuery.data.summary.failed_amount) +
+                              Number(paymentsQuery.data.summary.cancelled_amount)
+                          )}
+                          bgColor="#FEF2F2"
+                          borderColor="#FCDADA"
+                          iconBgColor="#FEE2E2"
+                          icon={<XCircle size={17} color="#DC2626" strokeWidth={2} />}
+                        />
+                        <ReportPastelCard
+                          label="Gross Volume"
+                          value={formatCurrency(paymentsQuery.data.summary.total_recorded_amount)}
+                          bgColor="#EEF5FD"
+                          borderColor="#DCE8F9"
+                          iconBgColor="#DBEAFE"
+                          icon={<CreditCard size={17} color="#2563EB" strokeWidth={2} />}
+                        />
+                      </View>
+                    </View>
+
+                    {paymentsQuery.data.daily_trend ? (
+                      <DailyRevenueChart dailyRevenue={paymentsQuery.data.daily_trend} />
+                    ) : null}
+
+                    <Card style={styles.sectionCard}>
+                      <View style={styles.overviewCardHeader}>
+                        <View style={styles.chartIconWrap}>
+                          <Wallet size={15} color={Colors.brand.primary} strokeWidth={2} />
+                        </View>
+                        <AppText style={styles.cardTitle}>Payment Methods</AppText>
+                      </View>
 
                       {paymentsQuery.data.summary.by_method.length === 0 ? (
-                        <AppText style={styles.emptyInlineText}>
-                          No transactions recorded for this period.
+                        <AppText style={styles.cleanEmptyText}>
+                          No transactions in this period.
                         </AppText>
                       ) : (
-                        paymentsQuery.data.summary.by_method.map((meth: PaymentMethodBreakdown) => {
-                          const totalCollected =
-                            Number(paymentsQuery.data.summary.total_collected_amount) || 1;
-                          const methodAmount = Number(meth.amount) || 0;
-                          const percent = Math.min(
-                            100,
-                            Math.round((methodAmount / totalCollected) * 100)
-                          );
-
-                          return (
-                            <View key={meth.method} style={styles.methodCard}>
-                              <View style={styles.methodTopRow}>
-                                <View style={styles.methodIdentityRow}>
-                                  <View style={styles.methodIconSquircle}>
-                                    <CreditCard size={15} color={Colors.brand.primary} />
-                                  </View>
-                                  <View>
-                                    <AppText style={styles.methodNameText}>
-                                      {meth.method_label}
-                                    </AppText>
-                                    <AppText style={styles.methodCountText}>
-                                      {meth.count} {meth.count === 1 ? 'transaction' : 'transactions'} ({percent}%)
-                                    </AppText>
-                                  </View>
-                                </View>
-                                <AppText style={styles.methodAmountText}>
-                                  {formatCurrency(methodAmount)}
+                        paymentsQuery.data.summary.by_method.map((meth: PaymentMethodBreakdown) => (
+                          <View key={meth.method} style={styles.cleanListItemCard}>
+                            <View style={styles.courtMetaRow}>
+                              <View style={styles.courtIdentityGroup}>
+                                <AppText style={styles.cleanListItemTitle}>{meth.method_label}</AppText>
+                                <AppText style={styles.cleanListItemMeta}>
+                                  {meth.count} {meth.count === 1 ? 'transaction' : 'transactions'}
                                 </AppText>
                               </View>
-
-                              <View style={styles.methodBarTrack}>
-                                {percent > 0 ? (
-                                  <View
-                                    style={[
-                                      styles.methodBarFill,
-                                      { width: `${percent}%` },
-                                    ]}
-                                  />
-                                ) : null}
-                              </View>
+                              <AppText style={styles.cleanListItemMetric}>
+                                {formatCurrency(Number(meth.amount) || 0)}
+                              </AppText>
                             </View>
-                          );
-                        })
+                          </View>
+                        ))
                       )}
                     </Card>
                   </>
@@ -1946,11 +1754,11 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   overviewPastelValue: {
-    fontSize: 20,
-    lineHeight: 24,
-    fontWeight: Typography.weight.bold,
+    fontSize: 19,
+    lineHeight: 23,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
   },
   overviewPastelLabel: {
     fontSize: 12,
@@ -1972,9 +1780,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   cleanMetricStatValue: {
-    fontSize: 18,
+    fontSize: 17,
     lineHeight: 22,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   cleanMetricStatLabel: {
@@ -1983,6 +1791,38 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     marginTop: 3,
     textAlign: 'center',
+  },
+  cleanListItemCard: {
+    backgroundColor: Colors.background.primary,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    borderColor: Colors.surface.borderLight,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    marginTop: 8,
+  },
+  cleanListItemTitle: {
+    fontSize: 13.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+  },
+  cleanListItemMeta: {
+    fontSize: 12,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
+    marginTop: 2,
+  },
+  cleanListItemMetric: {
+    fontSize: 13.5,
+    fontWeight: Typography.weight.semibold,
+    color: Colors.brand.primary,
+  },
+  cleanEmptyText: {
+    fontSize: 13,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
+    textAlign: 'center',
+    paddingVertical: 14,
   },
   cleanMetricDivider: {
     width: 1,
@@ -2206,7 +2046,7 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   sectionSubtitle: {
@@ -2270,7 +2110,7 @@ const styles = StyleSheet.create({
   },
   chartHeading: {
     fontSize: 14.5,
-    fontWeight: '700',
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   chartSubheading: {
@@ -2423,8 +2263,8 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.brand.primary,
   },
   barDayLabel: {
-    fontSize: 10,
-    fontWeight: '700',
+    fontSize: 11,
+    fontWeight: Typography.weight.medium,
     color: Colors.text.primary,
     marginTop: 6,
   },
@@ -2432,8 +2272,9 @@ const styles = StyleSheet.create({
     color: Colors.brand.primary,
   },
   barDateLabel: {
-    fontSize: 8.5,
-    color: Colors.text.tertiary,
+    fontSize: 10,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
     marginTop: 1,
   },
 
