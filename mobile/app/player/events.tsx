@@ -37,7 +37,6 @@ import {
   Clock,
   MapPin,
   Menu,
-  Users,
 } from 'lucide-react-native';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -60,7 +59,7 @@ import {
 } from '@/hooks';
 import { composeFullName } from '@/utils/playerProfile';
 import { useDrawerStore } from '@/navigation';
-import { Colors } from '@/theme';
+import { Colors, Typography } from '@/theme';
 import { formatCurrency, formatDateTime, resolveMediaUrl } from '@/utils';
 import { resolveEventCover } from '@/utils/imageResolution';
 import type { ClubEvent, EventRegistration } from '@/types';
@@ -72,7 +71,7 @@ export default function PlayerEventsScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const openDrawer = useDrawerStore((s) => s.openDrawer);
-  const { clubId, clubName: activeClubName, role } = useActiveClub();
+  const { clubId, clubName: activeClubName } = useActiveClub();
   const { user, isAuthenticated, isLoading: authLoading, isPlatformAdmin } = useAuth();
   const { profile } = usePlayerProfile();
   const { clubId: paramClubId, id: paramEventId } = useLocalSearchParams<{ clubId?: string; id?: string }>();
@@ -128,32 +127,6 @@ export default function PlayerEventsScreen() {
     ],
     []
   );
-
-  const handleHostEvent = () => {
-    const isStaff =
-      role === 'club_owner' ||
-      role === 'club_manager' ||
-      role === 'tournament_director';
-    if (isStaff) {
-      Alert.alert(
-        'Host an Event',
-        'As club staff, you can organize, schedule, and publish official events in Club Management.',
-        [
-          { text: 'Dismiss', style: 'cancel' },
-          {
-            text: 'Go to Club Events',
-            onPress: () => router.push('/club-portal/events' as any),
-          },
-        ]
-      );
-    } else {
-      Alert.alert(
-        'Host an Event',
-        'Clinics, socials and tournaments bring our community together.\n\nInterested in proposing a club clinic, social mixer, or tournament? Reach out to club organizers or staff to get started!',
-        [{ text: 'Got it', style: 'default' }]
-      );
-    }
-  };
 
   // Discover Events query
   const {
@@ -577,7 +550,10 @@ export default function PlayerEventsScreen() {
       <ScrollView
         ref={scrollViewRef}
         style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 24, 36) },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -691,14 +667,11 @@ export default function PlayerEventsScreen() {
                 </TouchableOpacity>
               </View>
             ) : sortedUpcomingEvents.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <View style={styles.emptyIconContainer}>
-                  <Calendar size={24} color="#0D5C46" strokeWidth={2} />
+              <View style={styles.upcomingEmptyCard}>
+                <View style={styles.upcomingEmptyIconContainer}>
+                  <Calendar size={24} color="#0D5C46" strokeWidth={1.9} />
                 </View>
-                <AppText style={styles.emptyTitle}>No upcoming events</AppText>
-                <AppText style={styles.emptySubtitle}>
-                  There are currently no upcoming events scheduled at your club.
-                </AppText>
+                <AppText style={styles.upcomingEmptyTitle}>No upcoming events</AppText>
               </View>
             ) : (
               sortedUpcomingEvents.map((item, index) => renderDiscoverCard(item, index))
@@ -756,26 +729,6 @@ export default function PlayerEventsScreen() {
             )}
           </>
         )}
-
-        {/* ─── Host an Event? Card ─── */}
-        <TouchableOpacity
-          style={styles.hostCard}
-          onPress={handleHostEvent}
-          activeOpacity={0.88}
-          accessibilityRole="button"
-          accessibilityLabel="Host an Event?"
-        >
-          <View style={styles.hostIconContainer}>
-            <Users size={22} color="#0D5C46" strokeWidth={2.2} />
-          </View>
-          <View style={styles.hostTextContainer}>
-            <AppText style={styles.hostTitle}>Host an Event?</AppText>
-            <AppText style={styles.hostSubtitle}>
-              Clinics, socials and tournaments bring our community together.
-            </AppText>
-          </View>
-          <ChevronRight size={18} color="#94A3B8" strokeWidth={2.2} />
-        </TouchableOpacity>
       </ScrollView>
 
       {/* ─── Event Details & Registration ModalSheet ─── */}
@@ -1204,40 +1157,35 @@ const styles = StyleSheet.create({
   chevronWrapper: {
     paddingLeft: 4,
   },
-  // ─── Host an Event Card ───
-  hostCard: {
-    backgroundColor: '#F8FAF8',
+  // ─── Upcoming Events Empty State ───
+  upcomingEmptyCard: {
+    backgroundColor: Colors.background.secondary,
     borderRadius: 18,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    marginBottom: 22,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
     borderWidth: 1,
-    borderColor: '#E2ECE7',
-  },
-  hostIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#E0F2E9',
+    borderColor: Colors.surface.border,
+    minHeight: 224,
+    paddingVertical: 48,
+    paddingHorizontal: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: 2,
+    marginBottom: 16,
   },
-  hostTextContainer: {
-    flex: 1,
+  upcomingEmptyIconContainer: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
   },
-  hostTitle: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#0F2922',
-  },
-  hostSubtitle: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 1.5,
-    lineHeight: 15,
+  upcomingEmptyTitle: {
+    fontSize: Typography.size.base,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    textAlign: 'center',
   },
   // ─── Empty State ───
   emptyCard: {

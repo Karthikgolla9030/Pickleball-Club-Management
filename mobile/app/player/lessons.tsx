@@ -61,7 +61,7 @@ import {
   CreditCard,
 } from 'lucide-react-native';
 
-import { AppText, CheckoutModal, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from '@/components';
+import { AppText, CheckoutModal, ErrorState, ModalSheet, PlayerHeroBanner, BannerSlide, PortalSectionHeader, SECTION_HEADER_CONTENT_GAP } from '@/components';
 import { clubsApi, lessonApi } from '@/services/api';
 import {
   useAuth,
@@ -76,7 +76,7 @@ import {
 } from '@/hooks';
 import { composeFullName } from '@/utils/playerProfile';
 import { useDrawerStore } from '@/navigation';
-import { Colors } from '@/theme';
+import { Colors, Typography } from '@/theme';
 import { formatCurrency, resolveMediaUrl } from '@/utils';
 import { resolveLessonImage } from '@/utils/imageResolution';
 import type {
@@ -160,6 +160,8 @@ export default function PlayerLessonsScreen() {
   const activeDiscoverQuery = isClubScoped ? clubDiscoverQuery : globalDiscoverQuery;
   const discoverLessons = activeDiscoverQuery.data ?? [];
   const isLoadingDiscover = activeDiscoverQuery.isLoading;
+  const isErrorDiscover = activeDiscoverQuery.isError;
+  const discoverError = activeDiscoverQuery.error;
   const isRefetchingDiscover = activeDiscoverQuery.isRefetching;
   const refetchDiscover = activeDiscoverQuery.refetch;
 
@@ -630,7 +632,10 @@ export default function PlayerLessonsScreen() {
       <ScrollView
         ref={scrollViewRef}
         style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 24, 36) },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -716,30 +721,38 @@ export default function PlayerLessonsScreen() {
                 <ActivityIndicator size="large" color="#176B57" />
                 <AppText style={styles.loadingText}>Loading coaching sessions...</AppText>
               </View>
+            ) : isErrorDiscover ? (
+              <ErrorState
+                message={
+                  (discoverError as Error | null)?.message ||
+                  'Failed to load coaching sessions. Please try again.'
+                }
+                onRetry={() => void refetchDiscover()}
+              />
             ) : sortedLessons.length === 0 ? (
-              <View style={styles.emptyCard}>
-                <View style={styles.emptyIconCircle}>
-                  <UserPlus size={28} color="#176B57" strokeWidth={1.8} />
+              <View style={styles.discoverEmptyCard}>
+                <View style={styles.discoverEmptyIconCircle}>
+                  <UserPlus size={26} color={Colors.brand.primary} strokeWidth={1.8} />
                 </View>
-                <AppText style={styles.emptyTitle}>No Lessons Available</AppText>
-                <AppText style={styles.emptyDescription}>
-                  {isClubScoped
-                    ? `There are no published coaching sessions scheduled right now${scopedClubName ? ` at ${scopedClubName}` : ''}. Check back soon or pull to refresh.`
-                    : 'There are no coaching sessions available right now. Check back soon for upcoming lessons from clubs on Pickleball.'}
-                </AppText>
+                <AppText style={styles.discoverEmptyTitle}>No lessons available</AppText>
                 <TouchableOpacity
-                  style={styles.refreshButton}
-                  onPress={() => refetchDiscover()}
+                  style={[
+                    styles.discoverRefreshButton,
+                    isRefetchingDiscover && styles.discoverRefreshButtonBusy,
+                  ]}
+                  onPress={() => void refetchDiscover()}
+                  disabled={isRefetchingDiscover}
                   activeOpacity={0.85}
                   accessibilityRole="button"
                   accessibilityLabel="Refresh Lessons"
+                  accessibilityState={{ disabled: isRefetchingDiscover, busy: isRefetchingDiscover }}
                 >
                   {isRefetchingDiscover ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" style={{ marginRight: 6 }} />
+                    <ActivityIndicator size="small" color={Colors.text.inverse} style={{ marginRight: 6 }} />
                   ) : (
-                    <RotateCw size={15} color="#FFFFFF" strokeWidth={2.2} style={{ marginRight: 6 }} />
+                    <RotateCw size={15} color={Colors.text.inverse} strokeWidth={2} style={{ marginRight: 6 }} />
                   )}
-                  <AppText style={styles.refreshButtonText}>Refresh</AppText>
+                  <AppText style={styles.discoverRefreshButtonText}>Refresh</AppText>
                 </TouchableOpacity>
               </View>
             ) : (
@@ -1230,6 +1243,64 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#647570',
     fontWeight: '500',
+  },
+  discoverEmptyCard: {
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    minHeight: 244,
+    paddingVertical: 44,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 3,
+    elevation: 1,
+  },
+  discoverEmptyIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  discoverEmptyTitle: {
+    fontSize: Typography.size.md,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    marginBottom: 20,
+    textAlign: 'center',
+  },
+  discoverRefreshButton: {
+    backgroundColor: Colors.brand.primary,
+    borderRadius: 12,
+    height: 44,
+    paddingHorizontal: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: Colors.brand.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 3,
+    elevation: 2,
+  },
+  discoverRefreshButtonBusy: {
+    opacity: 0.8,
+  },
+  discoverRefreshButtonText: {
+    color: Colors.text.inverse,
+    fontWeight: Typography.weight.medium,
+    fontSize: Typography.size.base,
+    lineHeight: 20,
   },
   emptyCard: {
     backgroundColor: '#FFFFFF',
