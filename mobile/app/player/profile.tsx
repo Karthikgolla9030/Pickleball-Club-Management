@@ -310,7 +310,7 @@ export default function PlayerProfileScreen() {
                 key: 'privacy',
                 title: 'Privacy Policy',
                 icon: Shield,
-                onPress: () => router.push('/legal/privacy_policy?audience=player' as any),
+                onPress: () => router.push('/legal/player_privacy?audience=player' as any),
               },
             ]}
           />

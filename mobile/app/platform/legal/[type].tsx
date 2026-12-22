@@ -33,8 +33,12 @@ export default function PlatformLegalDynamicScreen() {
   let docType: LegalDocType = 'player_terms';
   if (rawType === 'club_terms' || rawType === 'club') {
     docType = 'club_terms';
+  } else if (rawType === 'player_privacy') {
+    docType = 'player_privacy';
+  } else if (rawType === 'club_privacy') {
+    docType = 'club_privacy';
   } else if (rawType === 'privacy_policy' || rawType === 'privacy') {
-    docType = 'privacy_policy';
+    docType = 'player_privacy';
   } else if (rawType === 'club_agreement' || rawType === 'agreement') {
     docType = 'club_agreement';
   } else if (rawType === 'player_terms' || rawType === 'player') {

@@ -35,7 +35,9 @@ from app.core.database import Base
 
 class LegalDocumentType(str, enum.Enum):
     PLAYER_TERMS = "player_terms"
+    PLAYER_PRIVACY = "player_privacy"
     CLUB_TERMS = "club_terms"
+    CLUB_PRIVACY = "club_privacy"
     PRIVACY_POLICY = "privacy_policy"
     CLUB_AGREEMENT = "club_agreement"
 
@@ -43,9 +45,11 @@ class LegalDocumentType(str, enum.Enum):
     def display_label(self) -> str:
         labels = {
             LegalDocumentType.PLAYER_TERMS: "Player Terms of Service",
-            LegalDocumentType.CLUB_TERMS: "Club & Facility Terms of Service",
+            LegalDocumentType.PLAYER_PRIVACY: "Player Privacy Policy",
+            LegalDocumentType.CLUB_TERMS: "Club Terms of Service",
+            LegalDocumentType.CLUB_PRIVACY: "Club Privacy Policy",
             LegalDocumentType.PRIVACY_POLICY: "Privacy Policy",
-            LegalDocumentType.CLUB_AGREEMENT: "Club/Facility Operating Agreement",
+            LegalDocumentType.CLUB_AGREEMENT: "Club Operating Agreement",
         }
         return labels.get(self, self.value.replace("_", " ").title())
 
@@ -71,7 +75,14 @@ ALL_LEGAL_ROLES: tuple[str, ...] = tuple(r.value for r in LegalAudienceRole)
 
 DEFAULT_APPLICABLE_ROLES_BY_TYPE: dict[str, list[str]] = {
     LegalDocumentType.PLAYER_TERMS.value: [LegalAudienceRole.PLAYER.value],
+    LegalDocumentType.PLAYER_PRIVACY.value: [LegalAudienceRole.PLAYER.value],
     LegalDocumentType.CLUB_TERMS.value: [
+        LegalAudienceRole.CLUB_OWNER.value,
+        LegalAudienceRole.CLUB_MANAGER.value,
+        LegalAudienceRole.TOURNAMENT_DIRECTOR.value,
+        LegalAudienceRole.STAFF_MEMBER.value,
+    ],
+    LegalDocumentType.CLUB_PRIVACY.value: [
         LegalAudienceRole.CLUB_OWNER.value,
         LegalAudienceRole.CLUB_MANAGER.value,
         LegalAudienceRole.TOURNAMENT_DIRECTOR.value,
@@ -83,14 +94,18 @@ DEFAULT_APPLICABLE_ROLES_BY_TYPE: dict[str, list[str]] = {
 
 DEFAULT_MANDATORY_BY_TYPE: dict[str, bool] = {
     LegalDocumentType.PLAYER_TERMS.value: True,
+    LegalDocumentType.PLAYER_PRIVACY.value: True,
     LegalDocumentType.CLUB_TERMS.value: True,
+    LegalDocumentType.CLUB_PRIVACY.value: True,
     LegalDocumentType.CLUB_AGREEMENT.value: True,
     LegalDocumentType.PRIVACY_POLICY.value: True,
 }
 
 DEFAULT_CLUB_SCOPE_BY_TYPE: dict[str, bool] = {
     LegalDocumentType.PLAYER_TERMS.value: False,
+    LegalDocumentType.PLAYER_PRIVACY.value: False,
     LegalDocumentType.CLUB_TERMS.value: False,
+    LegalDocumentType.CLUB_PRIVACY.value: False,
     LegalDocumentType.CLUB_AGREEMENT.value: True,
     LegalDocumentType.PRIVACY_POLICY.value: False,
 }

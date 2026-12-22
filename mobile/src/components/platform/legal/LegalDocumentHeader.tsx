@@ -21,8 +21,9 @@ import { AppText } from '@/components/AppText';
 
 export type LegalDocType =
   | 'player_terms'
+  | 'player_privacy'
   | 'club_terms'
-  | 'privacy_policy'
+  | 'club_privacy'
   | 'club_agreement';
 
 export interface LegalDocMetaConfig {
@@ -41,6 +42,13 @@ export const LEGAL_DOC_CONFIGS: Record<LegalDocType, LegalDocMetaConfig> = {
     audienceLabel: 'Players',
     settingsDescription: 'Manage player terms and version history.',
   },
+  player_privacy: {
+    type: 'player_privacy',
+    title: 'Player Privacy Policy',
+    defaultDocumentTitle: 'Player Privacy Policy',
+    audienceLabel: 'Players',
+    settingsDescription: 'Manage player privacy policy and version history.',
+  },
   club_terms: {
     type: 'club_terms',
     title: 'Club Terms of Service',
@@ -48,19 +56,19 @@ export const LEGAL_DOC_CONFIGS: Record<LegalDocType, LegalDocMetaConfig> = {
     audienceLabel: 'Clubs',
     settingsDescription: 'Manage club terms and version history.',
   },
-  privacy_policy: {
-    type: 'privacy_policy',
-    title: 'Privacy Policy',
-    defaultDocumentTitle: 'Privacy Policy',
-    audienceLabel: 'All Users',
-    settingsDescription: 'Manage privacy policy and version history.',
+  club_privacy: {
+    type: 'club_privacy',
+    title: 'Club Privacy Policy',
+    defaultDocumentTitle: 'Club Privacy Policy',
+    audienceLabel: 'Clubs',
+    settingsDescription: 'Manage club privacy policy and version history.',
   },
   club_agreement: {
     type: 'club_agreement',
-    title: 'Club Agreement',
-    defaultDocumentTitle: 'Club Agreement',
+    title: 'Club Operating Agreement',
+    defaultDocumentTitle: 'Club Operating Agreement',
     audienceLabel: 'Clubs',
-    settingsDescription: 'Manage club agreements and version history.',
+    settingsDescription: 'Manage club operating agreements and version history.',
   },
 };
 

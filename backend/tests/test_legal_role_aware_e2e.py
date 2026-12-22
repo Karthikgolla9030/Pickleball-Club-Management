@@ -104,12 +104,12 @@ async def test_player_role_receives_only_player_terms_and_privacy(
     data = pending_resp.json()
     assert data["has_pending"] is True
     assert data["resolved_role"] == "player"
-    assert _doc_types(data) == {"player_terms", "privacy_policy"}
+    assert _doc_types(data) == {"player_terms", "player_privacy"}
 
     # Applicable endpoint also excludes club docs
     app_resp = await async_client.get("/api/v1/legal/applicable-documents", headers=headers)
     assert app_resp.status_code == 200
-    assert {d["document_type"] for d in app_resp.json()} == {"player_terms", "privacy_policy"}
+    assert {d["document_type"] for d in app_resp.json()} == {"player_terms", "player_privacy"}
 
     # Cannot accept club_agreement or club_terms as a Player
     spoof_resp = await async_client.post(
@@ -175,7 +175,7 @@ async def test_club_owner_never_receives_player_terms_and_is_club_scoped(
         assert data["resolved_role"] == "club_owner"
         doc_types = _doc_types(data)
         assert "player_terms" not in doc_types
-        assert doc_types == {"club_terms", "club_agreement", "privacy_policy"}
+        assert doc_types == {"club_terms", "club_agreement", "club_privacy"}
 
         agreement_item = next(
             d for d in data["pending_documents"] if d["document_type"] == "club_agreement"
@@ -262,7 +262,7 @@ async def test_club_manager_and_tournament_director_exclude_player_terms_and_own
         assert resp.status_code == 200
         data = resp.json()
         assert data["resolved_role"] == expected_role
-        assert _doc_types(data) == {"club_terms", "privacy_policy"}
+        assert _doc_types(data) == {"club_terms", "club_privacy"}
         assert "player_terms" not in _doc_types(data)
         assert "club_agreement" not in _doc_types(data)
 
@@ -298,15 +298,15 @@ async def test_platform_admin_receives_only_privacy_and_configured_admin_docs(
     assert resp.status_code == 200
     data = resp.json()
     assert data["resolved_role"] == "platform_admin"
-    assert _doc_types(data) == {"privacy_policy"}
+    assert _doc_types(data) == set()
     assert "player_terms" not in _doc_types(data)
     assert "club_terms" not in _doc_types(data)
     assert "club_agreement" not in _doc_types(data)
 
-    # Admin capabilities must never be locked out even before accepting privacy policy
+    # Admin capabilities must never be locked out even before accepting documents
     admin_docs = await async_client.get("/api/v1/platform/legal/documents", headers=admin_headers)
     assert admin_docs.status_code == 200
-    assert len(admin_docs.json()) == 4
+    assert len(admin_docs.json()) == 5
 
     # Configure a Platform Admin specific legal document explicitly
     create_doc_resp = await async_client.post(
@@ -342,12 +342,12 @@ async def test_platform_admin_receives_only_privacy_and_configured_admin_docs(
     )
     assert pub_resp.status_code == 200
 
-    # Platform admin sees the newly configured admin doc + privacy_policy; player does NOT see it
+    # Platform admin sees only the newly configured admin doc; player sees player_terms & player_privacy
     admin_pending_after = await async_client.get("/api/v1/legal/pending-acceptances", headers=admin_headers)
-    assert _doc_types(admin_pending_after.json()) == {"privacy_policy", "admin_code_of_conduct"}
+    assert _doc_types(admin_pending_after.json()) == {"admin_code_of_conduct"}
 
     player_pending_after = await async_client.get("/api/v1/legal/pending-acceptances", headers=player_headers)
-    assert _doc_types(player_pending_after.json()) == {"player_terms", "privacy_policy"}
+    assert _doc_types(player_pending_after.json()) == {"player_terms", "player_privacy"}
     assert "admin_code_of_conduct" not in _doc_types(player_pending_after.json())
 
 
@@ -530,7 +530,7 @@ async def test_club_application_approval_first_login_shows_club_owner_docs_only(
     assert pending_resp.status_code == 200
     data = pending_resp.json()
     assert data["resolved_role"] == "club_owner"
-    assert _doc_types(data) == {"club_terms", "club_agreement", "privacy_policy"}
+    assert _doc_types(data) == {"club_terms", "club_agreement", "club_privacy"}
     assert "player_terms" not in _doc_types(data)
 
 
@@ -657,6 +657,168 @@ async def test_alembic_migration_l5f6a7b8c9d0_idempotent_and_backfills_metadata(
         idx_names = {ix["name"] for ix in insp.get_indexes("legal_acceptances")}
         assert "uq_legal_acceptance_global_user_version" in idx_names
         assert "uq_legal_acceptance_club_user_version" in idx_names
+
+        run_with_ctx(mod.downgrade)
+        run_with_ctx(mod.upgrade)
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_alembic_migration_w5d6e7f8a9b0_splits_privacy_policy_and_preserves_history(tmp_path):
+    """Verify migration w5d6e7f8a9b0 splits privacy_policy into player_privacy and club_privacy without losing versions or acceptances."""
+    import importlib.util
+    from pathlib import Path
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    import sqlalchemy as sa
+
+    db_file = tmp_path / "legal_privacy_split.db"
+    engine = sa.create_engine(f"sqlite:///{db_file}")
+
+    mig_path = (
+        Path(__file__).resolve().parent.parent
+        / "alembic"
+        / "versions"
+        / "w5d6e7f8a9b0_split_player_and_club_privacy_policies.py"
+    )
+    spec = importlib.util.spec_from_file_location("w5d6e7f8a9b0", mig_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "CREATE TABLE legal_documents ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "document_type VARCHAR(50) UNIQUE NOT NULL, "
+                "title VARCHAR(255) NOT NULL, "
+                "target_audience VARCHAR(20) NOT NULL, "
+                "applicable_roles TEXT, "
+                "is_mandatory BOOLEAN NOT NULL DEFAULT 1, "
+                "requires_club_scope BOOLEAN NOT NULL DEFAULT 0, "
+                "created_at DATETIME NOT NULL, "
+                "updated_at DATETIME NOT NULL)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE legal_document_versions ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "document_id VARCHAR(36) NOT NULL, "
+                "version VARCHAR(20) NOT NULL, "
+                "title VARCHAR(255) NOT NULL, "
+                "content TEXT NOT NULL, "
+                "status VARCHAR(20) NOT NULL, "
+                "effective_date DATETIME, "
+                "published_at DATETIME, "
+                "requires_renewed_acceptance BOOLEAN NOT NULL DEFAULT 0, "
+                "change_summary TEXT, "
+                "created_by_user_id VARCHAR(36), "
+                "created_at DATETIME NOT NULL, "
+                "updated_at DATETIME NOT NULL)"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "CREATE TABLE legal_acceptances ("
+                "id VARCHAR(36) PRIMARY KEY, "
+                "user_id VARCHAR(36) NOT NULL, "
+                "document_id VARCHAR(36) NOT NULL, "
+                "version_id VARCHAR(36) NOT NULL, "
+                "document_type VARCHAR(50) NOT NULL, "
+                "document_version VARCHAR(20) NOT NULL, "
+                "club_id VARCHAR(36), "
+                "accepted_role VARCHAR(40) NOT NULL, "
+                "source VARCHAR(50) NOT NULL, "
+                "ip_address VARCHAR(64), "
+                "user_agent VARCHAR(255), "
+                "accepted_at DATETIME NOT NULL)"
+            )
+        )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        legacy_id = str(uuid.uuid4())
+        v1_id = str(uuid.uuid4())
+        v2_id = str(uuid.uuid4())
+        conn.execute(
+            sa.text(
+                "INSERT INTO legal_documents "
+                "(id, document_type, title, target_audience, applicable_roles, is_mandatory, requires_club_scope, created_at, updated_at) "
+                "VALUES (:id, 'privacy_policy', 'Privacy Policy', 'all', '[\"player\", \"club_owner\", \"platform_admin\"]', 1, 0, :ts, :ts)"
+            ),
+            {"id": legacy_id, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO legal_document_versions "
+                "(id, document_id, version, title, content, status, effective_date, published_at, requires_renewed_acceptance, change_summary, created_at, updated_at) "
+                "VALUES (:id, :did, '1.0', 'Privacy Policy', '# Legacy Privacy v1.0', 'archived', :ts, :ts, 0, 'Initial v1', :ts, :ts)"
+            ),
+            {"id": v1_id, "did": legacy_id, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO legal_document_versions "
+                "(id, document_id, version, title, content, status, effective_date, published_at, requires_renewed_acceptance, change_summary, created_at, updated_at) "
+                "VALUES (:id, :did, '1.1', 'Privacy Policy', '# Legacy Privacy v1.1', 'published', :ts, :ts, 1, 'Updated retention', :ts, :ts)"
+            ),
+            {"id": v2_id, "did": legacy_id, "ts": now_iso},
+        )
+        p_uid = str(uuid.uuid4())
+        c_uid = str(uuid.uuid4())
+        conn.execute(
+            sa.text(
+                "INSERT INTO legal_acceptances "
+                "(id, user_id, document_id, version_id, document_type, document_version, club_id, accepted_role, source, accepted_at) "
+                "VALUES (:id, :uid, :did, :vid, 'privacy_policy', '1.1', NULL, 'player', 'player_registration', :ts)"
+            ),
+            {"id": str(uuid.uuid4()), "uid": p_uid, "did": legacy_id, "vid": v2_id, "ts": now_iso},
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO legal_acceptances "
+                "(id, user_id, document_id, version_id, document_type, document_version, club_id, accepted_role, source, accepted_at) "
+                "VALUES (:id, :uid, :did, :vid, 'privacy_policy', '1.1', NULL, 'club_owner', 'club_registration', :ts)"
+            ),
+            {"id": str(uuid.uuid4()), "uid": c_uid, "did": legacy_id, "vid": v2_id, "ts": now_iso},
+        )
+
+        def run_with_ctx(fn):
+            ctx = MigrationContext.configure(conn)
+            with Operations.context(ctx):
+                fn()
+
+        run_with_ctx(mod.upgrade)
+        # Idempotent second upgrade
+        run_with_ctx(mod.upgrade)
+
+        docs = {
+            r["document_type"]: r
+            for r in conn.execute(sa.text("SELECT id, document_type, title, target_audience, applicable_roles FROM legal_documents")).mappings().all()
+        }
+        assert "player_privacy" in docs
+        assert "club_privacy" in docs
+        assert json.loads(docs["player_privacy"]["applicable_roles"]) == ["player"]
+        assert "club_owner" in json.loads(docs["club_privacy"]["applicable_roles"])
+
+        for dt in ("player_privacy", "club_privacy"):
+            vers = conn.execute(
+                sa.text("SELECT version, status, change_summary FROM legal_document_versions WHERE document_id = :did ORDER BY version ASC"),
+                {"did": docs[dt]["id"]},
+            ).mappings().all()
+            assert [(v["version"], v["status"]) for v in vers] == [("1.0", "archived"), ("1.1", "published")]
+
+        p_acc = conn.execute(
+            sa.text("SELECT COUNT(1) FROM legal_acceptances WHERE document_type = 'player_privacy' AND user_id = :uid"),
+            {"uid": p_uid},
+        ).scalar()
+        c_acc = conn.execute(
+            sa.text("SELECT COUNT(1) FROM legal_acceptances WHERE document_type = 'club_privacy' AND user_id = :uid"),
+            {"uid": c_uid},
+        ).scalar()
+        assert p_acc == 1
+        assert c_acc == 1
 
         run_with_ctx(mod.downgrade)
         run_with_ctx(mod.upgrade)

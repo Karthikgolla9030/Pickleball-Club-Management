@@ -768,7 +768,7 @@ export default function PublicRegisterClubScreen() {
                   ,{' '}
                   <AppText
                     style={registrationSharedStyles.termsLink}
-                    onPress={() => router.push('/legal/privacy_policy?audience=club' as any)}
+                    onPress={() => router.push('/legal/club_privacy?audience=club' as any)}
                   >
                     Privacy Policy
                   </AppText>

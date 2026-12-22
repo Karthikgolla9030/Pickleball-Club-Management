@@ -325,7 +325,7 @@ async def test_legal_documents_normalize_legacy_product_name(
 
     # Simulate legacy DB row containing Aught2 Pickleball
     doc_res = await db_session.execute(
-        select(LegalDocument).where(LegalDocument.document_type == "privacy_policy")
+        select(LegalDocument).where(LegalDocument.document_type == "player_privacy")
     )
     doc = doc_res.scalar_one()
     ver_res = await db_session.execute(
@@ -339,9 +339,14 @@ async def test_legal_documents_normalize_legacy_product_name(
     db_session.add(ver)
     await db_session.commit()
 
-    resp = await async_client.get("/api/v1/legal/documents/privacy_policy")
+    resp = await async_client.get("/api/v1/legal/documents/player_privacy")
     assert resp.status_code == 200
     data = resp.json()
     assert "Aught2" not in data["content"]
-    assert "Pickleball — Privacy Policy" in data["content"]
+    assert "Pickleball — Player Privacy Policy" in data["content"]
     assert data["version"] == ver.version
+
+    # Legacy alias with audience hint also resolves cleanly
+    alias_resp = await async_client.get("/api/v1/legal/documents/privacy_policy?audience=player")
+    assert alias_resp.status_code == 200
+    assert "Aught2" not in alias_resp.json()["content"]

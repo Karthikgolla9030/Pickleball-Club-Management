@@ -1,35 +1,21 @@
 /**
  * LegalDocumentViewer — Unified, Standardized Legal Document Experience
  *
- * Renders all five legal documents across Player and Club portals with one design system:
- *   Player:
- *     1. Player Terms of Service
- *     2. Player Privacy Policy
- *   Club:
- *     3. Club Terms of Service
- *     4. Club Privacy Policy
- *     5. Club Operating Agreement
- *
- * Layout:
- * - Compact Header: Back | Document Title | Share
- * - Single White Sheet: Category eyebrow + Status pill, Title, Version | Effective Date,
- *   document-specific introduction, numbered expandable accordion sections (collapsed by default),
- *   and subtle Help & Support footer.
+ * Uses LegalDocumentSheet so Player & Club views stay 100% consistent with
+ * Platform Admin Previews while preserving real backend loading, Share,
+ * Club Operating Agreement acceptance tracking, and portal Help & Support routing.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ActivityIndicator,
-  LayoutAnimation,
   Linking,
   Platform,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
-  UIManager,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -37,12 +23,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
   Building2,
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Share2,
   ShieldAlert,
 } from 'lucide-react-native';
@@ -60,19 +43,14 @@ import {
 import { useAuthStore } from '@/store';
 import { Colors, Radius, Spacing } from '@/theme';
 import { safeGoBack } from '@/utils';
-import { LegalMarkdownBody } from './LegalMarkdownBody';
+import {
+  formatLegalSheetDate,
+  LegalDocumentSheet,
+} from './LegalDocumentSheet';
 import {
   LegalAudience,
-  parseLegalSections,
   resolveLegalDocumentConfig,
 } from './legalDocumentConfig';
-
-if (
-  Platform.OS === 'android' &&
-  UIManager.setLayoutAnimationEnabledExperimental
-) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
 
 export interface LegalDocumentViewerProps {
   documentType: string;
@@ -81,17 +59,6 @@ export interface LegalDocumentViewerProps {
 }
 
 const SHEET_MAX_WIDTH = 720;
-
-function formatEffectiveDate(dateStr?: string | null): string {
-  if (!dateStr) return 'Current';
-  const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
-}
 
 function formatAcceptedAt(dateStr?: string | null): string {
   if (!dateStr) return '—';
@@ -114,14 +81,6 @@ function formatRoleLabel(role?: string | null, customName?: string | null): stri
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function getStatusDisplay(status?: string | null): { label: string; isActive: boolean } {
-  const s = (status || 'published').toLowerCase();
-  if (s === 'published') return { label: 'Active & In Effect', isActive: true };
-  if (s === 'archived') return { label: 'Archived', isActive: false };
-  if (s === 'draft') return { label: 'Draft', isActive: false };
-  return { label: s.replace(/_/g, ' '), isActive: true };
-}
-
 export function LegalDocumentViewer({
   documentType,
   audience,
@@ -130,7 +89,6 @@ export function LegalDocumentViewer({
   const router = useRouter();
   const queryClient = useQueryClient();
   const insets = useSafeAreaInsets();
-  const { width: windowWidth } = useWindowDimensions();
   const { supportEmail } = usePlatformBranding();
 
   const user = useAuthStore((s) => s.user);
@@ -152,10 +110,6 @@ export function LegalDocumentViewer({
   const [error, setError] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
 
-  // Accordion sections start collapsed by default
-  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-
-  // Club Operating Agreement acceptance state
   const [acceptance, setAcceptance] = useState<LegalAcceptanceItem | null>(null);
   const [isAccepting, setIsAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
@@ -164,20 +118,16 @@ export function LegalDocumentViewer({
   const [shareCopied, setShareCopied] = useState(false);
   const [supportFallbackMsg, setSupportFallbackMsg] = useState<string | null>(null);
 
-  const isCompactMobile = windowWidth < 375;
-
-  // Fetch active published document from backend
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
     setError(null);
-    setExpandedIds({});
     setAcceptance(null);
     setAcceptError(null);
     setAcceptSuccess(null);
 
     legalApi
-      .getDocument(config.backendType, version)
+      .getDocument(config.backendType, version, config.audience)
       .then((doc) => {
         if (isMounted) setDocument(doc);
       })
@@ -197,9 +147,8 @@ export function LegalDocumentViewer({
     return () => {
       isMounted = false;
     };
-  }, [config.backendType, config.key, version, retryCounter]);
+  }, [config.backendType, config.audience, version, retryCounter]);
 
-  // Fetch user acceptance records when authenticated
   useEffect(() => {
     let isMounted = true;
     if (!isAuthenticated) {
@@ -212,7 +161,10 @@ export function LegalDocumentViewer({
       .then((acceptances) => {
         if (!isMounted || !Array.isArray(acceptances)) return;
         const matching = acceptances.filter(
-          (a) => a.document_type === config.backendType
+          (a) =>
+            a.document_type === config.backendType ||
+            ((config.backendType === 'player_privacy' || config.backendType === 'club_privacy') &&
+              a.document_type === 'privacy_policy')
         );
         if (matching.length === 0) return;
 
@@ -245,32 +197,11 @@ export function LegalDocumentViewer({
     document?.version,
   ]);
 
-  const parsedContent = useMemo(
-    () => parseLegalSections(document?.content),
-    [document?.content]
+  const displayTitle = useMemo(
+    () => sanitizeProductBranding(document?.title || config.title),
+    [document?.title, config.title]
   );
 
-  // Use audience-tailored config title for consistency across Player/Club portals
-  const displayTitle = useMemo(() => {
-    if (config.key === 'club_agreement') return config.title;
-    if (config.backendType === 'privacy_policy') return config.title;
-    if (config.backendType === 'club_terms') return config.title;
-    return sanitizeProductBranding(document?.title || config.title);
-  }, [config, document?.title]);
-
-  // Keep privacy intro cleanly separated between Player Privacy and Club Privacy
-  // while surfacing custom admin-authored intros on revised documents.
-  const displayIntroduction = useMemo(() => {
-    if (config.backendType === 'privacy_policy') {
-      return config.introduction;
-    }
-    if (parsedContent.introduction && document?.version && document.version !== '1.0') {
-      return parsedContent.introduction;
-    }
-    return parsedContent.introduction || config.introduction;
-  }, [config.backendType, config.introduction, parsedContent.introduction, document?.version]);
-
-  const statusDisplay = getStatusDisplay(document?.status);
   const roleLabel = formatRoleLabel(
     activeMembership?.role,
     activeMembership?.custom_role_name
@@ -292,7 +223,7 @@ export function LegalDocumentViewer({
   const handleShare = useCallback(async () => {
     if (!document) return;
     const bodyText = sanitizeProductBranding(document.content);
-    const shareText = `${displayTitle} (Version ${document.version})\nEffective: ${formatEffectiveDate(document.effective_date)}\n\n${bodyText.slice(0, 500)}...`;
+    const shareText = `${displayTitle} (Version ${document.version})\nEffective: ${formatLegalSheetDate(document.effective_date)}\n\n${bodyText.slice(0, 500)}...`;
 
     if (Platform.OS === 'web') {
       try {
@@ -323,19 +254,9 @@ export function LegalDocumentViewer({
         message: shareText,
       });
     } catch {
-      // Cancelled by user
+      // Cancelled
     }
   }, [document, displayTitle]);
-
-  const toggleSection = useCallback((sectionId: string) => {
-    if (Platform.OS !== 'web') {
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    }
-    setExpandedIds((prev) => ({
-      ...prev,
-      [sectionId]: !prev[sectionId],
-    }));
-  }, []);
 
   const handleAcceptAgreement = useCallback(async () => {
     if (!document || isAccepting) return;
@@ -391,14 +312,90 @@ export function LegalDocumentViewer({
         return;
       }
     } catch {
-      // Show email inline
+      // Inline message fallback
     }
     setSupportFallbackMsg(`Contact support at ${supportEmail}`);
   }, [isAuthenticated, router, config.helpRoute, supportEmail, displayTitle]);
 
+  const agreementContextSlot =
+    config.isFacilityAgreement &&
+    (clubDisplayName || roleLabel || acceptance || isAuthenticated) ? (
+      <View style={styles.agreementContextBlock}>
+        {(clubDisplayName || roleLabel) ? (
+          <View style={styles.facilityContextRow}>
+            {clubDisplayName ? (
+              <View style={styles.facilityNameGroup}>
+                <Building2 size={15} color="#15803D" strokeWidth={2} />
+                <AppText style={styles.facilityNameText} numberOfLines={2}>
+                  {clubDisplayName}
+                </AppText>
+              </View>
+            ) : null}
+            {roleLabel ? (
+              <View style={styles.roleTag}>
+                <AppText style={styles.roleTagText}>{roleLabel}</AppText>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {acceptance ? (
+          <View style={styles.acceptedStrip}>
+            <CheckCircle2 size={16} color="#15803D" strokeWidth={2.2} />
+            <View style={styles.acceptanceCopyCol}>
+              <AppText style={styles.acceptedTitle}>
+                Agreement Accepted &amp; Active
+              </AppText>
+              <AppText style={styles.acceptedMeta}>
+                Accepted {formatAcceptedAt(acceptance.accepted_at)}
+                {user?.full_name ? ` by ${user.full_name}` : ''}
+              </AppText>
+            </View>
+          </View>
+        ) : isAuthenticated ? (
+          <View style={styles.pendingStrip}>
+            <View style={styles.pendingTopRow}>
+              <ShieldAlert size={16} color="#B45309" strokeWidth={2} />
+              <AppText style={styles.pendingTitle}>
+                Facility Acceptance Required
+              </AppText>
+            </View>
+            <AppText style={styles.pendingSubtitle}>
+              Review the operating agreement sections below and confirm acceptance
+              {clubDisplayName ? ` for ${clubDisplayName}` : ''}.
+            </AppText>
+
+            {acceptError ? (
+              <View style={styles.acceptErrorRow}>
+                <AlertCircle size={14} color="#DC2626" />
+                <AppText style={styles.acceptErrorText}>{acceptError}</AppText>
+              </View>
+            ) : null}
+
+            <View style={styles.acceptBtnRow}>
+              <Button
+                label={
+                  isAccepting ? 'Recording Acceptance...' : 'Accept Operating Agreement'
+                }
+                variant="primary"
+                size="sm"
+                loading={isAccepting}
+                disabled={isAccepting}
+                onPress={handleAcceptAgreement}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {acceptSuccess ? (
+          <AppText style={styles.acceptSuccessNote}>{acceptSuccess}</AppText>
+        ) : null}
+      </View>
+    ) : null;
+
   return (
     <View style={styles.screen}>
-      {/* Top Header */}
+      {/* Sticky Header */}
       <View
         style={[
           styles.header,
@@ -440,7 +437,7 @@ export function LegalDocumentViewer({
         </View>
       </View>
 
-      {/* Main Content */}
+      {/* Body */}
       {isLoading ? (
         <View style={styles.stateCenter}>
           <ActivityIndicator size="small" color="#15803D" />
@@ -471,206 +468,18 @@ export function LegalDocumentViewer({
           ]}
           showsVerticalScrollIndicator={false}
         >
-          <View
-            style={[
-              styles.documentSheet,
-              isCompactMobile && styles.documentSheetCompact,
-            ]}
-          >
-            {/* Document Overview */}
-            <View style={styles.overviewBlock}>
-              <View style={styles.eyebrowRow}>
-                <AppText style={styles.eyebrowLabel} numberOfLines={1}>
-                  {config.categoryLabel}
-                </AppText>
-
-                <View
-                  style={[
-                    styles.statusPill,
-                    !statusDisplay.isActive && styles.statusPillMuted,
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.statusDot,
-                      {
-                        backgroundColor: statusDisplay.isActive
-                          ? '#16A34A'
-                          : '#64748B',
-                      },
-                    ]}
-                  />
-                  <AppText
-                    style={[
-                      styles.statusPillText,
-                      !statusDisplay.isActive && styles.statusPillTextMuted,
-                    ]}
-                  >
-                    {statusDisplay.label}
-                  </AppText>
-                </View>
-              </View>
-
-              <AppText
-                style={[
-                  styles.docMainTitle,
-                  isCompactMobile && styles.docMainTitleCompact,
-                ]}
-              >
-                {displayTitle}
-              </AppText>
-
-              <AppText style={styles.metaLine}>
-                Version {document.version}  |  Effective{' '}
-                {formatEffectiveDate(document.effective_date)}
-              </AppText>
-
-              {/* Club Operating Agreement Contextual Acceptance */}
-              {config.isFacilityAgreement &&
-              (clubDisplayName || roleLabel || acceptance || isAuthenticated) ? (
-                <View style={styles.agreementContextBlock}>
-                  {(clubDisplayName || roleLabel) ? (
-                    <View style={styles.facilityContextRow}>
-                      {clubDisplayName ? (
-                        <View style={styles.facilityNameGroup}>
-                          <Building2 size={15} color="#15803D" strokeWidth={2} />
-                          <AppText style={styles.facilityNameText} numberOfLines={2}>
-                            {clubDisplayName}
-                          </AppText>
-                        </View>
-                      ) : null}
-                      {roleLabel ? (
-                        <View style={styles.roleTag}>
-                          <AppText style={styles.roleTagText}>{roleLabel}</AppText>
-                        </View>
-                      ) : null}
-                    </View>
-                  ) : null}
-
-                  {acceptance ? (
-                    <View style={styles.acceptedStrip}>
-                      <CheckCircle2 size={16} color="#15803D" strokeWidth={2.2} />
-                      <View style={styles.acceptanceCopyCol}>
-                        <AppText style={styles.acceptedTitle}>
-                          Agreement Accepted &amp; Active
-                        </AppText>
-                        <AppText style={styles.acceptedMeta}>
-                          Accepted {formatAcceptedAt(acceptance.accepted_at)}
-                          {user?.full_name ? ` by ${user.full_name}` : ''}
-                        </AppText>
-                      </View>
-                    </View>
-                  ) : isAuthenticated ? (
-                    <View style={styles.pendingStrip}>
-                      <View style={styles.pendingTopRow}>
-                        <ShieldAlert size={16} color="#B45309" strokeWidth={2} />
-                        <AppText style={styles.pendingTitle}>
-                          Facility Acceptance Required
-                        </AppText>
-                      </View>
-                      <AppText style={styles.pendingSubtitle}>
-                        Review the operating agreement sections below and confirm
-                        acceptance{clubDisplayName ? ` for ${clubDisplayName}` : ''}.
-                      </AppText>
-
-                      {acceptError ? (
-                        <View style={styles.acceptErrorRow}>
-                          <AlertCircle size={14} color="#DC2626" />
-                          <AppText style={styles.acceptErrorText}>{acceptError}</AppText>
-                        </View>
-                      ) : null}
-
-                      <View style={styles.acceptBtnRow}>
-                        <Button
-                          label={
-                            isAccepting
-                              ? 'Recording Acceptance...'
-                              : 'Accept Operating Agreement'
-                          }
-                          variant="primary"
-                          size="sm"
-                          loading={isAccepting}
-                          disabled={isAccepting}
-                          onPress={handleAcceptAgreement}
-                        />
-                      </View>
-                    </View>
-                  ) : null}
-
-                  {acceptSuccess ? (
-                    <AppText style={styles.acceptSuccessNote}>{acceptSuccess}</AppText>
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-
-            {/* Concise Introduction */}
-            <AppText style={styles.introText}>{displayIntroduction}</AppText>
-
-            {/* Legal Content: Numbered Expandable Sections */}
-            {parsedContent.sections.length > 0 ? (
-              <View style={styles.accordionList}>
-                {parsedContent.sections.map((section) => {
-                  const isOpen = Boolean(expandedIds[section.id]);
-                  return (
-                    <View key={section.id} style={styles.accordionItem}>
-                      <Pressable
-                        style={styles.accordionHeader}
-                        onPress={() => toggleSection(section.id)}
-                        accessibilityRole="button"
-                        accessibilityState={{ expanded: isOpen }}
-                        accessibilityLabel={section.title}
-                      >
-                        <AppText style={styles.accordionTitle}>
-                          {section.title}
-                        </AppText>
-                        {isOpen ? (
-                          <ChevronUp size={18} color="#334155" strokeWidth={2} />
-                        ) : (
-                          <ChevronDown size={18} color="#334155" strokeWidth={2} />
-                        )}
-                      </Pressable>
-
-                      {isOpen ? (
-                        <View style={styles.accordionBody}>
-                          <LegalMarkdownBody content={section.content} />
-                        </View>
-                      ) : null}
-                    </View>
-                  );
-                })}
-              </View>
-            ) : parsedContent.fallbackBody ? (
-              <View style={styles.fallbackBodyWrap}>
-                <LegalMarkdownBody content={parsedContent.fallbackBody} />
-              </View>
-            ) : null}
-
-            {/* Footer: Help & Support CTA */}
-            <View style={styles.footerWrap}>
-              <Pressable
-                style={styles.supportCardBtn}
-                onPress={handlePressSupport}
-                accessibilityRole="button"
-                accessibilityLabel="Questions? Visit Help and Support"
-              >
-                <AppText style={styles.supportCardText}>
-                  Questions? Visit Help &amp; Support
-                </AppText>
-                <ArrowRight size={16} color="#15803D" strokeWidth={2.1} />
-              </Pressable>
-
-              {supportFallbackMsg ? (
-                <AppText style={styles.applicabilityText}>
-                  {supportFallbackMsg}
-                </AppText>
-              ) : (
-                <AppText style={styles.applicabilityText}>
-                  {config.applicabilityNote}
-                </AppText>
-              )}
-            </View>
-          </View>
+          <LegalDocumentSheet
+            documentType={config.key}
+            audience={config.audience}
+            title={displayTitle}
+            version={document.version}
+            status={document.status}
+            effectiveDate={document.effective_date}
+            content={document.content}
+            agreementContextSlot={agreementContextSlot}
+            onPressHelpSupport={handlePressSupport}
+            supportFooterMessage={supportFallbackMsg}
+          />
         </ScrollView>
       )}
     </View>
@@ -755,161 +564,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: Spacing[4],
     paddingTop: Spacing[4],
-  },
-  documentSheet: {
-    width: '100%',
-    maxWidth: SHEET_MAX_WIDTH,
-    alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E5ECE8',
-    borderRadius: 18,
-    padding: 20,
-    ...Platform.select({
-      web: { boxShadow: '0 4px 16px rgba(15, 46, 40, 0.04)' },
-      default: { elevation: 1 },
-    }),
-  },
-  documentSheetCompact: {
-    padding: 16,
-  },
-  overviewBlock: {
-    gap: 8,
-  },
-  eyebrowRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  eyebrowLabel: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#475569',
-    letterSpacing: 0.6,
-    flexShrink: 1,
-  },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: '#EAF6EE',
-  },
-  statusPillMuted: {
-    backgroundColor: '#F1F5F9',
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  statusPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#15803D',
-  },
-  statusPillTextMuted: {
-    color: '#64748B',
-  },
-  docMainTitle: {
-    fontSize: 21,
-    fontWeight: '600',
-    color: '#0E3B2E',
-    lineHeight: 28,
-    marginTop: 2,
-  },
-  docMainTitleCompact: {
-    fontSize: 19,
-    lineHeight: 25,
-  },
-  metaLine: {
-    fontSize: 13.5,
-    fontWeight: '400',
-    color: '#64748B',
-    lineHeight: 19,
-  },
-  introText: {
-    fontSize: 14.5,
-    fontWeight: '400',
-    color: '#475569',
-    lineHeight: 22,
-    marginTop: 14,
-    marginBottom: 18,
-  },
-  accordionList: {
-    gap: 10,
-  },
-  accordionItem: {
-    borderWidth: 1,
-    borderColor: '#E5ECE8',
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
-  },
-  accordionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 15,
-    gap: 12,
-    ...(Platform.OS === 'web'
-      ? ({ outlineStyle: 'none', cursor: 'pointer' } as any)
-      : {}),
-  },
-  accordionTitle: {
-    flex: 1,
-    minWidth: 0,
-    fontSize: 15,
-    fontWeight: '500',
-    color: '#0E3B2E',
-    lineHeight: 21,
-  },
-  accordionBody: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    backgroundColor: '#FCFEFD',
-  },
-  fallbackBodyWrap: {
-    marginTop: 4,
-  },
-  footerWrap: {
-    marginTop: 18,
-    gap: 10,
-  },
-  supportCardBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#F3F9F5',
-    borderWidth: 1,
-    borderColor: '#E3EFE7',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 10,
-    ...(Platform.OS === 'web'
-      ? ({ outlineStyle: 'none', cursor: 'pointer' } as any)
-      : {}),
-  },
-  supportCardText: {
-    flex: 1,
-    fontSize: 14.5,
-    fontWeight: '500',
-    color: '#15803D',
-  },
-  applicabilityText: {
-    fontSize: 12.5,
-    color: '#64748B',
-    lineHeight: 18,
-    paddingHorizontal: 2,
   },
   agreementContextBlock: {
     marginTop: 10,

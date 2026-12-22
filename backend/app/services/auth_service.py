@@ -381,7 +381,7 @@ class AuthService:
             await legal_svc.record_acceptance(
                 user=user,
                 payload=LegalAcceptanceCreateRequest(
-                    document_type="privacy_policy",
+                    document_type="player_privacy",
                     source="player_registration",
                 ),
                 auto_seed=False,

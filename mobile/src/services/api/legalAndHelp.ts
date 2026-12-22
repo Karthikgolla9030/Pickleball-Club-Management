@@ -169,9 +169,18 @@ export const helpApi = {
 
 export const legalApi = {
   /** Get current published legal document (public) */
-  getDocument: (documentType: string, version?: string): Promise<LegalDocumentVersionItem> => {
-    const q = version ? `?version=${version}` : '';
-    return apiClient.get<LegalDocumentVersionItem>(`/api/v1/legal/documents/${documentType}${q}`);
+  getDocument: (
+    documentType: string,
+    version?: string,
+    audience?: 'player' | 'club'
+  ): Promise<LegalDocumentVersionItem> => {
+    const q = new URLSearchParams();
+    if (version) q.append('version', version);
+    if (audience) q.append('audience', audience);
+    const qs = q.toString();
+    return apiClient.get<LegalDocumentVersionItem>(
+      `/api/v1/legal/documents/${documentType}${qs ? `?${qs}` : ''}`
+    );
   },
 
   /** List published legal documents applicable to the current authenticated role */

@@ -219,6 +219,8 @@ class LegalAndHelpService:
                     )
                     self.db.add(ver)
                 await self.db.commit()
+            else:
+                await self._ensure_split_privacy_documents()
 
             cat_count = await self.db.scalar(select(func.count(HelpCategory.id))) or 0
             if cat_count == 0:
@@ -389,10 +391,115 @@ class LegalAndHelpService:
 
     # ─── Public & Portal Legal Documents ─────────────────────────────────────
 
+    async def _ensure_split_privacy_documents(self) -> None:
+        """
+        Ensure independent 'player_privacy' and 'club_privacy' legal documents exist.
+        When an existing database only has legacy 'privacy_policy', migrate its version history
+        non-destructively into both split records without losing published/draft/archived versions.
+        """
+        docs_res = await self.db.execute(
+            select(LegalDocument).options(selectinload(LegalDocument.versions))
+        )
+        all_docs = {d.document_type: d for d in docs_res.scalars().all()}
+        if (
+            LegalDocumentType.PLAYER_PRIVACY.value in all_docs
+            and LegalDocumentType.CLUB_PRIVACY.value in all_docs
+        ):
+            return
+
+        defaults_by_type = {item["document_type"]: item for item in DEFAULT_LEGAL_DOCUMENTS}
+        legacy_doc = all_docs.get(LegalDocumentType.PRIVACY_POLICY.value)
+        now = datetime.now(timezone.utc)
+        changed = False
+
+        for split_type in (
+            LegalDocumentType.PLAYER_PRIVACY.value,
+            LegalDocumentType.CLUB_PRIVACY.value,
+        ):
+            if split_type in all_docs:
+                continue
+            default_item = defaults_by_type.get(split_type)
+            if not default_item:
+                continue
+            roles = default_item.get("applicable_roles") or DEFAULT_APPLICABLE_ROLES_BY_TYPE.get(
+                split_type, [LegalAudienceRole.PLAYER.value]
+            )
+            new_doc = LegalDocument(
+                id=uuid.uuid4(),
+                document_type=split_type,
+                title=default_item["title"],
+                target_audience=default_item["target_audience"],
+                applicable_roles=json.dumps(roles),
+                is_mandatory=True,
+                requires_club_scope=False,
+                created_at=now,
+                updated_at=now,
+            )
+            self.db.add(new_doc)
+            await self.db.flush()
+
+            if legacy_doc and legacy_doc.versions:
+                sorted_vers = sorted(
+                    legacy_doc.versions,
+                    key=lambda x: _as_utc(x.created_at) or now,
+                )
+                for src_ver in sorted_vers:
+                    src_title = (src_ver.title or "").strip()
+                    ver_title = (
+                        default_item["title"]
+                        if not src_title or src_title.lower() in ("privacy policy", "pickleball privacy policy")
+                        else src_title
+                    )
+                    cloned_ver = LegalDocumentVersion(
+                        id=uuid.uuid4(),
+                        document_id=new_doc.id,
+                        version=src_ver.version,
+                        title=ver_title,
+                        content=src_ver.content,
+                        status=src_ver.status,
+                        effective_date=src_ver.effective_date,
+                        published_at=src_ver.published_at,
+                        requires_renewed_acceptance=src_ver.requires_renewed_acceptance,
+                        change_summary=src_ver.change_summary,
+                        created_by_user_id=src_ver.created_by_user_id,
+                        created_at=src_ver.created_at or now,
+                        updated_at=src_ver.updated_at or now,
+                    )
+                    self.db.add(cloned_ver)
+            else:
+                new_ver = LegalDocumentVersion(
+                    id=uuid.uuid4(),
+                    document_id=new_doc.id,
+                    version=default_item["version"],
+                    title=default_item["title"],
+                    content=default_item["content"].strip(),
+                    status=DocumentVersionStatus.PUBLISHED.value,
+                    effective_date=now,
+                    published_at=now,
+                    requires_renewed_acceptance=False,
+                    change_summary=default_item.get("change_summary"),
+                    created_at=now,
+                    updated_at=now,
+                )
+                self.db.add(new_ver)
+            changed = True
+
+        if legacy_doc:
+            legacy_roles = _parse_doc_roles(legacy_doc)
+            if "player" in legacy_roles or "club_owner" in legacy_roles:
+                legacy_doc.applicable_roles = json.dumps([LegalAudienceRole.PLATFORM_ADMIN.value])
+                legacy_doc.updated_at = now
+                self.db.add(legacy_doc)
+                changed = True
+
+        if changed:
+            await self.db.commit()
+
     async def get_published_document(
         self,
         document_type: str,
         version: str | None = None,
+        audience: str | None = None,
     ) -> LegalDocumentVersionResponse:
         """
         Retrieve current published version (or specific published version) of a legal document.
@@ -401,29 +508,57 @@ class LegalAndHelpService:
         doc_count = await self.db.scalar(select(func.count(LegalDocument.id))) or 0
         if doc_count == 0:
             await self.seed_defaults_if_empty()
+        else:
+            await self._ensure_split_privacy_documents()
 
-        # Resolve document
-        doc_stmt = select(LegalDocument).where(LegalDocument.document_type == document_type.strip().lower())
-        doc_res = await self.db.execute(doc_stmt)
-        doc = doc_res.scalar_one_or_none()
-        if not doc:
-            # Fallback alias matching (e.g. "terms" -> "player_terms", "privacy" -> "privacy_policy")
-            aliases = {
-                "terms": LegalDocumentType.PLAYER_TERMS.value,
-                "player_terms": LegalDocumentType.PLAYER_TERMS.value,
-                "player-terms": LegalDocumentType.PLAYER_TERMS.value,
-                "club_terms": LegalDocumentType.CLUB_TERMS.value,
-                "club-terms": LegalDocumentType.CLUB_TERMS.value,
-                "privacy": LegalDocumentType.PRIVACY_POLICY.value,
-                "privacy_policy": LegalDocumentType.PRIVACY_POLICY.value,
-                "privacy-policy": LegalDocumentType.PRIVACY_POLICY.value,
-                "club_agreement": LegalDocumentType.CLUB_AGREEMENT.value,
-                "club-agreement": LegalDocumentType.CLUB_AGREEMENT.value,
-            }
-            resolved_type = aliases.get(document_type.strip().lower())
-            if resolved_type:
-                doc_res = await self.db.execute(select(LegalDocument).where(LegalDocument.document_type == resolved_type))
+        clean_req_type = (document_type or "").strip().lower()
+        clean_audience = (audience or "").strip().lower()
+
+        aliases = {
+            "terms": LegalDocumentType.PLAYER_TERMS.value,
+            "player_terms": LegalDocumentType.PLAYER_TERMS.value,
+            "player-terms": LegalDocumentType.PLAYER_TERMS.value,
+            "player_privacy": LegalDocumentType.PLAYER_PRIVACY.value,
+            "player-privacy": LegalDocumentType.PLAYER_PRIVACY.value,
+            "club_terms": LegalDocumentType.CLUB_TERMS.value,
+            "club-terms": LegalDocumentType.CLUB_TERMS.value,
+            "club_privacy": LegalDocumentType.CLUB_PRIVACY.value,
+            "club-privacy": LegalDocumentType.CLUB_PRIVACY.value,
+            "club_agreement": LegalDocumentType.CLUB_AGREEMENT.value,
+            "club-agreement": LegalDocumentType.CLUB_AGREEMENT.value,
+        }
+
+        doc = None
+        if clean_req_type in ("privacy", "privacy_policy", "privacy-policy"):
+            candidate_types: list[str] = []
+            if clean_audience == "club":
+                candidate_types = [
+                    LegalDocumentType.CLUB_PRIVACY.value,
+                    LegalDocumentType.PRIVACY_POLICY.value,
+                ]
+            elif clean_audience == "player":
+                candidate_types = [
+                    LegalDocumentType.PLAYER_PRIVACY.value,
+                    LegalDocumentType.PRIVACY_POLICY.value,
+                ]
+            else:
+                candidate_types = [
+                    LegalDocumentType.PLAYER_PRIVACY.value,
+                    LegalDocumentType.PRIVACY_POLICY.value,
+                ]
+            for c_type in candidate_types:
+                doc_res = await self.db.execute(
+                    select(LegalDocument).where(LegalDocument.document_type == c_type)
+                )
                 doc = doc_res.scalar_one_or_none()
+                if doc:
+                    break
+        else:
+            resolved_type = aliases.get(clean_req_type, clean_req_type)
+            doc_res = await self.db.execute(
+                select(LegalDocument).where(LegalDocument.document_type == resolved_type)
+            )
+            doc = doc_res.scalar_one_or_none()
 
         if not doc:
             raise HTTPException(
@@ -575,10 +710,16 @@ class LegalAndHelpService:
 
         now = datetime.now(timezone.utc)
         pending_items: list[PendingAcceptanceItem] = []
+        has_split_privacy = any(
+            d.document_type == LegalDocumentType.PLAYER_PRIVACY.value for d in documents
+        ) and any(d.document_type == LegalDocumentType.CLUB_PRIVACY.value for d in documents)
 
         for doc in documents:
             if not getattr(doc, "is_mandatory", True):
                 continue
+            if has_split_privacy and doc.document_type == LegalDocumentType.PRIVACY_POLICY.value:
+                if LegalAudienceRole.PLATFORM_ADMIN.value not in resolved_roles:
+                    continue
 
             doc_roles = _parse_doc_roles(doc)
             matching_contexts = [ctx for ctx in contexts if ctx[1] in doc_roles]
@@ -707,6 +848,25 @@ class LegalAndHelpService:
         doc_stmt = select(LegalDocument).where(LegalDocument.document_type == clean_type)
         doc = (await self.db.execute(doc_stmt)).scalar_one_or_none()
         if not doc:
+            if clean_type in (
+                LegalDocumentType.PLAYER_PRIVACY.value,
+                LegalDocumentType.CLUB_PRIVACY.value,
+            ):
+                fallback_stmt = select(LegalDocument).where(
+                    LegalDocument.document_type == LegalDocumentType.PRIVACY_POLICY.value
+                )
+                doc = (await self.db.execute(fallback_stmt)).scalar_one_or_none()
+            elif clean_type == LegalDocumentType.PRIVACY_POLICY.value:
+                preferred_split = (
+                    LegalDocumentType.CLUB_PRIVACY.value
+                    if payload.source == "club_registration" or payload.club_id is not None
+                    else LegalDocumentType.PLAYER_PRIVACY.value
+                )
+                fallback_stmt = select(LegalDocument).where(
+                    LegalDocument.document_type == preferred_split
+                )
+                doc = (await self.db.execute(fallback_stmt)).scalar_one_or_none()
+        if not doc:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Legal document type '{payload.document_type}' not found.",
@@ -749,6 +909,7 @@ class LegalAndHelpService:
 
         if not matching_contexts and payload.source == "club_registration" and doc.document_type in (
             LegalDocumentType.CLUB_TERMS.value,
+            LegalDocumentType.CLUB_PRIVACY.value,
             LegalDocumentType.PRIVACY_POLICY.value,
         ):
             has_app = await self.db.scalar(
@@ -1087,8 +1248,26 @@ class LegalAndHelpService:
         )
         res = await self.db.execute(stmt)
         docs = res.scalars().all()
+        has_split_privacy = any(
+            d.document_type == LegalDocumentType.PLAYER_PRIVACY.value for d in docs
+        ) and any(d.document_type == LegalDocumentType.CLUB_PRIVACY.value for d in docs)
+
+        canonical_order = {
+            LegalDocumentType.PLAYER_TERMS.value: 1,
+            LegalDocumentType.PLAYER_PRIVACY.value: 2,
+            LegalDocumentType.CLUB_TERMS.value: 3,
+            LegalDocumentType.CLUB_PRIVACY.value: 4,
+            LegalDocumentType.CLUB_AGREEMENT.value: 5,
+        }
+        docs_sorted = sorted(
+            docs,
+            key=lambda d: (canonical_order.get(d.document_type, 99), str(d.created_at or "")),
+        )
+
         out = []
-        for d in docs:
+        for d in docs_sorted:
+            if has_split_privacy and d.document_type == LegalDocumentType.PRIVACY_POLICY.value:
+                continue
             resp = LegalDocumentResponse.model_validate(d)
             published_vers = [v for v in d.versions if v.status == DocumentVersionStatus.PUBLISHED.value]
             if published_vers:
@@ -1121,10 +1300,11 @@ class LegalAndHelpService:
     async def admin_get_document_by_type(self, document_type: str) -> LegalDocumentDetailResponse:
         """Get legal document details with complete version history by document type."""
         await self.seed_defaults_if_empty()
+        clean_type = (document_type or "").strip().lower().replace("-", "_")
         stmt = (
             select(LegalDocument)
             .options(selectinload(LegalDocument.versions))
-            .where(LegalDocument.document_type == document_type)
+            .where(LegalDocument.document_type == clean_type)
         )
         res = await self.db.execute(stmt)
         doc = res.scalars().first()
@@ -1301,8 +1481,14 @@ class LegalAndHelpService:
         )
         docs = (await self.db.execute(stmt)).scalars().all()
         now = datetime.now(timezone.utc)
+        has_split_privacy = any(
+            d.document_type == LegalDocumentType.PLAYER_PRIVACY.value for d in docs
+        ) and any(d.document_type == LegalDocumentType.CLUB_PRIVACY.value for d in docs)
         out: list[LegalDocumentResponse] = []
         for d in docs:
+            if has_split_privacy and d.document_type == LegalDocumentType.PRIVACY_POLICY.value:
+                if LegalAudienceRole.PLATFORM_ADMIN.value not in resolved_roles:
+                    continue
             doc_roles = _parse_doc_roles(d)
             if not any(r in doc_roles for r in resolved_roles):
                 continue
@@ -1383,8 +1569,14 @@ class LegalAndHelpService:
         )
         docs = (await self.db.execute(stmt)).scalars().all()
         now = datetime.now(timezone.utc)
+        has_split_privacy = any(
+            d.document_type == LegalDocumentType.PLAYER_PRIVACY.value for d in docs
+        ) and any(d.document_type == LegalDocumentType.CLUB_PRIVACY.value for d in docs)
         out: list[LegalDocumentResponse] = []
         for d in docs:
+            if has_split_privacy and d.document_type == LegalDocumentType.PRIVACY_POLICY.value:
+                if LegalAudienceRole.PLATFORM_ADMIN.value not in resolved_roles:
+                    continue
             doc_roles = _parse_doc_roles(d)
             if not any(r in doc_roles for r in resolved_roles):
                 continue
@@ -1529,8 +1721,14 @@ class LegalAndHelpService:
         )
         docs = (await self.db.execute(stmt)).scalars().all()
         now = datetime.now(timezone.utc)
+        has_split_privacy = any(
+            d.document_type == LegalDocumentType.PLAYER_PRIVACY.value for d in docs
+        ) and any(d.document_type == LegalDocumentType.CLUB_PRIVACY.value for d in docs)
         out: list[LegalDocumentResponse] = []
         for d in docs:
+            if has_split_privacy and d.document_type == LegalDocumentType.PRIVACY_POLICY.value:
+                if LegalAudienceRole.PLATFORM_ADMIN.value not in resolved_roles:
+                    continue
             doc_roles = _parse_doc_roles(d)
             if not any(r in doc_roles for r in resolved_roles):
                 continue
@@ -1611,8 +1809,14 @@ class LegalAndHelpService:
         )
         docs = (await self.db.execute(stmt)).scalars().all()
         now = datetime.now(timezone.utc)
+        has_split_privacy = any(
+            d.document_type == LegalDocumentType.PLAYER_PRIVACY.value for d in docs
+        ) and any(d.document_type == LegalDocumentType.CLUB_PRIVACY.value for d in docs)
         out: list[LegalDocumentResponse] = []
         for d in docs:
+            if has_split_privacy and d.document_type == LegalDocumentType.PRIVACY_POLICY.value:
+                if LegalAudienceRole.PLATFORM_ADMIN.value not in resolved_roles:
+                    continue
             doc_roles = _parse_doc_roles(d)
             if not any(r in doc_roles for r in resolved_roles):
                 continue

@@ -80,12 +80,16 @@ export { PendingAcceptancesModal } from './legal/PendingAcceptancesModal';
 export { LegalDocumentLayout } from './legal/LegalDocumentLayout';
 export { LegalDocumentViewer } from './legal/LegalDocumentViewer';
 export type { LegalDocumentViewerProps } from './legal/LegalDocumentViewer';
+export { LegalDocumentSheet } from './legal/LegalDocumentSheet';
+export type { LegalDocumentSheetProps } from './legal/LegalDocumentSheet';
 export {
   LEGAL_DOCUMENT_CONFIGS,
   parseLegalSections,
   resolveLegalDocumentConfig,
+  serializeStructuredLegalContent,
 } from './legal/legalDocumentConfig';
 export type {
+  EditableLegalSection,
   LegalAudience,
   LegalDocumentConfig,
   LegalDocumentConfigKey,

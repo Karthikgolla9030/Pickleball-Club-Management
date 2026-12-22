@@ -472,13 +472,16 @@ export function LegalDocumentManager({
       {/* View Switcher */}
       {activeView === 'preview' && previewTarget ? (
         <LegalDocumentPreview
+          documentType={documentType}
+          audience={
+            documentType === 'player_terms' || documentType === 'player_privacy'
+              ? 'player'
+              : 'club'
+          }
           title={previewTarget.title}
           version={previewTarget.version}
           status={previewTarget.status}
-          audienceLabel={audienceLabel}
           effectiveDate={previewTarget.effectiveDate}
-          publishedAt={previewTarget.publishedAt}
-          changeSummary={previewTarget.changeSummary}
           content={previewTarget.content}
           backLabel={
             previewReturnView === 'editor'

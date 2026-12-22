@@ -550,7 +550,7 @@ export default function RegisterScreen() {
                       {' '}and{' '}
                       <AppText
                         style={registrationSharedStyles.termsLink}
-                        onPress={() => router.push('/legal/privacy_policy?audience=player' as any)}
+                        onPress={() => router.push('/legal/player_privacy?audience=player' as any)}
                       >
                         Privacy Policy
                       </AppText>

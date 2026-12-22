@@ -328,7 +328,7 @@ class ClubApplicationService:
                         from app.schemas.legal_and_help import LegalAcceptanceCreateRequest
                         from app.services.legal_and_help_service import LegalAndHelpService
                         legal_svc = LegalAndHelpService(self.db)
-                        for doc_type in ("club_terms", "privacy_policy"):
+                        for doc_type in ("club_terms", "club_privacy"):
                             await legal_svc.record_acceptance(
                                 user=applicant_user,
                                 payload=LegalAcceptanceCreateRequest(

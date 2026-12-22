@@ -369,7 +369,7 @@ export default function ClubProfileScreen() {
                 key: 'privacy',
                 title: 'Privacy Policy',
                 icon: ShieldCheck,
-                onPress: () => router.push('/legal/privacy_policy?audience=club' as any),
+                onPress: () => router.push('/legal/club_privacy?audience=club' as any),
               },
               {
                 key: 'club-agreement',

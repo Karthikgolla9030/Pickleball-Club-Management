@@ -444,7 +444,27 @@ export default function PlatformSettingsScreen() {
                   <ChevronRight size={18} color="#94A3B8" strokeWidth={2} style={styles.chevron} />
                 </TouchableOpacity>
 
-                {/* Row 3: Club Terms of Service */}
+                {/* Row 3: Player Privacy Policy */}
+                <TouchableOpacity
+                  style={styles.navRow}
+                  onPress={() => router.push('/platform/legal/player-privacy' as any)}
+                  activeOpacity={0.7}
+                >
+                  <View style={styles.navRowLeft}>
+                    <View style={styles.rowIconWrap}>
+                      <Shield size={18} color="#15803D" strokeWidth={2} />
+                    </View>
+                    <View style={styles.rowTextCol}>
+                      <AppText style={styles.rowTitle}>Player Privacy Policy</AppText>
+                      <AppText style={styles.rowDesc}>
+                        Manage player privacy policy and version history.
+                      </AppText>
+                    </View>
+                  </View>
+                  <ChevronRight size={18} color="#94A3B8" strokeWidth={2} style={styles.chevron} />
+                </TouchableOpacity>
+
+                {/* Row 4: Club Terms of Service */}
                 <TouchableOpacity
                   style={styles.navRow}
                   onPress={() => router.push('/platform/legal/club-terms' as any)}
@@ -464,10 +484,10 @@ export default function PlatformSettingsScreen() {
                   <ChevronRight size={18} color="#94A3B8" strokeWidth={2} style={styles.chevron} />
                 </TouchableOpacity>
 
-                {/* Row 4: Privacy Policy */}
+                {/* Row 5: Club Privacy Policy */}
                 <TouchableOpacity
                   style={styles.navRow}
-                  onPress={() => router.push('/platform/legal/privacy-policy' as any)}
+                  onPress={() => router.push('/platform/legal/club-privacy' as any)}
                   activeOpacity={0.7}
                 >
                   <View style={styles.navRowLeft}>
@@ -475,16 +495,16 @@ export default function PlatformSettingsScreen() {
                       <Shield size={18} color="#15803D" strokeWidth={2} />
                     </View>
                     <View style={styles.rowTextCol}>
-                      <AppText style={styles.rowTitle}>Privacy Policy</AppText>
+                      <AppText style={styles.rowTitle}>Club Privacy Policy</AppText>
                       <AppText style={styles.rowDesc}>
-                        Manage privacy policy and version history.
+                        Manage club privacy policy and version history.
                       </AppText>
                     </View>
                   </View>
                   <ChevronRight size={18} color="#94A3B8" strokeWidth={2} style={styles.chevron} />
                 </TouchableOpacity>
 
-                {/* Row 5: Club Agreement */}
+                {/* Row 6: Club Operating Agreement */}
                 <TouchableOpacity
                   style={[styles.navRow, styles.navRowLast]}
                   onPress={() => router.push('/platform/legal/club-agreement' as any)}
@@ -495,9 +515,9 @@ export default function PlatformSettingsScreen() {
                       <FileCheck size={18} color="#15803D" strokeWidth={2} />
                     </View>
                     <View style={styles.rowTextCol}>
-                      <AppText style={styles.rowTitle}>Club Agreement</AppText>
+                      <AppText style={styles.rowTitle}>Club Operating Agreement</AppText>
                       <AppText style={styles.rowDesc}>
-                        Manage club agreements and version history.
+                        Manage club operating agreements and version history.
                       </AppText>
                     </View>
                   </View>

@@ -28,17 +28,19 @@ router = APIRouter(prefix="/legal", tags=["Legal Management"])
     response_model=LegalDocumentVersionResponse,
     status_code=status.HTTP_200_OK,
     summary="Get published legal document",
-    description="Public endpoint to read current published version of Player Terms, Club Terms, Privacy Policy, or Club Agreement.",
+    description="Public endpoint to read current published version of Player Terms, Player Privacy Policy, Club Terms, Club Privacy Policy, or Club Operating Agreement.",
 )
 async def get_published_legal_document(
     document_type: str,
     version: str | None = Query(default=None, description="Optional specific version number (e.g. 1.0)"),
+    audience: str | None = Query(default=None, description="Optional audience hint ('player' or 'club')"),
     db: AsyncSession = Depends(get_db),
 ) -> LegalDocumentVersionResponse:
     """Retrieve published legal document for public or in-app viewing."""
     return await LegalAndHelpService(db).get_published_document(
         document_type=document_type,
         version=version,
+        audience=audience,
     )
 
 
@@ -51,11 +53,13 @@ async def get_published_legal_document(
 async def get_specific_version_document(
     document_type: str,
     version: str,
+    audience: str | None = Query(default=None, description="Optional audience hint ('player' or 'club')"),
     db: AsyncSession = Depends(get_db),
 ) -> LegalDocumentVersionResponse:
     return await LegalAndHelpService(db).get_published_document(
         document_type=document_type,
         version=version,
+        audience=audience,
     )
 
 

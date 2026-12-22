@@ -258,7 +258,10 @@ class LegalDocumentPublishRequest(BaseModel):
 class LegalAcceptanceCreateRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    document_type: str = Field(..., description="player_terms, club_terms, privacy_policy, club_agreement")
+    document_type: str = Field(
+        ...,
+        description="player_terms, player_privacy, club_terms, club_privacy, club_agreement, or privacy_policy",
+    )
     version_id: UUID | None = Field(default=None, description="Optional specific version ID; defaults to current published version")
     club_id: UUID | None = Field(default=None, description="Optional related club ID")
     source: str = Field(default="user_prompt", description="player_registration, club_registration, profile_modal, renewed_prompt, web")

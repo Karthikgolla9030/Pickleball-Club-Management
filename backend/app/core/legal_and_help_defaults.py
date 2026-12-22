@@ -102,66 +102,100 @@ These Club & Facility Terms of Service govern the onboarding, administration, co
 """,
     },
     {
-        "document_type": "privacy_policy",
-        "title": "Privacy Policy",
-        "target_audience": "all",
-        "applicable_roles": [
-            "player",
-            "club_owner",
-            "club_manager",
-            "tournament_director",
-            "staff_member",
-            "platform_admin",
-        ],
+        "document_type": "player_privacy",
+        "title": "Player Privacy Policy",
+        "target_audience": "player",
+        "applicable_roles": ["player"],
         "is_mandatory": True,
         "requires_club_scope": False,
         "version": "1.0",
-        "change_summary": "Initial baseline Privacy Policy across Player, Club, and Platform Admin",
-        "content": f"""# {PRODUCT_NAME} — Privacy Policy
+        "change_summary": "Initial baseline Player Privacy Policy",
+        "content": f"""# {PRODUCT_NAME} — Player Privacy Policy
 **Version 1.0** • *Effective Date: October 2026*
 
-At {PRODUCT_NAME}, we respect your privacy and are committed to protecting the personal data of players, club operators, and platform personnel.
+At {PRODUCT_NAME}, we respect your privacy and are committed to protecting the personal data of players using our mobile application, bookings, and competition services.
 
 ---
 
 ### 1. Information We Collect
-- **Player Information**: Name, email address, phone number, playing skill level, preferred hand, profile photo, court reservation history, and tournament participation.
-- **Club Information**: Club name, facility address, operating schedules, court details, staff roster, and branding assets.
-- **Technical & Audit Logs**: IP address, device user-agent, session timestamps, and legal acceptance records.
+- **Player Account Details**: Name, email address, phone number, playing skill level, preferred hand, and profile photo.
+- **Activity & Booking Records**: Court reservation history, club memberships, lesson bookings, and tournament or league registrations.
+- **Technical & Security Logs**: IP address, device information, session timestamps, and legal acceptance records.
 
 ### 2. How We Use Information
-- Facilitating court bookings, tournament draws, and league standings.
-- Communicating booking confirmations, schedule notifications, and support ticket responses.
-- Enforcing platform security, role-based access control, and tenant isolation.
-- Maintaining compliance records for terms acceptance and payment integrity.
+- Facilitating court bookings, event entries, tournament draws, and league standings.
+- Sending booking confirmations, schedule alerts, and support ticket updates.
+- Enforcing account security, authentication safeguards, and platform integrity.
+- Maintaining verifiable records for terms acceptance and payment processing.
 
 ### 3. Data Protection & Storage
 - Passwords are cryptographically hashed using salted bcrypt algorithms; raw passwords are never stored.
-- All client-server communication is encrypted in transit using industry-standard TLS 1.3.
-- Database access is restricted with tenant isolation safeguards preventing cross-club data exposure.
+- Client-server communication is encrypted in transit using TLS encryption.
+- Access to player profile records is restricted strictly according to active bookings and club memberships.
 
 ### 4. Third-Party Sharing
 - We do not sell player personal information to data brokers or third-party advertisers.
-- Club staff may view player contact details solely for reservation management, check-in, and tournament organization.
+- Authorized club staff may view booking-related player contact details solely for check-in, reservation management, and tournament organization.
 
 ### 5. Your Rights & Inquiries
-- You may review and update your profile information at any time via Profile Settings.
-- To request data export or account closure, submit a ticket via Help & Support.
+- You may review and update your player profile information at any time via Profile Settings.
+- To request data export or account closure, submit a request via Help & Support.
+""",
+    },
+    {
+        "document_type": "club_privacy",
+        "title": "Club Privacy Policy",
+        "target_audience": "club",
+        "applicable_roles": [
+            "club_owner",
+            "club_manager",
+            "tournament_director",
+            "staff_member",
+        ],
+        "is_mandatory": True,
+        "requires_club_scope": False,
+        "version": "1.0",
+        "change_summary": "Initial baseline Club Privacy Policy",
+        "content": f"""# {PRODUCT_NAME} — Club Privacy Policy
+**Version 1.0** • *Effective Date: October 2026*
+
+At {PRODUCT_NAME}, we protect the facility records, staff credentials, financial ledger data, and operational information managed by registered club operators.
 
 ---
-*Questions regarding our privacy practices may be submitted via Help & Support.*
+
+### 1. Facility & Staff Information We Collect
+- **Facility Profile Details**: Club name, facility address, contact channels, operating schedules, court inventory, and branding assets.
+- **Staff & Governance Records**: Club owner, manager, tournament director, staff account details, and custom permission configurations.
+- **Operational & Audit Logs**: Administrative changes, session security timestamps, and facility compliance acceptance records.
+
+### 2. How We Use Facility Information
+- Operating court scheduling, facility dashboards, membership programs, and competition workflows.
+- Supporting payment reconciliation, settlement reporting, and administrative notifications.
+- Enforcing strict multi-tenant data isolation and role-based access control across club portals.
+
+### 3. Data Protection & Tenant Isolation
+- Credentials are protected with salted bcrypt password hashing and encrypted TLS transport.
+- Database queries and portal APIs enforce strict club-level tenant isolation preventing unauthorized cross-club access.
+
+### 4. Third-Party & Member Data Governance
+- Club operators must handle player check-in and roster details solely for authorized facility and event operations.
+- We do not sell facility operational metrics or contact information to external brokers or advertisers.
+
+### 5. Facility Inquiries & Data Requests
+- Club owners may update facility details and staff access permissions directly in Club Portal Settings.
+- For compliance inquiries or data export requests, contact administration via Help & Support.
 """,
     },
     {
         "document_type": "club_agreement",
-        "title": "Club/Facility Operating Agreement",
+        "title": "Club Operating Agreement",
         "target_audience": "club",
         "applicable_roles": ["club_owner"],
         "is_mandatory": True,
         "requires_club_scope": True,
         "version": "1.0",
-        "change_summary": "Initial baseline Club/Facility Operating Agreement",
-        "content": f"""# {PRODUCT_NAME} — Club/Facility Operating Agreement
+        "change_summary": "Initial baseline Club Operating Agreement",
+        "content": f"""# {PRODUCT_NAME} — Club Operating Agreement
 **Version 1.0** • *Effective Date: October 2026*
 
 This Club/Facility Operating Agreement ("Agreement") establishes the operating framework between the platform provider and approved pickleball club facilities.

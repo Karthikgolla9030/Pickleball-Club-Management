@@ -1,13 +1,13 @@
 /**
- * Centralized Legal Document Configuration & Section Parser
+ * LegalDocumentViewer (Config & Markdown Section Utilities)
  *
  * Independent configurations for all 5 player-facing and club-facing legal documents:
  * Player side:
  *   1. Player Terms of Service (player_terms)
- *   2. Player Privacy Policy (player_privacy -> backend privacy_policy)
+ *   2. Player Privacy Policy (player_privacy)
  * Club side:
  *   3. Club Terms of Service (club_terms)
- *   4. Club Privacy Policy (club_privacy -> backend privacy_policy)
+ *   4. Club Privacy Policy (club_privacy)
  *   5. Club Operating Agreement (club_agreement)
  */
 
@@ -24,7 +24,12 @@ export type LegalDocumentConfigKey =
 
 export interface LegalDocumentConfig {
   key: LegalDocumentConfigKey;
-  backendType: 'player_terms' | 'club_terms' | 'privacy_policy' | 'club_agreement';
+  backendType:
+    | 'player_terms'
+    | 'player_privacy'
+    | 'club_terms'
+    | 'club_privacy'
+    | 'club_agreement';
   title: string;
   categoryLabel: string;
   audience: LegalAudience;
@@ -51,8 +56,8 @@ export const LEGAL_DOCUMENT_CONFIGS: Record<LegalDocumentConfigKey, LegalDocumen
   },
   player_privacy: {
     key: 'player_privacy',
-    backendType: 'privacy_policy',
-    title: 'Privacy Policy',
+    backendType: 'player_privacy',
+    title: 'Player Privacy Policy',
     categoryLabel: `${PRODUCT_NAME.toUpperCase()} · OFFICIAL POLICY`,
     audience: 'player',
     audienceLabel: 'Players',
@@ -77,8 +82,8 @@ export const LEGAL_DOCUMENT_CONFIGS: Record<LegalDocumentConfigKey, LegalDocumen
   },
   club_privacy: {
     key: 'club_privacy',
-    backendType: 'privacy_policy',
-    title: 'Privacy Policy',
+    backendType: 'club_privacy',
+    title: 'Club Privacy Policy',
     categoryLabel: `${PRODUCT_NAME.toUpperCase()} · OFFICIAL POLICY`,
     audience: 'club',
     audienceLabel: 'Clubs',
@@ -139,6 +144,7 @@ export function resolveLegalDocumentConfig(
 export interface ParsedLegalSection {
   id: string;
   title: string;
+  editableTitle: string;
   content: string;
 }
 
@@ -212,13 +218,19 @@ export function parseLegalSections(rawMarkdown?: string | null): ParsedStructure
       continue;
     }
 
-    const headingMatch = trimmed.match(/^(#{1,3})\s+(.*)$/);
+    // Match top-level document section headings (#, ###, or numbered ##)
+    const h3Match = trimmed.match(/^###\s+(.*)$/);
+    const h2NumberedMatch = trimmed.match(/^##\s+(\d+\.\s+.*)$/);
+    const h2PlainMatch = !currentSection ? trimmed.match(/^##\s+(.*)$/) : null;
+    const h1SectionMatch = trimmed.match(/^#\s+(.*)$/);
+    const headingMatch = h3Match || h2NumberedMatch || h2PlainMatch || h1SectionMatch;
+
     if (headingMatch) {
       if (currentSection) {
         rawSections.push(currentSection);
       }
       currentSection = {
-        heading: headingMatch[2].trim(),
+        heading: headingMatch[1].trim(),
         bodyLines: [],
       };
       continue;
@@ -237,16 +249,17 @@ export function parseLegalSections(rawMarkdown?: string | null): ParsedStructure
 
   const sections: ParsedLegalSection[] = rawSections
     .map((sec, idx) => {
-      const hasNumberPrefix = /^\d+\.\s+/.test(sec.heading);
-      const title = hasNumberPrefix ? sec.heading : `${idx + 1}. ${sec.heading}`;
+      const stripped = sec.heading.replace(/^\d+\.\s+/, '').trim();
+      const title = `${idx + 1}. ${stripped || sec.heading}`;
       const body = sec.bodyLines.join('\n').trim();
       return {
         id: `sec-${idx + 1}`,
         title,
+        editableTitle: stripped || sec.heading,
         content: body,
       };
     })
-    .filter((sec) => Boolean(sec.title));
+    .filter((sec) => Boolean(sec.editableTitle));
 
   const introduction = introLines.length > 0 ? introLines.join(' ').trim() : null;
 
@@ -256,4 +269,62 @@ export function parseLegalSections(rawMarkdown?: string | null): ParsedStructure
     sections,
     fallbackBody: sections.length === 0 ? lines.slice(index).join('\n').trim() || null : null,
   };
+}
+
+export interface EditableLegalSection {
+  id: string;
+  title: string;
+  content: string;
+}
+
+export function serializeStructuredLegalContent(params: {
+  documentTitle: string;
+  version: string;
+  effectiveDate?: string;
+  introduction: string;
+  sections: EditableLegalSection[];
+}): string {
+  const cleanTitle = (params.documentTitle || 'Legal Document').trim();
+  const cleanVersion = (params.version || '1.0').trim().replace(/^v/i, '');
+  let dateLabel = 'Current';
+  if (params.effectiveDate) {
+    const parsed = new Date(
+      params.effectiveDate.includes('T')
+        ? params.effectiveDate
+        : `${params.effectiveDate}T00:00:00.000Z`
+    );
+    if (!isNaN(parsed.getTime())) {
+      dateLabel = parsed.toLocaleDateString('en-US', {
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      });
+    }
+  }
+
+  const parts: string[] = [
+    `# ${PRODUCT_NAME} — ${cleanTitle}`,
+    `**Version ${cleanVersion}** • *Effective Date: ${dateLabel}*`,
+  ];
+
+  const intro = params.introduction.trim();
+  if (intro) {
+    parts.push('', intro);
+  }
+
+  const validSections = params.sections.filter(
+    (s) => s.title.trim().length > 0 || s.content.trim().length > 0
+  );
+  if (validSections.length > 0) {
+    parts.push('', '---');
+    validSections.forEach((sec, idx) => {
+      const heading = sec.title.trim().replace(/^\d+\.\s+/, '') || `Section ${idx + 1}`;
+      parts.push('', `### ${idx + 1}. ${heading}`);
+      if (sec.content.trim()) {
+        parts.push(sec.content.trim());
+      }
+    });
+  }
+
+  return parts.join('\n').trim();
 }

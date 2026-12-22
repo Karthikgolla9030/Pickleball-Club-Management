@@ -1,15 +1,16 @@
 /**
  * LegalDocumentEditorView
  *
- * Dedicated full-screen New Version / Draft Editor experience:
- * - Document Type identifier badge
- * - Auto-incremented Version identifier + Effective Date + Change Summary
- * - Rich-text/Markdown formatting toolbar (H1, H2, Bold, Bullet, Numbered Clause) + editor
- * - Mandatory renewed acceptance switch
- * - Footer actions above bottom navigation: Save as Draft, Preview, and Publish (confirmed)
+ * Structured & Markdown New Version / Draft Editor:
+ * - Document Type & Audience identification pills
+ * - Auto-incremented Version number + Effective Date + Change Summary
+ * - Structured Sections editor (editable Introduction + add/edit/reorder/remove numbered sections
+ *   supporting subheadings, paragraphs, bullet lists, numbered lists, and bold text formatting)
+ *   plus Raw Markdown mode synced cleanly without altering existing wording
+ * - Footer actions above bottom navigation: Save Draft, Preview, Publish
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -23,18 +24,26 @@ import {
 } from 'react-native';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Bold,
   Calendar,
   Eye,
-  Heading1,
   Heading2,
   List,
   ListOrdered,
+  Plus,
   Save,
   Send,
+  Trash2,
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import {
+  EditableLegalSection,
+  parseLegalSections,
+  serializeStructuredLegalContent,
+} from '@/components/legal/legalDocumentConfig';
 import type { LegalEditorFormData } from './LegalDocumentEditorModal';
 
 export interface LegalDocumentEditorViewProps {
@@ -70,11 +79,168 @@ export function LegalDocumentEditorView({
 }: LegalDocumentEditorViewProps) {
   const { width } = useWindowDimensions();
   const isCompact = width < 380;
+
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [selection, setSelection] = useState<{ start: number; end: number }>({
+  const [editorMode, setEditorMode] = useState<'structured' | 'markdown'>('structured');
+  const [introduction, setIntroduction] = useState<string>('');
+  const [sections, setSections] = useState<EditableLegalSection[]>([]);
+  const [activeSectionIdx, setActiveSectionIdx] = useState<number | null>(null);
+  const [rawSelection, setRawSelection] = useState<{ start: number; end: number }>({
     start: 0,
     end: 0,
   });
+
+  // Hydrate structured fields once when editor opens for a document/versionId
+  useEffect(() => {
+    const parsed = parseLegalSections(formData.content);
+    setIntroduction(parsed.introduction || '');
+    if (parsed.sections.length > 0) {
+      setSections(
+        parsed.sections.map((s, idx) => ({
+          id: `edit-sec-${idx}-${Date.now()}`,
+          title: s.editableTitle,
+          content: s.content,
+        }))
+      );
+    } else if (parsed.fallbackBody) {
+      setSections([
+        {
+          id: `edit-sec-0-${Date.now()}`,
+          title: 'General Provisions',
+          content: parsed.fallbackBody,
+        },
+      ]);
+    } else {
+      setSections([
+        {
+          id: `edit-sec-0-${Date.now()}`,
+          title: 'Overview',
+          content: '',
+        },
+      ]);
+    }
+    setActiveSectionIdx(0);
+    // Re-run only when switching version/draft identity
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.versionId]);
+
+  const syncMarkdownFromStructured = (
+    nextIntro: string,
+    nextSections: EditableLegalSection[],
+    overrides?: Partial<LegalEditorFormData>
+  ) => {
+    const mergedTitle = overrides?.title ?? formData.title;
+    const mergedVer = overrides?.version ?? formData.version;
+    const mergedDate = overrides?.effective_date ?? formData.effective_date;
+    const serialized = serializeStructuredLegalContent({
+      documentTitle: mergedTitle || documentTypeLabel,
+      version: mergedVer || '1.0',
+      effectiveDate: mergedDate,
+      introduction: nextIntro,
+      sections: nextSections,
+    });
+    onChange({
+      ...formData,
+      ...overrides,
+      content: serialized,
+    });
+  };
+
+  const handleModeSwitch = (nextMode: 'structured' | 'markdown') => {
+    if (nextMode === editorMode) return;
+    if (nextMode === 'structured') {
+      const parsed = parseLegalSections(formData.content);
+      setIntroduction(parsed.introduction || '');
+      if (parsed.sections.length > 0) {
+        setSections(
+          parsed.sections.map((s, idx) => ({
+            id: `edit-sec-${idx}-${Date.now()}`,
+            title: s.editableTitle,
+            content: s.content,
+          }))
+        );
+      } else if (parsed.fallbackBody) {
+        setSections([
+          {
+            id: `edit-sec-0-${Date.now()}`,
+            title: 'General Provisions',
+            content: parsed.fallbackBody,
+          },
+        ]);
+      }
+    }
+    setEditorMode(nextMode);
+  };
+
+  const handleIntroChange = (text: string) => {
+    setIntroduction(text);
+    syncMarkdownFromStructured(text, sections);
+  };
+
+  const handleSectionTitleChange = (idx: number, titleText: string) => {
+    const next = sections.map((s, i) => (i === idx ? { ...s, title: titleText } : s));
+    setSections(next);
+    syncMarkdownFromStructured(introduction, next);
+  };
+
+  const handleSectionContentChange = (idx: number, bodyText: string) => {
+    const next = sections.map((s, i) => (i === idx ? { ...s, content: bodyText } : s));
+    setSections(next);
+    syncMarkdownFromStructured(introduction, next);
+  };
+
+  const handleAddSection = () => {
+    const next = [
+      ...sections,
+      {
+        id: `edit-sec-${Date.now()}-${sections.length}`,
+        title: `Section ${sections.length + 1}`,
+        content: '',
+      },
+    ];
+    setSections(next);
+    setActiveSectionIdx(next.length - 1);
+    syncMarkdownFromStructured(introduction, next);
+  };
+
+  const handleMoveSection = (idx: number, direction: -1 | 1) => {
+    const target = idx + direction;
+    if (target < 0 || target >= sections.length) return;
+    const next = [...sections];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    setSections(next);
+    setActiveSectionIdx(target);
+    syncMarkdownFromStructured(introduction, next);
+  };
+
+  const handleRemoveSection = (idx: number) => {
+    if (sections.length <= 1) return;
+    const next = sections.filter((_, i) => i !== idx);
+    setSections(next);
+    setActiveSectionIdx(Math.min(idx, next.length - 1));
+    syncMarkdownFromStructured(introduction, next);
+  };
+
+  const insertFormatInSection = (idx: number, snippet: string) => {
+    const sec = sections[idx];
+    if (!sec) return;
+    const current = sec.content || '';
+    const prefix = current.trim().length > 0 && !current.endsWith('\n') ? '\n' : '';
+    handleSectionContentChange(idx, `${current}${prefix}${snippet}`);
+  };
+
+  const insertFormatInRaw = (prefix: string, suffix = '') => {
+    const content = formData.content || '';
+    const start = Math.min(rawSelection.start, content.length);
+    const end = Math.min(Math.max(rawSelection.end, start), content.length);
+    const selectedText = content.slice(start, end);
+    const insertion = suffix
+      ? `${prefix}${selectedText || 'highlighted text'}${suffix}`
+      : `${start > 0 && content[start - 1] !== '\n' ? '\n' : ''}${prefix}${selectedText}`;
+    const updated = content.slice(0, start) + insertion + content.slice(end);
+    onChange({ ...formData, content: updated });
+  };
 
   const validateForm = (requireSummaryForPublish: boolean): boolean => {
     const cleanVer = formData.version.trim();
@@ -110,7 +276,20 @@ export function LegalDocumentEditorView({
       setValidationError('Please enter a brief Change Summary describing this update.');
       return false;
     }
-    if (!formData.content.trim()) {
+    if (editorMode === 'structured') {
+      const hasEmptyTitle = sections.some((s) => !s.title.trim());
+      if (hasEmptyTitle) {
+        setValidationError('Every numbered section must have a heading.');
+        return false;
+      }
+      const hasBodyContent =
+        introduction.trim().length > 0 ||
+        sections.some((s) => s.content.trim().length > 0);
+      if (!hasBodyContent) {
+        setValidationError('Document content cannot be empty.');
+        return false;
+      }
+    } else if (!formData.content.trim()) {
       setValidationError('Document content cannot be empty.');
       return false;
     }
@@ -118,21 +297,13 @@ export function LegalDocumentEditorView({
     return true;
   };
 
-  const applySnippet = (prefix: string, suffix = '') => {
-    const content = formData.content || '';
-    const start = Math.min(selection.start, content.length);
-    const end = Math.min(Math.max(selection.end, start), content.length);
-    const selectedText = content.slice(start, end);
-    const insertion = suffix
-      ? `${prefix}${selectedText || 'highlighted text'}${suffix}`
-      : `${start > 0 && content[start - 1] !== '\n' ? '\n' : ''}${prefix}${selectedText}`;
-    const updated = content.slice(0, start) + insertion + content.slice(end);
-    onChange({ ...formData, content: updated });
-  };
-
   const handleSetToday = () => {
     const today = new Date().toISOString().split('T')[0];
-    onChange({ ...formData, effective_date: today });
+    if (editorMode === 'structured') {
+      syncMarkdownFromStructured(introduction, sections, { effective_date: today });
+    } else {
+      onChange({ ...formData, effective_date: today });
+    }
   };
 
   return (
@@ -150,7 +321,7 @@ export function LegalDocumentEditorView({
           </View>
         ) : null}
 
-        {/* Document Type & Identity Card */}
+        {/* Document Type, Version & Metadata Card */}
         <View style={styles.card}>
           <View style={styles.docTypeRow}>
             <View style={styles.docTypePill}>
@@ -161,7 +332,6 @@ export function LegalDocumentEditorView({
             </View>
           </View>
 
-          {/* Version + Effective Date */}
           <View style={[styles.twoColRow, isCompact && styles.twoColStacked]}>
             <View style={styles.fieldCol}>
               <AppText style={styles.fieldLabel}>Version Number *</AppText>
@@ -169,9 +339,14 @@ export function LegalDocumentEditorView({
                 style={[styles.input, Boolean(formData.versionId) && styles.inputReadonly]}
                 value={formData.version}
                 editable={!formData.versionId}
-                onChangeText={(t) =>
-                  onChange({ ...formData, version: t.replace(/^v/i, '') })
-                }
+                onChangeText={(t) => {
+                  const nextVer = t.replace(/^v/i, '');
+                  if (editorMode === 'structured') {
+                    syncMarkdownFromStructured(introduction, sections, { version: nextVer });
+                  } else {
+                    onChange({ ...formData, version: nextVer });
+                  }
+                }}
                 placeholder="1.1"
                 placeholderTextColor="#94A3B8"
               />
@@ -189,7 +364,13 @@ export function LegalDocumentEditorView({
                 <TextInput
                   style={styles.dateInput}
                   value={formData.effective_date || ''}
-                  onChangeText={(t) => onChange({ ...formData, effective_date: t })}
+                  onChangeText={(t) => {
+                    if (editorMode === 'structured') {
+                      syncMarkdownFromStructured(introduction, sections, { effective_date: t });
+                    } else {
+                      onChange({ ...formData, effective_date: t });
+                    }
+                  }}
                   placeholder="YYYY-MM-DD"
                   placeholderTextColor="#94A3B8"
                   maxLength={10}
@@ -198,19 +379,23 @@ export function LegalDocumentEditorView({
             </View>
           </View>
 
-          {/* Document Title */}
           <View style={styles.fieldBlock}>
             <AppText style={styles.fieldLabel}>Document Title *</AppText>
             <TextInput
               style={styles.input}
               value={formData.title}
-              onChangeText={(t) => onChange({ ...formData, title: t })}
+              onChangeText={(t) => {
+                if (editorMode === 'structured') {
+                  syncMarkdownFromStructured(introduction, sections, { title: t });
+                } else {
+                  onChange({ ...formData, title: t });
+                }
+              }}
               placeholder={documentTypeLabel}
               placeholderTextColor="#94A3B8"
             />
           </View>
 
-          {/* Change Summary */}
           <View style={styles.fieldBlock}>
             <AppText style={styles.fieldLabel}>Change Summary *</AppText>
             <TextInput
@@ -222,7 +407,6 @@ export function LegalDocumentEditorView({
             />
           </View>
 
-          {/* Renewed Acceptance Toggle */}
           <View style={styles.switchCard}>
             <View style={styles.switchTextCol}>
               <AppText style={styles.switchTitle}>Require Renewed Acceptance</AppText>
@@ -241,82 +425,250 @@ export function LegalDocumentEditorView({
           </View>
         </View>
 
-        {/* Rich Text / Markdown Document Editor Card */}
+        {/* Structured Legal Content Editor Card */}
         <View style={styles.card}>
           <View style={styles.editorHeader}>
-            <AppText style={styles.fieldLabel}>Document Content *</AppText>
-            <AppText style={styles.charCount}>
-              {(formData.content || '').trim().length} chars
-            </AppText>
+            <AppText style={styles.fieldLabel}>Legal Content</AppText>
+
+            <View style={styles.modeSwitcher}>
+              <TouchableOpacity
+                style={[
+                  styles.modePill,
+                  editorMode === 'structured' && styles.modePillActive,
+                ]}
+                onPress={() => handleModeSwitch('structured')}
+                activeOpacity={0.75}
+              >
+                <AppText
+                  style={[
+                    styles.modePillText,
+                    editorMode === 'structured' && styles.modePillTextActive,
+                  ]}
+                >
+                  Structured
+                </AppText>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.modePill,
+                  editorMode === 'markdown' && styles.modePillActive,
+                ]}
+                onPress={() => handleModeSwitch('markdown')}
+                activeOpacity={0.75}
+              >
+                <AppText
+                  style={[
+                    styles.modePillText,
+                    editorMode === 'markdown' && styles.modePillTextActive,
+                  ]}
+                >
+                  Markdown
+                </AppText>
+              </TouchableOpacity>
+            </View>
           </View>
 
-          {/* Formatting Toolbar */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.toolbarRow}
-          >
-            <TouchableOpacity
-              style={styles.toolBtn}
-              onPress={() => applySnippet('# ')}
-              activeOpacity={0.7}
-              accessibilityLabel="Insert main heading"
-            >
-              <Heading1 size={14} color="#0F2E28" />
-              <AppText style={styles.toolBtnText}>H1</AppText>
-            </TouchableOpacity>
+          {editorMode === 'structured' ? (
+            <View style={styles.structuredWrap}>
+              {/* Introduction */}
+              <View style={styles.fieldBlock}>
+                <AppText style={styles.subFieldLabel}>Introduction</AppText>
+                <TextInput
+                  style={styles.introArea}
+                  value={introduction}
+                  onChangeText={handleIntroChange}
+                  placeholder="Short overview shown above the numbered sections..."
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  textAlignVertical="top"
+                />
+              </View>
 
-            <TouchableOpacity
-              style={styles.toolBtn}
-              onPress={() => applySnippet('## ')}
-              activeOpacity={0.7}
-              accessibilityLabel="Insert section heading"
-            >
-              <Heading2 size={14} color="#0F2E28" />
-              <AppText style={styles.toolBtnText}>H2</AppText>
-            </TouchableOpacity>
+              {/* Numbered Sections */}
+              <View style={styles.sectionsHeaderRow}>
+                <AppText style={styles.subFieldLabel}>
+                  Numbered Sections ({sections.length})
+                </AppText>
+                <TouchableOpacity
+                  style={styles.addSectionBtn}
+                  onPress={handleAddSection}
+                  activeOpacity={0.75}
+                >
+                  <Plus size={14} color="#15803D" strokeWidth={2.3} />
+                  <AppText style={styles.addSectionBtnText}>Add Section</AppText>
+                </TouchableOpacity>
+              </View>
 
-            <TouchableOpacity
-              style={styles.toolBtn}
-              onPress={() => applySnippet('**', '**')}
-              activeOpacity={0.7}
-              accessibilityLabel="Bold text"
-            >
-              <Bold size={14} color="#0F2E28" />
-              <AppText style={styles.toolBtnText}>Bold</AppText>
-            </TouchableOpacity>
+              <View style={styles.sectionsList}>
+                {sections.map((sec, idx) => {
+                  const isFocused = activeSectionIdx === idx;
+                  return (
+                    <View
+                      key={sec.id}
+                      style={[styles.sectionCard, isFocused && styles.sectionCardFocused]}
+                    >
+                      <View style={styles.sectionTopBar}>
+                        <View style={styles.sectionNumberBadge}>
+                          <AppText style={styles.sectionNumberText}>{idx + 1}</AppText>
+                        </View>
 
-            <TouchableOpacity
-              style={styles.toolBtn}
-              onPress={() => applySnippet('- ')}
-              activeOpacity={0.7}
-              accessibilityLabel="Insert bullet item"
-            >
-              <List size={14} color="#0F2E28" />
-              <AppText style={styles.toolBtnText}>Bullet</AppText>
-            </TouchableOpacity>
+                        <TextInput
+                          style={styles.sectionHeadingInput}
+                          value={sec.title}
+                          onFocus={() => setActiveSectionIdx(idx)}
+                          onChangeText={(t) => handleSectionTitleChange(idx, t)}
+                          placeholder={`Section ${idx + 1} Heading`}
+                          placeholderTextColor="#94A3B8"
+                        />
 
-            <TouchableOpacity
-              style={styles.toolBtn}
-              onPress={() => applySnippet('1. ')}
-              activeOpacity={0.7}
-              accessibilityLabel="Insert numbered clause"
-            >
-              <ListOrdered size={14} color="#0F2E28" />
-              <AppText style={styles.toolBtnText}>Clause</AppText>
-            </TouchableOpacity>
-          </ScrollView>
+                        <View style={styles.sectionControls}>
+                          <TouchableOpacity
+                            style={[styles.miniIconBtn, idx === 0 && styles.miniBtnDisabled]}
+                            onPress={() => handleMoveSection(idx, -1)}
+                            disabled={idx === 0}
+                            accessibilityLabel="Move section up"
+                          >
+                            <ArrowUp size={13} color="#475569" />
+                          </TouchableOpacity>
 
-          <TextInput
-            style={styles.textArea}
-            value={formData.content}
-            onChangeText={(t) => onChange({ ...formData, content: t })}
-            onSelectionChange={(e) => setSelection(e.nativeEvent.selection)}
-            placeholder="Write legal clauses using headings (#, ##), numbered sections (1.), and bullets (-)."
-            placeholderTextColor="#94A3B8"
-            multiline
-            textAlignVertical="top"
-          />
+                          <TouchableOpacity
+                            style={[
+                              styles.miniIconBtn,
+                              idx === sections.length - 1 && styles.miniBtnDisabled,
+                            ]}
+                            onPress={() => handleMoveSection(idx, 1)}
+                            disabled={idx === sections.length - 1}
+                            accessibilityLabel="Move section down"
+                          >
+                            <ArrowDown size={13} color="#475569" />
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            style={[
+                              styles.miniIconBtn,
+                              styles.miniDeleteBtn,
+                              sections.length <= 1 && styles.miniBtnDisabled,
+                            ]}
+                            onPress={() => handleRemoveSection(idx)}
+                            disabled={sections.length <= 1}
+                            accessibilityLabel="Remove section"
+                          >
+                            <Trash2 size={13} color="#DC2626" />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+
+                      {/* Section Formatting Helpers */}
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.toolbarRow}
+                      >
+                        <TouchableOpacity
+                          style={styles.toolBtn}
+                          onPress={() => insertFormatInSection(idx, '## Subheading')}
+                          activeOpacity={0.7}
+                        >
+                          <Heading2 size={13} color="#0F2E28" />
+                          <AppText style={styles.toolBtnText}>Subheading</AppText>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.toolBtn}
+                          onPress={() => insertFormatInSection(idx, '**Bold Text**: ')}
+                          activeOpacity={0.7}
+                        >
+                          <Bold size={13} color="#0F2E28" />
+                          <AppText style={styles.toolBtnText}>Bold</AppText>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.toolBtn}
+                          onPress={() => insertFormatInSection(idx, '- Bullet point')}
+                          activeOpacity={0.7}
+                        >
+                          <List size={13} color="#0F2E28" />
+                          <AppText style={styles.toolBtnText}>Bullet</AppText>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.toolBtn}
+                          onPress={() => insertFormatInSection(idx, '1. Numbered item')}
+                          activeOpacity={0.7}
+                        >
+                          <ListOrdered size={13} color="#0F2E28" />
+                          <AppText style={styles.toolBtnText}>Numbered</AppText>
+                        </TouchableOpacity>
+                      </ScrollView>
+
+                      <TextInput
+                        style={styles.sectionBodyInput}
+                        value={sec.content}
+                        onFocus={() => setActiveSectionIdx(idx)}
+                        onChangeText={(t) => handleSectionContentChange(idx, t)}
+                        placeholder="Enter section paragraphs, subheadings (##), bullet lists (-), and numbered clauses (1.)..."
+                        placeholderTextColor="#94A3B8"
+                        multiline
+                        textAlignVertical="top"
+                      />
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.structuredWrap}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.toolbarRow}
+              >
+                <TouchableOpacity
+                  style={styles.toolBtn}
+                  onPress={() => insertFormatInRaw('### 1. ')}
+                  activeOpacity={0.7}
+                >
+                  <Heading2 size={13} color="#0F2E28" />
+                  <AppText style={styles.toolBtnText}>Section</AppText>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.toolBtn}
+                  onPress={() => insertFormatInRaw('**', '**')}
+                  activeOpacity={0.7}
+                >
+                  <Bold size={13} color="#0F2E28" />
+                  <AppText style={styles.toolBtnText}>Bold</AppText>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.toolBtn}
+                  onPress={() => insertFormatInRaw('- ')}
+                  activeOpacity={0.7}
+                >
+                  <List size={13} color="#0F2E28" />
+                  <AppText style={styles.toolBtnText}>Bullet</AppText>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.toolBtn}
+                  onPress={() => insertFormatInRaw('1. ')}
+                  activeOpacity={0.7}
+                >
+                  <ListOrdered size={13} color="#0F2E28" />
+                  <AppText style={styles.toolBtnText}>Numbered</AppText>
+                </TouchableOpacity>
+              </ScrollView>
+
+              <TextInput
+                style={styles.textArea}
+                value={formData.content}
+                onChangeText={(t) => onChange({ ...formData, content: t })}
+                onSelectionChange={(e) => setRawSelection(e.nativeEvent.selection)}
+                placeholder="Write legal document markdown (#, ### 1., -, 1.)..."
+                placeholderTextColor="#94A3B8"
+                multiline
+                textAlignVertical="top"
+              />
+            </View>
+          )}
         </View>
       </ScrollView>
 
@@ -480,6 +832,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#0F2E28',
   },
+  subFieldLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
   quickActionLink: {
     fontSize: 12.5,
     fontWeight: '600',
@@ -545,10 +902,142 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
-  charCount: {
+  modeSwitcher: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 10,
+    padding: 3,
+    gap: 2,
+  },
+  modePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  modePillActive: {
+    backgroundColor: '#FFFFFF',
+    ...Platform.select({
+      web: { boxShadow: '0 1px 2px rgba(15, 46, 40, 0.08)' },
+      default: { elevation: 1 },
+    }),
+  },
+  modePillText: {
     fontSize: 12,
+    fontWeight: '500',
     color: '#64748B',
+  },
+  modePillTextActive: {
+    color: '#0F2E28',
+    fontWeight: '600',
+  },
+  structuredWrap: {
+    gap: 12,
+  },
+  introArea: {
+    minHeight: 74,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: '#0F2E28',
+  },
+  sectionsHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  addSectionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#EBF8EF',
+    borderWidth: 1,
+    borderColor: '#CBEBD4',
+  },
+  addSectionBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#15803D',
+  },
+  sectionsList: {
+    gap: 12,
+  },
+  sectionCard: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: '#FAFDFB',
+    gap: 10,
+  },
+  sectionCardFocused: {
+    borderColor: '#86EFAC',
+    backgroundColor: '#FFFFFF',
+  },
+  sectionTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sectionNumberBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#EBF8EF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  sectionNumberText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#15803D',
+  },
+  sectionHeadingInput: {
+    flex: 1,
+    height: 38,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#0F2E28',
+    minWidth: 0,
+  },
+  sectionControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  miniIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 7,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  miniDeleteBtn: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  miniBtnDisabled: {
+    opacity: 0.4,
   },
   toolbarRow: {
     flexDirection: 'row',
@@ -559,27 +1048,39 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    height: 32,
-    paddingHorizontal: 10,
+    height: 30,
+    paddingHorizontal: 9,
     borderRadius: 8,
-    backgroundColor: '#F4F7F5',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
   toolBtnText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
     color: '#0F2E28',
   },
+  sectionBodyInput: {
+    minHeight: 110,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: '#0F2E28',
+  },
   textArea: {
-    minHeight: 240,
+    minHeight: 260,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#CBD5E1',
     backgroundColor: '#FFFFFF',
     padding: 12,
-    fontSize: 14,
-    lineHeight: 21,
+    fontSize: 13.5,
+    lineHeight: 20,
     color: '#0F2E28',
   },
   footerBar: {
