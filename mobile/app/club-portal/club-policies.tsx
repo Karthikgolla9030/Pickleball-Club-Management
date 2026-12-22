@@ -24,23 +24,26 @@ import {
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  FileText,
   MoreVertical,
   Plus,
-  ScrollText,
   ShieldAlert,
+  SlidersHorizontal,
   Tag,
 } from 'lucide-react-native';
 
 import {
   AppText,
+  ModalSheet,
   PortalSectionHeader,
   Screen,
   SearchInput,
   SECTION_HEADER_CONTENT_GAP,
-  SelectPickerInput,
-  SelectPickerOption,
 } from '@/components';
 import {
   ClubPolicyEditorModal,
@@ -92,15 +95,17 @@ export default function ClubPoliciesScreen() {
   const { width: windowWidth } = useWindowDimensions();
   const isDesktop = windowWidth >= 768;
   const isUltraNarrow = windowWidth < 360;
-  const wrapStatusTabs = windowWidth < 365;
-  const isCompactTabWidth = windowWidth < 410;
+  const isNarrowPhone = windowWidth < 360;
 
   const { clubId } = useActiveClub();
   const permissions = usePermission();
 
   const [statusTab, setStatusTab] = useState<StatusTabKey>('all');
+  const [draftStatus, setDraftStatus] = useState<StatusTabKey>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoryModalVisible, setCategoryModalVisible] = useState(false);
+  const [filterModalVisible, setFilterModalVisible] = useState(false);
 
   // Desktop Editor Modal state (mobile uses dedicated full-screen route)
   const [editorVisible, setEditorVisible] = useState(false);
@@ -125,6 +130,7 @@ export default function ClubPoliciesScreen() {
     data: policiesData,
     isLoading,
     isFetching,
+    isError,
     refetch,
   } = useClubPolicies(clubId);
 
@@ -151,28 +157,27 @@ export default function ClubPoliciesScreen() {
     return { all: allPolicies.length, published, draft, archived };
   }, [allPolicies]);
 
-  const categoryFilterOptions = useMemo<SelectPickerOption[]>(
+  const categoryFilterOptions = useMemo(
     () => [
       {
         value: 'all',
         label: 'All Categories',
-        subtitle: `Show policies across all categories (${allPolicies.length})`,
+        count: allPolicies.length,
       },
-      ...CLUB_POLICY_CATEGORY_OPTIONS.map((c) => {
-        const countInCat = allPolicies.filter((p) => p.category === c.key).length;
-        return {
-          value: c.key,
-          label: c.label,
-          badge: countInCat > 0 ? String(countInCat) : undefined,
-        };
-      }),
+      ...CLUB_POLICY_CATEGORY_OPTIONS.map((c) => ({
+        value: c.key,
+        label: c.label,
+        count: allPolicies.filter((p) => p.category === c.key).length,
+      })),
     ],
     [allPolicies]
   );
 
   const selectedCategoryLabel =
-    CLUB_POLICY_CATEGORY_OPTIONS.find((c) => c.key === selectedCategory)?.label ||
-    'Selected category';
+    selectedCategory === 'all'
+      ? 'All Categories'
+      : CLUB_POLICY_CATEGORY_OPTIONS.find((c) => c.key === selectedCategory)?.label ||
+        'Selected category';
 
   const filteredPolicies = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -364,12 +369,28 @@ export default function ClubPoliciesScreen() {
     }
   };
 
+  const openFiltersSheet = () => {
+    setDraftStatus(statusTab);
+    setFilterModalVisible(true);
+  };
+
+  const handleApplyFilters = () => {
+    setStatusTab(draftStatus);
+    setFilterModalVisible(false);
+  };
+
+  const handleClearFilters = () => {
+    setDraftStatus('all');
+    setStatusTab('all');
+    setSelectedCategory('all');
+    setFilterModalVisible(false);
+  };
+
   const renderEmptyState = () => {
     if (allPolicies.length === 0) {
       return {
         title: 'No policies yet',
-        subtitle:
-          'Create and publish club policies to communicate your rules and requirements to players.',
+        subtitle: 'Add a policy to set rules and guidelines for your club.',
         actionLabel: null as string | null,
         onAction: undefined as (() => void) | undefined,
       };
@@ -378,7 +399,7 @@ export default function ClubPoliciesScreen() {
     if (searchQuery.trim() !== '') {
       return {
         title: 'No matching policies',
-        subtitle: `No policies match "${searchQuery.trim()}" with the selected filters. Try another search term or clear your query.`,
+        subtitle: `No policies match "${searchQuery.trim()}" with the selected filters.`,
         actionLabel: 'Clear Search',
         onAction: () => setSearchQuery(''),
       };
@@ -387,9 +408,7 @@ export default function ClubPoliciesScreen() {
     if (selectedCategory !== 'all') {
       return {
         title: 'No policies in this category',
-        subtitle: `There are no ${
-          statusTab !== 'all' ? `${statusTab} ` : ''
-        }policies under ${selectedCategoryLabel}.`,
+        subtitle: `No ${statusTab !== 'all' ? `${statusTab} ` : ''}policies under ${selectedCategoryLabel}.`,
         actionLabel: 'Reset Category',
         onAction: () => setSelectedCategory('all'),
       };
@@ -400,8 +419,8 @@ export default function ClubPoliciesScreen() {
         title: 'No published policies yet',
         subtitle:
           counts.draft > 0
-            ? `You have ${counts.draft} saved draft${counts.draft === 1 ? '' : 's'}. Review and publish a draft to make it active for players.`
-            : 'Draft policies stay hidden from players until you publish them.',
+            ? `You have ${counts.draft} saved draft${counts.draft === 1 ? '' : 's'} ready to publish.`
+            : 'Draft policies stay hidden until published.',
         actionLabel: counts.draft > 0 ? 'View Drafts' : 'View All',
         onAction: () => setStatusTab(counts.draft > 0 ? 'draft' : 'all'),
       };
@@ -410,8 +429,7 @@ export default function ClubPoliciesScreen() {
     if (statusTab === 'draft') {
       return {
         title: 'No draft policies',
-        subtitle:
-          'New drafts or edits to published policies appear here before you publish them.',
+        subtitle: 'Saved drafts appear here before publishing.',
         actionLabel: 'View All',
         onAction: () => setStatusTab('all'),
       };
@@ -420,16 +438,15 @@ export default function ClubPoliciesScreen() {
     if (statusTab === 'archived') {
       return {
         title: 'No archived policies',
-        subtitle:
-          'Archived policies are stored here when retired from active club flows, with full version and acceptance history preserved.',
-        actionLabel: null,
-        onAction: undefined,
+        subtitle: 'Archived policies will appear here when retired.',
+        actionLabel: 'View All',
+        onAction: () => setStatusTab('all'),
       };
     }
 
     return {
       title: 'No policies found',
-      subtitle: 'Try resetting your filters to view existing club policies.',
+      subtitle: 'Try resetting your filters to view club policies.',
       actionLabel: 'Reset Filters',
       onAction: () => {
         setStatusTab('all');
@@ -449,11 +466,13 @@ export default function ClubPoliciesScreen() {
           fallbackRoute="/club-portal/settings"
           bottomGap
         />
-        <View style={styles.emptyBox}>
-          <ShieldAlert size={28} color="#B45309" />
+        <View style={styles.emptyWrapper}>
+          <View style={styles.emptyIconCircle}>
+            <ShieldAlert size={24} color="#B45309" strokeWidth={1.85} />
+          </View>
           <AppText style={styles.emptyTitle}>Policy Access Restricted</AppText>
           <AppText style={styles.emptySubtitle}>
-            Only the Club Owner or staff members granted the Club Policies permission can manage club policies.
+            Only the Club Owner or authorized staff can manage club policies.
           </AppText>
         </View>
       </Screen>
@@ -493,7 +512,7 @@ export default function ClubPoliciesScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: getBottomNavPadding(insets.bottom) + 32 },
+          { paddingBottom: getBottomNavPadding(insets.bottom) + 16 },
         ]}
         refreshControl={
           <RefreshControl
@@ -513,92 +532,103 @@ export default function ClubPoliciesScreen() {
             </View>
           ) : null}
 
-          {/* Compact Search & Filters Bar */}
-          <View style={styles.filtersCard}>
+          {/* Clean Search & Category / Filters Controls */}
+          <View style={styles.controlsGroup}>
             <SearchInput
               value={searchQuery}
               onChangeText={setSearchQuery}
               onClear={() => setSearchQuery('')}
-              placeholder="Search policies by title or category..."
+              placeholder="Search policies..."
+              iconSize={17}
+              iconColor="#8A9991"
               containerStyle={styles.searchContainer}
-              inputStyle={isUltraNarrow ? styles.searchInputCompact : undefined}
+              inputStyle={[styles.searchInputText, isNarrowPhone && styles.searchInputCompact]}
               clearAccessibilityLabel="Clear policy search"
             />
 
-            {/* Status Segmented Tabs with Live Counts */}
-            <View
-              style={[
-                styles.statusTrack,
-                wrapStatusTabs && styles.statusTrackWrap,
-              ]}
-            >
-              {STATUS_TABS.map((tab) => {
-                const active = statusTab === tab.key;
-                const count = counts[tab.key];
-                return (
-                  <TouchableOpacity
-                    key={tab.key}
-                    style={[
-                      styles.statusTab,
-                      wrapStatusTabs ? styles.statusTabWrap : styles.statusTabFlex,
-                      active && styles.statusTabActive,
-                    ]}
-                    onPress={() => setStatusTab(tab.key)}
-                    activeOpacity={0.8}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: active }}
+            <View style={[styles.controlsRow, isNarrowPhone && styles.controlsRowNarrow]}>
+              <TouchableOpacity
+                style={[styles.categoryButton, isNarrowPhone && styles.categoryButtonNarrow]}
+                onPress={() => setCategoryModalVisible(true)}
+                activeOpacity={0.78}
+                accessibilityRole="button"
+                accessibilityLabel={`Category filter: ${selectedCategoryLabel}`}
+              >
+                <View style={styles.categoryButtonLeft}>
+                  <Tag
+                    size={isNarrowPhone ? 15 : 16}
+                    color={Colors.text.primary}
+                    strokeWidth={1.85}
+                  />
+                  <AppText
+                    style={[styles.categoryButtonText, isNarrowPhone && styles.controlTextNarrow]}
+                    numberOfLines={1}
                   >
-                    <AppText
-                      style={[
-                        styles.statusTabText,
-                        isCompactTabWidth && styles.statusTabTextCompact,
-                        active && styles.statusTabTextActive,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {tab.label} ({count})
-                    </AppText>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Compact Searchable Category Dropdown + Reset Link */}
-            <View style={styles.categoryRow}>
-              <View style={styles.categoryDropdownWrap}>
-                <SelectPickerInput
-                  value={selectedCategory}
-                  options={categoryFilterOptions}
-                  onChange={setSelectedCategory}
-                  placeholder="All Categories"
-                  modalTitle="Filter by Category"
-                  leadingIcon={<Tag size={15} color={Colors.brand.primary} strokeWidth={2} />}
-                  compact
+                    {selectedCategoryLabel}
+                  </AppText>
+                </View>
+                <ChevronDown
+                  size={isNarrowPhone ? 15 : 16}
+                  color={Colors.text.primary}
+                  strokeWidth={2}
                 />
-              </View>
-              {selectedCategory !== 'all' ? (
-                <TouchableOpacity
-                  style={styles.resetCatBtn}
-                  onPress={() => setSelectedCategory('all')}
-                  activeOpacity={0.75}
-                  accessibilityRole="button"
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.filtersButton,
+                  isNarrowPhone && styles.filtersButtonNarrow,
+                  statusTab !== 'all' && styles.filtersButtonActive,
+                ]}
+                onPress={openFiltersSheet}
+                activeOpacity={0.78}
+                accessibilityRole="button"
+                accessibilityLabel="Open policy status filters"
+              >
+                <SlidersHorizontal
+                  size={isNarrowPhone ? 14 : 15}
+                  color={Colors.brand.primary}
+                  strokeWidth={2}
+                />
+                <AppText
+                  style={[styles.filtersButtonText, isNarrowPhone && styles.controlTextNarrow]}
+                  numberOfLines={1}
                 >
-                  <AppText style={styles.resetCatText}>Reset</AppText>
-                </TouchableOpacity>
-              ) : null}
+                  Filters
+                </AppText>
+                {statusTab !== 'all' ? <View style={styles.filterActiveDot} /> : null}
+              </TouchableOpacity>
             </View>
           </View>
 
-          {/* Policy List / Loading / Contextual Empty States */}
+          {/* Policy List / Loading / Error / Centered Empty State */}
           {isLoading ? (
-            <View style={styles.loadingCard}>
+            <View style={styles.emptyWrapper}>
               <ActivityIndicator size="small" color={Colors.brand.primary} />
               <AppText style={styles.loadingText}>Loading club policies...</AppText>
             </View>
+          ) : isError && allPolicies.length === 0 ? (
+            <View style={styles.emptyWrapper}>
+              <View style={styles.emptyErrorCircle}>
+                <AlertCircle size={24} color="#DC2626" strokeWidth={1.85} />
+              </View>
+              <AppText style={styles.emptyTitle}>Unable to load policies</AppText>
+              <AppText style={styles.emptySubtitle}>
+                Please check your connection and try again.
+              </AppText>
+              <TouchableOpacity
+                style={styles.emptySecondaryBtn}
+                onPress={() => refetch()}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
+                <AppText style={styles.emptySecondaryBtnText}>Retry</AppText>
+              </TouchableOpacity>
+            </View>
           ) : filteredPolicies.length === 0 ? (
-            <View style={styles.emptyBox}>
+            <View style={styles.emptyWrapper}>
               <View style={styles.emptyIconCircle}>
-                <ScrollText size={21} color={Colors.brand.primary} strokeWidth={1.85} />
+                <FileText size={24} color={Colors.brand.primary} strokeWidth={1.85} />
               </View>
               <AppText style={styles.emptyTitle}>{emptyCfg.title}</AppText>
               <AppText style={styles.emptySubtitle}>{emptyCfg.subtitle}</AppText>
@@ -810,30 +840,134 @@ export default function ClubPoliciesScreen() {
         }
         onConfirm={handleConfirmAction}
       />
+
+      {/* Category Picker Bottom Sheet */}
+      <ModalSheet
+        visible={categoryModalVisible}
+        onClose={() => setCategoryModalVisible(false)}
+        title="Filter by Category"
+      >
+        <View style={styles.sheetOptionList}>
+          {categoryFilterOptions.map((cat) => {
+            const isSelected = selectedCategory === cat.value;
+            return (
+              <TouchableOpacity
+                key={cat.value}
+                style={[styles.sheetOptionRow, isSelected && styles.sheetOptionRowActive]}
+                onPress={() => {
+                  setSelectedCategory(cat.value);
+                  setCategoryModalVisible(false);
+                }}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isSelected }}
+              >
+                <View style={styles.sheetOptionLeft}>
+                  <AppText
+                    style={[
+                      styles.sheetOptionLabel,
+                      isSelected && styles.sheetOptionLabelActive,
+                    ]}
+                  >
+                    {cat.label}
+                  </AppText>
+                  <View
+                    style={[
+                      styles.sheetCountBadge,
+                      isSelected && styles.sheetCountBadgeActive,
+                    ]}
+                  >
+                    <AppText
+                      style={[
+                        styles.sheetCountText,
+                        isSelected && styles.sheetCountTextActive,
+                      ]}
+                    >
+                      {cat.count}
+                    </AppText>
+                  </View>
+                </View>
+                {isSelected ? (
+                  <Check size={17} color={Colors.brand.primary} strokeWidth={2.3} />
+                ) : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ModalSheet>
+
+      {/* Filters Bottom Sheet (Status Options + Clear & Apply) */}
+      <ModalSheet
+        visible={filterModalVisible}
+        onClose={() => setFilterModalVisible(false)}
+        title="Filters"
+        actions={[
+          {
+            label: 'Clear',
+            variant: 'secondary',
+            onPress: handleClearFilters,
+          },
+          {
+            label: 'Apply',
+            variant: 'primary',
+            onPress: handleApplyFilters,
+          },
+        ]}
+      >
+        <View style={styles.filterSheetBody}>
+          <AppText style={styles.filterSheetSectionTitle}>Status</AppText>
+          <View style={styles.statusChipGrid}>
+            {STATUS_TABS.map((tab) => {
+              const isSelected = draftStatus === tab.key;
+              const count = counts[tab.key];
+              return (
+                <TouchableOpacity
+                  key={tab.key}
+                  style={[styles.statusChip, isSelected && styles.statusChipActive]}
+                  onPress={() => setDraftStatus(tab.key)}
+                  activeOpacity={0.78}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                >
+                  <AppText
+                    style={[
+                      styles.statusChipText,
+                      isSelected && styles.statusChipTextActive,
+                    ]}
+                  >
+                    {tab.label} ({count})
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </ModalSheet>
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: Spacing[4],
     paddingTop: SECTION_HEADER_CONTENT_GAP,
   },
   innerContainer: {
+    flex: 1,
     width: '100%',
     maxWidth: 820,
     alignSelf: 'center',
-    gap: 14,
   },
   headerAddBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    backgroundColor: '#176B57',
-    height: 34,
-    paddingHorizontal: 13,
-    borderRadius: 17,
+    gap: 5,
+    backgroundColor: Colors.brand.primary,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 18,
   },
   headerAddBtnCompact: {
     height: 32,
@@ -841,8 +975,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   headerAddBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
     color: '#FFFFFF',
   },
   headerAddBtnTextCompact: {
@@ -858,6 +992,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    marginBottom: 12,
   },
   toastText: {
     flex: 1,
@@ -865,146 +1000,153 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#166534',
   },
-  filtersCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 14,
+  controlsGroup: {
     gap: 12,
-    ...Shadows.sm,
   },
   searchContainer: {
-    height: 44,
-    borderRadius: 11,
-    backgroundColor: '#F8FAF9',
+    height: 46,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#DCE8E2',
-    paddingHorizontal: 12,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 14,
+  },
+  searchInputText: {
+    fontSize: 14,
   },
   searchInputCompact: {
-    fontSize: 11.5,
+    fontSize: 13,
   },
-  statusTrack: {
-    flexDirection: 'row',
-    backgroundColor: '#EEF4F0',
-    borderRadius: 11,
-    padding: 3,
-    gap: 3,
-  },
-  statusTrackWrap: {
-    flexWrap: 'wrap',
-  },
-  statusTab: {
-    height: 34,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
-  statusTabFlex: {
-    flexGrow: 1,
-    flexShrink: 0,
-    paddingHorizontal: 6,
-  },
-  statusTabWrap: {
-    flexBasis: '48.5%',
-    flexGrow: 1,
-  },
-  statusTabActive: {
-    backgroundColor: '#FFFFFF',
-    ...Shadows.sm,
-  },
-  statusTabText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#475569',
-  },
-  statusTabTextCompact: {
-    fontSize: 11.5,
-  },
-  statusTabTextActive: {
-    color: '#0F2E28',
-    fontWeight: '700',
-  },
-  categoryRow: {
+  controlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
+  },
+  controlsRowNarrow: {
     gap: 8,
   },
-  categoryDropdownWrap: {
+  categoryButton: {
+    flex: 68,
+    minWidth: 0,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  categoryButtonNarrow: {
+    paddingHorizontal: 11,
+    gap: 6,
+  },
+  categoryButtonLeft: {
     flex: 1,
     minWidth: 0,
-  },
-  resetCatBtn: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: '#DCE8E2',
-    backgroundColor: '#F8FBFA',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  resetCatText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#176B57',
-  },
-  loadingCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    padding: 28,
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  categoryButtonText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#0F2E28',
+  },
+  filtersButton: {
+    flex: 32,
+    minWidth: 86,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#E9F6EE',
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#DCF0E4',
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  filtersButtonNarrow: {
+    minWidth: 78,
+    paddingHorizontal: 9,
+    gap: 5,
+  },
+  filtersButtonActive: {
+    borderColor: Colors.brand.primary,
+  },
+  filtersButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.brand.primary,
+  },
+  controlTextNarrow: {
+    fontSize: 12.5,
+  },
+  filterActiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Colors.brand.primary,
+  },
+  emptyWrapper: {
+    flex: 1,
+    minHeight: 240,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingVertical: 28,
   },
   loadingText: {
-    fontSize: 13,
+    marginTop: 10,
+    fontSize: 13.5,
     color: '#64748B',
   },
-  emptyBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingVertical: 30,
-    paddingHorizontal: 22,
-    alignItems: 'center',
-    gap: 8,
-    ...Shadows.sm,
-  },
   emptyIconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#E6F4EA',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#E5F4EC',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 4,
+    marginBottom: 14,
+  },
+  emptyErrorCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#FEE2E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
   },
   emptyTitle: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '600',
     color: '#0F2E28',
     textAlign: 'center',
   },
   emptySubtitle: {
-    fontSize: 13,
-    lineHeight: 19,
+    marginTop: 6,
+    fontSize: 14.5,
+    lineHeight: 20,
+    fontWeight: '400',
     color: '#64748B',
     textAlign: 'center',
-    maxWidth: 360,
+    maxWidth: 280,
   },
   emptySecondaryBtn: {
-    marginTop: 6,
-    paddingHorizontal: 15,
+    marginTop: 16,
+    paddingHorizontal: 16,
     paddingVertical: 9,
-    borderRadius: 10,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: '#DCE8E2',
-    backgroundColor: '#F8FBFA',
+    backgroundColor: '#FFFFFF',
   },
   emptySecondaryBtnText: {
     fontSize: 13,
@@ -1012,7 +1154,93 @@ const styles = StyleSheet.create({
     color: '#176B57',
   },
   listStack: {
+    marginTop: 14,
     gap: 12,
+  },
+  sheetOptionList: {
+    gap: 8,
+  },
+  sheetOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: Radius.lg,
+    backgroundColor: '#F8FAF9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  sheetOptionRowActive: {
+    backgroundColor: '#E9F6EE',
+    borderColor: '#C3E7D2',
+  },
+  sheetOptionLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 8,
+  },
+  sheetOptionLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#0F2E28',
+  },
+  sheetOptionLabelActive: {
+    fontWeight: '600',
+    color: Colors.brand.primary,
+  },
+  sheetCountBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+  },
+  sheetCountBadgeActive: {
+    backgroundColor: '#D1FAE5',
+  },
+  sheetCountText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  sheetCountTextActive: {
+    color: Colors.brand.primary,
+  },
+  filterSheetBody: {
+    gap: 12,
+  },
+  filterSheetSectionTitle: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#0F2E28',
+  },
+  statusChipGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  statusChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: Radius.full,
+    backgroundColor: '#F8FAF9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  statusChipActive: {
+    backgroundColor: '#E9F6EE',
+    borderColor: '#C3E7D2',
+  },
+  statusChipText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#475569',
+  },
+  statusChipTextActive: {
+    fontWeight: '600',
+    color: Colors.brand.primary,
   },
   policyCard: {
     backgroundColor: '#FFFFFF',
