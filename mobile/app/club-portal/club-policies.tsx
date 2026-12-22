@@ -539,8 +539,11 @@ export default function ClubPoliciesScreen() {
               onChangeText={setSearchQuery}
               onClear={() => setSearchQuery('')}
               placeholder="Search policies..."
-              iconSize={17}
+              placeholderTextColor="#8A9991"
+              iconSize={20}
               iconColor="#8A9991"
+              iconStrokeWidth={1.8}
+              iconStyle={styles.searchIcon}
               containerStyle={styles.searchContainer}
               inputStyle={[styles.searchInputText, isNarrowPhone && styles.searchInputCompact]}
               clearAccessibilityLabel="Clear policy search"
@@ -1009,13 +1012,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#E2E8F0',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
+    gap: 14,
+  },
+  searchIcon: {
+    flexShrink: 0,
   },
   searchInputText: {
-    fontSize: 14,
+    fontSize: 14.5,
+    color: Colors.text.primary,
   },
   searchInputCompact: {
-    fontSize: 13,
+    fontSize: 13.5,
   },
   controlsRow: {
     flexDirection: 'row',
