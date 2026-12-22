@@ -38,7 +38,6 @@ import {
 import {
   AppText,
   Badge,
-  EmptyState,
   ErrorState,
   LoadingState,
   PortalSectionHeader,
@@ -46,6 +45,7 @@ import {
   Screen,
 } from '@/components';
 import { usePlayerClubs, usePlayerMembershipRequests, usePlayerMemberships } from '@/hooks';
+import { Colors, Shadows, Typography } from '@/theme';
 import { resolveClubMembershipDisplayState, resolveMediaUrl } from '@/utils';
 import type { PlayerClub } from '@/types';
 
@@ -413,20 +413,42 @@ export default function MyClubsScreen() {
         data={activeEnrolledClubs}
         keyExtractor={(item) => item.membership_id || item.club_id}
         renderItem={renderClubItem}
-        ListHeaderComponent={renderHeader()}
+        ListHeaderComponent={
+          pendingRequests.length > 0 || activeEnrolledClubs.length > 0 ? renderHeader() : null
+        }
         ListEmptyComponent={
           <View style={styles.emptyStateContainer}>
-            <EmptyState
-              title="You're not part of a club yet"
-              description="Explore clubs to find your pickleball community."
-              actionLabel="Explore Clubs"
-              onAction={handleExploreClubs}
-            />
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyIconCircle}>
+                <AppText style={styles.emptyIllustration} accessibilityElementsHidden>
+                  🎾
+                </AppText>
+              </View>
+              <AppText style={styles.emptyTitle}>You're not part of a club yet</AppText>
+              <AppText style={styles.emptyDescription}>
+                Explore clubs to find your pickleball community.
+              </AppText>
+              <TouchableOpacity
+                style={styles.emptyButton}
+                onPress={handleExploreClubs}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Explore Clubs"
+              >
+                <AppText style={styles.emptyButtonText}>Explore Clubs</AppText>
+              </TouchableOpacity>
+            </View>
           </View>
         }
         contentContainerStyle={[
           styles.listContent,
-          { paddingBottom: Math.max(insets.bottom, 16) + 90 },
+          activeEnrolledClubs.length === 0
+            ? [
+                styles.listContentEmpty,
+                pendingRequests.length === 0 && { paddingTop: 16 },
+                { paddingBottom: Math.max(insets.bottom + 24, 36) },
+              ]
+            : { paddingBottom: Math.max(insets.bottom, 16) + 90 },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -456,11 +478,76 @@ const styles = StyleSheet.create({
     width: '100%',
     alignSelf: 'center',
   },
+  listContentEmpty: {
+    flexGrow: 1,
+  },
   listHeaderContainer: {
     marginBottom: 4,
   },
   emptyStateContainer: {
-    paddingTop: 12,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 20,
+    width: '100%',
+  },
+  emptyCard: {
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    paddingVertical: 36,
+    paddingHorizontal: 24,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
+    ...Shadows.sm,
+  },
+  emptyIconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  emptyIllustration: {
+    fontSize: 36,
+    lineHeight: 44,
+    textAlign: 'center',
+  },
+  emptyTitle: {
+    fontSize: Typography.size.md,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  emptyDescription: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
+    textAlign: 'center',
+    maxWidth: 280,
+    marginBottom: 22,
+  },
+  emptyButton: {
+    backgroundColor: Colors.brand.primaryDark,
+    borderRadius: 14,
+    height: 44,
+    paddingHorizontal: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyButtonText: {
+    color: Colors.text.inverse,
+    fontWeight: Typography.weight.medium,
+    fontSize: Typography.size.base,
+    lineHeight: 20,
   },
 
   // ─── Section Header Row ────────────────────────────────────────────────────

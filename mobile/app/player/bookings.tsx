@@ -19,8 +19,6 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Modal,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -32,7 +30,6 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   Calendar,
   Clock,
-  Filter,
   MapPin,
   ChevronRight,
   LayoutGrid,
@@ -40,40 +37,27 @@ import {
   Award,
   GraduationCap,
   Sparkles,
-  X,
 } from 'lucide-react-native';
 
 import { AppText, BookingDetailsModal, PortalSectionHeader } from '@/components';
 import { RegistrationDetailsModal } from '@/components/tournament-registration';
 import { LeagueRegistrationDetailsModal } from '@/components/league-registration';
 import { useActiveClub, useAuth, usePlayerAllBookings, usePlayerBookings } from '@/hooks';
-import { Colors } from '@/theme';
+import { Colors, Typography } from '@/theme';
 import { formatCurrency, resolveMediaUrl } from '@/utils';
 import type { Booking, PlayerBookingActivityType, PlayerBookingItem } from '@/types';
 
 type FilterTab = 'upcoming' | 'past' | 'cancelled';
-type ActivityCategory = 'all' | PlayerBookingActivityType;
-
-const ACTIVITY_CATEGORIES: { key: ActivityCategory; label: string }[] = [
-  { key: 'all', label: 'All' },
-  { key: 'court', label: 'Courts' },
-  { key: 'tournament', label: 'Tournaments' },
-  { key: 'league', label: 'Leagues' },
-  { key: 'event', label: 'Events' },
-  { key: 'lesson', label: 'Lessons' },
-];
 
 export default function PlayerBookingsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const {
     tab: paramTab,
-    activity: paramActivity,
     detailId: paramDetailId,
     detailType: paramDetailType,
   } = useLocalSearchParams<{
     tab?: string;
-    activity?: string;
     detailId?: string;
     detailType?: string;
   }>();
@@ -82,15 +66,8 @@ export default function PlayerBookingsScreen() {
 
   const resolveValidTab = (v?: string): FilterTab =>
     v === 'past' || v === 'cancelled' || v === 'upcoming' ? v : 'upcoming';
-  const resolveValidActivity = (v?: string): ActivityCategory =>
-    ACTIVITY_CATEGORIES.some((c) => c.key === v) ? (v as ActivityCategory) : 'all';
 
   const [activeTab, setActiveTab] = useState<FilterTab>(() => resolveValidTab(paramTab));
-  const [selectedActivity, setSelectedActivity] = useState<ActivityCategory>(() =>
-    resolveValidActivity(paramActivity)
-  );
-  const [isFilterSheetVisible, setIsFilterSheetVisible] = useState(false);
-  const [draftActivity, setDraftActivity] = useState<ActivityCategory>('all');
   const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
   const [selectedBookingMeta, setSelectedBookingMeta] = useState<{
     paymentStatusLabel?: string;
@@ -111,7 +88,6 @@ export default function PlayerBookingsScreen() {
     refetchBookings,
   } = usePlayerAllBookings({
     status: activeTab,
-    activityType: selectedActivity !== 'all' ? selectedActivity : undefined,
   });
 
   // Keep player court bookings hook for modal cancellation handler
@@ -127,18 +103,9 @@ export default function PlayerBookingsScreen() {
 
   const now = Date.now();
 
-  // ─── Filter & Categorize Bookings ──────────────────────────────────────────
-  const filteredBookings = useMemo(() => {
-    return (bookings || []).filter((item) => {
-      if (selectedActivity !== 'all' && item.activity_type !== selectedActivity) {
-        return false;
-      }
-      return true;
-    });
-  }, [bookings, selectedActivity]);
-
+  // ─── Categorize Bookings ──────────────────────────────────────────────────
   const upcomingBookings = useMemo(() => {
-    return filteredBookings
+    return (bookings || [])
       .filter((b) => {
         const isCancelled = ['cancelled', 'canceled', 'rejected', 'withdrawn'].includes(
           b.status?.toLowerCase()
@@ -147,10 +114,10 @@ export default function PlayerBookingsScreen() {
         return !isCancelled && endTime >= now;
       })
       .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime());
-  }, [filteredBookings, now]);
+  }, [bookings, now]);
 
   const pastBookings = useMemo(() => {
-    return filteredBookings
+    return (bookings || [])
       .filter((b) => {
         const isCancelled = ['cancelled', 'canceled', 'rejected', 'withdrawn'].includes(
           b.status?.toLowerCase()
@@ -159,15 +126,15 @@ export default function PlayerBookingsScreen() {
         return !isCancelled && endTime < now;
       })
       .sort((a, b) => new Date(b.start_at).getTime() - new Date(a.start_at).getTime());
-  }, [filteredBookings, now]);
+  }, [bookings, now]);
 
   const cancelledBookings = useMemo(() => {
-    return filteredBookings
+    return (bookings || [])
       .filter((b) =>
         ['cancelled', 'canceled', 'rejected', 'withdrawn'].includes(b.status?.toLowerCase())
       )
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  }, [filteredBookings]);
+  }, [bookings]);
 
   // ─── Date & Time Formatting Helpers ────────────────────────────────────────
   const parseDateBox = (isoString: string) => {
@@ -601,27 +568,20 @@ export default function PlayerBookingsScreen() {
     );
   };
 
-  const selectedCategoryLabel =
-    ACTIVITY_CATEGORIES.find((cat) => cat.key === selectedActivity)?.label || 'All';
-  const hasActiveCategoryFilter = selectedActivity !== 'all';
+  const activeTabItemsCount =
+    activeTab === 'upcoming'
+      ? upcomingBookings.length
+      : activeTab === 'past'
+        ? pastBookings.length
+        : cancelledBookings.length;
+  const shouldCenterContent = isLoadingBookings || isError || activeTabItemsCount === 0;
 
-  const handleOpenFilters = () => {
-    setDraftActivity(selectedActivity);
-    setIsFilterSheetVisible(true);
-  };
-
-  const handleApplyFilter = () => {
-    setSelectedActivity(draftActivity);
-    setIsFilterSheetVisible(false);
-    router.setParams({ activity: draftActivity } as any);
-  };
-
-  const handleClearFilter = () => {
-    setDraftActivity('all');
-    setSelectedActivity('all');
-    setIsFilterSheetVisible(false);
-    router.setParams({ activity: 'all' } as any);
-  };
+  const emptyStateMessage =
+    activeTab === 'upcoming'
+      ? 'No upcoming bookings yet'
+      : activeTab === 'past'
+        ? 'No past bookings'
+        : 'No cancelled bookings';
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
@@ -633,7 +593,7 @@ export default function PlayerBookingsScreen() {
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom, 24) + 24 },
+          { paddingBottom: Math.max(insets.bottom + 24, 36) },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -649,9 +609,15 @@ export default function PlayerBookingsScreen() {
           />
         }
       >
-        <View style={styles.pageContainer}>
+        <View style={[styles.pageContainer, shouldCenterContent && styles.pageContainerFill]}>
           {/* ─── Status Segmented Control ─── */}
-          <View style={styles.segmentedTrack} accessibilityRole="tablist">
+          <View
+            style={[
+              styles.segmentedTrack,
+              activeTabItemsCount > 0 && styles.segmentedTrackWithList,
+            ]}
+            accessibilityRole="tablist"
+          >
             {(['upcoming', 'past', 'cancelled'] as const).map((tab) => {
               const isActive = activeTab === tab;
               const label =
@@ -685,158 +651,91 @@ export default function PlayerBookingsScreen() {
             })}
           </View>
 
-          {/* ─── Category Filter Control ─── */}
-          <View style={styles.filtersBar}>
-            <View style={styles.filtersLeftGroup}>
-              <TouchableOpacity
-                style={styles.filtersPillBtn}
-                onPress={handleOpenFilters}
-                activeOpacity={0.8}
-                accessibilityLabel="Filter bookings by category"
-                accessibilityRole="button"
-              >
-                <Filter size={15} color="#0D5C46" strokeWidth={2} />
-                <AppText style={styles.filtersPillText}>Filters</AppText>
-                {hasActiveCategoryFilter && (
-                  <View style={styles.filtersCountBadge}>
-                    <AppText style={styles.filtersCountText}>1</AppText>
-                  </View>
-                )}
-              </TouchableOpacity>
-
-              <AppText style={styles.appliedFilterText} numberOfLines={1}>
-                {hasActiveCategoryFilter ? `Category: ${selectedCategoryLabel}` : 'Showing: All'}
-              </AppText>
-            </View>
-
-            {hasActiveCategoryFilter && (
-              <TouchableOpacity
-                onPress={handleClearFilter}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                activeOpacity={0.7}
-                accessibilityLabel="Clear category filter"
-                accessibilityRole="button"
-              >
-                <AppText style={styles.clearFilterText}>Clear</AppText>
-              </TouchableOpacity>
-            )}
-          </View>
-
           {/* Loading State */}
           {isLoadingBookings ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#114D3F" />
-            <AppText style={styles.loadingText}>Loading your bookings & registrations...</AppText>
-          </View>
-        ) : isError ? (
-          /* Error State */
-          <View style={styles.errorContainer}>
-            <AppText style={styles.errorText}>
-              {error?.message ||
-                'Unable to load your bookings. Please check your connection and try again.'}
-            </AppText>
-            <TouchableOpacity
-              style={styles.retryButton}
-              onPress={() => refetchBookings()}
-            >
-              <AppText style={styles.retryButtonText}>Retry</AppText>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <>
-            {/* ════════════ TAB: UPCOMING ════════════ */}
-            {activeTab === 'upcoming' && (
-              <>
-                <View style={styles.sectionHeaderRow}>
-                  <AppText style={styles.sectionTitle}>Upcoming Bookings & Events</AppText>
-                  {upcomingBookings.length > 0 && (
-                    <AppText style={styles.sectionCount}>
-                      {upcomingBookings.length}{' '}
-                      {upcomingBookings.length === 1 ? 'Record' : 'Records'}
-                    </AppText>
-                  )}
-                </View>
-
-                {upcomingBookings.length > 0 ? (
+            <View style={[styles.loadingContainer, styles.centeredStateWrapper]}>
+              <ActivityIndicator size="large" color="#114D3F" />
+              <AppText style={styles.loadingText}>Loading your bookings & registrations...</AppText>
+            </View>
+          ) : isError ? (
+            /* Error State */
+            <View style={[styles.errorContainer, styles.centeredStateWrapper]}>
+              <AppText style={styles.errorText}>
+                {error?.message ||
+                  'Unable to load your bookings. Please check your connection and try again.'}
+              </AppText>
+              <TouchableOpacity
+                style={styles.retryButton}
+                onPress={() => refetchBookings()}
+              >
+                <AppText style={styles.retryButtonText}>Retry</AppText>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <>
+              {/* ════════════ TAB: UPCOMING ════════════ */}
+              {activeTab === 'upcoming' &&
+                (upcomingBookings.length > 0 ? (
                   upcomingBookings.map((b) => renderUpcomingCard(b))
                 ) : (
-                  <View style={styles.emptyCard}>
-                    <View style={styles.emptyIconContainer}>
-                      <Calendar size={22} color="#176B57" strokeWidth={2.2} />
-                    </View>
-                    <View style={styles.emptyTextContainer}>
-                      <AppText style={styles.emptyTitle}>No upcoming bookings yet</AppText>
-                      <AppText style={styles.emptySubtitle}>
-                        Your court bookings, tournament registrations, and league entries will appear here.
-                      </AppText>
+                  <View style={styles.centeredStateWrapper}>
+                    <View style={styles.emptyCard}>
+                      <View style={styles.emptyIconContainer}>
+                        <Calendar size={24} color={Colors.brand.primary} strokeWidth={1.9} />
+                      </View>
+                      <AppText style={styles.emptyTitle}>{emptyStateMessage}</AppText>
                     </View>
                   </View>
-                )}
-              </>
-            )}
+                ))}
 
-            {/* ════════════ TAB: PAST ════════════ */}
-            {activeTab === 'past' && (
-              <>
-                <View style={styles.sectionHeaderRow}>
-                  <AppText style={styles.sectionTitle}>Completed Activities</AppText>
-                  {pastBookings.length > 0 && (
-                    <AppText style={styles.sectionCount}>
-                      {pastBookings.length} {pastBookings.length === 1 ? 'Record' : 'Records'}
-                    </AppText>
-                  )}
-                </View>
-
-                {pastBookings.length > 0 ? (
-                  pastBookings.map((b) => renderPastCard(b))
+              {/* ════════════ TAB: PAST ════════════ */}
+              {activeTab === 'past' &&
+                (pastBookings.length > 0 ? (
+                  <>
+                    <View style={styles.sectionHeaderRow}>
+                      <AppText style={styles.sectionTitle}>Completed Activities</AppText>
+                      <AppText style={styles.sectionCount}>
+                        {pastBookings.length} {pastBookings.length === 1 ? 'Record' : 'Records'}
+                      </AppText>
+                    </View>
+                    {pastBookings.map((b) => renderPastCard(b))}
+                  </>
                 ) : (
-                  <View style={styles.emptyCard}>
-                    <View style={styles.emptyIconContainer}>
-                      <Calendar size={22} color="#176B57" strokeWidth={2.2} />
-                    </View>
-                    <View style={styles.emptyTextContainer}>
-                      <AppText style={styles.emptyTitle}>No completed bookings</AppText>
-                      <AppText style={styles.emptySubtitle}>
-                        Past court sessions and completed competitions will appear here.
-                      </AppText>
+                  <View style={styles.centeredStateWrapper}>
+                    <View style={styles.emptyCard}>
+                      <View style={styles.emptyIconContainer}>
+                        <Calendar size={24} color={Colors.brand.primary} strokeWidth={1.9} />
+                      </View>
+                      <AppText style={styles.emptyTitle}>{emptyStateMessage}</AppText>
                     </View>
                   </View>
-                )}
-              </>
-            )}
+                ))}
 
-            {/* ════════════ TAB: CANCELLED ════════════ */}
-            {activeTab === 'cancelled' && (
-              <>
-                <View style={styles.sectionHeaderRow}>
-                  <AppText style={styles.sectionTitle}>Cancelled Bookings</AppText>
-                  {cancelledBookings.length > 0 && (
-                    <AppText style={styles.sectionCount}>
-                      {cancelledBookings.length}{' '}
-                      {cancelledBookings.length === 1 ? 'Record' : 'Records'}
-                    </AppText>
-                  )}
-                </View>
-
-                {cancelledBookings.length > 0 ? (
-                  cancelledBookings.map((b) => renderCancelledCard(b))
+              {/* ════════════ TAB: CANCELLED ════════════ */}
+              {activeTab === 'cancelled' &&
+                (cancelledBookings.length > 0 ? (
+                  <>
+                    <View style={styles.sectionHeaderRow}>
+                      <AppText style={styles.sectionTitle}>Cancelled Bookings</AppText>
+                      <AppText style={styles.sectionCount}>
+                        {cancelledBookings.length}{' '}
+                        {cancelledBookings.length === 1 ? 'Record' : 'Records'}
+                      </AppText>
+                    </View>
+                    {cancelledBookings.map((b) => renderCancelledCard(b))}
+                  </>
                 ) : (
-                  <View style={styles.emptyCard}>
-                    <View style={styles.emptyIconContainer}>
-                      <Calendar size={22} color="#176B57" strokeWidth={2.2} />
-                    </View>
-                    <View style={styles.emptyTextContainer}>
-                      <AppText style={styles.emptyTitle}>No cancelled bookings</AppText>
-                      <AppText style={styles.emptySubtitle}>
-                        Cancelled reservations or registrations will appear here.
-                      </AppText>
+                  <View style={styles.centeredStateWrapper}>
+                    <View style={styles.emptyCard}>
+                      <View style={styles.emptyIconContainer}>
+                        <Calendar size={24} color={Colors.brand.primary} strokeWidth={1.9} />
+                      </View>
+                      <AppText style={styles.emptyTitle}>{emptyStateMessage}</AppText>
                     </View>
                   </View>
-                )}
-              </>
-            )}
-          </>
-        )}
+                ))}
+            </>
+          )}
         </View>
       </ScrollView>
 
@@ -885,96 +784,6 @@ export default function PlayerBookingsScreen() {
           refetchBookings();
         }}
       />
-
-      {/* ─── Category Filter Bottom Sheet ─── */}
-      <Modal
-        visible={isFilterSheetVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setIsFilterSheetVisible(false)}
-      >
-        <View style={styles.sheetOverlay}>
-          <Pressable
-            style={styles.sheetBackdrop}
-            onPress={() => setIsFilterSheetVisible(false)}
-          />
-          <View
-            style={[
-              styles.sheetContainer,
-              { paddingBottom: Math.max(insets.bottom, 20) },
-            ]}
-          >
-            <View style={styles.sheetHandle} />
-
-            <View style={styles.sheetHeader}>
-              <AppText style={styles.sheetTitle}>Filters</AppText>
-              <TouchableOpacity
-                onPress={() => setIsFilterSheetVisible(false)}
-                style={styles.sheetCloseBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                accessibilityLabel="Close filters"
-                accessibilityRole="button"
-              >
-                <X size={18} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.sheetBody}>
-              <AppText style={styles.sheetSectionTitle}>Booking Category</AppText>
-              <View style={styles.sheetPillGrid}>
-                {ACTIVITY_CATEGORIES.map((cat) => {
-                  const isSelected = draftActivity === cat.key;
-                  return (
-                    <TouchableOpacity
-                      key={cat.key}
-                      style={[
-                        styles.sheetFilterPill,
-                        isSelected && styles.sheetFilterPillActive,
-                      ]}
-                      onPress={() => setDraftActivity(cat.key)}
-                      activeOpacity={0.75}
-                      accessibilityRole="radio"
-                      accessibilityLabel={cat.label}
-                      accessibilityState={{ selected: isSelected }}
-                    >
-                      <AppText
-                        style={[
-                          styles.sheetFilterPillText,
-                          isSelected && styles.sheetFilterPillTextActive,
-                        ]}
-                      >
-                        {cat.label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </View>
-
-            <View style={styles.sheetActionsRow}>
-              <TouchableOpacity
-                style={styles.sheetClearActionBtn}
-                onPress={handleClearFilter}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityLabel="Clear"
-              >
-                <AppText style={styles.sheetClearActionText}>Clear</AppText>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.sheetApplyActionBtn}
-                onPress={handleApplyFilter}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel="Apply"
-              >
-                <AppText style={styles.sheetApplyActionText}>Apply</AppText>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -989,6 +798,9 @@ const styles = StyleSheet.create({
     maxWidth: 648,
     alignSelf: 'center',
   },
+  pageContainerFill: {
+    flexGrow: 1,
+  },
   segmentedTrack: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -999,12 +811,15 @@ const styles = StyleSheet.create({
     borderColor: '#D5DFDA',
     padding: 3,
     gap: 3,
-    marginBottom: 12,
+    marginBottom: 8,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
     shadowRadius: 2,
     elevation: 1,
+  },
+  segmentedTrackWithList: {
+    marginBottom: 16,
   },
   segmentButton: {
     flex: 1,
@@ -1035,185 +850,6 @@ const styles = StyleSheet.create({
   segmentTextActive: {
     color: '#FFFFFF',
     fontWeight: '700',
-  },
-  filtersBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    width: '100%',
-    gap: 10,
-    marginBottom: 16,
-  },
-  filtersLeftGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    minWidth: 0,
-  },
-  filtersPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-    flexShrink: 0,
-  },
-  filtersPillText: {
-    fontSize: 13.5,
-    lineHeight: 18,
-    fontWeight: '600',
-    color: '#0D5C46',
-    includeFontPadding: false,
-  },
-  filtersCountBadge: {
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 4,
-    borderRadius: 9,
-    backgroundColor: '#0D5C46',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filtersCountText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  appliedFilterText: {
-    fontSize: 12.5,
-    lineHeight: 16,
-    fontWeight: '500',
-    color: '#667776',
-    flex: 1,
-    minWidth: 0,
-  },
-  clearFilterText: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: '600',
-    color: '#0D5C46',
-    flexShrink: 0,
-  },
-  sheetOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(16, 43, 42, 0.45)',
-    justifyContent: 'flex-end',
-  },
-  sheetBackdrop: {
-    flex: 1,
-  },
-  sheetContainer: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    maxHeight: '85%',
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E2E8F0',
-    alignSelf: 'center',
-    marginBottom: 12,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF4F1',
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#102B2A',
-  },
-  sheetCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetBody: {
-    paddingVertical: 16,
-  },
-  sheetSectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#102B2A',
-    marginBottom: 12,
-  },
-  sheetPillGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  sheetFilterPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  sheetFilterPillActive: {
-    backgroundColor: '#E5F6EC',
-    borderColor: '#176B57',
-    borderWidth: 1.5,
-  },
-  sheetFilterPillText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#475569',
-  },
-  sheetFilterPillTextActive: {
-    color: '#176B57',
-    fontWeight: '700',
-  },
-  sheetActionsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: '#EEF4F1',
-  },
-  sheetClearActionBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-  },
-  sheetClearActionText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  sheetApplyActionBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#176B57',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetApplyActionText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
   scrollView: {
     flex: 1,
@@ -1515,39 +1151,39 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'flex-end',
   },
-  emptyCard: {
+  centeredStateWrapper: {
+    flex: 1,
     width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#E8ECE9',
-    gap: 14,
-  },
-  emptyIconContainer: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: '#EBF4F0',
     alignItems: 'center',
     justifyContent: 'center',
-    flexShrink: 0,
+    paddingVertical: 20,
   },
-  emptyTextContainer: {
-    flex: 1,
-    minWidth: 0,
+  emptyCard: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 18,
+    paddingVertical: 44,
+    paddingHorizontal: 24,
+    minHeight: 200,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+  },
+  emptyIconContainer: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: Colors.brand.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
   },
   emptyTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#132A21',
-    marginBottom: 2,
-  },
-  emptySubtitle: {
-    fontSize: 12,
-    color: '#718279',
-    lineHeight: 16,
+    fontSize: Typography.size.base,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    textAlign: 'center',
   },
 });

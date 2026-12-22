@@ -44,7 +44,7 @@ import {
   usePlayerMemberships,
   useRenewPlayerSubscription,
 } from '@/hooks';
-import { Shadows } from '@/theme';
+import { Colors, Shadows, Typography } from '@/theme';
 import {
   formatCurrency,
   pickPrimaryMembershipSubscription as pickPrimarySubscription,
@@ -754,6 +754,11 @@ export default function PlayerMembershipScreen() {
     );
   };
 
+  const isCenteredState =
+    (isLoading && !isRefetching) ||
+    (isError && joinedClubItems.length === 0) ||
+    joinedClubItems.length === 0;
+
   return (
     <View style={styles.container}>
       <PortalSectionHeader title="My Membership" />
@@ -762,7 +767,9 @@ export default function PlayerMembershipScreen() {
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom, 24) + 76 },
+          isCenteredState
+            ? [styles.scrollContentCentered, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+            : { paddingBottom: Math.max(insets.bottom, 24) + 76 },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -799,7 +806,7 @@ export default function PlayerMembershipScreen() {
         ) : joinedClubItems.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
-              <ShieldCheck size={28} color="#114D3F" strokeWidth={1.8} />
+              <ShieldCheck size={26} color={Colors.brand.primary} strokeWidth={1.9} />
             </View>
             <AppText style={styles.emptyTitle}>No Club Memberships Yet</AppText>
             <AppText style={styles.emptyDescription}>
@@ -1013,6 +1020,11 @@ const styles = StyleSheet.create({
     maxWidth: 680,
     width: '100%',
     alignSelf: 'center',
+  },
+  scrollContentCentered: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
   },
   contentColumn: {
     gap: 18,
@@ -1322,53 +1334,59 @@ const styles = StyleSheet.create({
     color: '#B45309',
   },
 
-  // ─── Compact Empty / Error Card ────────────────────────────────────────────
+  // ─── Centered Empty / Error Card ───────────────────────────────────────────
   emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: '#DCE8E2',
-    paddingVertical: 24,
-    paddingHorizontal: 20,
+    borderColor: Colors.surface.border,
+    paddingVertical: 34,
+    paddingHorizontal: 24,
     alignItems: 'center',
-    marginTop: 8,
+    width: '100%',
+    maxWidth: 460,
+    alignSelf: 'center',
     ...Shadows.sm,
   },
   emptyIconCircle: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#E6F4EC',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: Colors.brand.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    marginBottom: 18,
   },
   emptyTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#102B2A',
+    fontSize: Typography.size.md,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
     textAlign: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   emptyDescription: {
     fontSize: 13.5,
-    color: '#5F716B',
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
     textAlign: 'center',
-    lineHeight: 19,
-    marginBottom: 16,
+    lineHeight: 20,
+    maxWidth: 300,
+    marginBottom: 22,
   },
   emptyButton: {
-    backgroundColor: '#114D3F',
-    borderRadius: 10,
-    paddingHorizontal: 22,
-    paddingVertical: 10,
+    backgroundColor: Colors.brand.primaryDark,
+    borderRadius: 12,
+    height: 44,
+    paddingHorizontal: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13.5,
+    color: Colors.text.inverse,
+    fontWeight: Typography.weight.medium,
+    fontSize: Typography.size.base,
+    lineHeight: 20,
   },
 
   // ─── Modal Sheet Styles ────────────────────────────────────────────────────

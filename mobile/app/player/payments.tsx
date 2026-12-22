@@ -22,7 +22,6 @@ import {
   FlatList,
   Modal,
   Platform,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -39,7 +38,6 @@ import {
   CreditCard,
   Crown,
   FileText,
-  Filter,
   Layers,
   LayoutGrid,
   RotateCcw,
@@ -53,7 +51,7 @@ import {
 import {
   AppText,
   Button,
-  EmptyState,
+  ErrorState,
   LoadingState,
   PortalSectionHeader,
   Screen,
@@ -64,57 +62,10 @@ import {
   useRetryPlayerPayment,
 } from '@/hooks';
 import { paymentApi } from '@/services/api/payments';
-import { Colors, Radius, Shadows, Spacing } from '@/theme';
+import { Colors, Radius, Shadows, Spacing, Typography } from '@/theme';
 import { formatCurrency } from '@/utils';
 import { formatPaymentFailureReason } from '@/utils/paymentFormatters';
 import type { PaymentPurpose, PaymentStatus, PlayerPayment } from '@/types';
-
-// ─── Filter Types & Constants ────────────────────────────────────────────────
-
-type StatusFilterTab =
-  | 'all'
-  | 'succeeded'
-  | 'free'
-  | 'pending'
-  | 'failed'
-  | 'cancelled'
-  | 'expired'
-  | 'refunded';
-
-const STATUS_OPTIONS: { key: StatusFilterTab; label: string }[] = [
-  { key: 'all', label: 'All Status' },
-  { key: 'succeeded', label: 'Successful' },
-  { key: 'free', label: 'Free' },
-  { key: 'pending', label: 'Pending' },
-  { key: 'failed', label: 'Failed' },
-  { key: 'cancelled', label: 'Cancelled' },
-  { key: 'expired', label: 'Expired' },
-  { key: 'refunded', label: 'Refunded' },
-];
-
-type CategoryFilterTab =
-  | 'all'
-  | 'membership'
-  | 'court_booking'
-  | 'tournament'
-  | 'league'
-  | 'event'
-  | 'lesson';
-
-const SERVICE_OPTIONS: { key: CategoryFilterTab; label: string }[] = [
-  { key: 'all', label: 'All Services' },
-  { key: 'membership', label: 'Memberships' },
-  { key: 'court_booking', label: 'Court Bookings' },
-  { key: 'tournament', label: 'Tournament Registrations' },
-  { key: 'league', label: 'League Registrations' },
-  { key: 'event', label: 'Events' },
-  { key: 'lesson', label: 'Lessons & Coaching' },
-];
-
-interface FilterChip {
-  id: 'category' | 'status';
-  label: string;
-}
 
 // ─── Category Visual Details Helper ──────────────────────────────────────────
 
@@ -333,16 +284,6 @@ export default function PlayerPaymentsScreen() {
   const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ order_id?: string; payment_id?: string }>();
 
-  // Default to All Services + All Status so paid, free, and pending transactions appear immediately
-  const [statusFilter, setStatusFilter] = useState<StatusFilterTab>('all');
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilterTab>('all');
-  const [activeChips, setActiveChips] = useState<FilterChip[]>([]);
-
-  // Bottom Sheet Filter Modal State
-  const [isFilterSheetVisible, setIsFilterSheetVisible] = useState(false);
-  const [draftCategory, setDraftCategory] = useState<CategoryFilterTab>('all');
-  const [draftStatus, setDraftStatus] = useState<StatusFilterTab>('all');
-
   // Selected payment for read-only receipt view & gateway return banner
   const [selectedPayment, setSelectedPayment] = useState<PlayerPayment | null>(null);
   const [actionBanner, setActionBanner] = useState<{ text: string; tone: 'success' | 'info' | 'error' } | null>(null);
@@ -356,6 +297,8 @@ export default function PlayerPaymentsScreen() {
   const {
     data: allPayments = [],
     isLoading,
+    isError,
+    error,
     isRefetching,
     refetch,
   } = usePlayerPayments(undefined, {
@@ -436,35 +379,6 @@ export default function PlayerPaymentsScreen() {
     }, [refetch])
   );
 
-  // Filter payments by active category and status filters
-  const filteredPayments = useMemo(() => {
-    return allPayments.filter((p) => {
-      // 1. Status Filter
-      if (statusFilter === 'pending') {
-        if (p.status !== 'initiated' && p.status !== 'pending' && p.status !== 'processing') return false;
-      } else if (statusFilter === 'free') {
-        if (!isFreePayment(p)) return false;
-      } else if (statusFilter === 'succeeded') {
-        if (p.status !== 'succeeded' || isFreePayment(p)) return false;
-      } else if (statusFilter === 'failed') {
-        if (p.status !== 'failed') return false;
-      } else if (statusFilter === 'cancelled') {
-        if (p.status !== 'cancelled') return false;
-      } else if (statusFilter === 'expired') {
-        if (p.status !== 'expired') return false;
-      } else if (statusFilter === 'refunded') {
-        if (p.status !== 'refunded' && p.status !== 'partially_refunded') return false;
-      }
-
-      // 2. Category Filter
-      if (categoryFilter !== 'all') {
-        if (p.purpose !== categoryFilter) return false;
-      }
-
-      return true;
-    });
-  }, [allPayments, statusFilter, categoryFilter]);
-
   // Summary counts computed from all persisted transactions
   const summaryCounts = useMemo(() => {
     const total = allPayments.length;
@@ -481,56 +395,6 @@ export default function PlayerPaymentsScreen() {
 
     return { total, successful, pending };
   }, [allPayments]);
-
-  const activeFilterCount = activeChips.length;
-
-  // Filter Bottom Sheet Handlers
-  const handleOpenFilters = () => {
-    setDraftCategory(categoryFilter);
-    setDraftStatus(statusFilter);
-    setIsFilterSheetVisible(true);
-  };
-
-  const handleApplyFilters = () => {
-    setCategoryFilter(draftCategory);
-    setStatusFilter(draftStatus);
-
-    const newChips: FilterChip[] = [];
-    if (draftCategory !== 'all') {
-      const catOpt = SERVICE_OPTIONS.find((o) => o.key === draftCategory);
-      if (catOpt) {
-        newChips.push({ id: 'category', label: catOpt.label });
-      }
-    }
-    if (draftStatus !== 'all') {
-      const statOpt = STATUS_OPTIONS.find((o) => o.key === draftStatus);
-      if (statOpt) {
-        newChips.push({ id: 'status', label: statOpt.label });
-      }
-    }
-
-    setActiveChips(newChips);
-    setIsFilterSheetVisible(false);
-  };
-
-  const handleClearAll = () => {
-    setCategoryFilter('all');
-    setStatusFilter('all');
-    setDraftCategory('all');
-    setDraftStatus('all');
-    setActiveChips([]);
-    setIsFilterSheetVisible(false);
-  };
-
-  const handleRemoveChip = (id: 'category' | 'status') => {
-    if (id === 'category') {
-      setCategoryFilter('all');
-      setActiveChips((prev) => prev.filter((c) => c.id !== 'category'));
-    } else if (id === 'status') {
-      setStatusFilter('all');
-      setActiveChips((prev) => prev.filter((c) => c.id !== 'status'));
-    }
-  };
 
   const handleRefreshPaymentStatus = async (payment: PlayerPayment) => {
     try {
@@ -629,59 +493,7 @@ export default function PlayerPaymentsScreen() {
           </TouchableOpacity>
         </View>
       )}
-      {/* Filters Row */}
-      <View style={styles.filtersContainer}>
-        <View style={styles.filtersTopRow}>
-          <TouchableOpacity
-            style={styles.filtersPillBtn}
-            onPress={handleOpenFilters}
-            activeOpacity={0.8}
-            accessibilityLabel="Filter payments"
-            accessibilityRole="button"
-          >
-            <Filter size={15} color="#0D5C46" strokeWidth={2} />
-            <AppText style={styles.filtersPillText}>Filters</AppText>
-            {activeFilterCount > 0 && (
-              <View style={styles.filtersCountBadge}>
-                <AppText style={styles.filtersCountText}>{activeFilterCount}</AppText>
-              </View>
-            )}
-          </TouchableOpacity>
-
-          {activeFilterCount > 0 && (
-            <TouchableOpacity
-              onPress={handleClearAll}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              activeOpacity={0.7}
-              accessibilityLabel="Clear all filters"
-              accessibilityRole="button"
-            >
-              <AppText style={styles.clearAllBtnText}>Clear All</AppText>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Active Filter Chips */}
-        {activeChips.length > 0 && (
-          <View style={styles.activeChipsWrap}>
-            {activeChips.map((chip) => (
-              <TouchableOpacity
-                key={chip.id}
-                style={styles.activeChipPill}
-                onPress={() => handleRemoveChip(chip.id)}
-                activeOpacity={0.7}
-                accessibilityLabel={`Remove filter ${chip.label}`}
-                accessibilityRole="button"
-              >
-                <AppText style={styles.activeChipText}>{chip.label}</AppText>
-                <X size={13} color="#065F46" strokeWidth={2.4} />
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
-      </View>
-
-      {/* 4. Payment Summary Card */}
+      {/* Payment Summary Card */}
       <View style={styles.summaryCard}>
         {/* Total */}
         <View style={styles.summaryColumn}>
@@ -727,9 +539,16 @@ export default function PlayerPaymentsScreen() {
         <View style={styles.centerLoading}>
           <LoadingState message="Loading your payments..." />
         </View>
+      ) : isError ? (
+        <View style={styles.centerLoading}>
+          <ErrorState
+            message={error?.message || 'Unable to load your payments. Please try again.'}
+            onRetry={() => void refetch()}
+          />
+        </View>
       ) : (
         <FlatList
-          data={filteredPayments}
+          data={allPayments}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={renderListHeader()}
           renderItem={({ item }) => (
@@ -740,27 +559,17 @@ export default function PlayerPaymentsScreen() {
           )}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <EmptyState
-                title="No Payments Found"
-                description={
-                  allPayments.length === 0
-                    ? 'You have not made any payments yet. Book a court, join a tournament, or subscribe to a membership to get started.'
-                    : 'No payment records match the selected category and status filters.'
-                }
-              />
-              {activeFilterCount > 0 && (
-                <Button
-                  label="Clear Filters"
-                  variant="secondary"
-                  onPress={handleClearAll}
-                  style={styles.emptyClearBtn}
-                />
-              )}
+              <AppText style={styles.emptyIllustration} accessibilityElementsHidden>
+                🎾
+              </AppText>
+              <AppText style={styles.emptyTitle}>No Payments Found</AppText>
             </View>
           }
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: Math.max(insets.bottom, 24) + 48 },
+            allPayments.length === 0
+              ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+              : { paddingBottom: Math.max(insets.bottom, 24) + 48 },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -772,121 +581,6 @@ export default function PlayerPaymentsScreen() {
           }
         />
       )}
-
-      {/* ─── Filter Bottom Sheet Modal ──────────────────────── */}
-      <Modal
-        visible={isFilterSheetVisible}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setIsFilterSheetVisible(false)}
-      >
-        <View style={styles.sheetOverlay}>
-          <Pressable
-            style={styles.sheetBackdrop}
-            onPress={() => setIsFilterSheetVisible(false)}
-          />
-          <View
-            style={[
-              styles.sheetContainer,
-              { paddingBottom: Math.max(insets.bottom, 20) },
-            ]}
-          >
-            {/* Sheet Handle */}
-            <View style={styles.sheetHandle} />
-
-            {/* Sheet Header */}
-            <View style={styles.sheetHeader}>
-              <AppText style={styles.sheetTitle}>Filters</AppText>
-              <TouchableOpacity
-                onPress={() => setIsFilterSheetVisible(false)}
-                style={styles.sheetCloseBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <X size={18} color="#64748B" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} style={styles.sheetScroll}>
-              {/* Section: Service Type */}
-              <AppText style={styles.sheetSectionTitle}>Service Type</AppText>
-              <View style={styles.sheetPillGrid}>
-                {SERVICE_OPTIONS.map((opt) => {
-                  const isSelected = draftCategory === opt.key;
-                  return (
-                    <TouchableOpacity
-                      key={opt.key}
-                      style={[
-                        styles.sheetFilterPill,
-                        isSelected && styles.sheetFilterPillActive,
-                      ]}
-                      onPress={() => setDraftCategory(opt.key)}
-                      activeOpacity={0.7}
-                    >
-                      <AppText
-                        style={[
-                          styles.sheetFilterPillText,
-                          isSelected && styles.sheetFilterPillTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* Section: Payment Status */}
-              <AppText style={[styles.sheetSectionTitle, { marginTop: 20 }]}>
-                Payment Status
-              </AppText>
-              <View style={styles.sheetPillGrid}>
-                {STATUS_OPTIONS.map((opt) => {
-                  const isSelected = draftStatus === opt.key;
-                  return (
-                    <TouchableOpacity
-                      key={opt.key}
-                      style={[
-                        styles.sheetFilterPill,
-                        isSelected && styles.sheetFilterPillActive,
-                      ]}
-                      onPress={() => setDraftStatus(opt.key)}
-                      activeOpacity={0.7}
-                    >
-                      <AppText
-                        style={[
-                          styles.sheetFilterPillText,
-                          isSelected && styles.sheetFilterPillTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </AppText>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </ScrollView>
-
-            {/* Sheet Action Buttons */}
-            <View style={styles.sheetActionsRow}>
-              <TouchableOpacity
-                style={styles.sheetClearActionBtn}
-                onPress={handleClearAll}
-                activeOpacity={0.7}
-              >
-                <AppText style={styles.sheetClearActionText}>Clear All</AppText>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.sheetApplyActionBtn}
-                onPress={handleApplyFilters}
-                activeOpacity={0.8}
-              >
-                <AppText style={styles.sheetApplyActionText}>Apply Filters</AppText>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
 
       {/* ─── 6. Read-Only Payment Receipt Modal ──────────────── */}
       <Modal visible={!!selectedPayment} animationType="fade" transparent>
@@ -1152,8 +846,11 @@ const styles = StyleSheet.create({
   listContent: {
     paddingHorizontal: 16,
   },
+  listContentEmpty: {
+    flexGrow: 1,
+  },
   listHeader: {
-    paddingTop: 12,
+    paddingTop: 14,
   },
   centerLoading: {
     flex: 1,
@@ -1161,72 +858,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
 
-  // Filters
-  filtersContainer: {
-    marginBottom: 16,
-  },
-  filtersTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  filtersPillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#D1D5DB',
-  },
-  filtersPillText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: '#0D5C46',
-  },
-  filtersCountBadge: {
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 4,
-    borderRadius: 9,
-    backgroundColor: '#0D5C46',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  filtersCountText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  clearAllBtnText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: '#0D5C46',
-  },
-  activeChipsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 10,
-  },
-  activeChipPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 12,
-    paddingVertical: 5.5,
-    borderRadius: 16,
-  },
-  activeChipText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#065F46',
-  },
-
-  // 4. Payment Summary Card
+  // Payment Summary Card
   summaryCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
@@ -1384,132 +1016,28 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Filter Bottom Sheet Styles
-  sheetOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(16, 43, 42, 0.45)',
-    justifyContent: 'flex-end',
-  },
-  sheetBackdrop: {
-    flex: 1,
-  },
-  sheetContainer: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    maxHeight: '85%',
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#E2E8F0',
-    alignSelf: 'center',
-    marginBottom: 12,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF4F1',
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#102B2A',
-  },
-  sheetCloseBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetScroll: {
-    paddingVertical: 14,
-  },
-  sheetSectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#102B2A',
-    marginBottom: 10,
-  },
-  sheetPillGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  sheetFilterPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 20,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  sheetFilterPillActive: {
-    backgroundColor: '#E5F6EC',
-    borderColor: '#176B57',
-    borderWidth: 1.5,
-  },
-  sheetFilterPillText: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: '#475569',
-  },
-  sheetFilterPillTextActive: {
-    color: '#176B57',
-    fontWeight: '700',
-  },
-  sheetActionsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: '#EEF4F1',
-  },
-  sheetClearActionBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-  },
-  sheetClearActionText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  sheetApplyActionBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    backgroundColor: '#176B57',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetApplyActionText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-
   // Empty state container
   emptyContainer: {
-    paddingVertical: 24,
+    flex: 1,
     alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 32,
+    paddingBottom: 32,
+    minHeight: 220,
   },
-  emptyClearBtn: {
-    marginTop: 16,
-    minWidth: 140,
+  emptyIllustration: {
+    fontSize: 48,
+    lineHeight: 56,
+    textAlign: 'center',
+    marginBottom: 14,
+  },
+  emptyTitle: {
+    fontSize: 15.5,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    textAlign: 'center',
   },
 
   // Receipt Modal Styles

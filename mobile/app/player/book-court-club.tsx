@@ -21,6 +21,7 @@ import {
   FlatList,
   Image,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   TouchableOpacity,
   View,
@@ -47,6 +48,7 @@ import {
   Screen,
 } from '@/components';
 import { usePlayerClubs } from '@/hooks';
+import { Colors, Shadows, Typography } from '@/theme';
 import { resolveMediaUrl } from '@/utils';
 import type { PlayerClub } from '@/types';
 
@@ -216,14 +218,29 @@ export default function BookCourtClubScreen() {
           onRetry={refetch}
         />
       ) : sortedClubs.length === 0 ? (
-        <View style={[styles.emptyContainer, { paddingBottom: insets.bottom + 80 }]}>
+        <ScrollView
+          style={styles.emptyScroll}
+          contentContainerStyle={[
+            styles.emptyContainer,
+            { paddingBottom: Math.max(insets.bottom + 24, 36) },
+          ]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefetching}
+              onRefresh={refetch}
+              tintColor={Colors.brand.primary}
+              colors={[Colors.brand.primary]}
+            />
+          }
+        >
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconCircle}>
-              <Building2 size={34} color="#176B57" strokeWidth={2} />
+              <Building2 size={28} color={Colors.brand.primary} strokeWidth={1.9} />
             </View>
             <AppText style={styles.emptyTitle}>No Club Memberships</AppText>
             <AppText style={styles.emptyDescription}>
-              You haven't joined any clubs yet. Explore clubs and request membership to start booking courts.
+              You haven't joined any clubs yet. Explore clubs.
             </AppText>
             <TouchableOpacity
               style={styles.exploreButton}
@@ -232,11 +249,11 @@ export default function BookCourtClubScreen() {
               accessibilityRole="button"
               accessibilityLabel="Explore Clubs"
             >
-              <Compass size={18} color="#FFFFFF" strokeWidth={2.2} />
+              <Compass size={17} color={Colors.text.inverse} strokeWidth={2} />
               <AppText style={styles.exploreButtonText}>Explore Clubs</AppText>
             </TouchableOpacity>
           </View>
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           data={sortedClubs}
@@ -293,73 +310,70 @@ const styles = StyleSheet.create({
   },
 
   // Empty / no clubs
-  emptyContainer: {
+  emptyScroll: {
     flex: 1,
+  },
+  emptyContainer: {
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
+    paddingTop: 24,
   },
   emptyCard: {
     width: '100%',
-    maxWidth: 380,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingVertical: 32,
+    maxWidth: 460,
+    alignSelf: 'center',
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 18,
+    paddingVertical: 34,
     paddingHorizontal: 24,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#E8F0EC',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 3,
+    borderColor: Colors.surface.border,
+    ...Shadows.sm,
   },
   emptyIconCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    backgroundColor: '#E8F5F1',
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: Colors.brand.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
+    marginBottom: 18,
   },
   emptyTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: '#0F2823',
+    fontSize: Typography.size.md,
+    lineHeight: 22,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
     textAlign: 'center',
-    marginBottom: 10,
-    lineHeight: 26,
+    marginBottom: 8,
   },
   emptyDescription: {
-    fontSize: 14.5,
-    color: '#4B5563',
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.secondary,
     textAlign: 'center',
-    lineHeight: 22,
-    marginBottom: 24,
+    marginBottom: 22,
   },
   exploreButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#176B57',
-    paddingVertical: 14,
+    backgroundColor: Colors.brand.primaryDark,
+    height: 46,
     paddingHorizontal: 28,
     borderRadius: 12,
     width: '100%',
-    shadowColor: '#176B57',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 4,
   },
   exploreButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-    letterSpacing: 0.2,
+    color: Colors.text.inverse,
+    fontSize: Typography.size.base,
+    lineHeight: 20,
+    fontWeight: Typography.weight.medium,
   },
 
   // List
