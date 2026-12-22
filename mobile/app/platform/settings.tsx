@@ -437,7 +437,7 @@ export default function PlatformSettingsScreen() {
                     <View style={styles.rowTextCol}>
                       <AppText style={styles.rowTitle}>Player Terms of Service</AppText>
                       <AppText style={styles.rowDesc}>
-                        Manage player terms and version history
+                        Manage player terms and version history.
                       </AppText>
                     </View>
                   </View>
@@ -457,7 +457,7 @@ export default function PlatformSettingsScreen() {
                     <View style={styles.rowTextCol}>
                       <AppText style={styles.rowTitle}>Club Terms of Service</AppText>
                       <AppText style={styles.rowDesc}>
-                        Manage club/facility terms and version history
+                        Manage club terms and version history.
                       </AppText>
                     </View>
                   </View>
@@ -477,7 +477,7 @@ export default function PlatformSettingsScreen() {
                     <View style={styles.rowTextCol}>
                       <AppText style={styles.rowTitle}>Privacy Policy</AppText>
                       <AppText style={styles.rowDesc}>
-                        Manage privacy policy and version history
+                        Manage privacy policy and version history.
                       </AppText>
                     </View>
                   </View>
@@ -497,7 +497,7 @@ export default function PlatformSettingsScreen() {
                     <View style={styles.rowTextCol}>
                       <AppText style={styles.rowTitle}>Club Agreement</AppText>
                       <AppText style={styles.rowDesc}>
-                        Manage club registration agreements, acceptance requirements and agreement version history
+                        Manage club agreements and version history.
                       </AppText>
                     </View>
                   </View>

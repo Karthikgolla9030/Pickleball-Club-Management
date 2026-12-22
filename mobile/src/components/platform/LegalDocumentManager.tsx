@@ -1,39 +1,29 @@
 /**
  * Pickleball — Standardized Platform Admin Legal Document Manager
  *
- * Dedicated administrative interface for managing:
+ * Unified management experience for:
  * - Player Terms of Service (player_terms)
  * - Club Terms of Service (club_terms)
  * - Privacy Policy (privacy_policy)
  * - Club Agreement (club_agreement)
+ *
+ * Views:
+ * - overview: Status pills, Document Information card, Document Content card, Version History card, bottom actions
+ * - preview: Dedicated scrollable formatted document reader
+ * - history: Descending version history list with read-only inspection & draft actions
+ * - editor: New version / Draft editor with auto-incremented versioning, Save Draft, Preview, and Publish
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Edit2,
-  Eye,
-  FileCheck,
-  FileText,
-  Plus,
-  RefreshCw,
-  Send,
-  Shield,
-  X,
-} from 'lucide-react-native';
+import { AlertCircle, CheckCircle2, FileText, X } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
 import {
@@ -43,76 +33,49 @@ import {
 } from '@/services/api';
 
 import {
-  FormattedLegalText,
-  LegalAudienceBadge,
+  DocumentContentCard,
+  DocumentMetadata,
+  DocumentStatus,
+  getNextLegalVersionNumber,
+  LEGAL_DOC_CONFIGS,
+  LegalDocType,
+  LegalDocumentActions,
+  LegalDocumentEditorView,
+  LegalDocumentPreview,
   LegalEmptyState,
-  LegalPageHeader,
-  LegalPreviewModal,
   LegalPublishConfirmModal,
-  LegalStatusBadge,
-} from './legal/LegalSharedComponents';
-import {
-  LegalDocumentEditorModal,
-  LegalEditorFormData,
-} from './legal/LegalDocumentEditorModal';
-import { LegalVersionHistoryCard } from './legal/LegalVersionHistoryCard';
+  VersionHistoryCard,
+  VersionHistoryList,
+  formatLegalDisplayDate,
+} from './legal';
+import type { LegalEditorFormData } from './legal/LegalDocumentEditorModal';
 
-export type LegalDocType = 'player_terms' | 'club_terms' | 'privacy_policy' | 'club_agreement';
+export type { LegalDocType };
+
+export interface LegalHeaderState {
+  title: string;
+  onBack?: () => void;
+  showRefresh: boolean;
+}
 
 interface LegalDocumentManagerProps {
   documentType: LegalDocType;
   onBack?: () => void;
   refreshTrigger?: number;
   onRefreshingChange?: (refreshing: boolean) => void;
+  onHeaderStateChange?: (state: LegalHeaderState) => void;
 }
 
-interface DocMetaConfig {
+type ManagerView = 'overview' | 'preview' | 'history' | 'editor';
+
+interface PreviewTarget {
   title: string;
-  subtitle: string;
-  icon: any;
-  defaultTitle: string;
-}
-
-const DOC_CONFIGS: Record<LegalDocType, DocMetaConfig> = {
-  player_terms: {
-    title: 'Player Terms of Service',
-    subtitle: 'Players · Active portal terms',
-    icon: FileText,
-    defaultTitle: 'Player Terms of Service',
-  },
-  club_terms: {
-    title: 'Club Terms of Service',
-    subtitle: 'Club Staff · Facility operating terms',
-    icon: FileText,
-    defaultTitle: 'Club & Facility Terms of Service',
-  },
-  privacy_policy: {
-    title: 'Privacy Policy',
-    subtitle: 'All Users · Platform-wide policy',
-    icon: Shield,
-    defaultTitle: 'Platform Privacy Policy',
-  },
-  club_agreement: {
-    title: 'Club Agreement',
-    subtitle: 'Club Owners · Required at registration',
-    icon: FileCheck,
-    defaultTitle: 'Club/Facility Operating Agreement',
-  },
-};
-
-function formatLegalDate(iso?: string | null, fallback = 'Immediate'): string {
-  if (!iso) return fallback;
-  try {
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return fallback;
-    return d.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    });
-  } catch {
-    return fallback;
-  }
+  version: string;
+  status: string;
+  effectiveDate?: string | null;
+  publishedAt?: string | null;
+  changeSummary?: string | null;
+  content?: string | null;
 }
 
 export function LegalDocumentManager({
@@ -120,85 +83,97 @@ export function LegalDocumentManager({
   onBack,
   refreshTrigger = 0,
   onRefreshingChange,
+  onHeaderStateChange,
 }: LegalDocumentManagerProps) {
   const router = useRouter();
-  const { width } = useWindowDimensions();
-  const isNarrow = width < 480;
+  const config = LEGAL_DOC_CONFIGS[documentType] || LEGAL_DOC_CONFIGS.player_terms;
 
-  const config = DOC_CONFIGS[documentType] || DOC_CONFIGS.player_terms;
-  const IconComponent = config.icon;
-
-  // Data states
+  // Data state
   const [docDetail, setDocDetail] = useState<LegalDocumentDetailResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Sub-view navigation state
+  const [activeView, setActiveView] = useState<ManagerView>('overview');
+  const [previewReturnView, setPreviewReturnView] = useState<ManagerView>('overview');
+  const [previewTarget, setPreviewTarget] = useState<PreviewTarget | null>(null);
+
+  // Editor form state
+  const [editorFormData, setEditorFormData] = useState<LegalEditorFormData>({
+    version: '1.0',
+    title: config.defaultDocumentTitle,
+    content: '',
+    change_summary: '',
+    requires_renewed_acceptance: false,
+    effective_date: new Date().toISOString().split('T')[0],
+  });
+
+  // Publish confirmation state
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [pendingPublishSource, setPendingPublishSource] = useState<
+    | { kind: 'draft'; draft: LegalDocumentVersionItem }
+    | { kind: 'editor'; formData: LegalEditorFormData }
+    | null
+  >(null);
 
   useEffect(() => {
     onRefreshingChange?.(isRefreshing);
   }, [isRefreshing, onRefreshingChange]);
 
-  // Content reading toggle
-  const [isContentExpanded, setIsContentExpanded] = useState(false);
-
-  // Modals
-  const [editorModalOpen, setEditorModalOpen] = useState(false);
-  const [editorInitialData, setEditorInitialData] = useState<LegalEditorFormData>({
-    version: '',
-    title: '',
-    content: '',
-    requires_renewed_acceptance: false,
-  });
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  // Publish Confirm Modal
-  const [publishModalOpen, setPublishModalOpen] = useState(false);
-  const [versionToPublish, setVersionToPublish] = useState<LegalDocumentVersionItem | null>(null);
-
-  // Preview Modal
-  const [previewVersion, setPreviewVersion] = useState<LegalDocumentVersionItem | null>(null);
+  // Reset sub-view if documentType changes
+  useEffect(() => {
+    setActiveView('overview');
+    setPreviewTarget(null);
+    setPublishModalOpen(false);
+    setPendingPublishSource(null);
+  }, [documentType]);
 
   const clearAlerts = () => {
     setError(null);
     setSuccessMsg(null);
   };
 
-  const loadDocument = useCallback(async (isSilent = false) => {
-    if (!isSilent) setIsLoading(true);
-    else setIsRefreshing(true);
-    clearAlerts();
+  const loadDocument = useCallback(
+    async (isSilent = false) => {
+      if (!isSilent) setIsLoading(true);
+      else setIsRefreshing(true);
+      clearAlerts();
 
-    try {
-      // First attempt fast by-type lookup
       try {
-        const detail = await platformLegalApi.getDocumentByType(documentType);
-        if (detail && detail.id) {
-          setDocDetail(detail);
-          setIsLoading(false);
-          setIsRefreshing(false);
-          return;
+        try {
+          const detail = await platformLegalApi.getDocumentByType(documentType);
+          if (detail && detail.id) {
+            setDocDetail(detail);
+            return;
+          }
+        } catch {
+          // Fallback to listing all documents and resolving by type
         }
-      } catch {
-        // Fallback to list search
-      }
 
-      // Fallback: list all documents and find matching document_type
-      const docs = await platformLegalApi.listDocuments();
-      const match = docs.find((d) => d.document_type === documentType);
-      if (match) {
-        const detail = await platformLegalApi.getDocument(match.id);
-        setDocDetail(detail);
-      } else {
-        setError(`No document record found for "${config.title}".`);
+        const docs = await platformLegalApi.listDocuments();
+        const match = docs.find((d) => d.document_type === documentType);
+        if (match) {
+          const detail = await platformLegalApi.getDocument(match.id);
+          setDocDetail(detail);
+        } else {
+          setError(`No document record found for "${config.title}".`);
+        }
+      } catch (err: any) {
+        setError(
+          err?.response?.data?.detail ||
+            err?.message ||
+            'Failed to load document details'
+        );
+      } finally {
+        setIsLoading(false);
+        setIsRefreshing(false);
       }
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Failed to load document details');
-    } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
-    }
-  }, [documentType, config.title]);
+    },
+    [documentType, config.title]
+  );
 
   useEffect(() => {
     loadDocument();
@@ -210,173 +185,271 @@ export function LegalDocumentManager({
     }
   }, [refreshTrigger, loadDocument]);
 
-  // Derived versions
+  const allVersions = useMemo(() => docDetail?.versions || [], [docDetail]);
   const publishedVersion = docDetail?.current_version || null;
-  const draftVersions = (docDetail?.versions || []).filter((v) => v.status === 'draft');
+  const draftVersions = useMemo(
+    () => allVersions.filter((v) => (v.status || '').toLowerCase() === 'draft'),
+    [allVersions]
+  );
   const activeDraft = draftVersions.length > 0 ? draftVersions[0] : null;
-  const allVersions = docDetail?.versions || [];
+  const primaryVersion = publishedVersion || activeDraft || null;
 
-  // Open Draft Editor for New Version
-  const handleOpenNewDraft = (baseVersion?: LegalDocumentVersionItem | null) => {
-    clearAlerts();
-    const nextVer = baseVersion
-      ? `${(parseFloat(baseVersion.version) + 0.1).toFixed(1)}`
-      : '1.0';
+  const audienceLabel = useMemo(() => {
+    const raw = (docDetail?.target_audience || '').toLowerCase().trim();
+    if (raw === 'player') return 'Players';
+    if (raw === 'club') return 'Clubs';
+    if (raw === 'all') return 'All Users';
+    return config.audienceLabel;
+  }, [docDetail?.target_audience, config.audienceLabel]);
 
-    setEditorInitialData({
-      version: nextVer,
-      title: baseVersion?.title || docDetail?.title || config.defaultTitle,
-      content: baseVersion?.content || '',
-      change_summary: '',
-      requires_renewed_acceptance: false,
-      effective_date: new Date().toISOString().split('T')[0],
-    });
-    setEditorModalOpen(true);
-  };
+  const existingVersionStrings = useMemo(
+    () => allVersions.map((v) => v.version).filter(Boolean),
+    [allVersions]
+  );
 
-  // Open Draft Editor for Existing Draft
-  const handleEditDraft = (draft: LegalDocumentVersionItem) => {
-    clearAlerts();
-    setEditorInitialData({
-      versionId: draft.id,
-      version: draft.version,
-      title: draft.title,
-      content: draft.content,
-      change_summary: draft.change_summary || '',
-      requires_renewed_acceptance: Boolean(draft.requires_renewed_acceptance),
-      effective_date: draft.effective_date ? draft.effective_date.split('T')[0] : '',
-    });
-    setEditorModalOpen(true);
-  };
-
-  // Save Draft Handler
-  const handleSaveDraft = async (formData: LegalEditorFormData) => {
-    if (!docDetail) return;
-    setIsSubmitting(true);
-    clearAlerts();
-    try {
-      if (formData.versionId) {
-        // Update existing draft
-        await platformLegalApi.updateVersion(formData.versionId, {
-          title: formData.title.trim() || config.defaultTitle,
-          content: formData.content.trim(),
-          change_summary: formData.change_summary?.trim(),
-          requires_renewed_acceptance: formData.requires_renewed_acceptance,
-          effective_date: formData.effective_date
-            ? new Date(formData.effective_date).toISOString()
-            : undefined,
-        });
-        setSuccessMsg(`Draft version ${formData.version} updated successfully.`);
-      } else {
-        // Create new draft
-        await platformLegalApi.createVersion(docDetail.id, {
-          version: formData.version.trim(),
-          title: formData.title.trim() || config.defaultTitle,
-          content: formData.content.trim(),
-          change_summary: formData.change_summary?.trim(),
-          requires_renewed_acceptance: formData.requires_renewed_acceptance,
-          effective_date: formData.effective_date
-            ? new Date(formData.effective_date).toISOString()
-            : undefined,
-        });
-        setSuccessMsg(`New draft version ${formData.version} created.`);
-      }
-      setEditorModalOpen(false);
-      await loadDocument(true);
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Failed to save draft version');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // Publish from Editor Handler
-  const handlePublishFromEditor = async (formData: LegalEditorFormData) => {
-    if (!docDetail) return;
-    setIsSubmitting(true);
-    clearAlerts();
-    try {
-      let versionId = formData.versionId;
-      if (!versionId) {
-        const created = await platformLegalApi.createVersion(docDetail.id, {
-          version: formData.version.trim(),
-          title: formData.title.trim() || config.defaultTitle,
-          content: formData.content.trim(),
-          change_summary: formData.change_summary?.trim(),
-          requires_renewed_acceptance: formData.requires_renewed_acceptance,
-        });
-        versionId = created.id;
-      }
-
-      await platformLegalApi.publishVersion(versionId, {
-        effective_date: new Date().toISOString(),
-        requires_renewed_acceptance: formData.requires_renewed_acceptance,
-        change_summary: formData.change_summary || undefined,
-      });
-
-      setSuccessMsg(`Version ${formData.version} published live successfully.`);
-      setEditorModalOpen(false);
-      await loadDocument(true);
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Failed to publish version');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // Confirm Publish Handler
-  const handleConfirmPublish = async () => {
-    if (!versionToPublish) return;
-    setIsSubmitting(true);
-    clearAlerts();
-    try {
-      await platformLegalApi.publishVersion(versionToPublish.id, {
-        effective_date: new Date().toISOString(),
-        requires_renewed_acceptance: versionToPublish.requires_renewed_acceptance,
-        change_summary: versionToPublish.change_summary || undefined,
-      });
-      setSuccessMsg(
-        `Version ${versionToPublish.version} has been published and is now the active official version.`
-      );
-      setPublishModalOpen(false);
-      setVersionToPublish(null);
-      await loadDocument(true);
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || err?.message || 'Failed to publish version');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleBack = () => {
+  const navigateExitOverview = useCallback(() => {
     if (onBack) {
       onBack();
     } else {
       router.push('/platform/settings' as any);
     }
+  }, [onBack, router]);
+
+  const handleSubBack = useCallback(() => {
+    if (activeView === 'preview') {
+      setActiveView(previewReturnView);
+      setPreviewTarget(null);
+      return;
+    }
+    if (activeView === 'history' || activeView === 'editor') {
+      setActiveView('overview');
+      return;
+    }
+    navigateExitOverview();
+  }, [activeView, previewReturnView, navigateExitOverview]);
+
+  const onHeaderStateChangeRef = useRef(onHeaderStateChange);
+  onHeaderStateChangeRef.current = onHeaderStateChange;
+
+  useEffect(() => {
+    if (!onHeaderStateChangeRef.current) return;
+    if (activeView === 'overview') {
+      onHeaderStateChangeRef.current({
+        title: config.title,
+        onBack: onBack,
+        showRefresh: true,
+      });
+    } else if (activeView === 'history') {
+      onHeaderStateChangeRef.current({
+        title: 'Version History',
+        onBack: handleSubBack,
+        showRefresh: true,
+      });
+    } else if (activeView === 'preview') {
+      onHeaderStateChangeRef.current({
+        title: 'Document Preview',
+        onBack: handleSubBack,
+        showRefresh: false,
+      });
+    } else if (activeView === 'editor') {
+      onHeaderStateChangeRef.current({
+        title: editorFormData.versionId
+          ? `Edit Draft v${editorFormData.version.replace(/^v/i, '')}`
+          : 'New Version',
+        onBack: handleSubBack,
+        showRefresh: false,
+      });
+    }
+  }, [
+    activeView,
+    config.title,
+    onBack,
+    handleSubBack,
+    editorFormData.versionId,
+    editorFormData.version,
+  ]);
+
+  const openVersionPreview = (
+    ver: LegalDocumentVersionItem,
+    returnTo: ManagerView
+  ) => {
+    setPreviewTarget({
+      title: ver.title || config.defaultDocumentTitle,
+      version: ver.version,
+      status: ver.status,
+      effectiveDate: ver.effective_date,
+      publishedAt: ver.published_at,
+      changeSummary: ver.change_summary,
+      content: ver.content,
+    });
+    setPreviewReturnView(returnTo);
+    setActiveView('preview');
   };
 
-  return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={styles.contentContainer}
-      showsVerticalScrollIndicator={false}
-    >
-      {/* ─── Compact Toolbar Header ───────────────────────────────────── */}
-      <LegalPageHeader
-        title={config.title}
-        subtitle={config.subtitle}
-        icon={IconComponent}
-        onBack={handleBack}
-        primaryAction={{
-          label: 'New Version',
-          icon: Plus,
-          onPress: () => handleOpenNewDraft(publishedVersion),
-        }}
-      />
+  const openUnsavedPreview = (data: LegalEditorFormData) => {
+    setPreviewTarget({
+      title: data.title.trim() || config.defaultDocumentTitle,
+      version: data.version.trim() || '1.0',
+      status: 'draft',
+      effectiveDate: data.effective_date
+        ? new Date(`${data.effective_date}T00:00:00.000Z`).toISOString()
+        : null,
+      publishedAt: null,
+      changeSummary: data.change_summary,
+      content: data.content,
+    });
+    setPreviewReturnView('editor');
+    setActiveView('preview');
+  };
 
-      {/* ─── Status Alerts ─────────────────────────────────────────────── */}
-      {error && (
+  const openNewVersionEditor = () => {
+    clearAlerts();
+    const baseVersion = publishedVersion || activeDraft || null;
+    const nextVersion = getNextLegalVersionNumber(allVersions);
+    setEditorFormData({
+      version: nextVersion,
+      title: baseVersion?.title || docDetail?.title || config.defaultDocumentTitle,
+      content: baseVersion?.content || '',
+      change_summary: '',
+      requires_renewed_acceptance: false,
+      effective_date: new Date().toISOString().split('T')[0],
+    });
+    setActiveView('editor');
+  };
+
+  const openEditDraftEditor = (draft: LegalDocumentVersionItem) => {
+    clearAlerts();
+    setEditorFormData({
+      versionId: draft.id,
+      version: draft.version.replace(/^v/i, ''),
+      title: draft.title || config.defaultDocumentTitle,
+      content: draft.content || '',
+      change_summary: draft.change_summary || '',
+      requires_renewed_acceptance: Boolean(draft.requires_renewed_acceptance),
+      effective_date: draft.effective_date
+        ? draft.effective_date.split('T')[0]
+        : new Date().toISOString().split('T')[0],
+    });
+    setActiveView('editor');
+  };
+
+  const parseIsoEffectiveDate = (dateStr?: string): string | undefined => {
+    if (!dateStr || !dateStr.trim()) return undefined;
+    const d = new Date(`${dateStr.trim()}T00:00:00.000Z`);
+    return isNaN(d.getTime()) ? undefined : d.toISOString();
+  };
+
+  const handleSaveDraft = async (formData: LegalEditorFormData) => {
+    if (!docDetail) return;
+    setIsSubmitting(true);
+    clearAlerts();
+    try {
+      const effectiveIso = parseIsoEffectiveDate(formData.effective_date);
+      if (formData.versionId) {
+        await platformLegalApi.updateVersion(formData.versionId, {
+          title: formData.title.trim() || config.defaultDocumentTitle,
+          content: formData.content.trim(),
+          change_summary: formData.change_summary?.trim(),
+          requires_renewed_acceptance: formData.requires_renewed_acceptance,
+          effective_date: effectiveIso,
+        });
+        setSuccessMsg(`Draft v${formData.version} updated successfully.`);
+      } else {
+        await platformLegalApi.createVersion(docDetail.id, {
+          version: formData.version.trim(),
+          title: formData.title.trim() || config.defaultDocumentTitle,
+          content: formData.content.trim(),
+          change_summary: formData.change_summary?.trim(),
+          requires_renewed_acceptance: formData.requires_renewed_acceptance,
+          effective_date: effectiveIso,
+        });
+        setSuccessMsg(`Draft v${formData.version} saved without altering the active version.`);
+      }
+      setActiveView('overview');
+      await loadDocument(true);
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.detail || err?.message || 'Failed to save draft version'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmPublish = async () => {
+    if (!docDetail || !pendingPublishSource) return;
+    setIsSubmitting(true);
+    clearAlerts();
+    try {
+      if (pendingPublishSource.kind === 'draft') {
+        const draft = pendingPublishSource.draft;
+        await platformLegalApi.publishVersion(draft.id, {
+          effective_date: draft.effective_date || new Date().toISOString(),
+          requires_renewed_acceptance: draft.requires_renewed_acceptance,
+          change_summary: draft.change_summary || undefined,
+        });
+        setSuccessMsg(`Version v${draft.version} published live.`);
+      } else {
+        const formData = pendingPublishSource.formData;
+        const effectiveIso =
+          parseIsoEffectiveDate(formData.effective_date) || new Date().toISOString();
+        let targetVersionId = formData.versionId;
+
+        if (!targetVersionId) {
+          const created = await platformLegalApi.createVersion(docDetail.id, {
+            version: formData.version.trim(),
+            title: formData.title.trim() || config.defaultDocumentTitle,
+            content: formData.content.trim(),
+            change_summary: formData.change_summary?.trim(),
+            requires_renewed_acceptance: formData.requires_renewed_acceptance,
+            effective_date: effectiveIso,
+          });
+          targetVersionId = created.id;
+        } else {
+          await platformLegalApi.updateVersion(targetVersionId, {
+            title: formData.title.trim() || config.defaultDocumentTitle,
+            content: formData.content.trim(),
+            change_summary: formData.change_summary?.trim(),
+            requires_renewed_acceptance: formData.requires_renewed_acceptance,
+            effective_date: effectiveIso,
+          });
+        }
+
+        await platformLegalApi.publishVersion(targetVersionId, {
+          effective_date: effectiveIso,
+          requires_renewed_acceptance: formData.requires_renewed_acceptance,
+          change_summary: formData.change_summary?.trim() || undefined,
+        });
+        setSuccessMsg(`Version v${formData.version} published live.`);
+      }
+
+      setPublishModalOpen(false);
+      setPendingPublishSource(null);
+      setActiveView('overview');
+      await loadDocument(true);
+    } catch (err: any) {
+      setError(
+        err?.response?.data?.detail || err?.message || 'Failed to publish version'
+      );
+      setPublishModalOpen(false);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingWrap}>
+        <ActivityIndicator size="small" color="#15803D" />
+        <AppText style={styles.loadingText}>Loading document details...</AppText>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      {/* Inline Alerts */}
+      {error ? (
         <View style={styles.alertError}>
           <AlertCircle size={15} color="#DC2626" />
           <AppText style={styles.alertErrorText}>{error}</AppText>
@@ -384,9 +457,9 @@ export function LegalDocumentManager({
             <X size={14} color="#DC2626" />
           </TouchableOpacity>
         </View>
-      )}
+      ) : null}
 
-      {successMsg && (
+      {successMsg ? (
         <View style={styles.alertSuccess}>
           <CheckCircle2 size={15} color="#15803D" />
           <AppText style={styles.alertSuccessText}>{successMsg}</AppText>
@@ -394,273 +467,196 @@ export function LegalDocumentManager({
             <X size={14} color="#15803D" />
           </TouchableOpacity>
         </View>
-      )}
+      ) : null}
 
-      {/* ─── Main Content ──────────────────────────────────────────────── */}
-      {isLoading ? (
-        <View style={styles.loadingWrap}>
-          <ActivityIndicator size="small" color="#15803D" />
-          <AppText style={styles.loadingText}>Loading document information...</AppText>
-        </View>
+      {/* View Switcher */}
+      {activeView === 'preview' && previewTarget ? (
+        <LegalDocumentPreview
+          title={previewTarget.title}
+          version={previewTarget.version}
+          status={previewTarget.status}
+          audienceLabel={audienceLabel}
+          effectiveDate={previewTarget.effectiveDate}
+          publishedAt={previewTarget.publishedAt}
+          changeSummary={previewTarget.changeSummary}
+          content={previewTarget.content}
+          backLabel={
+            previewReturnView === 'editor'
+              ? 'Back to Editor'
+              : previewReturnView === 'history'
+                ? 'Back to Version History'
+                : 'Back'
+          }
+          onBack={handleSubBack}
+        />
+      ) : activeView === 'history' ? (
+        <VersionHistoryList
+          versions={allVersions}
+          onViewVersion={(ver) => openVersionPreview(ver, 'history')}
+          onEditDraft={(ver) => openEditDraftEditor(ver)}
+          onPublishDraft={(ver) => {
+            setPendingPublishSource({ kind: 'draft', draft: ver });
+            setPublishModalOpen(true);
+          }}
+        />
+      ) : activeView === 'editor' ? (
+        <LegalDocumentEditorView
+          documentTypeLabel={config.title}
+          audienceLabel={audienceLabel}
+          formData={editorFormData}
+          existingVersionStrings={existingVersionStrings}
+          isSubmitting={isSubmitting}
+          onChange={setEditorFormData}
+          onSaveDraft={handleSaveDraft}
+          onPreview={openUnsavedPreview}
+          onRequestPublish={(formData) => {
+            setPendingPublishSource({ kind: 'editor', formData });
+            setPublishModalOpen(true);
+          }}
+        />
       ) : (
-        <View style={styles.cardsStack}>
-          {/* ─── 1. ACTIVE PUBLISHED VERSION CARD ──────────────────────────── */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View style={styles.cardHeaderLeft}>
-                <LegalStatusBadge status="published" size="md" />
-                {publishedVersion && (
-                  <View style={styles.versionBadge}>
-                    <AppText style={styles.versionBadgeText}>
-                      v{publishedVersion.version}
-                    </AppText>
-                  </View>
-                )}
-                {docDetail?.target_audience && (
-                  <LegalAudienceBadge audience={docDetail.target_audience} />
-                )}
-              </View>
+        <View style={styles.overviewContainer}>
+          <ScrollView
+            style={styles.overviewScroll}
+            contentContainerStyle={styles.overviewContent}
+            showsVerticalScrollIndicator={false}
+          >
+            {/* 1. Compact Status Badges */}
+            <DocumentStatus
+              status={
+                publishedVersion
+                  ? 'published'
+                  : activeDraft
+                    ? 'draft'
+                    : 'unset'
+              }
+              version={primaryVersion?.version}
+              audienceLabel={audienceLabel}
+              pendingDraft={publishedVersion ? activeDraft : null}
+              onPressPendingDraft={(draft) => openEditDraftEditor(draft)}
+            />
 
-              {publishedVersion && (
-                <View style={styles.cardHeaderActions}>
-                  <TouchableOpacity
-                    style={styles.btnSecondary}
-                    onPress={() => setPreviewVersion(publishedVersion)}
-                    activeOpacity={0.7}
-                  >
-                    <Eye size={13.5} color="#0F2E28" />
-                    <AppText style={styles.btnSecondaryText}>Preview</AppText>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-
-            {publishedVersion ? (
+            {/* 2. Document Information Card or Empty State */}
+            {primaryVersion ? (
               <>
-                {/* Clean 2-Column Metadata Strip (Matches Reference) */}
-                <View style={styles.metaStrip}>
-                  <View style={styles.metaCell}>
-                    <AppText style={styles.metaCellLabel}>Effective</AppText>
-                    <AppText style={styles.metaCellValue}>
-                      {formatLegalDate(publishedVersion.effective_date, 'Immediate')}
-                    </AppText>
-                  </View>
+                <DocumentMetadata
+                  effectiveDate={primaryVersion.effective_date}
+                  publishedAt={primaryVersion.published_at}
+                  changeSummary={primaryVersion.change_summary}
+                  requiresRenewedAcceptance={Boolean(
+                    primaryVersion.requires_renewed_acceptance
+                  )}
+                  isDraftOnly={!publishedVersion && Boolean(activeDraft)}
+                />
 
-                  <View style={styles.metaVerticalDivider} />
-
-                  <View style={styles.metaCell}>
-                    <AppText style={styles.metaCellLabel}>Published</AppText>
-                    <AppText style={styles.metaCellValue}>
-                      {formatLegalDate(publishedVersion.published_at, '—')}
-                    </AppText>
-                  </View>
-                </View>
-
-                {/* Change Summary Row */}
-                {publishedVersion.change_summary ? (
-                  <View style={styles.infoLineRow}>
-                    <AppText style={styles.infoLineLabel}>Change Summary</AppText>
-                    <AppText style={styles.infoLineValue}>{publishedVersion.change_summary}</AppText>
-                  </View>
-                ) : null}
-
-                {publishedVersion.requires_renewed_acceptance ? (
-                  <View style={styles.infoLineRow}>
-                    <AppText style={styles.infoLineLabel}>Re-acceptance</AppText>
-                    <AppText style={styles.infoLineValue}>
-                      Mandatory for active accounts
-                    </AppText>
-                  </View>
-                ) : null}
-
-                {/* Formatted Document Content Preview with Expand Toggle */}
-                <View style={styles.contentPreviewSection}>
-                  <TouchableOpacity
-                    style={styles.previewToggleRow}
-                    onPress={() => setIsContentExpanded((p) => !p)}
-                    activeOpacity={0.7}
-                  >
-                    <AppText style={styles.previewToggleTitle}>Document Content</AppText>
-                    <View style={styles.previewToggleRight}>
-                      <AppText style={styles.previewToggleActionText}>
-                        {isContentExpanded ? 'Collapse' : 'Expand'}
-                      </AppText>
-                      {isContentExpanded ? (
-                        <ChevronUp size={15} color="#15803D" />
-                      ) : (
-                        <ChevronDown size={15} color="#15803D" />
-                      )}
-                    </View>
-                  </TouchableOpacity>
-
-                  <View style={styles.contentTextBox}>
-                    <FormattedLegalText
-                      content={publishedVersion.content}
-                      maxBlocks={isContentExpanded ? undefined : 3}
-                    />
-                  </View>
-                </View>
+                {/* 3. Document Content Navigation Card */}
+                <DocumentContentCard
+                  onPress={() => openVersionPreview(primaryVersion, 'overview')}
+                />
               </>
             ) : (
               <LegalEmptyState
                 icon={FileText}
-                title="No Published Version"
-                description="Create and publish a draft version to activate this document."
-                actionLabel="Create Initial Version"
-                onAction={() => handleOpenNewDraft(null)}
+                title="No Version Created Yet"
+                description="Create and publish an initial version to activate this legal document."
+                actionLabel="New Version"
+                onAction={openNewVersionEditor}
               />
             )}
-          </View>
 
-          {/* ─── 2. PENDING DRAFT VERSION CARD (IF AVAILABLE) ──────────────── */}
-          {activeDraft && (
-            <View style={[styles.card, styles.draftCard]}>
-              <View style={styles.cardHeader}>
-                <View style={styles.cardHeaderLeft}>
-                  <LegalStatusBadge status="draft" size="md" />
-                  <View style={styles.versionBadge}>
-                    <AppText style={styles.versionBadgeText}>v{activeDraft.version}</AppText>
-                  </View>
-                </View>
+            {/* 4. Version History Navigation Card */}
+            <VersionHistoryCard
+              totalVersions={allVersions.length}
+              onPress={() => {
+                clearAlerts();
+                setActiveView('history');
+              }}
+            />
+          </ScrollView>
 
-                <View style={styles.cardHeaderActions}>
-                  <TouchableOpacity
-                    style={styles.btnSecondary}
-                    onPress={() => setPreviewVersion(activeDraft)}
-                    activeOpacity={0.7}
-                  >
-                    <Eye size={13.5} color="#0F2E28" />
-                    <AppText style={styles.btnSecondaryText}>Preview</AppText>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.btnSecondary}
-                    onPress={() => handleEditDraft(activeDraft)}
-                    activeOpacity={0.7}
-                  >
-                    <Edit2 size={13.5} color="#0F2E28" />
-                    <AppText style={styles.btnSecondaryText}>Edit</AppText>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.btnPublishPrimary}
-                    onPress={() => {
-                      setVersionToPublish(activeDraft);
-                      setPublishModalOpen(true);
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <Send size={12.5} color="#FFFFFF" />
-                    <AppText style={styles.btnPublishPrimaryText}>Publish</AppText>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <View style={styles.metaStrip}>
-                <View style={styles.metaCell}>
-                  <AppText style={styles.metaCellLabel}>Created</AppText>
-                  <AppText style={styles.metaCellValue}>
-                    {formatLegalDate(activeDraft.created_at, '—')}
-                  </AppText>
-                </View>
-
-                <View style={styles.metaVerticalDivider} />
-
-                <View style={styles.metaCell}>
-                  <AppText style={styles.metaCellLabel}>Effective</AppText>
-                  <AppText style={styles.metaCellValue}>
-                    {formatLegalDate(activeDraft.effective_date, 'Immediate')}
-                  </AppText>
-                </View>
-
-                <View style={styles.metaVerticalDivider} />
-
-                <View style={styles.metaCell}>
-                  <AppText style={styles.metaCellLabel}>Re-acceptance</AppText>
-                  <AppText style={styles.metaCellValue}>
-                    {activeDraft.requires_renewed_acceptance ? 'Mandatory' : 'Optional'}
-                  </AppText>
-                </View>
-              </View>
-
-              {activeDraft.change_summary ? (
-                <View style={styles.infoLineRow}>
-                  <AppText style={styles.infoLineLabel}>Planned Changes</AppText>
-                  <AppText style={styles.infoLineValue}>{activeDraft.change_summary}</AppText>
-                </View>
-              ) : null}
-            </View>
-          )}
-
-          {/* ─── 3. STANDARDIZED VERSION HISTORY ───────────────────────────── */}
-          <LegalVersionHistoryCard
-            versions={allVersions}
-            onPreviewVersion={(ver) => setPreviewVersion(ver)}
-            onEditDraft={(ver) => handleEditDraft(ver)}
-            onPublishDraft={(ver) => {
-              setVersionToPublish(ver);
-              setPublishModalOpen(true);
+          {/* 5. Bottom Actions Above Bottom Navigation */}
+          <LegalDocumentActions
+            onPreview={() => {
+              if (primaryVersion) {
+                openVersionPreview(primaryVersion, 'overview');
+              }
             }}
+            onNewVersion={openNewVersionEditor}
+            previewDisabled={!primaryVersion}
           />
         </View>
       )}
 
-      {/* ─── STANDARDIZED DRAFT EDITOR MODAL ─────────────────────────────── */}
-      <LegalDocumentEditorModal
-        visible={editorModalOpen}
-        documentTypeLabel={config.title}
-        initialData={editorInitialData}
-        isSubmitting={isSubmitting}
-        onClose={() => setEditorModalOpen(false)}
-        onSaveDraft={handleSaveDraft}
-        onPublishNow={handlePublishFromEditor}
-      />
-
-      {/* ─── STANDARDIZED PUBLISH CONFIRM MODAL ──────────────────────────── */}
+      {/* Confirm Publish Modal */}
       <LegalPublishConfirmModal
         visible={publishModalOpen}
         documentTitle={config.title}
-        versionString={versionToPublish?.version || '1.0'}
-        requiresRenewedAcceptance={Boolean(versionToPublish?.requires_renewed_acceptance)}
+        versionString={
+          pendingPublishSource?.kind === 'draft'
+            ? pendingPublishSource.draft.version
+            : pendingPublishSource?.kind === 'editor'
+              ? pendingPublishSource.formData.version
+              : '1.0'
+        }
+        effectiveDateLabel={
+          pendingPublishSource?.kind === 'draft'
+            ? formatLegalDisplayDate(
+                pendingPublishSource.draft.effective_date,
+                'Immediate (Today)'
+              )
+            : pendingPublishSource?.kind === 'editor'
+              ? formatLegalDisplayDate(
+                  parseIsoEffectiveDate(pendingPublishSource.formData.effective_date),
+                  'Immediate (Today)'
+                )
+              : 'Immediate (Today)'
+        }
+        requiresRenewedAcceptance={
+          pendingPublishSource?.kind === 'draft'
+            ? Boolean(pendingPublishSource.draft.requires_renewed_acceptance)
+            : Boolean(pendingPublishSource?.formData.requires_renewed_acceptance)
+        }
         isSubmitting={isSubmitting}
         onConfirm={handleConfirmPublish}
         onCancel={() => {
           setPublishModalOpen(false);
-          setVersionToPublish(null);
+          setPendingPublishSource(null);
         }}
       />
-
-      {/* ─── STANDARDIZED PREVIEW MODAL ──────────────────────────────────── */}
-      <LegalPreviewModal
-        visible={Boolean(previewVersion)}
-        title={`${previewVersion?.title || config.title} (v${previewVersion?.version || ''})`}
-        subtitle={`Status: ${(previewVersion?.status || '').toUpperCase()} • Effective: ${
-          previewVersion?.effective_date
-            ? new Date(previewVersion.effective_date).toLocaleDateString()
-            : 'Immediate'
-        }`}
-        content={previewVersion?.content}
-        onClose={() => setPreviewVersion(null)}
-      />
-    </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
-    backgroundColor: '#F8FAF9',
-  },
-  contentContainer: {
-    paddingHorizontal: 0,
-    paddingTop: 4,
-    paddingBottom: 96,
     maxWidth: 780,
     width: '100%',
     alignSelf: 'center',
   },
-
-  // ─── Alerts ───────────────────────────────────────────────────────────────
+  overviewContainer: {
+    flex: 1,
+    justifyContent: 'space-between',
+  },
+  overviewScroll: {
+    flex: 1,
+  },
+  overviewContent: {
+    paddingTop: 4,
+    paddingBottom: 16,
+    gap: 14,
+  },
+  loadingWrap: {
+    flex: 1,
+    paddingVertical: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  loadingText: {
+    fontSize: 13,
+    color: '#64748B',
+  },
   alertError: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -669,15 +665,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FECACA',
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingVertical: 8,
+    borderRadius: 10,
     marginBottom: 10,
   },
   alertErrorText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#DC2626',
-    fontWeight: '600',
+    fontWeight: '500',
   },
   alertSuccess: {
     flexDirection: 'row',
@@ -687,196 +683,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#BBF7D0',
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingVertical: 8,
+    borderRadius: 10,
     marginBottom: 10,
   },
   alertSuccessText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 12.5,
     color: '#15803D',
-    fontWeight: '600',
+    fontWeight: '500',
   },
   alertDismissBtn: {
     padding: 2,
-  },
-
-  loadingWrap: {
-    paddingVertical: 40,
-    alignItems: 'center',
-    gap: 8,
-  },
-  loadingText: {
-    fontSize: 12.5,
-    color: '#64748B',
-  },
-
-  // ─── Card Stack ───────────────────────────────────────────────────────────
-  cardsStack: {
-    gap: 14,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    padding: 16,
-    ...Platform.select({
-      web: { boxShadow: '0 1px 3px rgba(15, 46, 40, 0.04)' },
-      default: { elevation: 1 },
-    }),
-  },
-  draftCard: {
-    borderColor: '#FDE68A',
-    borderLeftWidth: 3.5,
-    borderLeftColor: '#D97706',
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-    marginBottom: 12,
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  cardHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  versionBadge: {
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  versionBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: '#0F2E28',
-  },
-  cardHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  btnSecondary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: 32,
-    paddingHorizontal: 11,
-    borderRadius: 8,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  btnSecondaryText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0F2E28',
-  },
-  btnPublishPrimary: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    height: 32,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    backgroundColor: '#15803D',
-  },
-  btnPublishPrimaryText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-
-  // ─── Flat Metadata Strip & Info Rows ──────────────────────────────────────
-  metaStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  metaCell: {
-    flex: 1,
-    minWidth: 0,
-  },
-  metaVerticalDivider: {
-    width: 1,
-    height: 28,
-    backgroundColor: '#E2E8F0',
-    marginHorizontal: 12,
-  },
-  metaCellLabel: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    color: '#64748B',
-    marginBottom: 2,
-  },
-  metaCellValue: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#0F2E28',
-  },
-  infoLineRow: {
-    paddingVertical: 11,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-    gap: 3,
-  },
-  infoLineLabel: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  infoLineValue: {
-    fontSize: 13.5,
-    fontWeight: '500',
-    color: '#0F2E28',
-    lineHeight: 19,
-  },
-
-  // ─── Preview Section ──────────────────────────────────────────────────────
-  contentPreviewSection: {
-    marginTop: 12,
-  },
-  previewToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 2,
-  },
-  previewToggleTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F2E28',
-  },
-  previewToggleRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  previewToggleActionText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#15803D',
-  },
-  contentTextBox: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 8,
-  },
-  contentText: {
-    fontSize: 13,
-    color: '#334155',
-    lineHeight: 20,
   },
 });

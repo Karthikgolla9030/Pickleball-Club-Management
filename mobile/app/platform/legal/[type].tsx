@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { PlatformShell } from '@/components/platform/PlatformShell';
 import { HelpAndFaqsManager } from '@/components/platform/HelpAndFaqsManager';
-import { LegalDocumentManager, LegalDocType } from '@/components/platform/LegalDocumentManager';
+import { LegalDocType } from '@/components/platform/LegalDocumentManager';
+import { PlatformLegalDocScreen } from '@/components/platform/legal';
 
 export default function PlatformLegalDynamicScreen() {
   const params = useLocalSearchParams<{ type?: string }>();
@@ -30,37 +31,16 @@ export default function PlatformLegalDynamicScreen() {
   }
 
   let docType: LegalDocType = 'player_terms';
-  let pageTitle = 'Player Terms of Service';
   if (rawType === 'club_terms' || rawType === 'club') {
     docType = 'club_terms';
-    pageTitle = 'Club Terms of Service';
   } else if (rawType === 'privacy_policy' || rawType === 'privacy') {
     docType = 'privacy_policy';
-    pageTitle = 'Privacy Policy';
   } else if (rawType === 'club_agreement' || rawType === 'agreement') {
     docType = 'club_agreement';
-    pageTitle = 'Club Agreement';
   } else if (rawType === 'player_terms' || rawType === 'player') {
     docType = 'player_terms';
-    pageTitle = 'Player Terms of Service';
   }
 
-  return (
-    <PlatformShell
-      activeTab="settings"
-      title={pageTitle}
-      showBack
-      fallbackRoute="/platform/settings"
-      onRefresh={() => setRefreshTrigger((c) => c + 1)}
-      isRefreshing={isRefreshing}
-      scrollable={false}
-    >
-      <LegalDocumentManager
-        documentType={docType}
-        refreshTrigger={refreshTrigger}
-        onRefreshingChange={setIsRefreshing}
-      />
-    </PlatformShell>
-  );
+  return <PlatformLegalDocScreen documentType={docType} />;
 }
 

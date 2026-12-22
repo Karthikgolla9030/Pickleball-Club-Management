@@ -1,4 +1,13 @@
 export * from './LegalSharedComponents';
 export * from './LegalDocumentEditorModal';
 export * from './LegalVersionHistoryCard';
-
+export * from './LegalDocumentHeader';
+export * from './DocumentStatus';
+export * from './DocumentMetadata';
+export * from './DocumentContentCard';
+export * from './VersionHistoryCard';
+export * from './LegalDocumentActions';
+export * from './LegalDocumentPreview';
+export * from './VersionHistoryList';
+export * from './LegalDocumentEditorView';
+export * from './PlatformLegalDocScreen';

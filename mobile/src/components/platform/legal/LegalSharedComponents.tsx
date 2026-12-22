@@ -184,17 +184,28 @@ export function FormattedLegalText({
   }
 
   const rawLines = content.replace(/\r\n/g, '\n').split('\n');
-  const blocks: { kind: 'h1' | 'h2' | 'bullet' | 'para'; text: string }[] = [];
+  const blocks: {
+    kind: 'h1' | 'h2' | 'bullet' | 'numbered' | 'para';
+    text: string;
+    numPrefix?: string;
+  }[] = [];
 
   for (const raw of rawLines) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
+    const numberedMatch = trimmed.match(/^(\d+(?:\.\d+)*\.|[a-zA-Z]\))\s+(.*)$/);
     if (trimmed.startsWith('### ') || trimmed.startsWith('## ')) {
       blocks.push({ kind: 'h2', text: trimmed.replace(/^#{2,3}\s+/, '') });
     } else if (trimmed.startsWith('# ')) {
       blocks.push({ kind: 'h1', text: trimmed.replace(/^#\s+/, '') });
     } else if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
       blocks.push({ kind: 'bullet', text: trimmed.slice(2).trim() });
+    } else if (numberedMatch) {
+      blocks.push({
+        kind: 'numbered',
+        numPrefix: numberedMatch[1],
+        text: numberedMatch[2].trim(),
+      });
     } else {
       blocks.push({ kind: 'para', text: trimmed });
     }
@@ -223,6 +234,14 @@ export function FormattedLegalText({
           return (
             <View key={idx} style={styles.mdBulletRow}>
               <AppText style={styles.mdBulletDot}>•</AppText>
+              <AppText style={styles.mdBulletText}>{renderInlineSpans(blk.text)}</AppText>
+            </View>
+          );
+        }
+        if (blk.kind === 'numbered') {
+          return (
+            <View key={idx} style={styles.mdNumberedRow}>
+              <AppText style={styles.mdNumberPrefix}>{blk.numPrefix}</AppText>
               <AppText style={styles.mdBulletText}>{renderInlineSpans(blk.text)}</AppText>
             </View>
           );
@@ -613,6 +632,7 @@ export function LegalPublishConfirmModal({
   visible,
   documentTitle,
   versionString,
+  effectiveDateLabel,
   requiresRenewedAcceptance,
   isSubmitting,
   onConfirm,
@@ -621,6 +641,7 @@ export function LegalPublishConfirmModal({
   visible: boolean;
   documentTitle: string;
   versionString: string;
+  effectiveDateLabel?: string;
   requiresRenewedAcceptance?: boolean;
   isSubmitting: boolean;
   onConfirm: () => void;
@@ -669,7 +690,9 @@ export function LegalPublishConfirmModal({
 
             <View style={styles.confirmSummaryRow}>
               <AppText style={styles.confirmSummaryLabel}>Effective Date:</AppText>
-              <AppText style={styles.confirmSummaryValue}>Immediate (Today)</AppText>
+              <AppText style={styles.confirmSummaryValue}>
+                {effectiveDateLabel || 'Immediate (Today)'}
+              </AppText>
             </View>
           </View>
 
@@ -860,22 +883,23 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   mdH1: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
     color: '#0F2E28',
-    lineHeight: 21,
-  },
-  mdH2: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#0F2E28',
-    lineHeight: 19,
+    lineHeight: 23,
     marginTop: 4,
   },
+  mdH2: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#0F2E28',
+    lineHeight: 21,
+    marginTop: 8,
+  },
   mdParagraph: {
-    fontSize: 13.5,
-    color: '#475569',
-    lineHeight: 20,
+    fontSize: 14,
+    color: '#334155',
+    lineHeight: 22,
   },
   mdInlineBold: {
     fontWeight: '700',
@@ -894,20 +918,33 @@ const styles = StyleSheet.create({
   mdBulletRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 7,
+    gap: 8,
     paddingLeft: 4,
+  },
+  mdNumberedRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingLeft: 2,
+  },
+  mdNumberPrefix: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: '#0F2E28',
+    lineHeight: 22,
+    minWidth: 22,
   },
   mdBulletDot: {
     fontSize: 14,
     color: '#15803D',
-    lineHeight: 20,
+    lineHeight: 22,
     fontWeight: '700',
   },
   mdBulletText: {
     flex: 1,
-    fontSize: 13.5,
-    color: '#475569',
-    lineHeight: 20,
+    fontSize: 14,
+    color: '#334155',
+    lineHeight: 22,
   },
   mdTruncatedHint: {
     fontSize: 13,
