@@ -29,23 +29,14 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import {
-  Calendar,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Copy,
   CreditCard,
-  Crown,
   FileText,
-  Filter,
-  LayoutGrid,
   RotateCcw,
-  Search,
   ShieldAlert,
-  Trophy,
-  UserCheck,
-  Users,
   X,
 } from 'lucide-react-native';
 
@@ -53,16 +44,13 @@ import {
   AppText,
   Badge,
   Button,
-  Card,
-  EmptyState,
+  ClubEmptyState,
   ErrorState,
   LoadingState,
-  ModalSheet,
   PlatformButton,
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
   Screen,
-  SearchInput,
 } from '@/components';
 import {
   useActiveClub,
@@ -75,38 +63,9 @@ import {
   useSucceedPayment,
 } from '@/hooks';
 import { useDrawerStore } from '@/navigation';
-import { Colors, Radius, Shadows, Spacing } from '@/theme';
+import { Colors, Radius, Shadows, Spacing, Typography } from '@/theme';
 import { formatCurrency, parsePaymentDetails } from '@/utils';
-import type { Payment, PaymentPurpose } from '@/types';
-
-type FilterTab = 'all' | 'succeeded' | 'pending' | 'initiated' | 'failed' | 'cancelled' | 'expired' | 'refunded';
-type CategoryTab = 'all' | 'membership' | 'court_booking' | 'tournament' | 'league' | 'event' | 'lesson';
-
-const STATUS_OPTIONS: { id: FilterTab; label: string }[] = [
-  { id: 'all', label: 'All Statuses' },
-  { id: 'succeeded', label: 'Succeeded' },
-  { id: 'pending', label: 'Pending' },
-  { id: 'initiated', label: 'Initiated' },
-  { id: 'failed', label: 'Failed' },
-  { id: 'cancelled', label: 'Cancelled' },
-  { id: 'expired', label: 'Expired' },
-  { id: 'refunded', label: 'Refunded' },
-];
-
-const SERVICE_OPTIONS: { id: CategoryTab; label: string }[] = [
-  { id: 'all', label: 'All Services' },
-  { id: 'membership', label: 'Memberships' },
-  { id: 'court_booking', label: 'Court Bookings' },
-  { id: 'tournament', label: 'Tournaments' },
-  { id: 'league', label: 'Leagues' },
-  { id: 'event', label: 'Events' },
-  { id: 'lesson', label: 'Lessons & Coaching' },
-];
-
-function capitalize(str: string): string {
-  if (!str) return '';
-  return str.charAt(0).toUpperCase() + str.slice(1);
-}
+import type { Payment } from '@/types';
 
 export default function ClubPaymentsScreen() {
   const insets = useSafeAreaInsets();
@@ -118,15 +77,8 @@ export default function ClubPaymentsScreen() {
   const { canManagePayments } = usePermission();
   const clubId = activeClubId ?? '';
 
-  const [statusFilter, setStatusFilter] = useState<FilterTab>('all');
-  const [categoryFilter, setCategoryFilter] = useState<CategoryTab>('all');
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
   const [copiedId, setCopiedId] = useState(false);
-
-  // Dropdown modal sheets
-  const [isServiceModalVisible, setIsServiceModalVisible] = useState(false);
-  const [isStatusModalVisible, setIsStatusModalVisible] = useState(false);
 
   // Refund dialog state
   const [refundDialogVisible, setRefundDialogVisible] = useState(false);
@@ -136,7 +88,6 @@ export default function ClubPaymentsScreen() {
   // Queries
   const {
     data: summary,
-    isLoading: isSummaryLoading,
     refetch: refetchSummary,
   } = usePaymentSummary(clubId);
 
@@ -161,54 +112,6 @@ export default function ClubPaymentsScreen() {
   const succeedPaymentMutation = useSucceedPayment(clubId);
   const cancelPaymentMutation = useCancelPayment(clubId);
   const refundPaymentMutation = useRefundPayment(clubId);
-
-  // Filtered payments list
-  const filteredPayments = useMemo(() => {
-    return allPayments.filter((p) => {
-      // 1. Status Filter
-      if (statusFilter === 'pending') {
-        if (p.status !== 'pending' && p.status !== 'processing') return false;
-      } else if (statusFilter === 'refunded') {
-        if (p.status !== 'refunded' && p.status !== 'partially_refunded') return false;
-      } else if (statusFilter !== 'all') {
-        if (p.status !== statusFilter) return false;
-      }
-
-      // 2. Service Category Filter
-      if (categoryFilter !== 'all') {
-        if (p.purpose !== categoryFilter) return false;
-      }
-
-      // 3. Search Query Filter
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const details = parsePaymentDetails(p);
-        const refMatch = p.reference?.toLowerCase().includes(q);
-        const nameMatch = p.player?.full_name?.toLowerCase().includes(q);
-        const emailMatch = p.player?.email?.toLowerCase().includes(q);
-        const serviceMatch = details.serviceType.toLowerCase().includes(q);
-        const activityMatch = details.activityTitle?.toLowerCase().includes(q);
-        const noteMatch = details.cleanNote?.toLowerCase().includes(q);
-        const idMatch = p.id?.toLowerCase().includes(q);
-        const providerIdMatch = p.provider_payment_id?.toLowerCase().includes(q);
-
-        if (
-          !refMatch &&
-          !nameMatch &&
-          !emailMatch &&
-          !serviceMatch &&
-          !activityMatch &&
-          !noteMatch &&
-          !idMatch &&
-          !providerIdMatch
-        ) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [allPayments, statusFilter, categoryFilter, searchQuery]);
 
   // Supported summary metrics (Net Collected, Total, Successful, Pending, Failed, Refunded)
   const metricsData = useMemo(() => {
@@ -268,33 +171,17 @@ export default function ClubPaymentsScreen() {
     };
   }, [allPayments, summary]);
 
-  // All 6 supported payment summary metrics (strictly icon + label + value, no redundant text)
-  const metricCards = useMemo(
+  // Four compact status metric cards (Successful, Pending, Failed, Refunded)
+  const statusMetricCards = useMemo(
     () => [
-      {
-        id: 'net_collected',
-        label: 'Net Collected',
-        value: formatCurrency(metricsData.netCollectedAmount, 'USD'),
-        Icon: CreditCard,
-        bgColor: '#ECFDF5',
-        iconColor: '#059669',
-        valColor: '#047857',
-      },
-      {
-        id: 'total_payments',
-        label: 'Total Payments',
-        value: String(metricsData.totalPaymentsCount),
-        Icon: FileText,
-        bgColor: '#F1F5F9',
-        iconColor: '#475569',
-        valColor: '#0F172A',
-      },
       {
         id: 'successful',
         label: 'Successful',
         value: String(metricsData.successfulCount),
         Icon: CheckCircle2,
-        bgColor: '#DEF2E6',
+        cardBg: '#F1FAF4',
+        cardBorder: '#DCEEE3',
+        iconBg: '#DCFCE7',
         iconColor: '#15803D',
         valColor: '#15803D',
       },
@@ -303,7 +190,9 @@ export default function ClubPaymentsScreen() {
         label: 'Pending',
         value: String(metricsData.pendingCount),
         Icon: Clock,
-        bgColor: '#FEF3C7',
+        cardBg: '#FEF9EB',
+        cardBorder: '#FCEBC4',
+        iconBg: '#FEF3C7',
         iconColor: '#D97706',
         valColor: '#B45309',
       },
@@ -312,8 +201,10 @@ export default function ClubPaymentsScreen() {
         label: 'Failed',
         value: String(metricsData.failedCount),
         Icon: ShieldAlert,
-        bgColor: '#FEE2E2',
-        iconColor: '#EF4444',
+        cardBg: '#FEF2F2',
+        cardBorder: '#FCDADA',
+        iconBg: '#FEE2E2',
+        iconColor: '#DC2626',
         valColor: '#DC2626',
       },
       {
@@ -321,7 +212,9 @@ export default function ClubPaymentsScreen() {
         label: 'Refunded',
         value: String(metricsData.refundedCount),
         Icon: RotateCcw,
-        bgColor: '#EDE9FE',
+        cardBg: '#F6F4FE',
+        cardBorder: '#E7E0FC',
+        iconBg: '#EDE9FE',
         iconColor: '#7C3AED',
         valColor: '#6D28D9',
       },
@@ -329,38 +222,12 @@ export default function ClubPaymentsScreen() {
     [metricsData]
   );
 
-  // Group metrics into balanced rows: exactly 2 columns on mobile, 3 on tablet, 6 on desktop
-  const numCols = windowWidth >= 1024 ? 6 : windowWidth >= 640 ? 3 : 2;
-  const metricRows = useMemo(() => {
-    const rows: (typeof metricCards)[] = [];
-    for (let i = 0; i < metricCards.length; i += numCols) {
-      rows.push(metricCards.slice(i, i + numCols));
-    }
-    return rows;
-  }, [metricCards, numCols]);
+  const useFourColumnStatusRow = windowWidth >= 375;
 
   const onRefresh = () => {
     refetchSummary();
     refetchPayments();
   };
-
-  const hasActiveFilters = searchQuery.trim() !== '' || categoryFilter !== 'all' || statusFilter !== 'all';
-
-  const resetAllFilters = () => {
-    setSearchQuery('');
-    setCategoryFilter('all');
-    setStatusFilter('all');
-  };
-
-  const selectedServiceLabel = useMemo(() => {
-    const found = SERVICE_OPTIONS.find((o) => o.id === categoryFilter);
-    return found ? found.label : 'All Services';
-  }, [categoryFilter]);
-
-  const selectedStatusLabel = useMemo(() => {
-    const found = STATUS_OPTIONS.find((o) => o.id === statusFilter);
-    return found ? found.label : 'All Statuses';
-  }, [statusFilter]);
 
   // Handle Mark as Succeeded
   const handleMarkPaid = (payment: Payment) => {
@@ -421,7 +288,7 @@ export default function ClubPaymentsScreen() {
     return (
       <Screen style={styles.container}>
         <PortalSectionHeader title="Payments" />
-        <EmptyState
+        <ClubEmptyState
           title="Access Restricted"
           description="Only club owners and managers have permission to view club payments and revenue."
         />
@@ -429,129 +296,74 @@ export default function ClubPaymentsScreen() {
     );
   }
 
-  // ─── Header: 6 Summary Metrics (2-Column Grid) + Unified Filter Section ────
+  // ─── Header: Primary Summary Card + Four Compact Status Cards ─────────────
   const renderListHeader = () => (
     <View style={styles.listHeaderWrapper}>
-      {/* ─── 1. Supported Summary Metrics (2-Column Balanced Grid) ─── */}
-      <View style={styles.metricsContainer}>
-        {metricRows.map((row, rIdx) => (
-          <View key={rIdx} style={styles.metricRow}>
-            {row.map((card) => (
-              <View key={card.id} style={styles.metricCard}>
-                <View style={styles.metricTopRow}>
-                  <View style={[styles.metricIconBox, { backgroundColor: card.bgColor }]}>
-                    <card.Icon size={12} color={card.iconColor} strokeWidth={2.2} />
-                  </View>
-                  <AppText style={styles.metricLabel} numberOfLines={1}>
-                    {card.label}
-                  </AppText>
-                </View>
-
-                <AppText style={[styles.metricValue, { color: card.valColor }]} numberOfLines={1}>
-                  {card.value}
-                </AppText>
-              </View>
-            ))}
+      {/* Primary Summary Card: Net Collected & Total Payments */}
+      <View style={styles.primarySummaryCard}>
+        <View style={styles.primarySummaryCol}>
+          <View style={styles.primaryMetricTopRow}>
+            <View style={styles.primaryMetricIconBox}>
+              <CreditCard size={14} color="#059669" strokeWidth={2.1} />
+            </View>
+            <AppText style={styles.primaryMetricLabel} numberOfLines={1}>
+              Net Collected
+            </AppText>
           </View>
-        ))}
-      </View>
-
-      {/* ─── 2. Unified Filter Section (Search + 2 Compact Dropdowns) ─── */}
-      <View style={styles.filterCard}>
-        {/* Full-width Search Input */}
-        <SearchInput
-          containerStyle={styles.searchInputWrap}
-          inputStyle={styles.searchInput}
-          iconSize={15}
-          iconColor="#64748B"
-          clearIconSize={14}
-          clearIconColor="#94A3B8"
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search by player, ref, or service..."
-          placeholderTextColor="#94A3B8"
-          clearAccessibilityLabel="Clear payment search"
-        />
-
-        {/* Two Compact Dropdown Selectors */}
-        <View style={styles.dropdownsRow}>
-          {/* Service Dropdown */}
-          <TouchableOpacity
-            style={[
-              styles.dropdownTrigger,
-              categoryFilter !== 'all' && styles.dropdownTriggerActive,
-            ]}
-            onPress={() => setIsServiceModalVisible(true)}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel={`Filter by service: ${selectedServiceLabel}`}
-          >
-            <View style={styles.dropdownTriggerContent}>
-              <AppText style={styles.dropdownLabelPrefix}>Service:</AppText>
-              <AppText
-                style={[
-                  styles.dropdownValueText,
-                  categoryFilter !== 'all' && styles.dropdownValueTextActive,
-                ]}
-                numberOfLines={1}
-              >
-                {selectedServiceLabel}
-              </AppText>
-            </View>
-            <ChevronDown
-              size={13}
-              color={categoryFilter !== 'all' ? Colors.brand.primary : '#64748B'}
-              strokeWidth={2}
-            />
-          </TouchableOpacity>
-
-          {/* Status Dropdown */}
-          <TouchableOpacity
-            style={[
-              styles.dropdownTrigger,
-              statusFilter !== 'all' && styles.dropdownTriggerActive,
-            ]}
-            onPress={() => setIsStatusModalVisible(true)}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel={`Filter by status: ${selectedStatusLabel}`}
-          >
-            <View style={styles.dropdownTriggerContent}>
-              <AppText style={styles.dropdownLabelPrefix}>Status:</AppText>
-              <AppText
-                style={[
-                  styles.dropdownValueText,
-                  statusFilter !== 'all' && styles.dropdownValueTextActive,
-                ]}
-                numberOfLines={1}
-              >
-                {selectedStatusLabel}
-              </AppText>
-            </View>
-            <ChevronDown
-              size={13}
-              color={statusFilter !== 'all' ? Colors.brand.primary : '#64748B'}
-              strokeWidth={2}
-            />
-          </TouchableOpacity>
+          <AppText style={[styles.primaryMetricValue, { color: '#059669' }]} numberOfLines={1}>
+            {formatCurrency(metricsData.netCollectedAmount, 'USD')}
+          </AppText>
         </View>
 
-        {/* Active Filter Indicator & Reset */}
-        {hasActiveFilters && (
-          <View style={styles.activeFiltersRow}>
-            <AppText style={styles.resultsCountText}>
-              Showing {filteredPayments.length} of {allPayments.length} transactions
+        <View style={styles.primarySummaryDivider} />
+
+        <View style={styles.primarySummaryCol}>
+          <View style={styles.primaryMetricTopRow}>
+            <View style={styles.primaryMetricIconBox}>
+              <FileText size={14} color={Colors.brand.primary} strokeWidth={2.1} />
+            </View>
+            <AppText style={styles.primaryMetricLabel} numberOfLines={1}>
+              Total Payments
             </AppText>
-            <TouchableOpacity
-              style={styles.resetFiltersBtn}
-              onPress={resetAllFilters}
-              activeOpacity={0.7}
-            >
-              <X size={11} color={Colors.brand.primary} />
-              <AppText style={styles.resetFiltersBtnText}>Reset</AppText>
-            </TouchableOpacity>
           </View>
-        )}
+          <AppText style={styles.primaryMetricValue} numberOfLines={1}>
+            {String(metricsData.totalPaymentsCount)}
+          </AppText>
+        </View>
+      </View>
+
+      {/* Four Payment Status Metric Cards */}
+      <View
+        style={[
+          styles.statusMetricsRow,
+          !useFourColumnStatusRow && styles.statusMetricsGridWrap,
+        ]}
+      >
+        {statusMetricCards.map((card) => (
+          <View
+            key={card.id}
+            style={[
+              styles.statusMetricCard,
+              !useFourColumnStatusRow && styles.statusMetricCardTwoCol,
+              {
+                backgroundColor: card.cardBg,
+                borderColor: card.cardBorder,
+              },
+            ]}
+          >
+            <View style={styles.statusMetricTopRow}>
+              <View style={[styles.statusMetricIconCircle, { backgroundColor: card.iconBg }]}>
+                <card.Icon size={12} color={card.iconColor} strokeWidth={2.2} />
+              </View>
+              <AppText style={styles.statusMetricLabel} numberOfLines={1}>
+                {card.label}
+              </AppText>
+            </View>
+            <AppText style={[styles.statusMetricValue, { color: card.valColor }]} numberOfLines={1}>
+              {card.value}
+            </AppText>
+          </View>
+        ))}
       </View>
     </View>
   );
@@ -710,14 +522,16 @@ export default function ClubPaymentsScreen() {
         </View>
       ) : (
         <FlatList
-          data={filteredPayments}
+          data={allPayments}
           keyExtractor={(item) => item.id}
           renderItem={renderPaymentCard}
           ListHeaderComponent={renderListHeader()}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.listContent,
-            { paddingBottom: insets.bottom + 96 },
+            allPayments.length === 0
+              ? [styles.listContentEmpty, { paddingBottom: Math.max(insets.bottom + 24, 36) }]
+              : { paddingBottom: insets.bottom + 96 },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -729,102 +543,16 @@ export default function ClubPaymentsScreen() {
           }
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <EmptyState
-                title="No Payments Found"
-                description={
-                  hasActiveFilters
-                    ? 'No transactions match the selected filters. Try clearing the filters.'
-                    : 'No transaction records found for this club.'
-                }
-              />
+              <View style={styles.emptyCard}>
+                <ClubEmptyState
+                  title="No Payments Found"
+                  description="No transaction records found for this club."
+                />
+              </View>
             </View>
           }
         />
       )}
-
-      {/* ─── Service Filter Modal Sheet ────────────────────────────────────── */}
-      <ModalSheet
-        visible={isServiceModalVisible}
-        onClose={() => setIsServiceModalVisible(false)}
-        title="Filter by Service"
-      >
-        <View style={styles.pickerModalContent}>
-          <AppText style={styles.pickerModalDesc}>
-            Filter transactions by club service category:
-          </AppText>
-
-          <View style={styles.pickerOptionsList}>
-            {SERVICE_OPTIONS.map((opt) => {
-              const isSelected = categoryFilter === opt.id;
-              return (
-                <TouchableOpacity
-                  key={opt.id}
-                  style={[styles.pickerOptionCard, isSelected && styles.pickerOptionCardSelected]}
-                  onPress={() => {
-                    setCategoryFilter(opt.id);
-                    setIsServiceModalVisible(false);
-                  }}
-                  activeOpacity={0.75}
-                >
-                  <AppText
-                    style={[
-                      styles.pickerOptionLabel,
-                      isSelected && styles.pickerOptionLabelSelected,
-                    ]}
-                  >
-                    {opt.label}
-                  </AppText>
-                  {isSelected && (
-                    <CheckCircle2 size={16} color={Colors.brand.primary} strokeWidth={2.2} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      </ModalSheet>
-
-      {/* ─── Status Filter Modal Sheet ─────────────────────────────────────── */}
-      <ModalSheet
-        visible={isStatusModalVisible}
-        onClose={() => setIsStatusModalVisible(false)}
-        title="Filter by Status"
-      >
-        <View style={styles.pickerModalContent}>
-          <AppText style={styles.pickerModalDesc}>
-            Filter transactions by current payment status:
-          </AppText>
-
-          <View style={styles.pickerOptionsList}>
-            {STATUS_OPTIONS.map((opt) => {
-              const isSelected = statusFilter === opt.id;
-              return (
-                <TouchableOpacity
-                  key={opt.id}
-                  style={[styles.pickerOptionCard, isSelected && styles.pickerOptionCardSelected]}
-                  onPress={() => {
-                    setStatusFilter(opt.id);
-                    setIsStatusModalVisible(false);
-                  }}
-                  activeOpacity={0.75}
-                >
-                  <AppText
-                    style={[
-                      styles.pickerOptionLabel,
-                      isSelected && styles.pickerOptionLabelSelected,
-                    ]}
-                  >
-                    {opt.label}
-                  </AppText>
-                  {isSelected && (
-                    <CheckCircle2 size={16} color={Colors.brand.primary} strokeWidth={2.2} />
-                  )}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-      </ModalSheet>
 
       {/* ─── Transaction Detail & Reconciliation Modal Sheet ───────────────── */}
       <Modal
@@ -1201,197 +929,127 @@ const styles = StyleSheet.create({
     paddingTop: SECTION_HEADER_CONTENT_GAP,
     gap: 12,
   },
+  listContentEmpty: {
+    flexGrow: 1,
+  },
   emptyContainer: {
-    paddingVertical: 32,
-    alignItems: 'center',
-  },
-
-  // 1. Compact Header
-  headerContainer: {
-    backgroundColor: '#FFFFFF',
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.surface.borderLight,
-  },
-  headerInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  headerMenuBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: Radius.md,
-    backgroundColor: Colors.background.primary,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    alignItems: 'center',
+    flex: 1,
     justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: 12,
+    paddingBottom: 16,
   },
-  headerTitleBlock: {
-    flex: 1,
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    color: Colors.text.primary,
-    letterSpacing: -0.2,
-  },
-  headerSubtitle: {
-    fontSize: 11.5,
-    color: Colors.text.secondary,
-    marginTop: 1,
-  },
-
-  // 2. Summary Metrics (Explicit Rows: 2-Column Grid on Mobile, 3 on Tablet, 6 on Desktop)
-  listHeaderWrapper: {
-    gap: 12,
-    marginBottom: 4,
+  emptyCard: {
     width: '100%',
-  },
-  metricsContainer: {
-    gap: 8,
-    width: '100%',
-  },
-  metricRow: {
-    flexDirection: 'row',
-    gap: 8,
-    width: '100%',
-  },
-  metricCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: Colors.surface.border,
-    justifyContent: 'space-between',
-    minHeight: 64,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
     ...Shadows.sm,
   },
-  metricTopRow: {
+
+  // Summary Metrics
+  listHeaderWrapper: {
+    gap: 10,
+    marginBottom: 4,
+    width: '100%',
+  },
+  primarySummaryCard: {
+    backgroundColor: Colors.background.secondary,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 4,
+    ...Shadows.sm,
   },
-  metricIconBox: {
-    width: 20,
-    height: 20,
-    borderRadius: 5,
+  primarySummaryCol: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  primaryMetricTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  primaryMetricIconBox: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    backgroundColor: '#ECFDF5',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  metricLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: Colors.text.secondary,
-    flex: 1,
-  },
-  metricValue: {
-    fontSize: 17,
-    fontWeight: '800',
+  primaryMetricLabel: {
+    fontSize: 13,
+    fontWeight: Typography.weight.medium,
     color: Colors.text.primary,
+    flexShrink: 1,
+  },
+  primaryMetricValue: {
+    fontSize: 21,
+    lineHeight: 26,
+    fontWeight: Typography.weight.bold,
+    color: Colors.text.primary,
+    marginTop: 6,
     letterSpacing: -0.3,
   },
-
-  // 3. Unified Filter Card
-  filterCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: Radius.lg,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    gap: 8,
-    ...Shadows.sm,
+  primarySummaryDivider: {
+    width: 1,
+    height: 42,
+    backgroundColor: '#F1F5F9',
+    marginHorizontal: 14,
   },
-  searchInputWrap: {
+  statusMetricsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.background.primary,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    paddingHorizontal: 10,
-    height: 38,
     gap: 8,
+    width: '100%',
   },
-  searchInput: {
+  statusMetricsGridWrap: {
+    flexWrap: 'wrap',
+  },
+  statusMetricCard: {
     flex: 1,
-    fontSize: 12.5,
-    color: Colors.text.primary,
-    paddingVertical: 0,
-  },
-  dropdownsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  dropdownTrigger: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+    minWidth: 0,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingVertical: 11,
+    paddingHorizontal: 9,
+    minHeight: 68,
     justifyContent: 'space-between',
-    backgroundColor: Colors.background.primary,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
-    paddingHorizontal: 10,
-    height: 34,
   },
-  dropdownTriggerActive: {
-    backgroundColor: Colors.brand.primaryLight,
-    borderColor: '#C3E7D2',
+  statusMetricCardTwoCol: {
+    flexGrow: 1,
+    flexBasis: '48%',
   },
-  dropdownTriggerContent: {
+  statusMetricTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    flex: 1,
-    marginRight: 4,
+    gap: 5,
   },
-  dropdownLabelPrefix: {
+  statusMetricIconCircle: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  statusMetricLabel: {
     fontSize: 11,
-    color: Colors.text.secondary,
-    fontWeight: '500',
-  },
-  dropdownValueText: {
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: Typography.weight.medium,
     color: Colors.text.primary,
-    flex: 1,
+    flexShrink: 1,
   },
-  dropdownValueTextActive: {
-    color: Colors.brand.primary,
-    fontWeight: '700',
-  },
-  activeFiltersRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 4,
-    borderTopWidth: 1,
-    borderTopColor: Colors.surface.borderLight,
-  },
-  resultsCountText: {
-    fontSize: 10.5,
-    color: Colors.text.secondary,
-    fontWeight: '500',
-  },
-  resetFiltersBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.brand.primaryLight,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.full,
-  },
-  resetFiltersBtnText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    color: Colors.brand.primary,
+  statusMetricValue: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: Typography.weight.bold,
+    marginTop: 6,
   },
 
   // 4. Redesigned Payment Transaction Cards
