@@ -44,6 +44,7 @@ import {
   LayoutDashboard,
   RotateCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   TrendingUp,
   Trophy,
@@ -75,7 +76,7 @@ import {
   usePermission,
 } from '@/hooks';
 import { analyticsApi } from '@/services/api';
-import { Colors, Radius, Shadows, Spacing } from '@/theme';
+import { Colors, Radius, Shadows, Spacing, Typography } from '@/theme';
 import { formatCurrency, formatDuration } from '@/utils';
 import type {
   AnalyticsQueryFilters,
@@ -96,10 +97,10 @@ interface TabItem {
 }
 
 const PRESET_OPTIONS: { id: PresetType; label: string; desc: string }[] = [
-  { id: '7d', label: 'Last 7 days', desc: 'Recent 7-day operational window' },
-  { id: '30d', label: 'Last 30 days', desc: 'Standard 30-day reporting cycle' },
-  { id: '90d', label: 'Last 90 days', desc: 'Quarterly operational overview' },
-  { id: 'custom', label: 'Custom date range', desc: 'Specify exact start and end dates' },
+  { id: '7d', label: 'Last 7 Days', desc: 'Recent 7-day operational window' },
+  { id: '30d', label: 'Last 30 Days', desc: 'Standard 30-day reporting cycle' },
+  { id: '90d', label: 'Last 90 Days', desc: 'Quarterly operational overview' },
+  { id: 'custom', label: 'Custom Date Range', desc: 'Specify exact start and end dates' },
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -449,6 +450,7 @@ export default function AnalyticsScreen() {
 
   const isDesktop = windowWidth >= 768;
   const isSmallPhone = windowWidth <= 340;
+  const isNarrowPhone = windowWidth < 360;
 
   const [preset, setPreset] = useState<PresetType>('30d');
   const [activeTab, setActiveTab] = useState<TabType>('overview');
@@ -457,8 +459,8 @@ export default function AnalyticsScreen() {
   const [isExportModalVisible, setIsExportModalVisible] = useState(false);
   const [isCustomDateModalVisible, setIsCustomDateModalVisible] = useState(false);
   const [isPeriodPickerVisible, setIsPeriodPickerVisible] = useState(false);
+  const [isFilterModalVisible, setIsFilterModalVisible] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
 
   const tabsScrollRef = useRef<ScrollView>(null);
   const tabLayoutsRef = useRef<Record<string, { x: number; width: number }>>({});
@@ -500,24 +502,6 @@ export default function AnalyticsScreen() {
     competitionsQuery.isRefetching ||
     paymentsQuery.isRefetching;
 
-  useEffect(() => {
-    if (
-      summaryQuery.dataUpdatedAt ||
-      bookingsQuery.dataUpdatedAt ||
-      membershipsQuery.dataUpdatedAt ||
-      competitionsQuery.dataUpdatedAt ||
-      paymentsQuery.dataUpdatedAt
-    ) {
-      setLastUpdated(new Date());
-    }
-  }, [
-    summaryQuery.dataUpdatedAt,
-    bookingsQuery.dataUpdatedAt,
-    membershipsQuery.dataUpdatedAt,
-    competitionsQuery.dataUpdatedAt,
-    paymentsQuery.dataUpdatedAt,
-  ]);
-
   const handleRefresh = async () => {
     try {
       if (activeTab === 'bookings') await bookingsQuery.refetch();
@@ -525,7 +509,6 @@ export default function AnalyticsScreen() {
       else if (activeTab === 'competitions') await competitionsQuery.refetch();
       else if (activeTab === 'payments') await paymentsQuery.refetch();
       await summaryQuery.refetch();
-      setLastUpdated(new Date());
     } catch {
       // Ignored: Query error state will display error card
     }
@@ -594,13 +577,13 @@ export default function AnalyticsScreen() {
   const presetDisplayLabel = useMemo(() => {
     switch (preset) {
       case '7d':
-        return 'Last 7 days';
+        return 'Last 7 Days';
       case '30d':
-        return 'Last 30 days';
+        return 'Last 30 Days';
       case '90d':
-        return 'Last 90 days';
+        return 'Last 90 Days';
       case 'custom':
-        return customStart && customEnd ? `${customStart} – ${customEnd}` : 'Custom range';
+        return customStart && customEnd ? `${customStart} – ${customEnd}` : 'Custom Range';
     }
   }, [preset, customStart, customEnd]);
 
@@ -612,15 +595,6 @@ export default function AnalyticsScreen() {
     }
     return '';
   }, [summaryQuery.data?.period]);
-
-  const lastUpdatedText = useMemo(() => {
-    try {
-      const timeStr = lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      return `Updated at ${timeStr}`;
-    } catch {
-      return 'Updated just now';
-    }
-  }, [lastUpdated]);
 
   const kpiCardWidth = useMemo<DimensionValue>(() => {
     if (isDesktop) return '23.5%';
@@ -728,38 +702,54 @@ export default function AnalyticsScreen() {
           </View>
         </View>
 
-        {/* ─── 2. COMPACT REPORTING PERIOD SELECTOR ─── */}
-        <View style={styles.periodFilterCard}>
-          <View style={styles.periodFilterHeaderRow}>
-            <View style={styles.periodLabelCol}>
-              <AppText style={styles.periodSectionTitle}>Reporting Period</AppText>
-              <AppText style={styles.periodSubDateRange} numberOfLines={1}>
-                {formattedDateRangeText || presetDisplayLabel}
-              </AppText>
-            </View>
-
-            <TouchableOpacity
-              style={styles.periodDropdownTrigger}
-              onPress={() => setIsPeriodPickerVisible(true)}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel={`Selected period: ${presetDisplayLabel}. Tap to change.`}
-            >
-              <Calendar size={13} color={Colors.brand.primary} strokeWidth={2.2} />
-              <AppText style={styles.periodDropdownTriggerText}>
+        {/* ─── 2. REPORTING PERIOD & FILTERS ROW ─── */}
+        <View style={[styles.controlsRow, isNarrowPhone && styles.controlsRowNarrow]}>
+          <TouchableOpacity
+            style={[styles.periodSelectorButton, isNarrowPhone && styles.periodSelectorButtonNarrow]}
+            onPress={() => setIsPeriodPickerVisible(true)}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel={`Selected reporting period: ${presetDisplayLabel}. Tap to change.`}
+          >
+            <View style={styles.periodSelectorLeft}>
+              <Calendar
+                size={isNarrowPhone ? 14 : 15}
+                color={Colors.text.primary}
+                strokeWidth={2}
+              />
+              <AppText
+                style={[styles.periodSelectorText, isNarrowPhone && styles.controlsTextNarrow]}
+                numberOfLines={1}
+              >
                 {presetDisplayLabel}
               </AppText>
-              <ChevronDown size={14} color={Colors.text.secondary} strokeWidth={2.2} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.periodMetaFooter}>
-            <View style={styles.periodLiveIndicator}>
-              <View style={styles.periodLiveDot} />
-              <AppText style={styles.periodLiveText}>Live Data</AppText>
             </View>
-            <AppText style={styles.periodLastUpdatedText}>{lastUpdatedText}</AppText>
-          </View>
+            <ChevronDown
+              size={isNarrowPhone ? 14 : 15}
+              color={Colors.text.secondary}
+              strokeWidth={2}
+            />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.filtersActionButton, isNarrowPhone && styles.filtersActionButtonNarrow]}
+            onPress={() => setIsFilterModalVisible(true)}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Open report filters"
+          >
+            <SlidersHorizontal
+              size={isNarrowPhone ? 14 : 15}
+              color={Colors.brand.primary}
+              strokeWidth={2}
+            />
+            <AppText
+              style={[styles.filtersActionText, isNarrowPhone && styles.controlsTextNarrow]}
+              numberOfLines={1}
+            >
+              Filters
+            </AppText>
+          </TouchableOpacity>
         </View>
 
         {/* ─── 3. ANALYTICS NAVIGATION TABS ─── */}
@@ -1587,6 +1577,86 @@ export default function AnalyticsScreen() {
         </View>
       </ModalSheet>
 
+      {/* ─── FILTERS MODAL SHEET ─── */}
+      <ModalSheet
+        visible={isFilterModalVisible}
+        onClose={() => setIsFilterModalVisible(false)}
+        title="Report Filters"
+      >
+        <View style={styles.periodModalContent}>
+          {formattedDateRangeText ? (
+            <AppText style={styles.periodModalDesc}>
+              Active window: {formattedDateRangeText}
+            </AppText>
+          ) : null}
+
+          <AppText style={styles.filterGroupHeading}>Report Section</AppText>
+          <View style={styles.filterChipsGrid}>
+            {tabs.map((tab) => {
+              const isSelected = activeTab === tab.key;
+              return (
+                <TouchableOpacity
+                  key={tab.key}
+                  style={[styles.filterChipBtn, isSelected && styles.filterChipBtnActive]}
+                  onPress={() => {
+                    handleTabSelect(tab.key);
+                    setIsFilterModalVisible(false);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <AppText
+                    style={[styles.filterChipText, isSelected && styles.filterChipTextActive]}
+                  >
+                    {tab.label}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <AppText style={[styles.filterGroupHeading, { marginTop: 8 }]}>Reporting Period</AppText>
+          <View style={styles.filterChipsGrid}>
+            {PRESET_OPTIONS.map((opt) => {
+              const isSelected = preset === opt.id;
+              return (
+                <TouchableOpacity
+                  key={opt.id}
+                  style={[styles.filterChipBtn, isSelected && styles.filterChipBtnActive]}
+                  onPress={() => {
+                    if (opt.id === 'custom') {
+                      setIsFilterModalVisible(false);
+                      setIsCustomDateModalVisible(true);
+                    } else {
+                      setPreset(opt.id);
+                      setIsFilterModalVisible(false);
+                    }
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <AppText
+                    style={[styles.filterChipText, isSelected && styles.filterChipTextActive]}
+                  >
+                    {opt.label}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.filterResetRow}>
+            <Button
+              label="Reset to Defaults"
+              variant="outline"
+              onPress={() => {
+                setPreset('30d');
+                handleTabSelect('overview');
+                setIsFilterModalVisible(false);
+              }}
+            />
+          </View>
+        </View>
+      </ModalSheet>
+
       {/* ─── EXPORT OPTIONS MODAL SHEET ─── */}
       <ModalSheet
         visible={isExportModalVisible}
@@ -1787,80 +1857,107 @@ const styles = StyleSheet.create({
     color: Colors.brand.primary,
   },
 
-  // 2. Compact Reporting Period Selector
-  periodFilterCard: {
+  // 2. Reporting Period & Filters Row
+  controlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    width: '100%',
+    gap: 10,
+  },
+  controlsRowNarrow: {
+    gap: 8,
+  },
+  periodSelectorButton: {
+    flex: 7,
+    minWidth: 0,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: Colors.surface.default,
     borderRadius: Radius.lg,
     borderWidth: 1,
     borderColor: Colors.surface.border,
-    padding: 12,
+    paddingHorizontal: 14,
     gap: 8,
-    ...Shadows.sm,
   },
-  periodFilterHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  periodLabelCol: {
-    flex: 1,
-  },
-  periodSectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.text.primary,
-  },
-  periodSubDateRange: {
-    fontSize: 11,
-    color: Colors.text.secondary,
-    marginTop: 2,
-    fontWeight: '500',
-  },
-  periodDropdownTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: Colors.background.primary,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: Radius.full,
-    borderWidth: 1,
-    borderColor: Colors.surface.border,
+  periodSelectorButtonNarrow: {
+    paddingHorizontal: 10,
     gap: 6,
   },
-  periodDropdownTriggerText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: Colors.brand.primary,
-  },
-  periodMetaFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingTop: 6,
-    borderTopWidth: 1,
-    borderTopColor: Colors.surface.borderLight,
-  },
-  periodLiveIndicator: {
+  periodSelectorLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+  },
+  periodSelectorText: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+  },
+  filtersActionButton: {
+    flex: 3,
+    minWidth: 96,
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.brand.primaryLight,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderColor: '#C3E7D2',
+    paddingHorizontal: 12,
+    gap: 6,
+  },
+  filtersActionButtonNarrow: {
+    minWidth: 84,
+    paddingHorizontal: 8,
     gap: 5,
   },
-  periodLiveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: Radius.full,
-    backgroundColor: '#10B981',
+  filtersActionText: {
+    fontSize: 13.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.brand.primary,
   },
-  periodLiveText: {
-    fontSize: 10.5,
-    fontWeight: '600',
+  controlsTextNarrow: {
+    fontSize: 12.5,
+  },
+  filterGroupHeading: {
+    fontSize: 12.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
+    marginTop: 4,
+  },
+  filterChipsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  filterChipBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.background.primary,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+  },
+  filterChipBtnActive: {
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: '#C3E7D2',
+  },
+  filterChipText: {
+    fontSize: 12.5,
+    fontWeight: Typography.weight.medium,
     color: Colors.text.secondary,
   },
-  periodLastUpdatedText: {
-    fontSize: 10.5,
-    color: Colors.text.tertiary,
-    fontWeight: '500',
+  filterChipTextActive: {
+    color: Colors.brand.primary,
+  },
+  filterResetRow: {
+    marginTop: 8,
   },
 
   // 3. Navigation Tabs

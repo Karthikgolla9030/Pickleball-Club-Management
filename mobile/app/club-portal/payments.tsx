@@ -222,7 +222,15 @@ export default function ClubPaymentsScreen() {
     [metricsData]
   );
 
-  const useFourColumnStatusRow = windowWidth >= 375;
+  const useFourColumnStatusRow = windowWidth >= 520;
+  const statusMetricRows = useMemo(() => {
+    const cols = useFourColumnStatusRow ? 4 : 2;
+    const rows: (typeof statusMetricCards)[] = [];
+    for (let i = 0; i < statusMetricCards.length; i += cols) {
+      rows.push(statusMetricCards.slice(i, i + cols));
+    }
+    return rows;
+  }, [statusMetricCards, useFourColumnStatusRow]);
 
   const onRefresh = () => {
     refetchSummary();
@@ -333,35 +341,31 @@ export default function ClubPaymentsScreen() {
       </View>
 
       {/* Four Payment Status Metric Cards */}
-      <View
-        style={[
-          styles.statusMetricsRow,
-          !useFourColumnStatusRow && styles.statusMetricsGridWrap,
-        ]}
-      >
-        {statusMetricCards.map((card) => (
-          <View
-            key={card.id}
-            style={[
-              styles.statusMetricCard,
-              !useFourColumnStatusRow && styles.statusMetricCardTwoCol,
-              {
-                backgroundColor: card.cardBg,
-                borderColor: card.cardBorder,
-              },
-            ]}
-          >
-            <View style={styles.statusMetricTopRow}>
-              <View style={[styles.statusMetricIconCircle, { backgroundColor: card.iconBg }]}>
-                <card.Icon size={12} color={card.iconColor} strokeWidth={2.2} />
+      <View style={styles.statusMetricsContainer}>
+        {statusMetricRows.map((row, rowIdx) => (
+          <View key={rowIdx} style={styles.statusMetricsRow}>
+            {row.map((card) => (
+              <View
+                key={card.id}
+                style={[
+                  styles.statusMetricCard,
+                  {
+                    backgroundColor: card.cardBg,
+                    borderColor: card.cardBorder,
+                  },
+                ]}
+              >
+                <View style={styles.statusMetricTopRow}>
+                  <View style={[styles.statusMetricIconCircle, { backgroundColor: card.iconBg }]}>
+                    <card.Icon size={13} color={card.iconColor} strokeWidth={2.2} />
+                  </View>
+                  <AppText style={styles.statusMetricLabel}>{card.label}</AppText>
+                </View>
+                <AppText style={[styles.statusMetricValue, { color: card.valColor }]}>
+                  {card.value}
+                </AppText>
               </View>
-              <AppText style={styles.statusMetricLabel} numberOfLines={1}>
-                {card.label}
-              </AppText>
-            </View>
-            <AppText style={[styles.statusMetricValue, { color: card.valColor }]} numberOfLines={1}>
-              {card.value}
-            </AppText>
+            ))}
           </View>
         ))}
       </View>
@@ -1004,13 +1008,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#F1F5F9',
     marginHorizontal: 14,
   },
+  statusMetricsContainer: {
+    gap: 8,
+    width: '100%',
+  },
   statusMetricsRow: {
     flexDirection: 'row',
     gap: 8,
     width: '100%',
-  },
-  statusMetricsGridWrap: {
-    flexWrap: 'wrap',
   },
   statusMetricCard: {
     flex: 1,
@@ -1018,29 +1023,26 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     paddingVertical: 11,
-    paddingHorizontal: 9,
-    minHeight: 68,
+    paddingHorizontal: 12,
+    minHeight: 64,
     justifyContent: 'space-between',
-  },
-  statusMetricCardTwoCol: {
-    flexGrow: 1,
-    flexBasis: '48%',
   },
   statusMetricTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
   },
   statusMetricIconCircle: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   statusMetricLabel: {
-    fontSize: 11,
+    fontSize: 12.5,
+    lineHeight: 17,
     fontWeight: Typography.weight.medium,
     color: Colors.text.primary,
     flexShrink: 1,
