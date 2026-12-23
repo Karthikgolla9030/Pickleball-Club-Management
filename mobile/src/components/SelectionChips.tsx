@@ -11,7 +11,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { AppText } from './AppText';
-import { Colors, Radius, Spacing } from '@/theme';
+import { FormErrorText, FormLabel } from './FormPrimitives';
+import { Colors, Radius, Spacing, Typography } from '@/theme';
 
 export interface SelectionChipsProps {
   label?: string;
@@ -40,11 +41,9 @@ export function SelectionChips({
   testIDPrefix,
   containerStyle,
 }: SelectionChipsProps) {
-  const displayLabel = label ? (required ? `${label} *` : label) : undefined;
-
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel ? <AppText style={styles.label}>{displayLabel}</AppText> : null}
+      {label ? <FormLabel label={label} required={required} /> : null}
 
       <View style={styles.grid}>
         {options.map((opt) => {
@@ -78,7 +77,7 @@ export function SelectionChips({
         })}
       </View>
 
-      {error ? <AppText style={styles.errorText}>{error}</AppText> : null}
+      {error ? <FormErrorText>{error}</FormErrorText> : null}
     </View>
   );
 }
@@ -122,12 +121,12 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 13.5,
-    fontWeight: '400',
+    fontWeight: Typography.weight.regular,
     color: Colors.text.secondary,
   },
   chipTextSelected: {
     color: Colors.brand.primaryDark,
-    fontWeight: '600',
+    fontWeight: Typography.weight.medium,
   },
   errorText: {
     fontSize: 12.5,

@@ -39,6 +39,7 @@ import {
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { FormLabel } from '@/components/FormPrimitives';
 import {
   FAQItem,
   HelpArticleItem,
@@ -839,7 +840,7 @@ export function HelpAndFaqsManager({
 
             <ScrollView style={styles.modalScrollBody} showsVerticalScrollIndicator={false}>
               <View style={styles.formField}>
-                <AppText style={styles.fieldLabel}>Question *</AppText>
+                <FormLabel label="Question" required style={styles.fieldLabel} />
                 <TextInput
                   style={styles.textInput}
                   placeholder="e.g. How do I reserve an indoor court?"
@@ -916,7 +917,7 @@ export function HelpAndFaqsManager({
               </View>
 
               <View style={styles.formField}>
-                <AppText style={styles.fieldLabel}>Answer *</AppText>
+                <FormLabel label="Answer" required style={styles.fieldLabel} />
                 <TextInput
                   style={[styles.textInput, styles.textArea]}
                   placeholder="Provide a clear, detailed answer..."
@@ -997,7 +998,7 @@ export function HelpAndFaqsManager({
 
             <ScrollView style={styles.modalScrollBody} showsVerticalScrollIndicator={false}>
               <View style={styles.formField}>
-                <AppText style={styles.fieldLabel}>Article Title *</AppText>
+                <FormLabel label="Article Title" required style={styles.fieldLabel} />
                 <TextInput
                   style={styles.textInput}
                   placeholder="e.g. Setting Up Custom Staff Permissions"
@@ -1181,7 +1182,7 @@ export function HelpAndFaqsManager({
 
             <ScrollView style={styles.modalScrollBody} showsVerticalScrollIndicator={false}>
               <View style={styles.formField}>
-                <AppText style={styles.fieldLabel}>Category Name *</AppText>
+                <FormLabel label="Category Name" required style={styles.fieldLabel} />
                 <TextInput
                   style={styles.textInput}
                   placeholder="e.g. Tournaments & Scoring"
@@ -1527,43 +1528,45 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#102B2A',
   },
   modalSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
+    fontSize: 12.5,
+    color: '#667776',
     marginTop: 2,
   },
   modalCloseBtn: {
-    padding: 4,
+    padding: 6,
+    borderRadius: 999,
+    backgroundColor: '#F4F8F5',
   },
   modalScrollBody: {
     padding: 16,
   },
   formField: {
-    marginBottom: 12,
+    marginBottom: 14,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-    marginBottom: 5,
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: '#102B2A',
+    marginBottom: 6,
   },
   textInput: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    height: 38,
-    fontSize: 13,
-    color: '#0F172A',
+    borderColor: '#E2EAE6',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 46,
+    fontSize: 15,
+    color: '#102B2A',
   },
   textArea: {
-    height: 80,
-    paddingTop: 8,
+    height: 92,
+    paddingTop: 12,
     textAlignVertical: 'top',
   },
   textAreaLarge: {

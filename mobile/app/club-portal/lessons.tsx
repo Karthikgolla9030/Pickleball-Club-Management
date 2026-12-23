@@ -1415,8 +1415,9 @@ export default function ClubLessonsScreen() {
       >
         <View style={{ gap: Spacing[3], paddingBottom: Spacing[4] }}>
           <Input
-            label="Lesson Title *"
-            placeholder="e.g. Saturday Dinking Clinic"
+            label="Lesson Title"
+            required
+            placeholder="Saturday Dinking Clinic"
             value={lessonTitle}
             onChangeText={setLessonTitle}
           />
@@ -1655,8 +1656,9 @@ export default function ClubLessonsScreen() {
       >
         <View style={{ gap: Spacing[3], paddingBottom: Spacing[4] }}>
           <Input
-            label="Coach Name *"
-            placeholder="e.g. Alex Morgan"
+            label="Coach Name"
+            required
+            placeholder="Alex Morgan"
             value={coachName}
             onChangeText={setCoachName}
           />
@@ -1722,8 +1724,9 @@ export default function ClubLessonsScreen() {
       >
         <View style={{ gap: Spacing[3], paddingBottom: Spacing[4] }}>
           <Input
-            label="Type Name *"
-            placeholder="e.g. Beginner Clinic, 1-on-1 Coaching"
+            label="Type Name"
+            required
+            placeholder="Beginner Clinic, 1-on-1 Coaching"
             value={typeName}
             onChangeText={setTypeName}
           />
@@ -1738,7 +1741,8 @@ export default function ClubLessonsScreen() {
           />
 
           <Input
-            label="Duration (minutes) *"
+            label="Duration (minutes)"
+            required
             placeholder="60"
             value={typeDuration}
             onChangeText={setTypeDuration}

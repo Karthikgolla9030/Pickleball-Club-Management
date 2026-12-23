@@ -39,6 +39,7 @@ import {
 } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { FormLabel } from '@/components/FormPrimitives';
 import {
   EditableLegalSection,
   parseLegalSections,
@@ -334,7 +335,7 @@ export function LegalDocumentEditorView({
 
           <View style={[styles.twoColRow, isCompact && styles.twoColStacked]}>
             <View style={styles.fieldCol}>
-              <AppText style={styles.fieldLabel}>Version Number *</AppText>
+              <FormLabel label="Version Number" required style={styles.fieldLabel} />
               <TextInput
                 style={[styles.input, Boolean(formData.versionId) && styles.inputReadonly]}
                 value={formData.version}
@@ -354,7 +355,7 @@ export function LegalDocumentEditorView({
 
             <View style={styles.fieldCol}>
               <View style={styles.labelRow}>
-                <AppText style={styles.fieldLabel}>Effective Date *</AppText>
+                <FormLabel label="Effective Date" required style={styles.fieldLabel} />
                 <TouchableOpacity onPress={handleSetToday} hitSlop={6}>
                   <AppText style={styles.quickActionLink}>Today</AppText>
                 </TouchableOpacity>
@@ -380,7 +381,7 @@ export function LegalDocumentEditorView({
           </View>
 
           <View style={styles.fieldBlock}>
-            <AppText style={styles.fieldLabel}>Document Title *</AppText>
+            <FormLabel label="Document Title" required style={styles.fieldLabel} />
             <TextInput
               style={styles.input}
               value={formData.title}
@@ -397,7 +398,7 @@ export function LegalDocumentEditorView({
           </View>
 
           <View style={styles.fieldBlock}>
-            <AppText style={styles.fieldLabel}>Change Summary *</AppText>
+            <FormLabel label="Change Summary" required style={styles.fieldLabel} />
             <TextInput
               style={styles.input}
               value={formData.change_summary || ''}

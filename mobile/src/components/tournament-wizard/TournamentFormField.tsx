@@ -10,8 +10,8 @@
 
 import React from 'react';
 import { StyleSheet, View, ViewStyle } from 'react-native';
-import { AppText } from '@/components/AppText';
-import { Colors, Spacing, Typography } from '@/theme';
+import { FormErrorText, FormHelperText, FormLabel } from '@/components/FormPrimitives';
+import { Spacing } from '@/theme';
 
 interface TournamentFormFieldProps {
   label: string;
@@ -33,25 +33,16 @@ export function TournamentFormField({
   return (
     <View style={[styles.container, style]}>
       <View style={styles.labelRow}>
-        <AppText variant="caption" color="secondary" style={styles.label}>
-          {label}
-          {required && <AppText style={styles.requiredStar}> *</AppText>}
-        </AppText>
+        <FormLabel label={label} required={required} />
       </View>
 
       {children}
 
-      {hint && !error && (
-        <AppText variant="caption" color="tertiary" style={styles.hintText}>
-          {hint}
-        </AppText>
-      )}
-
-      {error && (
-        <AppText variant="caption" style={styles.errorText}>
-          {error}
-        </AppText>
-      )}
+      {error ? (
+        <FormErrorText style={styles.metaGap}>{error}</FormErrorText>
+      ) : hint ? (
+        <FormHelperText style={styles.metaGap}>{hint}</FormHelperText>
+      ) : null}
     </View>
   );
 }
@@ -63,26 +54,9 @@ const styles = StyleSheet.create({
   labelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: Spacing[1],
+    marginBottom: Spacing[1.5],
   },
-  label: {
-    fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.semibold,
-    textTransform: 'none',
-    color: Colors.text.primary,
-  },
-  requiredStar: {
-    color: Colors.status.error,
-    fontWeight: '700',
-  },
-  hintText: {
+  metaGap: {
     marginTop: Spacing[1],
-    fontSize: 12,
-    color: Colors.text.tertiary,
-  },
-  errorText: {
-    marginTop: Spacing[1],
-    fontSize: 12,
-    color: Colors.status.error,
   },
 });

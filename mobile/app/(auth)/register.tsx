@@ -312,7 +312,8 @@ export default function RegisterScreen() {
                   <FormRow breakpoint={370}>
                     <Input
                       testID="register-first-name"
-                      label="First Name *"
+                      label="First Name"
+                      required
                       variant="soft"
                       value={firstName}
                       onChangeText={handleFirstNameChange}
@@ -322,7 +323,8 @@ export default function RegisterScreen() {
                     />
                     <Input
                       testID="register-last-name"
-                      label="Last Name *"
+                      label="Last Name"
+                      required
                       variant="soft"
                       value={lastName}
                       onChangeText={handleLastNameChange}
@@ -334,7 +336,8 @@ export default function RegisterScreen() {
 
                   <Input
                     testID="register-name"
-                    label="Full Name *"
+                    label="Full Name"
+                    required
                     variant="soft"
                     value={fullName}
                     onChangeText={(val) => {
@@ -349,7 +352,8 @@ export default function RegisterScreen() {
 
                   <Input
                     testID="register-display-name"
-                    label="Display Name *"
+                    label="Display Name"
+                    required
                     variant="soft"
                     value={displayName}
                     onChangeText={(val) => {
@@ -362,7 +366,8 @@ export default function RegisterScreen() {
 
                   <Input
                     testID="register-email"
-                    label="Email Address *"
+                    label="Email Address"
+                    required
                     variant="soft"
                     value={email}
                     onChangeText={(val) => {
@@ -379,7 +384,8 @@ export default function RegisterScreen() {
 
                   <Input
                     testID="register-password"
-                    label="Password *"
+                    label="Password"
+                    required
                     variant="soft"
                     value={password}
                     onChangeText={(val) => {
@@ -395,7 +401,8 @@ export default function RegisterScreen() {
 
                   <Input
                     testID="register-confirm-password"
-                    label="Confirm Password *"
+                    label="Confirm Password"
+                    required
                     variant="soft"
                     value={confirmPassword}
                     onChangeText={(val) => {
@@ -462,7 +469,8 @@ export default function RegisterScreen() {
 
                   <Input
                     testID="register-bio"
-                    label="Short Bio *"
+                    label="Short Bio"
+                    required
                     variant="soft"
                     value={bio}
                     onChangeText={(val) => {

@@ -365,11 +365,10 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   fieldLabel: {
-    fontSize: 11.5,
-    color: '#64748B',
-    fontWeight: '700',
-    letterSpacing: 0.3,
-    textTransform: 'uppercase',
+    fontSize: 12,
+    color: '#667776',
+    fontWeight: '500',
+    letterSpacing: 0.2,
   },
   fieldVal: {
     fontSize: 14,

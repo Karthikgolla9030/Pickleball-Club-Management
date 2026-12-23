@@ -189,21 +189,20 @@ const styles = StyleSheet.create({
   // ─── Variants ─────────────────────────────────────────────────────────────
   primary: {
     backgroundColor: Colors.brand.primary,
-    ...Shadows.brand,
+    ...Shadows.sm,
   },
   platformPrimary: {
     backgroundColor: Colors.platform.primary,
-    borderRadius: Radius.md,
+    borderRadius: Radius.lg,
   },
   secondary: {
     backgroundColor: Colors.surface.default,  // white
     borderWidth: 1,
     borderColor: Colors.surface.border,
-    ...Shadows.sm,
   },
   ghost: {
     backgroundColor: 'transparent',
-    borderWidth: 1.5,
+    borderWidth: 1,
     borderColor: Colors.brand.primary,
   },
   outline: {
@@ -222,16 +221,16 @@ const styles = StyleSheet.create({
   size_xs: { height: Dimensions.buttonHeight.xs, paddingHorizontal: Spacing[2.5], borderRadius: 10 },
   size_sm: { height: Dimensions.buttonHeight.sm, paddingHorizontal: Spacing[3], borderRadius: 10 },
   size_md: { height: Dimensions.buttonHeight.md, paddingHorizontal: Spacing[4], borderRadius: 12 },
-  size_lg: { height: Dimensions.buttonHeight.lg, paddingHorizontal: Spacing[5], borderRadius: 14 },
+  size_lg: { height: Dimensions.buttonHeight.lg, paddingHorizontal: Spacing[5], borderRadius: 12 },
 
   // ─── Label Colors ─────────────────────────────────────────────────────────
-  label: { fontWeight: Typography.weight.semibold, minWidth: 0, flexShrink: 1 },
-  label_primary: { color: Colors.text.inverse },
-  label_platformPrimary: { color: Colors.platform.text },
+  label: { fontWeight: Typography.weight.medium, minWidth: 0, flexShrink: 1 },
+  label_primary: { color: Colors.text.inverse, fontWeight: Typography.weight.semibold },
+  label_platformPrimary: { color: Colors.platform.text, fontWeight: Typography.weight.semibold },
   label_secondary: { color: Colors.text.primary },
   label_ghost: { color: Colors.brand.primary },
   label_outline: { color: Colors.text.primary },
-  label_danger: { color: Colors.status.error },
+  label_danger: { color: Colors.status.error, fontWeight: Typography.weight.medium },
   labelSize_xs: { fontSize: Typography.size.xs + 1 }, // 12px
   labelSize_sm: { fontSize: Typography.size.sm },      // 13px
   labelSize_md: { fontSize: Typography.size.sm + 1 },  // 14px

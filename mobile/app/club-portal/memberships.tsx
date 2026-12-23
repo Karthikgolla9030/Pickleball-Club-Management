@@ -58,6 +58,7 @@ import {
   AppText,
   ClubEmptyState,
   ErrorState,
+  FormLabel,
   LoadingState,
   PortalSectionHeader,
   SECTION_HEADER_CONTENT_GAP,
@@ -962,7 +963,7 @@ export default function MembershipsScreen() {
               ) : null}
 
               {/* Plan Name */}
-              <AppText style={styles.inputLabel}>Plan Name *</AppText>
+              <FormLabel label="Plan Name" required style={styles.inputLabel} />
               <TextInput
                 style={styles.inputField}
                 placeholder="e.g. Basic Monthly, Annual Premium"
@@ -983,7 +984,7 @@ export default function MembershipsScreen() {
               />
 
               {/* Duration Unit */}
-              <AppText style={styles.inputLabel}>Billing Cycle *</AppText>
+              <FormLabel label="Billing Cycle" required style={styles.inputLabel} />
               <View style={styles.durationRow}>
                 {DURATION_OPTIONS.map((opt) => (
                   <TouchableOpacity
@@ -1007,7 +1008,7 @@ export default function MembershipsScreen() {
               </View>
 
               {/* Price */}
-              <AppText style={styles.inputLabel}>Price (USD) *</AppText>
+              <FormLabel label="Price (USD)" required style={styles.inputLabel} />
               <TextInput
                 style={styles.inputField}
                 placeholder="999.00"
@@ -1639,7 +1640,7 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: 18,
-    fontWeight: '800',
+    fontWeight: '600',
     color: '#123D38',
   },
   modalBody: {
@@ -1657,10 +1658,9 @@ const styles = StyleSheet.create({
   },
   inputLabel: {
     fontSize: 13.5,
-    fontWeight: '600',
-    color: '#2D3748',
+    fontWeight: '500',
+    color: '#102B2A',
     marginBottom: 6,
-    letterSpacing: 0.1,
   },
   inputField: {
     backgroundColor: '#F8FAF9',

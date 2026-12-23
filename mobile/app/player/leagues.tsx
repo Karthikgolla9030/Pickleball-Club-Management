@@ -954,9 +954,9 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E2E8F0',
   },
   modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#102B2A',
   },
   modalCloseBtn: {
     padding: 4,

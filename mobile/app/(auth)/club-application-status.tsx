@@ -262,15 +262,17 @@ export default function ClubApplicationStatusScreen() {
             </AppText>
 
             <FormField
-              label="Application Reference Number *"
+              label="Application Reference Number"
+              required
               value={refInput}
               onChangeText={setRefInput}
-              placeholder="e.g. APP-XXXXXXXX"
+              placeholder="APP-XXXXXXXX"
               autoCapitalize="characters"
             />
 
             <FormField
-              label="Applicant Email *"
+              label="Applicant Email"
+              required
               value={emailInput}
               onChangeText={setEmailInput}
               placeholder="you@example.com"

@@ -367,8 +367,8 @@ const styles = StyleSheet.create({
     gap: Spacing[2],
   },
   sectionTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: '#102B2A',
   },
 });

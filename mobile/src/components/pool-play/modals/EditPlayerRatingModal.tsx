@@ -82,11 +82,12 @@ export function EditPlayerRatingModal({
         </View>
 
         <Input
-          label="New Skill Rating (1.00 - 6.50) *"
+          label="New Skill Rating (1.00 - 6.50)"
+          required
           value={ratingStr}
           onChangeText={setRatingStr}
           keyboardType="decimal-pad"
-          placeholder="e.g. 4.79"
+          placeholder="4.79"
           hint="Changing rating updates team avg and pool balance instantly."
         />
       </View>

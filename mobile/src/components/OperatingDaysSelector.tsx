@@ -15,7 +15,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { AppText } from './AppText';
-import { Colors, Radius, Spacing } from '@/theme';
+import { FormErrorText, FormHelperText, FormLabel } from './FormPrimitives';
+import { Colors, Radius, Spacing, Typography } from '@/theme';
 import {
   formatOperatingDaysSummary,
   OPERATING_DAYS_OF_WEEK,
@@ -77,13 +78,11 @@ export function OperatingDaysSelector({
     onChange(serializeOperatingDays(next));
   };
 
-  const displayLabel = label ? (required ? `${label} *` : label) : undefined;
-
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel ? (
+      {label ? (
         <View style={styles.labelRow}>
-          <AppText style={styles.label}>{displayLabel}</AppText>
+          <FormLabel label={label} required={required} style={styles.labelFlex} />
           <AppText
             style={[
               styles.summaryText,
@@ -139,9 +138,9 @@ export function OperatingDaysSelector({
       </View>
 
       {error ? (
-        <AppText style={styles.errorText}>{error}</AppText>
+        <FormErrorText>{error}</FormErrorText>
       ) : hint ? (
-        <AppText style={styles.hintText}>{hint}</AppText>
+        <FormHelperText>{hint}</FormHelperText>
       ) : null}
     </View>
   );
@@ -157,15 +156,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing[2],
   },
-  label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.text.primary,
-    letterSpacing: 0.1,
+  labelFlex: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   summaryText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: Typography.weight.regular,
     color: Colors.brand.primaryDark,
     textAlign: 'right',
     flexShrink: 1,

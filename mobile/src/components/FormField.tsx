@@ -36,16 +36,11 @@ export function FormField({
   showPasswordToggle,
   ...inputProps
 }: FormFieldProps) {
-  const displayLabel = label
-    ? required
-      ? `${label} *`
-      : label
-    : undefined;
-
   return (
     <View style={[styles.container, containerStyle]}>
       <Input
-        label={displayLabel}
+        label={label}
+        required={required}
         error={error}
         hint={hint}
         testID={testID}

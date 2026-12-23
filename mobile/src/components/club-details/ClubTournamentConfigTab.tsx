@@ -501,7 +501,8 @@ export function ClubTournamentConfigTab({
               <View style={styles.row}>
                 <View style={styles.col}>
                   <Input
-                    label="Target Score *"
+                    label="Target Score"
+                    required
                     value={rrTargetScore}
                     onChangeText={(v) => setRrTargetScore(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -514,7 +515,8 @@ export function ClubTournamentConfigTab({
                 </View>
                 <View style={styles.col}>
                   <Input
-                    label="Win By Margin *"
+                    label="Win By Margin"
+                    required
                     value={rrWinBy}
                     onChangeText={(v) => setRrWinBy(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -562,7 +564,8 @@ export function ClubTournamentConfigTab({
               <View style={styles.row}>
                 <View style={styles.col}>
                   <Input
-                    label="Target Score *"
+                    label="Target Score"
+                    required
                     value={ppTargetScore}
                     onChangeText={(v) => setPpTargetScore(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -575,7 +578,8 @@ export function ClubTournamentConfigTab({
                 </View>
                 <View style={styles.col}>
                   <Input
-                    label="Win By Margin *"
+                    label="Win By Margin"
+                    required
                     value={ppWinBy}
                     onChangeText={(v) => setPpWinBy(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -667,7 +671,8 @@ export function ClubTournamentConfigTab({
               <View style={styles.row}>
                 <View style={styles.col}>
                   <Input
-                    label="Target Score *"
+                    label="Target Score"
+                    required
                     value={brTargetScore}
                     onChangeText={(v) => setBrTargetScore(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -680,7 +685,8 @@ export function ClubTournamentConfigTab({
                 </View>
                 <View style={styles.col}>
                   <Input
-                    label="Win By Margin *"
+                    label="Win By Margin"
+                    required
                     value={brWinBy}
                     onChangeText={(v) => setBrWinBy(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -746,7 +752,8 @@ export function ClubTournamentConfigTab({
               <View style={styles.row}>
                 <View style={styles.col}>
                   <Input
-                    label="Target Score *"
+                    label="Target Score"
+                    required
                     value={scTargetScore}
                     onChangeText={(v) => setScTargetScore(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -759,7 +766,8 @@ export function ClubTournamentConfigTab({
                 </View>
                 <View style={styles.col}>
                   <Input
-                    label="Win By Margin *"
+                    label="Win By Margin"
+                    required
                     value={scWinBy}
                     onChangeText={(v) => setScWinBy(v.replace(/[^0-9]/g, ''))}
                     keyboardType="number-pad"
@@ -901,8 +909,8 @@ const styles = StyleSheet.create({
     gap: Spacing[2],
   },
   sectionTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '600',
     color: '#102B2A',
   },
   helperNote: {

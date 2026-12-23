@@ -480,7 +480,8 @@ export default function ClubPersonalInfoScreen() {
             ) : (
               <View style={styles.editFormBlock}>
                 <Input
-                  label="Display Name *"
+                  label="Display Name"
+                  required
                   value={editDisplayName}
                   onChangeText={setEditDisplayName}
                   placeholder="Alex Johnson"

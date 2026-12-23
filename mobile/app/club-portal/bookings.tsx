@@ -1391,10 +1391,10 @@ const styles = StyleSheet.create({
   },
   modalSectionLabel: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#8A9894',
+    fontWeight: '600',
+    color: '#667776',
     textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    letterSpacing: 0.5,
   },
   modalActionsRow: {
     flexDirection: 'row',

@@ -534,12 +534,13 @@ export function Step3CategoryEligibility({
       {/* ── E. Player / Team Capacity ── */}
       <View style={styles.fieldSection}>
         <AppText variant="caption" color="secondary" style={styles.sectionLabel}>
-          {isScramble || cap.isSingles ? 'PLAYER CAPACITY *' : 'TEAM CAPACITY *'}
+          {isScramble || cap.isSingles ? 'Player Capacity' : 'Team Capacity'}
         </AppText>
         <View style={[styles.inputsRow, isNarrowScreen && styles.inputsRowStacked]}>
           <View style={styles.inputCol}>
             <Input
-              label={isScramble || cap.isSingles ? 'Minimum Players *' : 'Minimum Teams *'}
+              label={isScramble || cap.isSingles ? 'Minimum Players' : 'Minimum Teams'}
+              required
               value={state.minParticipants}
               onChangeText={(minParticipants) =>
                 onChange({ minParticipants: minParticipants.replace(/[^0-9]/g, '') })
@@ -551,7 +552,8 @@ export function Step3CategoryEligibility({
           </View>
           <View style={styles.inputCol}>
             <Input
-              label={isScramble || cap.isSingles ? 'Maximum Players *' : 'Maximum Teams *'}
+              label={isScramble || cap.isSingles ? 'Maximum Players' : 'Maximum Teams'}
+              required
               value={state.maxParticipants}
               onChangeText={(maxParticipants) =>
                 onChange({ maxParticipants: maxParticipants.replace(/[^0-9]/g, '') })
@@ -672,9 +674,9 @@ const styles = StyleSheet.create({
     gap: Spacing[2],
   },
   sectionLabel: {
-    fontSize: 11,
-    letterSpacing: 0.5,
-    fontWeight: '700',
+    fontSize: 13.5,
+    letterSpacing: 0.1,
+    fontWeight: '500',
   },
   categoryButtonsRow: {
     flexDirection: 'row',

@@ -42,6 +42,7 @@ import {
 } from 'lucide-react-native';
 
 import { AppText } from '../AppText';
+import { RequiredIndicator } from '../FormPrimitives';
 import { InternationalPhoneInput } from '../InternationalPhoneInput';
 import { SearchInput } from '../SearchInput';
 import { useEligiblePartners } from '@/hooks';
@@ -308,7 +309,7 @@ export function Step1PlayerTeamDetails({
           <View style={[styles.formRow, isSmallScreen && styles.formRowStacked]}>
             <View style={styles.formCol}>
               <AppText style={styles.fieldLabel}>
-                Full name <AppText style={styles.star}>*</AppText>
+                Full name <RequiredIndicator />
               </AppText>
               <TextInput
                 style={[styles.textInput, errors.fullName && styles.inputError]}
@@ -322,7 +323,7 @@ export function Step1PlayerTeamDetails({
 
             <View style={styles.formCol}>
               <AppText style={styles.fieldLabel}>
-                Email <AppText style={styles.star}>*</AppText>
+                Email <RequiredIndicator />
               </AppText>
               <TextInput
                 style={[styles.textInput, errors.email && styles.inputError]}
@@ -352,7 +353,7 @@ export function Step1PlayerTeamDetails({
           <View style={styles.formRow}>
             <View style={styles.formCol}>
               <AppText style={styles.fieldLabel}>
-                Skill rating <AppText style={styles.star}>*</AppText>{' '}
+                Skill rating <RequiredIndicator />{' '}
                 {isSkillLockedFromProfile ? (
                   <AppText style={{ fontSize: 10, color: '#064E3B', fontWeight: '700' }}>
                     (Profile)
@@ -387,7 +388,7 @@ export function Step1PlayerTeamDetails({
 
             <View style={styles.formCol}>
               <AppText style={styles.fieldLabel}>
-                Age <AppText style={styles.star}>*</AppText>{' '}
+                Age <RequiredIndicator />{' '}
                 {ageDerivedFromDob ? (
                   <AppText style={{ fontSize: 10, color: '#15803D', fontWeight: '700' }}>
                     (from DOB)
@@ -416,7 +417,7 @@ export function Step1PlayerTeamDetails({
           <View style={styles.genderRow}>
             <View style={styles.genderHeaderRow}>
               <AppText style={styles.fieldLabel}>
-                Gender <AppText style={styles.star}>*</AppText>
+                Gender <RequiredIndicator />
               </AppText>
               {category.includes("Men's") ? (
                 <AppText style={styles.genderRequirementHint}>Male required</AppText>
@@ -485,7 +486,7 @@ export function Step1PlayerTeamDetails({
             <View style={[styles.formRow, isSmallScreen && styles.formRowStacked]}>
               <View style={styles.formCol}>
                 <AppText style={styles.fieldLabel}>
-                  Full name <AppText style={styles.star}>*</AppText>
+                  Full name <RequiredIndicator />
                 </AppText>
                 <TextInput
                   style={[styles.textInput, errors.partnerFullName && styles.inputError]}
@@ -499,7 +500,7 @@ export function Step1PlayerTeamDetails({
 
               <View style={styles.formCol}>
                 <AppText style={styles.fieldLabel}>
-                  Email <AppText style={styles.star}>*</AppText>
+                  Email <RequiredIndicator />
                 </AppText>
                 <TextInput
                   style={[styles.textInput, errors.partnerEmail && styles.inputError]}
@@ -528,7 +529,7 @@ export function Step1PlayerTeamDetails({
             <View style={styles.formRow}>
               <View style={styles.formCol}>
                 <AppText style={styles.fieldLabel}>
-                  Skill rating <AppText style={styles.star}>*</AppText>{' '}
+                  Skill rating <RequiredIndicator />{' '}
                   {isPartnerSkillLockedFromProfile ? (
                     <AppText style={{ fontSize: 10, color: '#064E3B', fontWeight: '700' }}>
                       (Profile)
@@ -596,7 +597,7 @@ export function Step1PlayerTeamDetails({
               <View style={styles.genderRow}>
                 <View style={styles.genderHeaderRow}>
                   <AppText style={styles.fieldLabel}>
-                    Partner Gender <AppText style={styles.star}>*</AppText>
+                    Partner Gender <RequiredIndicator />
                   </AppText>
                 </View>
                 <View style={styles.genderPillsRow}>

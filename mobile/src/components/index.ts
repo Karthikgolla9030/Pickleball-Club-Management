@@ -32,6 +32,23 @@ export { SegmentedTabs } from './SegmentedTabs';
 export { FilterChips } from './FilterChips';
 export { ModalSheet } from './ModalSheet';
 export { FormField, InfoRow, InfoGrid } from './FormField';
+export {
+  FORM_SPACING,
+  FORM_TYPOGRAPHY,
+  FormDivider,
+  FormErrorBanner,
+  FormErrorText,
+  FormHelperText,
+  FormLabel,
+  FormSection,
+  RequiredIndicator,
+  stripTrailingRequiredMark,
+} from './FormPrimitives';
+export type {
+  FormLabelProps,
+  FormSectionProps,
+  RequiredIndicatorProps,
+} from './FormPrimitives';
 export { FormRow } from './FormRow';
 export type { FormRowProps } from './FormRow';
 export { AppHeader } from './AppHeader';

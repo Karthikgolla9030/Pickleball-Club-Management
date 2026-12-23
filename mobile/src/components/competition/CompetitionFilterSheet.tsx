@@ -190,11 +190,10 @@ const styles = StyleSheet.create({
     gap: Spacing[2.5],
   },
   sectionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: Colors.text.tertiary,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: Colors.text.secondary,
+    letterSpacing: 0.2,
   },
   optionsGrid: {
     flexDirection: 'row',

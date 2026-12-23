@@ -1311,9 +1311,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#102B2A',
   },
   modalRefRow: {
     flexDirection: 'row',

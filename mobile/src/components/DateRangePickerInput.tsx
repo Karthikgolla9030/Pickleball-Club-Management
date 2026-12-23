@@ -13,6 +13,7 @@ import { StyleSheet, Text, View, ViewStyle, useWindowDimensions } from 'react-na
 
 import { Spacing, Typography, Colors } from '@/theme';
 import { DatePickerInput } from './DatePickerInput';
+import { FormErrorText, FormHelperText, FormLabel } from './FormPrimitives';
 
 interface DateRangePickerInputProps {
   label?: string;
@@ -80,11 +81,7 @@ export function DateRangePickerInput({
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {label && (
-        <Text style={styles.sectionLabel}>
-          {required ? `${label} *` : label}
-        </Text>
-      )}
+      {label ? <FormLabel label={label} required={required} /> : null}
 
       <View style={[styles.inputsRow, isNarrow && styles.inputsCol]}>
         <View style={styles.fieldCol}>
@@ -117,9 +114,9 @@ export function DateRangePickerInput({
       </View>
 
       {rangeError ? (
-        <Text style={styles.errorText}>{rangeError}</Text>
+        <FormErrorText>{rangeError}</FormErrorText>
       ) : hint ? (
-        <Text style={styles.hintText}>{hint}</Text>
+        <FormHelperText>{hint}</FormHelperText>
       ) : null}
     </View>
   );

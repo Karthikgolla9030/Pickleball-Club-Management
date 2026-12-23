@@ -66,6 +66,11 @@ import {
   ClubEmptyState,
   CourtSchedule,
   ErrorState,
+  FormErrorBanner,
+  FormHelperText,
+  FormLabel,
+  FormRow,
+  FormSection,
   Input,
   TimePickerInput,
   LoadingState,
@@ -1269,7 +1274,6 @@ export default function ClubCourtsScreen() {
         visible={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
         title="Add New Court"
-        subtitle={`Set up a new playable court at ${clubName || 'this club'}.`}
         actions={[
           {
             label: 'Cancel',
@@ -1291,245 +1295,159 @@ export default function ClubCourtsScreen() {
           },
         ]}
       >
-        <View style={{ gap: Spacing[3] }}>
-          {formError && (
-            <View style={styles.errorBox}>
-              <AppText variant="caption" style={styles.errorText}>
-                {formError}
-              </AppText>
-            </View>
-          )}
+        <View style={styles.courtFormStack}>
+          <FormErrorBanner message={formError} />
 
-          <Input
-            label="Court Name *"
-            value={formName}
-            onChangeText={setFormName}
-            placeholder="e.g. Court 6, Stadium Court"
-          />
+          <FormSection
+            title="Court Information"
+            icon={<Building2 size={16} color={Colors.brand.primary} strokeWidth={1.9} />}
+          >
+            <Input
+              label="Court Name"
+              required
+              value={formName}
+              onChangeText={setFormName}
+              placeholder="Court 6"
+            />
 
-          <Input
-            label="Display Name (Optional)"
-            value={formDisplayName}
-            onChangeText={setFormDisplayName}
-            placeholder="e.g. Center Court, North Court"
-          />
+            <FormRow breakpoint={360}>
+              <Input
+                label="Display Name"
+                optional
+                value={formDisplayName}
+                onChangeText={setFormDisplayName}
+                placeholder="Center Court"
+              />
+              <Input
+                label="Court Number"
+                optional
+                value={formCourtNumber}
+                onChangeText={setFormCourtNumber}
+                keyboardType="numeric"
+                placeholder="6"
+              />
+            </FormRow>
 
-          <Input
-            label="Court Number (Optional)"
-            value={formCourtNumber}
-            onChangeText={setFormCourtNumber}
-            keyboardType="numeric"
-            placeholder="e.g. 6"
-          />
-
-          <Input
-            label="Court Booking Price ($ / hour)"
-            value={formPrice}
-            onChangeText={setFormPrice}
-            keyboardType="numeric"
-            placeholder="e.g. 25.00"
-          />
-
-          {/* Court Photo Upload */}
-          <View style={styles.photoFieldContainer}>
-            <AppText variant="caption" style={styles.fieldLabel}>
-              Court Photo (Optional)
-            </AppText>
-            {formPhotoUrl ? (
-              <View style={styles.photoPreviewWrapper}>
-                <Image
-                  source={{ uri: resolveMediaUrl(formPhotoUrl) }}
-                  style={styles.photoPreviewImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.photoActionRow}>
+            <View style={styles.fieldGroup}>
+              <FormLabel label="Environment" />
+              <View style={styles.segmentRow}>
+                {ENVIRONMENT_OPTIONS.map((opt) => (
                   <TouchableOpacity
-                    style={styles.photoChangeButton}
-                    onPress={handlePickCourtPhoto}
-                    disabled={isUploadingPhoto}
-                  >
-                    <Camera size={13} color="#176B57" />
-                    <AppText style={styles.photoChangeText}>
-                      {isUploadingPhoto ? 'Uploading...' : 'Change Photo'}
-                    </AppText>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.photoRemoveButton}
-                    onPress={() => setFormPhotoUrl(null)}
-                    disabled={isUploadingPhoto}
-                  >
-                    <Trash2 size={13} color="#DC2626" />
-                    <AppText style={styles.photoRemoveText}>Remove</AppText>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={styles.photoUploadBox}
-                onPress={handlePickCourtPhoto}
-                disabled={isUploadingPhoto}
-                activeOpacity={0.8}
-              >
-                {isUploadingPhoto ? (
-                  <ActivityIndicator size="small" color="#176B57" style={{ marginBottom: 4 }} />
-                ) : (
-                  <UploadCloud size={24} color="#176B57" />
-                )}
-                <AppText style={styles.photoUploadTitle}>
-                  {isUploadingPhoto ? 'Compressing & uploading photo...' : 'Upload Court Photograph'}
-                </AppText>
-                <AppText style={styles.photoUploadSubtitle}>
-                  JPG or PNG, recommended 16:10 aspect ratio
-                </AppText>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <AppText variant="caption" style={styles.fieldLabel}>
-            Environment
-          </AppText>
-          <View style={styles.segmentRow}>
-            {ENVIRONMENT_OPTIONS.map((opt) => (
-              <TouchableOpacity
-                key={opt.value}
-                style={[
-                  styles.segmentButton,
-                  formEnvironment === opt.value && styles.segmentButtonActive,
-                ]}
-                onPress={() => setFormEnvironment(opt.value)}
-              >
-                <AppText
-                  variant="caption"
-                  style={[
-                    styles.segmentButtonText,
-                    formEnvironment === opt.value && styles.segmentButtonTextActive,
-                  ]}
-                >
-                  {opt.label}
-                </AppText>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <AppText variant="caption" style={styles.fieldLabel}>
-            Surface Type
-          </AppText>
-          <View style={styles.chipsRow}>
-            {POPULAR_SURFACES.map((surf) => (
-              <TouchableOpacity
-                key={surf}
-                style={[styles.chipButton, formSurface === surf && styles.chipButtonActive]}
-                onPress={() => setFormSurface(surf)}
-              >
-                <AppText
-                  variant="caption"
-                  style={[
-                    styles.chipButtonText,
-                    formSurface === surf && styles.chipButtonTextActive,
-                  ]}
-                >
-                  {surf}
-                </AppText>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <Input
-            label="Description (Optional)"
-            value={formDescription}
-            onChangeText={setFormDescription}
-            placeholder="e.g. Resurfaced June 2024, championship net"
-            multiline
-            numberOfLines={2}
-          />
-
-          {/* Operating Hours Configuration */}
-          <View style={styles.formSectionBox}>
-            <View style={styles.sectionHeaderRow}>
-              <Clock size={16} color="#176B57" strokeWidth={2} />
-              <AppText style={styles.sectionTitle}>Operating Hours</AppText>
-            </View>
-            <AppText style={styles.sectionSubtitle}>
-              Configure when this court begins accepting bookings and when it closes.
-            </AppText>
-
-            <View style={styles.timeInputsRow}>
-              <View style={{ flex: 1 }}>
-                <TimePickerInput
-                  label="Opening Time *"
-                  value={formOpeningTime}
-                  onChange={setFormOpeningTime}
-                  required
-                  includeSeconds={false}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <TimePickerInput
-                  label="Closing Time *"
-                  value={formClosingTime}
-                  onChange={setFormClosingTime}
-                  required
-                  includeSeconds={false}
-                />
-              </View>
-            </View>
-            <AppText style={styles.timeHelpText}>
-              Closing time must be later than opening time. Overnight hours are not supported.
-            </AppText>
-
-            <AppText variant="caption" style={[styles.fieldLabel, { marginTop: Spacing[2] }]}>
-              Weekly Availability (Tap to toggle)
-            </AppText>
-            <View style={styles.dayPillsRow}>
-              {WEEKDAY_KEYS.map(({ key, label }) => {
-                const isClosed = Boolean(formClosedDays[key]);
-                return (
-                  <TouchableOpacity
-                    key={key}
+                    key={opt.value}
                     style={[
-                      styles.dayPillButton,
-                      !isClosed ? styles.dayPillOpen : styles.dayPillClosed,
+                      styles.segmentButton,
+                      formEnvironment === opt.value && styles.segmentButtonActive,
                     ]}
-                    onPress={() => {
-                      setFormClosedDays((prev) => ({
-                        ...prev,
-                        [key]: !prev[key],
-                      }));
-                    }}
-                    activeOpacity={0.8}
+                    onPress={() => setFormEnvironment(opt.value)}
                   >
                     <AppText
                       style={[
-                        styles.dayPillText,
-                        !isClosed ? styles.dayPillTextOpen : styles.dayPillTextClosed,
+                        styles.segmentButtonText,
+                        formEnvironment === opt.value && styles.segmentButtonTextActive,
                       ]}
                     >
-                      {label}
-                    </AppText>
-                    <AppText
-                      style={[
-                        styles.dayPillSubtext,
-                        !isClosed ? styles.dayPillSubtextOpen : styles.dayPillSubtextClosed,
-                      ]}
-                    >
-                      {!isClosed ? 'Open' : 'Closed'}
+                      {opt.label}
                     </AppText>
                   </TouchableOpacity>
-                );
-              })}
+                ))}
+              </View>
             </View>
-          </View>
 
-          {/* Booking Slot Interval Configuration */}
-          <View style={styles.formSectionBox}>
-            <View style={styles.sectionHeaderRow}>
-              <Timer size={16} color="#176B57" strokeWidth={2} />
-              <AppText style={styles.sectionTitle}>Booking Slot Interval</AppText>
+            <View style={styles.fieldGroup}>
+              <FormLabel label="Surface Type" />
+              <View style={styles.chipsRow}>
+                {POPULAR_SURFACES.map((surf) => (
+                  <TouchableOpacity
+                    key={surf}
+                    style={[styles.chipButton, formSurface === surf && styles.chipButtonActive]}
+                    onPress={() => setFormSurface(surf)}
+                  >
+                    <AppText
+                      style={[
+                        styles.chipButtonText,
+                        formSurface === surf && styles.chipButtonTextActive,
+                      ]}
+                    >
+                      {surf}
+                    </AppText>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-            <AppText style={styles.sectionSubtitle}>
-              Controls available start time frequency (e.g. every 30 or 60 min).
-            </AppText>
+          </FormSection>
 
+          <FormSection
+            title="Operating Hours"
+            icon={<Clock size={16} color={Colors.brand.primary} strokeWidth={1.9} />}
+          >
+            <FormRow breakpoint={360} gap={10}>
+              <TimePickerInput
+                label="Opening Time"
+                value={formOpeningTime}
+                onChange={setFormOpeningTime}
+                required
+                includeSeconds={false}
+              />
+              <TimePickerInput
+                label="Closing Time"
+                value={formClosingTime}
+                onChange={setFormClosingTime}
+                required
+                includeSeconds={false}
+              />
+            </FormRow>
+            <FormHelperText>Overnight hours are not supported.</FormHelperText>
+
+            <View style={styles.fieldGroup}>
+              <FormLabel label="Weekly Availability" />
+              <View style={styles.dayPillsRow}>
+                {WEEKDAY_KEYS.map(({ key, label }) => {
+                  const isClosed = Boolean(formClosedDays[key]);
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[
+                        styles.dayPillButton,
+                        !isClosed ? styles.dayPillOpen : styles.dayPillClosed,
+                      ]}
+                      onPress={() => {
+                        setFormClosedDays((prev) => ({
+                          ...prev,
+                          [key]: !prev[key],
+                        }));
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: !isClosed }}
+                      accessibilityLabel={`${label}: ${!isClosed ? 'Open' : 'Closed'}`}
+                    >
+                      <AppText
+                        style={[
+                          styles.dayPillText,
+                          !isClosed ? styles.dayPillTextOpen : styles.dayPillTextClosed,
+                        ]}
+                      >
+                        {label}
+                      </AppText>
+                      <AppText
+                        style={[
+                          styles.dayPillSubtext,
+                          !isClosed ? styles.dayPillSubtextOpen : styles.dayPillSubtextClosed,
+                        ]}
+                      >
+                        {!isClosed ? 'Open' : 'Closed'}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          </FormSection>
+
+          <FormSection
+            title="Booking Slot Interval"
+            icon={<Timer size={16} color={Colors.brand.primary} strokeWidth={1.9} />}
+          >
             <View style={styles.intervalGrid}>
               {BOOKING_INTERVAL_OPTIONS.map((opt) => {
                 const isSelected = formInterval === opt.value;
@@ -1555,7 +1473,80 @@ export default function ClubCourtsScreen() {
                 );
               })}
             </View>
-          </View>
+          </FormSection>
+
+          <FormSection title="Pricing & Details">
+            <Input
+              label="Booking Price ($ / hour)"
+              optional
+              value={formPrice}
+              onChangeText={setFormPrice}
+              keyboardType="numeric"
+              placeholder="25.00"
+            />
+
+            <View style={styles.photoFieldContainer}>
+              <FormLabel label="Court Photo" optional />
+              {formPhotoUrl ? (
+                <View style={styles.photoPreviewWrapper}>
+                  <Image
+                    source={{ uri: resolveMediaUrl(formPhotoUrl) }}
+                    style={styles.photoPreviewImage}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.photoActionRow}>
+                    <TouchableOpacity
+                      style={styles.photoChangeButton}
+                      onPress={handlePickCourtPhoto}
+                      disabled={isUploadingPhoto}
+                    >
+                      <Camera size={13} color={Colors.brand.primary} />
+                      <AppText style={styles.photoChangeText}>
+                        {isUploadingPhoto ? 'Uploading...' : 'Change Photo'}
+                      </AppText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.photoRemoveButton}
+                      onPress={() => setFormPhotoUrl(null)}
+                      disabled={isUploadingPhoto}
+                    >
+                      <Trash2 size={13} color={Colors.status.error} />
+                      <AppText style={styles.photoRemoveText}>Remove</AppText>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={styles.photoUploadBox}
+                  onPress={handlePickCourtPhoto}
+                  disabled={isUploadingPhoto}
+                  activeOpacity={0.8}
+                >
+                  {isUploadingPhoto ? (
+                    <ActivityIndicator size="small" color={Colors.brand.primary} style={{ marginBottom: 4 }} />
+                  ) : (
+                    <UploadCloud size={22} color={Colors.brand.primary} strokeWidth={1.8} />
+                  )}
+                  <AppText style={styles.photoUploadTitle}>
+                    {isUploadingPhoto ? 'Uploading photo...' : 'Upload Court Photo'}
+                  </AppText>
+                  <AppText style={styles.photoUploadSubtitle}>
+                    JPG, PNG, or WEBP (16:10 recommended)
+                  </AppText>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <Input
+              label="Description"
+              optional
+              value={formDescription}
+              onChangeText={setFormDescription}
+              placeholder="Resurfaced June 2024, championship net"
+              multiline
+              numberOfLines={2}
+            />
+          </FormSection>
         </View>
       </ModalSheet>
 
@@ -1564,7 +1555,6 @@ export default function ClubCourtsScreen() {
         visible={editingCourt !== null}
         onClose={() => setEditingCourt(null)}
         title="Edit Court"
-        subtitle="Update court details and surface properties."
         actions={[
           {
             label: 'Cancel',
@@ -1586,246 +1576,159 @@ export default function ClubCourtsScreen() {
           },
         ]}
       >
-        <View style={{ gap: Spacing[3] }}>
-          {formError && (
-            <View style={styles.errorBox}>
-              <AppText variant="caption" style={styles.errorText}>
-                {formError}
-              </AppText>
-            </View>
-          )}
+        <View style={styles.courtFormStack}>
+          <FormErrorBanner message={formError} />
 
-          <Input
-            label="Court Name *"
-            value={formName}
-            onChangeText={setFormName}
-            placeholder="e.g. Court 1"
-          />
+          <FormSection
+            title="Court Information"
+            icon={<Building2 size={16} color={Colors.brand.primary} strokeWidth={1.9} />}
+          >
+            <Input
+              label="Court Name"
+              required
+              value={formName}
+              onChangeText={setFormName}
+              placeholder="Court 1"
+            />
 
-          <Input
-            label="Display Name (Optional)"
-            value={formDisplayName}
-            onChangeText={setFormDisplayName}
-            placeholder="e.g. Stadium Court"
-          />
+            <FormRow breakpoint={360}>
+              <Input
+                label="Display Name"
+                optional
+                value={formDisplayName}
+                onChangeText={setFormDisplayName}
+                placeholder="Stadium Court"
+              />
+              <Input
+                label="Court Number"
+                optional
+                value={formCourtNumber}
+                onChangeText={setFormCourtNumber}
+                keyboardType="numeric"
+                placeholder="1"
+              />
+            </FormRow>
 
-          <Input
-            label="Court Number (Optional)"
-            value={formCourtNumber}
-            onChangeText={setFormCourtNumber}
-            keyboardType="numeric"
-            placeholder="e.g. 1"
-          />
-
-          <Input
-            label="Court Booking Price ($ / hour)"
-            value={formPrice}
-            onChangeText={setFormPrice}
-            keyboardType="numeric"
-            placeholder="e.g. 25.00"
-          />
-
-          {/* Court Photo Upload */}
-          <View style={styles.photoFieldContainer}>
-            <AppText variant="caption" style={styles.fieldLabel}>
-              Court Photo (Optional)
-            </AppText>
-            {formPhotoUrl ? (
-              <View style={styles.photoPreviewWrapper}>
-                <Image
-                  key={formPhotoUrl || 'preview'}
-                  source={{ uri: resolveMediaUrl(formPhotoUrl) }}
-                  style={styles.photoPreviewImage}
-                  resizeMode="cover"
-                />
-                <View style={styles.photoActionRow}>
+            <View style={styles.fieldGroup}>
+              <FormLabel label="Environment" />
+              <View style={styles.segmentRow}>
+                {ENVIRONMENT_OPTIONS.map((opt) => (
                   <TouchableOpacity
-                    style={styles.photoChangeButton}
-                    onPress={handlePickCourtPhoto}
-                    disabled={isUploadingPhoto}
-                  >
-                    <Camera size={13} color="#176B57" />
-                    <AppText style={styles.photoChangeText}>
-                      {isUploadingPhoto ? 'Uploading...' : 'Change Photo'}
-                    </AppText>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.photoRemoveButton}
-                    onPress={() => setFormPhotoUrl(null)}
-                    disabled={isUploadingPhoto}
-                  >
-                    <Trash2 size={13} color="#DC2626" />
-                    <AppText style={styles.photoRemoveText}>Remove</AppText>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={styles.photoUploadBox}
-                onPress={handlePickCourtPhoto}
-                disabled={isUploadingPhoto}
-                activeOpacity={0.8}
-              >
-                {isUploadingPhoto ? (
-                  <ActivityIndicator size="small" color="#176B57" style={{ marginBottom: 4 }} />
-                ) : (
-                  <UploadCloud size={24} color="#176B57" />
-                )}
-                <AppText style={styles.photoUploadTitle}>
-                  {isUploadingPhoto ? 'Compressing & uploading photo...' : 'Upload Court Photograph'}
-                </AppText>
-                <AppText style={styles.photoUploadSubtitle}>
-                  JPG or PNG, recommended 16:10 aspect ratio
-                </AppText>
-              </TouchableOpacity>
-            )}
-          </View>
-
-          <AppText variant="caption" style={styles.fieldLabel}>
-            Environment
-          </AppText>
-          <View style={styles.segmentRow}>
-            {ENVIRONMENT_OPTIONS.map((opt) => (
-              <TouchableOpacity
-                key={opt.value}
-                style={[
-                  styles.segmentButton,
-                  formEnvironment === opt.value && styles.segmentButtonActive,
-                ]}
-                onPress={() => setFormEnvironment(opt.value)}
-              >
-                <AppText
-                  variant="caption"
-                  style={[
-                    styles.segmentButtonText,
-                    formEnvironment === opt.value && styles.segmentButtonTextActive,
-                  ]}
-                >
-                  {opt.label}
-                </AppText>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <AppText variant="caption" style={styles.fieldLabel}>
-            Surface Type
-          </AppText>
-          <View style={styles.chipsRow}>
-            {POPULAR_SURFACES.map((surf) => (
-              <TouchableOpacity
-                key={surf}
-                style={[styles.chipButton, formSurface === surf && styles.chipButtonActive]}
-                onPress={() => setFormSurface(surf)}
-              >
-                <AppText
-                  variant="caption"
-                  style={[
-                    styles.chipButtonText,
-                    formSurface === surf && styles.chipButtonTextActive,
-                  ]}
-                >
-                  {surf}
-                </AppText>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <Input
-            label="Description (Optional)"
-            value={formDescription}
-            onChangeText={setFormDescription}
-            placeholder="e.g. Lighted court with spectator seating"
-            multiline
-            numberOfLines={2}
-          />
-
-          {/* Operating Hours Configuration */}
-          <View style={styles.formSectionBox}>
-            <View style={styles.sectionHeaderRow}>
-              <Clock size={16} color="#176B57" strokeWidth={2} />
-              <AppText style={styles.sectionTitle}>Operating Hours</AppText>
-            </View>
-            <AppText style={styles.sectionSubtitle}>
-              Configure when this court begins accepting bookings and when it closes.
-            </AppText>
-
-            <View style={styles.timeInputsRow}>
-              <View style={{ flex: 1 }}>
-                <TimePickerInput
-                  label="Opening Time *"
-                  value={formOpeningTime}
-                  onChange={setFormOpeningTime}
-                  required
-                  includeSeconds={false}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <TimePickerInput
-                  label="Closing Time *"
-                  value={formClosingTime}
-                  onChange={setFormClosingTime}
-                  required
-                  includeSeconds={false}
-                />
-              </View>
-            </View>
-            <AppText style={styles.timeHelpText}>
-              Closing time must be later than opening time. Overnight hours are not supported.
-            </AppText>
-
-            <AppText variant="caption" style={[styles.fieldLabel, { marginTop: Spacing[2] }]}>
-              Weekly Availability (Tap to toggle)
-            </AppText>
-            <View style={styles.dayPillsRow}>
-              {WEEKDAY_KEYS.map(({ key, label }) => {
-                const isClosed = Boolean(formClosedDays[key]);
-                return (
-                  <TouchableOpacity
-                    key={key}
+                    key={opt.value}
                     style={[
-                      styles.dayPillButton,
-                      !isClosed ? styles.dayPillOpen : styles.dayPillClosed,
+                      styles.segmentButton,
+                      formEnvironment === opt.value && styles.segmentButtonActive,
                     ]}
-                    onPress={() => {
-                      setFormClosedDays((prev) => ({
-                        ...prev,
-                        [key]: !prev[key],
-                      }));
-                    }}
-                    activeOpacity={0.8}
+                    onPress={() => setFormEnvironment(opt.value)}
                   >
                     <AppText
                       style={[
-                        styles.dayPillText,
-                        !isClosed ? styles.dayPillTextOpen : styles.dayPillTextClosed,
+                        styles.segmentButtonText,
+                        formEnvironment === opt.value && styles.segmentButtonTextActive,
                       ]}
                     >
-                      {label}
-                    </AppText>
-                    <AppText
-                      style={[
-                        styles.dayPillSubtext,
-                        !isClosed ? styles.dayPillSubtextOpen : styles.dayPillSubtextClosed,
-                      ]}
-                    >
-                      {!isClosed ? 'Open' : 'Closed'}
+                      {opt.label}
                     </AppText>
                   </TouchableOpacity>
-                );
-              })}
+                ))}
+              </View>
             </View>
-          </View>
 
-          {/* Booking Slot Interval Configuration */}
-          <View style={styles.formSectionBox}>
-            <View style={styles.sectionHeaderRow}>
-              <Timer size={16} color="#176B57" strokeWidth={2} />
-              <AppText style={styles.sectionTitle}>Booking Slot Interval</AppText>
+            <View style={styles.fieldGroup}>
+              <FormLabel label="Surface Type" />
+              <View style={styles.chipsRow}>
+                {POPULAR_SURFACES.map((surf) => (
+                  <TouchableOpacity
+                    key={surf}
+                    style={[styles.chipButton, formSurface === surf && styles.chipButtonActive]}
+                    onPress={() => setFormSurface(surf)}
+                  >
+                    <AppText
+                      style={[
+                        styles.chipButtonText,
+                        formSurface === surf && styles.chipButtonTextActive,
+                      ]}
+                    >
+                      {surf}
+                    </AppText>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-            <AppText style={styles.sectionSubtitle}>
-              Controls available start time frequency (e.g. every 30 or 60 min).
-            </AppText>
+          </FormSection>
 
+          <FormSection
+            title="Operating Hours"
+            icon={<Clock size={16} color={Colors.brand.primary} strokeWidth={1.9} />}
+          >
+            <FormRow breakpoint={360} gap={10}>
+              <TimePickerInput
+                label="Opening Time"
+                value={formOpeningTime}
+                onChange={setFormOpeningTime}
+                required
+                includeSeconds={false}
+              />
+              <TimePickerInput
+                label="Closing Time"
+                value={formClosingTime}
+                onChange={setFormClosingTime}
+                required
+                includeSeconds={false}
+              />
+            </FormRow>
+            <FormHelperText>Overnight hours are not supported.</FormHelperText>
+
+            <View style={styles.fieldGroup}>
+              <FormLabel label="Weekly Availability" />
+              <View style={styles.dayPillsRow}>
+                {WEEKDAY_KEYS.map(({ key, label }) => {
+                  const isClosed = Boolean(formClosedDays[key]);
+                  return (
+                    <TouchableOpacity
+                      key={key}
+                      style={[
+                        styles.dayPillButton,
+                        !isClosed ? styles.dayPillOpen : styles.dayPillClosed,
+                      ]}
+                      onPress={() => {
+                        setFormClosedDays((prev) => ({
+                          ...prev,
+                          [key]: !prev[key],
+                        }));
+                      }}
+                      activeOpacity={0.8}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: !isClosed }}
+                      accessibilityLabel={`${label}: ${!isClosed ? 'Open' : 'Closed'}`}
+                    >
+                      <AppText
+                        style={[
+                          styles.dayPillText,
+                          !isClosed ? styles.dayPillTextOpen : styles.dayPillTextClosed,
+                        ]}
+                      >
+                        {label}
+                      </AppText>
+                      <AppText
+                        style={[
+                          styles.dayPillSubtext,
+                          !isClosed ? styles.dayPillSubtextOpen : styles.dayPillSubtextClosed,
+                        ]}
+                      >
+                        {!isClosed ? 'Open' : 'Closed'}
+                      </AppText>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          </FormSection>
+
+          <FormSection
+            title="Booking Slot Interval"
+            icon={<Timer size={16} color={Colors.brand.primary} strokeWidth={1.9} />}
+          >
             <View style={styles.intervalGrid}>
               {BOOKING_INTERVAL_OPTIONS.map((opt) => {
                 const isSelected = formInterval === opt.value;
@@ -1851,7 +1754,81 @@ export default function ClubCourtsScreen() {
                 );
               })}
             </View>
-          </View>
+          </FormSection>
+
+          <FormSection title="Pricing & Details">
+            <Input
+              label="Booking Price ($ / hour)"
+              optional
+              value={formPrice}
+              onChangeText={setFormPrice}
+              keyboardType="numeric"
+              placeholder="25.00"
+            />
+
+            <View style={styles.photoFieldContainer}>
+              <FormLabel label="Court Photo" optional />
+              {formPhotoUrl ? (
+                <View style={styles.photoPreviewWrapper}>
+                  <Image
+                    key={formPhotoUrl || 'preview'}
+                    source={{ uri: resolveMediaUrl(formPhotoUrl) }}
+                    style={styles.photoPreviewImage}
+                    resizeMode="cover"
+                  />
+                  <View style={styles.photoActionRow}>
+                    <TouchableOpacity
+                      style={styles.photoChangeButton}
+                      onPress={handlePickCourtPhoto}
+                      disabled={isUploadingPhoto}
+                    >
+                      <Camera size={13} color={Colors.brand.primary} />
+                      <AppText style={styles.photoChangeText}>
+                        {isUploadingPhoto ? 'Uploading...' : 'Change Photo'}
+                      </AppText>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.photoRemoveButton}
+                      onPress={() => setFormPhotoUrl(null)}
+                      disabled={isUploadingPhoto}
+                    >
+                      <Trash2 size={13} color={Colors.status.error} />
+                      <AppText style={styles.photoRemoveText}>Remove</AppText>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={styles.photoUploadBox}
+                  onPress={handlePickCourtPhoto}
+                  disabled={isUploadingPhoto}
+                  activeOpacity={0.8}
+                >
+                  {isUploadingPhoto ? (
+                    <ActivityIndicator size="small" color={Colors.brand.primary} style={{ marginBottom: 4 }} />
+                  ) : (
+                    <UploadCloud size={22} color={Colors.brand.primary} strokeWidth={1.8} />
+                  )}
+                  <AppText style={styles.photoUploadTitle}>
+                    {isUploadingPhoto ? 'Uploading photo...' : 'Upload Court Photo'}
+                  </AppText>
+                  <AppText style={styles.photoUploadSubtitle}>
+                    JPG, PNG, or WEBP (16:10 recommended)
+                  </AppText>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <Input
+              label="Description"
+              optional
+              value={formDescription}
+              onChangeText={setFormDescription}
+              placeholder="Lighted court with spectator seating"
+              multiline
+              numberOfLines={2}
+            />
+          </FormSection>
         </View>
       </ModalSheet>
 
@@ -2542,115 +2519,123 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#0F766E',
   },
+  courtFormStack: {
+    gap: Spacing[4],
+  },
+  fieldGroup: {
+    gap: Spacing[2],
+  },
   formSectionBox: {
-    backgroundColor: '#F9FAFA',
+    backgroundColor: Colors.surface.default,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
-    borderRadius: 10,
-    padding: 12,
-    gap: 6,
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.xl,
+    padding: Spacing[4],
+    gap: Spacing[3],
   },
   sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: Spacing[2],
   },
   sectionTitle: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#102B2A',
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.text.primary,
   },
   sectionSubtitle: {
-    fontSize: 11.5,
-    color: '#667776',
-    marginBottom: 4,
+    fontSize: 12.5,
+    color: Colors.text.secondary,
+    lineHeight: 18,
   },
   timeInputsRow: {
     flexDirection: 'row',
     gap: 10,
   },
   timeHelpText: {
-    fontSize: 11,
-    color: '#8E9B9A',
-    fontStyle: 'italic',
-    marginTop: -2,
+    fontSize: 12,
+    color: Colors.text.secondary,
+    lineHeight: 17,
   },
   dayPillsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
-    marginTop: 2,
   },
   dayPillButton: {
-    flex: 1,
-    minWidth: 40,
-    paddingVertical: 6,
+    flexGrow: 1,
+    flexBasis: '12%',
+    minWidth: 44,
+    minHeight: 46,
+    paddingVertical: 7,
     paddingHorizontal: 4,
-    borderRadius: 8,
+    borderRadius: Radius.md + 2,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1.5,
+    borderWidth: 1,
   },
   dayPillOpen: {
-    backgroundColor: '#EBF6F1',
-    borderColor: '#176B57',
+    backgroundColor: Colors.brand.primaryLight,
+    borderColor: Colors.brand.primary,
+    borderWidth: 1.5,
   },
   dayPillClosed: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#E5E7EB',
-    opacity: 0.7,
+    backgroundColor: '#F5F7F6',
+    borderColor: Colors.surface.border,
   },
   dayPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '500',
   },
   dayPillTextOpen: {
-    color: '#176B57',
+    color: Colors.brand.primaryDark,
+    fontWeight: '600',
   },
   dayPillTextClosed: {
-    color: '#9CA3AF',
+    color: Colors.text.tertiary,
   },
   dayPillSubtext: {
-    fontSize: 9,
-    fontWeight: '600',
+    fontSize: 10,
+    fontWeight: '400',
     marginTop: 1,
   },
   dayPillSubtextOpen: {
-    color: '#176B57',
+    color: Colors.brand.primary,
   },
   dayPillSubtextClosed: {
-    color: '#EF4444',
+    color: Colors.status.error,
   },
   intervalGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2,
+    gap: Spacing[2],
   },
   intervalChip: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '22%',
     minWidth: 68,
+    minHeight: 40,
     paddingVertical: 8,
-    paddingHorizontal: 6,
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#D1D5DB',
+    paddingHorizontal: 8,
+    borderRadius: Radius.md + 2,
+    backgroundColor: Colors.surface.default,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   intervalChipSelected: {
-    backgroundColor: '#176B57',
-    borderColor: '#176B57',
+    backgroundColor: Colors.brand.primary,
+    borderColor: Colors.brand.primary,
   },
   intervalChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#374151',
+    fontSize: 13,
+    fontWeight: '500',
+    color: Colors.text.primary,
   },
   intervalChipTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: '700',
+    color: Colors.text.inverse,
+    fontWeight: '600',
   },
   metaItem: {
     flexDirection: 'row',
@@ -2773,14 +2758,16 @@ const styles = StyleSheet.create({
   },
   segmentRow: {
     flexDirection: 'row',
-    gap: Spacing[1],
-    marginBottom: Spacing[1],
+    gap: Spacing[2],
   },
   segmentButton: {
     flex: 1,
-    paddingVertical: 10,
+    minHeight: 40,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
     alignItems: 'center',
-    borderRadius: Radius.md,
+    justifyContent: 'center',
+    borderRadius: Radius.md + 2,
     backgroundColor: Colors.surface.default,
     borderWidth: 1,
     borderColor: Colors.surface.border,
@@ -2790,37 +2777,42 @@ const styles = StyleSheet.create({
     borderColor: Colors.brand.primary,
   },
   segmentButtonText: {
+    fontSize: 13,
     color: Colors.text.secondary,
     fontWeight: '500',
   },
   segmentButtonTextActive: {
     color: Colors.text.inverse,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: Spacing[1],
-    marginBottom: Spacing[1],
+    gap: Spacing[2],
   },
   chipButton: {
-    paddingVertical: 6,
-    paddingHorizontal: Spacing[2],
-    borderRadius: Radius.full,
+    minHeight: 36,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: Radius.md + 2,
     backgroundColor: Colors.surface.default,
     borderWidth: 1,
     borderColor: Colors.surface.border,
+    justifyContent: 'center',
   },
   chipButtonActive: {
-    backgroundColor: Colors.brand.primary + '25',
+    backgroundColor: Colors.brand.primaryLight,
     borderColor: Colors.brand.primary,
+    borderWidth: 1.5,
   },
   chipButtonText: {
+    fontSize: 13,
+    fontWeight: '400',
     color: Colors.text.secondary,
   },
   chipButtonTextActive: {
-    color: Colors.brand.primary,
-    fontWeight: '600',
+    color: Colors.brand.primaryDark,
+    fontWeight: '500',
   },
   errorBox: {
     backgroundColor: Colors.status.error + '20',
@@ -2843,15 +2835,18 @@ const styles = StyleSheet.create({
   },
   confirmDialog: {
     backgroundColor: Colors.background.secondary,
-    borderRadius: Radius.lg,
-    padding: Spacing[6],
+    borderRadius: Radius.xl,
+    padding: Spacing[5],
     width: '100%',
+    maxWidth: 420,
     borderWidth: 1,
     borderColor: Colors.surface.border,
     gap: Spacing[4],
     ...Shadows.md,
   },
   confirmTitle: {
+    fontSize: 18,
+    fontWeight: '600',
     color: Colors.text.primary,
   },
   confirmMessage: {
@@ -2947,14 +2942,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   photoUploadTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#176B57',
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: Colors.brand.primary,
     marginTop: 2,
   },
   photoUploadSubtitle: {
-    fontSize: 11,
-    color: '#667776',
+    fontSize: 12,
+    color: Colors.text.secondary,
   },
 });
 

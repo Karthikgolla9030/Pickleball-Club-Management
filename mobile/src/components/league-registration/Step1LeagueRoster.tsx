@@ -23,6 +23,7 @@ import {
 
 import { AppText } from '@/components/AppText';
 import { DatePickerInput } from '@/components/DatePickerInput';
+import { RequiredIndicator } from '@/components/FormPrimitives';
 import { InternationalPhoneInput } from '@/components/InternationalPhoneInput';
 import { SearchInput } from '@/components/SearchInput';
 import { Colors, Shadows } from '@/theme';
@@ -259,7 +260,7 @@ export function Step1LeagueRoster({
             {captainMissing.fullName ? (
               <View style={styles.fieldBlock}>
                 <AppText style={styles.fieldLabel}>
-                  Full Name <AppText style={styles.requiredMark}>*</AppText>
+                  Full Name <RequiredIndicator />
                 </AppText>
                 <TextInput
                   style={[styles.input, errors.captainFullName && styles.inputError]}
@@ -290,7 +291,7 @@ export function Step1LeagueRoster({
             {captainMissing.gender ? (
               <View style={styles.fieldBlock}>
                 <AppText style={styles.fieldLabel}>
-                  Gender <AppText style={styles.requiredMark}>*</AppText>
+                  Gender <RequiredIndicator />
                 </AppText>
                 <View style={styles.chipsRow}>
                   {GENDER_OPTIONS.map((g) => {
@@ -337,7 +338,7 @@ export function Step1LeagueRoster({
             {captainMissing.skillRating ? (
               <View style={styles.fieldBlock}>
                 <AppText style={styles.fieldLabel}>
-                  Skill Rating <AppText style={styles.requiredMark}>*</AppText>
+                  Skill Rating <RequiredIndicator />
                 </AppText>
                 <View style={styles.chipsRow}>
                   {PLAYER_SKILL_RATING_OPTIONS.map((r) => {
@@ -500,7 +501,7 @@ export function Step1LeagueRoster({
                   {selectedPartner.skill_rating == null ? (
                     <View style={styles.missingProfileBox}>
                       <AppText style={styles.fieldLabel}>
-                        Partner Skill Rating (2.0 – 5.0) <AppText style={styles.requiredMark}>*</AppText>
+                        Partner Skill Rating (2.0 – 5.0) <RequiredIndicator />
                       </AppText>
                       <AppText style={styles.guestNotice}>
                         No verified profile rating is on file for this member. Enter their individual skill rating once here.
@@ -603,7 +604,7 @@ export function Step1LeagueRoster({
                 <View style={[styles.twoColRow, isNarrow && styles.stackedRow]}>
                   <View style={styles.col}>
                     <AppText style={styles.fieldLabel}>
-                      First Name <AppText style={styles.requiredMark}>*</AppText>
+                      First Name <RequiredIndicator />
                     </AppText>
                     <TextInput
                       style={[styles.input, errors.guestFirstName && styles.inputError]}
@@ -625,7 +626,7 @@ export function Step1LeagueRoster({
 
                   <View style={styles.col}>
                     <AppText style={styles.fieldLabel}>
-                      Last Name <AppText style={styles.requiredMark}>*</AppText>
+                      Last Name <RequiredIndicator />
                     </AppText>
                     <TextInput
                       style={[styles.input, errors.guestLastName && styles.inputError]}
@@ -649,7 +650,7 @@ export function Step1LeagueRoster({
                 {/* Full Name */}
                 <View style={styles.fieldBlock}>
                   <AppText style={styles.fieldLabel}>
-                    Full Name <AppText style={styles.requiredMark}>*</AppText>
+                    Full Name <RequiredIndicator />
                   </AppText>
                   <TextInput
                     style={[styles.input, errors.guestFullName && styles.inputError]}
@@ -669,7 +670,7 @@ export function Step1LeagueRoster({
                 {/* Email */}
                 <View style={styles.fieldBlock}>
                   <AppText style={styles.fieldLabel}>
-                    Email Address <AppText style={styles.requiredMark}>*</AppText>
+                    Email Address <RequiredIndicator />
                   </AppText>
                   <TextInput
                     style={[styles.input, errors.guestEmail && styles.inputError]}
@@ -699,7 +700,7 @@ export function Step1LeagueRoster({
                 {/* Gender */}
                 <View style={styles.fieldBlock}>
                   <AppText style={styles.fieldLabel}>
-                    Gender <AppText style={styles.requiredMark}>*</AppText>
+                    Gender <RequiredIndicator />
                   </AppText>
                   <View style={styles.chipsRow}>
                     {GENDER_OPTIONS.map((g) => {
@@ -740,7 +741,7 @@ export function Step1LeagueRoster({
                 {/* Guest Individual Skill Rating */}
                 <View style={styles.fieldBlockNoMargin}>
                   <AppText style={styles.fieldLabel}>
-                    Skill Rating <AppText style={styles.requiredMark}>*</AppText>
+                    Skill Rating <RequiredIndicator />
                   </AppText>
                   <View style={styles.chipsRow}>
                     {PLAYER_SKILL_RATING_OPTIONS.map((r) => {
@@ -1024,8 +1025,8 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   sectionTitle: {
-    fontSize: 14.5,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     color: '#0F2E28',
     marginBottom: 10,
   },

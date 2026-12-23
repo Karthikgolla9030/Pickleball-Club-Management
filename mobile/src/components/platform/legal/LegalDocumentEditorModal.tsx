@@ -23,6 +23,8 @@ import {
 import { AlertCircle, Edit3, Eye, FileText, X } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
+import { FormErrorBanner, FormLabel } from '@/components/FormPrimitives';
+import { Colors, Radius, Typography } from '@/theme';
 
 export interface LegalEditorFormData {
   versionId?: string;
@@ -113,19 +115,14 @@ export function LegalDocumentEditorModal({
           </View>
 
           {/* Validation Alert */}
-          {validationError && (
-            <View style={styles.errorBanner}>
-              <AlertCircle size={15} color="#DC2626" />
-              <AppText style={styles.errorBannerText}>{validationError}</AppText>
-            </View>
-          )}
+          <FormErrorBanner message={validationError} style={styles.errorBannerWrap} />
 
           {/* Body */}
           <ScrollView style={styles.modalScrollBody} showsVerticalScrollIndicator={false}>
             {/* Version & Title row */}
             <View style={styles.twoColRow}>
               <View style={[styles.fieldGroup, { flex: 1 }]}>
-                <AppText style={styles.fieldLabel}>Version *</AppText>
+                <FormLabel label="Version" required style={styles.fieldLabel} />
                 <TextInput
                   style={styles.input}
                   placeholder="e.g. 1.1"
@@ -136,7 +133,7 @@ export function LegalDocumentEditorModal({
               </View>
 
               <View style={[styles.fieldGroup, { flex: 2 }]}>
-                <AppText style={styles.fieldLabel}>Title *</AppText>
+                <FormLabel label="Title" required style={styles.fieldLabel} />
                 <TextInput
                   style={styles.input}
                   placeholder="Document Title"
@@ -288,9 +285,12 @@ const styles = StyleSheet.create({
     maxWidth: 760,
     maxHeight: '90%',
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    overflow: 'hidden',
     ...Platform.select({
-      web: { boxShadow: '0 10px 25px rgba(0,0,0,0.12)' },
+      web: { boxShadow: '0 10px 25px rgba(16, 43, 42, 0.12)' },
     }),
   },
   modalHeader: {
@@ -299,166 +299,159 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     padding: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: Colors.surface.border,
   },
   headerTitleGroup: {
     flex: 1,
     paddingRight: 10,
   },
   modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontSize: 18,
+    fontWeight: Typography.weight.semibold,
+    color: Colors.text.primary,
   },
   modalSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
+    fontSize: 12.5,
+    color: Colors.text.secondary,
     marginTop: 2,
   },
   closeBtn: {
-    padding: 4,
+    padding: 6,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.surface.elevated,
   },
-  errorBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#FEF2F2',
-    borderBottomWidth: 1,
-    borderBottomColor: '#FECACA',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  errorBannerText: {
-    fontSize: 12,
-    color: '#DC2626',
-    fontWeight: '600',
-    flex: 1,
+  errorBannerWrap: {
+    marginHorizontal: 16,
+    marginTop: 12,
   },
   modalScrollBody: {
     padding: 16,
   },
   twoColRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 12,
   },
   fieldGroup: {
-    marginBottom: 12,
+    marginBottom: 14,
+    minWidth: 140,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-    marginBottom: 5,
+    marginBottom: 6,
   },
   input: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: Colors.surface.default,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    height: 38,
-    fontSize: 13,
-    color: '#0F172A',
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.lg,
+    paddingHorizontal: 14,
+    height: 46,
+    fontSize: 15,
+    fontWeight: Typography.weight.regular,
+    color: Colors.text.primary,
   },
   textArea: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: Colors.surface.default,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    padding: 12,
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.lg,
+    padding: 14,
     minHeight: 220,
-    fontSize: 12.5,
-    color: '#0F172A',
-    lineHeight: 18,
+    fontSize: 13.5,
+    color: Colors.text.primary,
+    lineHeight: 20,
     fontFamily: Platform.select({ ios: 'Courier', default: 'monospace' }),
   },
   switchBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
-    paddingHorizontal: 10,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 8,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: Colors.background.primary,
+    borderRadius: Radius.lg,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 12,
+    borderColor: Colors.surface.border,
+    marginBottom: 14,
   },
   switchTextCol: {
     flex: 1,
     paddingRight: 10,
   },
   switchTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 13.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
   },
   switchDescription: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: Colors.text.secondary,
     marginTop: 2,
-    lineHeight: 15,
+    lineHeight: 17,
   },
   editorTabRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 10,
   },
   tabPillGroup: {
     flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    padding: 2,
-    borderRadius: 7,
+    backgroundColor: Colors.surface.elevated,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    padding: 3,
+    borderRadius: Radius.md + 2,
     gap: 2,
   },
   editorTabBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: Radius.md,
   },
   editorTabBtnActive: {
     backgroundColor: '#FFFFFF',
   },
   editorTabBtnText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#64748B',
+    fontSize: 12.5,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.secondary,
   },
   editorTabBtnTextActive: {
-    color: '#0F172A',
-    fontWeight: '700',
+    color: Colors.text.primary,
+    fontWeight: Typography.weight.semibold,
   },
   previewBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: Colors.background.primary,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 8,
+    borderColor: Colors.surface.border,
+    borderRadius: Radius.lg,
     padding: 14,
     minHeight: 220,
     marginBottom: 12,
   },
   previewTitleText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontSize: 16,
+    fontWeight: Typography.weight.semibold,
+    color: Colors.text.primary,
     marginBottom: 8,
   },
   previewContentText: {
-    fontSize: 12.5,
-    color: '#334155',
-    lineHeight: 19,
+    fontSize: 13.5,
+    color: Colors.text.secondary,
+    lineHeight: 20,
   },
   modalFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 14,
+    padding: 16,
     borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
+    borderTopColor: Colors.surface.border,
+    gap: 10,
   },
   footerRightGroup: {
     flexDirection: 'row',
@@ -466,44 +459,46 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   btnSecondary: {
-    height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: Radius.lg,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: Colors.surface.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   btnSecondaryText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#0F172A',
+    fontSize: 14,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
   },
   btnSaveDraft: {
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: '#F1F5F9',
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.surface.elevated,
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   btnSaveDraftText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 14,
+    fontWeight: Typography.weight.medium,
+    color: Colors.text.primary,
   },
   btnPublishPrimary: {
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 8,
-    backgroundColor: '#15803D',
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.platform.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   btnPublishPrimaryText: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: Typography.weight.semibold,
     color: '#FFFFFF',
   },
 });

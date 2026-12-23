@@ -32,6 +32,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { X } from 'lucide-react-native';
 import { AppText } from './AppText';
 import { Colors, Radius, Shadows, Spacing, Typography } from '@/theme';
 
@@ -102,11 +103,11 @@ export function ModalSheet({
             {/* Header */}
             <View style={styles.header}>
               <View style={styles.headerText}>
-                <AppText variant="heading3" numberOfLines={2} style={styles.title}>
+                <AppText numberOfLines={2} style={styles.title}>
                   {title}
                 </AppText>
                 {subtitle ? (
-                  <AppText variant="bodySmall" color="secondary" style={styles.subtitle}>
+                  <AppText color="secondary" style={styles.subtitle}>
                     {subtitle}
                   </AppText>
                 ) : null}
@@ -114,11 +115,11 @@ export function ModalSheet({
               <TouchableOpacity
                 style={styles.closeButton}
                 onPress={onClose}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
               >
-                <AppText style={styles.closeIcon}>✕</AppText>
+                <X size={18} color={Colors.text.secondary} strokeWidth={2} />
               </TouchableOpacity>
             </View>
 
@@ -148,25 +149,23 @@ export function ModalSheet({
                   ]}
                 >
                   {actions.map((action, index) => {
-                    const isPrimary = index === actions.length - 1;
-                    const bgColor =
-                      action.variant === 'danger'
-                        ? Colors.status.errorBg
-                        : isPrimary
-                        ? Colors.brand.primary
-                        : Colors.surface.elevated;
-                    const textColor =
-                      action.variant === 'danger'
-                        ? Colors.status.error
-                        : isPrimary
-                        ? Colors.white
-                        : Colors.text.primary;
-                    const borderColor =
-                      action.variant === 'danger'
-                        ? Colors.status.error
-                        : !isPrimary
-                        ? Colors.surface.border
-                        : 'transparent';
+                    const isPrimary = index === actions.length - 1 && action.variant !== 'secondary' && action.variant !== 'ghost';
+                    const isDanger = action.variant === 'danger';
+                    const bgColor = isDanger
+                      ? Colors.status.errorBg
+                      : isPrimary
+                      ? Colors.brand.primary
+                      : Colors.surface.default;
+                    const textColor = isDanger
+                      ? Colors.status.error
+                      : isPrimary
+                      ? Colors.white
+                      : Colors.text.primary;
+                    const borderColor = isDanger
+                      ? Colors.status.error
+                      : !isPrimary
+                      ? Colors.surface.border
+                      : 'transparent';
 
                     return (
                       <TouchableOpacity
@@ -185,7 +184,11 @@ export function ModalSheet({
                       >
                         <AppText
                           numberOfLines={1}
-                          style={[styles.footerButtonLabel, { color: textColor }]}
+                          style={[
+                            styles.footerButtonLabel,
+                            !isPrimary && styles.footerButtonLabelSecondary,
+                            { color: textColor },
+                          ]}
                         >
                           {action.loading ? 'Loading...' : action.label}
                         </AppText>
@@ -244,8 +247,8 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    paddingHorizontal: Spacing[5],
-    paddingTop: Spacing[3],
+    paddingHorizontal: Spacing[4],
+    paddingTop: Spacing[2.5],
     paddingBottom: Spacing[3],
     gap: Spacing[3],
     flexShrink: 0,
@@ -253,13 +256,20 @@ const styles = StyleSheet.create({
   headerText: {
     flex: 1,
     minWidth: 0,
-    gap: Spacing[1],
+    gap: 2,
   },
   title: {
+    fontSize: 18,
+    fontWeight: Typography.weight.semibold,
+    lineHeight: 24,
+    color: Colors.text.primary,
     flexShrink: 1,
   },
   subtitle: {
-    marginTop: 2,
+    fontSize: 13,
+    fontWeight: Typography.weight.regular,
+    lineHeight: 18,
+    marginTop: 1,
     flexShrink: 1,
     ...(Platform.OS === 'web'
       ? ({
@@ -270,23 +280,17 @@ const styles = StyleSheet.create({
       : {}),
   },
   closeButton: {
-    width: 32,
-    height: 32,
+    width: 34,
+    height: 34,
     borderRadius: Radius.full,
     backgroundColor: Colors.surface.elevated,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  closeIcon: {
-    color: Colors.text.secondary,
-    fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.semibold,
-  },
   divider: {
     height: 1,
     backgroundColor: Colors.surface.border,
-    marginHorizontal: Spacing[5],
     flexShrink: 0,
   },
   content: {
@@ -296,8 +300,9 @@ const styles = StyleSheet.create({
   },
   contentInner: {
     paddingHorizontal: Spacing[4],
-    paddingVertical: Spacing[3],
-    gap: Spacing[3],
+    paddingTop: Spacing[3.5],
+    paddingBottom: Spacing[5],
+    gap: Spacing[3.5],
   },
   footer: {
     flexDirection: 'row',
@@ -305,39 +310,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: Spacing[4],
     paddingTop: Spacing[3],
-    gap: Spacing[3],
+    gap: Spacing[2.5],
     flexShrink: 0,
     backgroundColor: Colors.surface.default,
   },
   footerButton: {
     flex: 1,
-    height: 44,
-    minHeight: 44,
+    height: 46,
+    minHeight: 46,
     flexShrink: 1,
     borderRadius: Radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     paddingHorizontal: Spacing[4],
-    ...Shadows.sm,
   },
   footerButtonSingle: {
     flexGrow: 0,
     flexShrink: 1,
     minWidth: 140,
     maxWidth: '100%',
-    height: 44,
-    minHeight: 44,
+    height: 46,
+    minHeight: 46,
     borderRadius: Radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     paddingHorizontal: Spacing[5],
-    ...Shadows.sm,
   },
   footerButtonLabel: {
-    fontSize: Typography.size.sm + 1,
+    fontSize: 14.5,
     fontWeight: Typography.weight.semibold,
+  },
+  footerButtonLabelSecondary: {
+    fontWeight: Typography.weight.medium,
   },
   buttonDisabled: {
     opacity: 0.45,

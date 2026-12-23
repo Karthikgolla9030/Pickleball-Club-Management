@@ -22,10 +22,13 @@ import {
   ViewStyle,
 } from 'react-native';
 import { Eye, EyeOff } from 'lucide-react-native';
-import { Colors, Dimensions, Radius, Spacing } from '@/theme';
+import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
+import { FormErrorText, FormHelperText, FormLabel } from './FormPrimitives';
 
 export interface InputProps extends TextInputProps {
   label?: string;
+  required?: boolean;
+  optional?: boolean | string;
   error?: string;
   hint?: string;
   testID?: string;
@@ -48,6 +51,8 @@ type WebSelectionSnapshot = {
 export const Input = forwardRef<TextInput, InputProps>(function Input(
   {
     label,
+    required,
+    optional,
     error,
     hint,
     style,
@@ -161,9 +166,15 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {label && (
-        <Text style={[styles.label, isLg && styles.labelLg, labelStyle]}>{label}</Text>
-      )}
+      {label ? (
+        <FormLabel
+          label={label}
+          required={required}
+          optional={optional}
+          size={isLg ? 'lg' : 'md'}
+          style={labelStyle}
+        />
+      ) : null}
       {isPasswordField ? (
         <View
           style={[
@@ -250,9 +261,9 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
         />
       )}
       {error ? (
-        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
+        <FormErrorText style={isLg ? styles.helperLg : undefined}>{error}</FormErrorText>
       ) : hint ? (
-        <Text style={[styles.hintText, isLg && styles.helperLg, hintStyle]}>{hint}</Text>
+        <FormHelperText style={[isLg && styles.helperLg, hintStyle]}>{hint}</FormHelperText>
       ) : null}
     </View>
   );
@@ -260,15 +271,6 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
 
 const styles = StyleSheet.create({
   container: { gap: Spacing[1.5] },
-  label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.text.primary, // near-black label
-    letterSpacing: 0.1,
-  },
-  labelLg: {
-    fontSize: 14.5,
-  },
   input: {
     height: Dimensions.inputHeight,          // 48px
     backgroundColor: Colors.surface.default, // white
@@ -278,6 +280,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing[3.5],         // 14px horizontal
     paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],
     fontSize: 15,
+    fontWeight: Typography.weight.regular,
     color: Colors.text.primary,
     minWidth: 0,
     overflow: 'hidden',
@@ -302,6 +305,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     fontSize: 15,
+    fontWeight: Typography.weight.regular,
     color: Colors.text.primary,
     minWidth: 0,
     paddingVertical: Platform.OS === 'web' ? 0 : Spacing[2.5],

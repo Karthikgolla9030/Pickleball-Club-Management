@@ -58,6 +58,7 @@ import {
   AppText,
   ClubEmptyState,
   ErrorState,
+  FormLabel,
   Input,
   InternationalPhoneInput,
   LoadingState,
@@ -1687,7 +1688,7 @@ export default function ClubMembersScreen() {
 
             <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 520 }}>
               <View style={styles.formGroup}>
-                <AppText style={styles.formLabel}>Full Name *</AppText>
+                <FormLabel label="Full Name" required style={styles.formLabel} />
                 <TextInput
                   style={styles.formInput}
                   placeholder="Alex Morgan"
@@ -1699,7 +1700,7 @@ export default function ClubMembersScreen() {
               </View>
 
               <View style={styles.formGroup}>
-                <AppText style={styles.formLabel}>User Email *</AppText>
+                <FormLabel label="User Email" required style={styles.formLabel} />
                 <TextInput
                   style={styles.formInput}
                   placeholder="staff@example.com"
@@ -1713,7 +1714,7 @@ export default function ClubMembersScreen() {
 
               <View style={styles.formGroup}>
                 <InternationalPhoneInput
-                  label="Mobile Number (Optional)"
+                  label="Mobile Number"
                   value={newStaffPhone}
                   onChangeText={setNewStaffPhone}
                 />
@@ -1723,7 +1724,8 @@ export default function ClubMembersScreen() {
                 <Input
                   key={addStaffModalVisible ? 'staff-pw-open' : 'staff-pw-closed'}
                   testID="add-staff-password"
-                  label="Password *"
+                  label="Password"
+                  required
                   placeholder="••••••••"
                   placeholderTextColor="#8C9BA5"
                   secureTextEntry
@@ -2239,7 +2241,7 @@ export default function ClubMembersScreen() {
 
             <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 480 }}>
               <View style={styles.formGroup}>
-                <AppText style={styles.formLabel}>Role Name *</AppText>
+                <FormLabel label="Role Name" required style={styles.formLabel} />
                 <TextInput
                   style={styles.formInput}
                   placeholder="e.g. Receptionist, Coach, Front Desk"
@@ -2250,7 +2252,7 @@ export default function ClubMembersScreen() {
               </View>
 
               <View style={styles.formGroup}>
-                <AppText style={styles.formLabel}>Description (Optional)</AppText>
+                <FormLabel label="Description" optional style={styles.formLabel} />
                 <TextInput
                   style={styles.formInput}
                   placeholder="Briefly describe the responsibilities..."
@@ -2938,7 +2940,7 @@ const styles = StyleSheet.create({
   },
   modalTitle: {
     fontSize: 18,
-    fontWeight: '700',
+    fontWeight: '600',
     color: '#102F2A',
   },
   modalSubtitle: {

@@ -149,10 +149,11 @@ export function BracketAddTeamModal({
         <View style={styles.inputsRow}>
           <View style={{ flex: 2 }}>
             <Input
-              label={teamSize === 1 ? 'Player / Entry Name *' : 'Team Name *'}
+              label={teamSize === 1 ? 'Player / Entry Name' : 'Team Name'}
+              required
               value={teamName}
               onChangeText={setTeamName}
-              placeholder={teamSize === 1 ? 'e.g. John Doe' : 'e.g. Thunder Smashers'}
+              placeholder={teamSize === 1 ? 'John Doe' : 'Thunder Smashers'}
             />
           </View>
           <View style={{ flex: 1 }}>

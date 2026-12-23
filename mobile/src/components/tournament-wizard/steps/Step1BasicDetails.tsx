@@ -160,12 +160,12 @@ export function Step1BasicDetails({
 
       {/* Tournament Name */}
       <Input
-        label="Tournament Name *"
-        placeholder="e.g. Austin Pickleball Open"
+        label="Tournament Name"
+        required
+        placeholder="Austin Pickleball Open"
         value={state.name}
         onChangeText={(name) => onChange({ name })}
         error={errors?.name}
-        hint="Give your event a clear, descriptive title"
       />
 
       {/* Tournament Banner (Optional with Default Inherited Preview) */}

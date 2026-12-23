@@ -26,6 +26,12 @@ import { ChevronDown, Clock, X } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
 import { parseTimeString } from '@/utils/timeUtils';
+import {
+  FormErrorText,
+  FormHelperText,
+  FormLabel,
+  stripTrailingRequiredMark,
+} from './FormPrimitives';
 
 export interface TimePickerInputProps {
   label?: string;
@@ -124,7 +130,7 @@ export function TimePickerInput({
     return `${hStr}:${selectedMinute} ${selectedPeriod}`;
   }, [selectedHour, selectedMinute, selectedPeriod]);
 
-  const displayLabel = label ? (required ? `${label} *` : label) : undefined;
+  const cleanLabel = label ? stripTrailingRequiredMark(label) : undefined;
 
   const triggerChange = (canonicalTimeStr: string) => {
     onChange?.(canonicalTimeStr);
@@ -151,7 +157,13 @@ export function TimePickerInput({
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={[styles.label, isLg && styles.labelLg]}>{displayLabel}</Text>}
+      {cleanLabel ? (
+        <FormLabel
+          label={cleanLabel}
+          required={required}
+          size={isLg ? 'lg' : 'md'}
+        />
+      ) : null}
 
       <TouchableOpacity
         testID={testID}
@@ -203,9 +215,9 @@ export function TimePickerInput({
       </TouchableOpacity>
 
       {error ? (
-        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
+        <FormErrorText style={isLg ? styles.helperLg : undefined}>{error}</FormErrorText>
       ) : hint ? (
-        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
+        <FormHelperText style={isLg ? styles.helperLg : undefined}>{hint}</FormHelperText>
       ) : null}
 
       <Modal
@@ -221,7 +233,7 @@ export function TimePickerInput({
                 {/* Compact Header */}
                 <View style={styles.modalHeader}>
                   <Text style={styles.modalTitle} numberOfLines={1}>
-                    {label ? label.replace(/\s*\*$/, '') : 'Select Time'}
+                    {cleanLabel || 'Select Time'}
                   </Text>
                   <Pressable
                     style={({ hovered, pressed }: any) => [
@@ -505,7 +517,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     color: Colors.text.primary,
-    fontWeight: Typography.weight.medium,
+    fontWeight: Typography.weight.regular,
   },
   valueTextLg: {
     fontSize: 15,
@@ -602,10 +614,10 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   previewText: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 16.5,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
-    letterSpacing: 0.2,
+    letterSpacing: 0.1,
     fontVariant: ['tabular-nums'],
   },
   periodTrack: {
@@ -630,19 +642,19 @@ const styles = StyleSheet.create({
   },
   periodSegmentText: {
     fontSize: 12.5,
-    fontWeight: '600',
+    fontWeight: Typography.weight.medium,
     color: Colors.text.secondary,
   },
   periodSegmentTextActive: {
     color: Colors.text.inverse,
-    fontWeight: '700',
+    fontWeight: Typography.weight.semibold,
   },
   sectionBlock: {
     marginBottom: Spacing[3],
   },
   sectionLabel: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: Typography.weight.medium,
     color: Colors.text.secondary,
     marginBottom: 6,
   },
@@ -714,7 +726,7 @@ const styles = StyleSheet.create({
   },
   cellTextSelected: {
     color: Colors.brand.primaryDark,
-    fontWeight: '700',
+    fontWeight: Typography.weight.semibold,
   },
   modalActions: {
     flexDirection: 'row',
@@ -746,11 +758,14 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   cancelBtn: {
-    height: 36,
+    height: 40,
     paddingHorizontal: 14,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: Colors.surface.border,
+    backgroundColor: Colors.surface.default,
     ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as any) : {}),
   },
   cancelBtnHovered: {
@@ -758,11 +773,11 @@ const styles = StyleSheet.create({
   },
   cancelBtnText: {
     fontSize: 13.5,
-    color: Colors.text.secondary,
-    fontWeight: '600',
+    color: Colors.text.primary,
+    fontWeight: Typography.weight.medium,
   },
   confirmBtn: {
-    height: 36,
+    height: 40,
     paddingHorizontal: 18,
     borderRadius: 10,
     backgroundColor: Colors.brand.primary,
@@ -776,6 +791,6 @@ const styles = StyleSheet.create({
   confirmBtnText: {
     fontSize: 13.5,
     color: '#FFFFFF',
-    fontWeight: '600',
+    fontWeight: Typography.weight.semibold,
   },
 });

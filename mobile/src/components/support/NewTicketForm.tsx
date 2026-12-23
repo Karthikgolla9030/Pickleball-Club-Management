@@ -276,10 +276,10 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   formTitle: {
-    fontSize: 16.5,
-    fontWeight: '700',
+    fontSize: 17,
+    fontWeight: '600',
     color: Colors.text.primary,
-    letterSpacing: -0.2,
+    letterSpacing: -0.15,
   },
   requiredLegend: {
     fontSize: 11.5,

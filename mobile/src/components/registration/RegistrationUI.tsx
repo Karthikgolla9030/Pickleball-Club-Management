@@ -334,15 +334,15 @@ const styles = StyleSheet.create({
   headerTitle: {
     flex: 1,
     minWidth: 0,
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 20,
+    fontWeight: '600',
     color: Colors.text.primary,
-    lineHeight: 27,
-    letterSpacing: -0.35,
+    lineHeight: 26,
+    letterSpacing: -0.25,
   },
   headerTitleCompact: {
-    fontSize: 19.5,
-    lineHeight: 24,
+    fontSize: 18.5,
+    lineHeight: 23,
   },
   headerRight: {
     flexShrink: 0,
@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
   },
   stepNumber: {
     fontSize: 12.5,
-    fontWeight: '700',
+    fontWeight: '600',
     lineHeight: 16,
   },
   stepNumberActive: {
@@ -500,11 +500,11 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   sectionTitle: {
-    fontSize: 17,
+    fontSize: 15.5,
     fontWeight: '600',
     color: Colors.text.primary,
-    lineHeight: 22,
-    letterSpacing: -0.2,
+    lineHeight: 21,
+    letterSpacing: -0.1,
   },
   sectionTitleCompact: {
     fontSize: 15,

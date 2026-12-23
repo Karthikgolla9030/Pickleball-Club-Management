@@ -143,7 +143,7 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    fontWeight: '600',
     color: '#102B2A',
     letterSpacing: -0.1,
   },

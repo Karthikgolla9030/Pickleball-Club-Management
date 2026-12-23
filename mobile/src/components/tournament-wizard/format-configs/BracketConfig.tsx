@@ -130,9 +130,9 @@ const styles = StyleSheet.create({
     gap: Spacing[2],
   },
   sectionTitle: {
-    fontSize: 11,
-    letterSpacing: 0.5,
-    fontWeight: '700',
+    fontSize: 12,
+    letterSpacing: 0.3,
+    fontWeight: '600',
   },
   optionsList: {
     gap: Spacing[2],

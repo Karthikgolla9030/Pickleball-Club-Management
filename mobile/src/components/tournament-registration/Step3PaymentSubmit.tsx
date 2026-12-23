@@ -28,6 +28,7 @@ import {
 } from 'lucide-react-native';
 
 import { AppText } from '../AppText';
+import { RequiredIndicator } from '../FormPrimitives';
 import type { Tournament, TournamentDiscoveryItem } from '@/types';
 import { parseTournamentConfig } from '@/utils/tournamentCapacity';
 import type { RegistrationErrors, RegistrationFormState } from './types';
@@ -258,7 +259,7 @@ export function Step3PaymentSubmit({
           </View>
           <AppText style={styles.checkboxLabel}>
             I agree to the <AppText style={styles.linkText}>tournament rules</AppText> and{' '}
-            <AppText style={styles.linkText}>cancellation policy</AppText>. <AppText style={{ color: '#DC2626' }}>*</AppText>
+            <AppText style={styles.linkText}>cancellation policy</AppText>. <RequiredIndicator />
           </AppText>
         </TouchableOpacity>
         {errors.agreeRulesAndCancellation && (

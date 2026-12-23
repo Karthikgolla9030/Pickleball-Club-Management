@@ -35,6 +35,11 @@ import {
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
 import { SearchInput } from './SearchInput';
+import {
+  FormHelperText,
+  FormLabel,
+  stripTrailingRequiredMark,
+} from './FormPrimitives';
 
 export interface SelectPickerOption {
   value: string;
@@ -111,7 +116,7 @@ export function SelectPickerInput({
     );
   }, [options, searchQuery]);
 
-  const displayLabel = label ? (required && !label.endsWith('*') ? `${label} *` : label) : undefined;
+  const cleanLabel = label ? stripTrailingRequiredMark(label) : undefined;
   const isControlDisabled = disabled || isLoading;
 
   const handleOpen = () => {
@@ -128,7 +133,7 @@ export function SelectPickerInput({
 
   return (
     <View style={[styles.container, containerStyle]} testID={testID ? `${testID}-container` : undefined}>
-      {displayLabel && <Text style={styles.label}>{displayLabel}</Text>}
+      {cleanLabel ? <FormLabel label={cleanLabel} required={required} /> : null}
 
       {/* Main Trigger Button */}
       <TouchableOpacity
@@ -223,7 +228,7 @@ export function SelectPickerInput({
 
       {/* Hint if provided and no error */}
       {hint && !error && options.length > 0 && (
-        <Text style={styles.hintText}>{hint}</Text>
+        <FormHelperText>{hint}</FormHelperText>
       )}
 
       {/* Selection Modal */}
@@ -242,7 +247,7 @@ export function SelectPickerInput({
                 <View style={styles.modalHeader}>
                   <View style={{ flex: 1, paddingRight: Spacing[2] }}>
                     <Text style={styles.modalTitle}>
-                      {modalTitle || label?.replace(/\s*\*/, '') || 'Select Option'}
+                      {modalTitle || cleanLabel || 'Select Option'}
                     </Text>
                     <Text style={styles.modalSubtitle}>
                       {options.length} {options.length === 1 ? 'option' : 'options'} available
@@ -442,19 +447,20 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   valueText: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 15,
+    fontWeight: Typography.weight.regular,
     color: Colors.text.primary,
   },
   valueTextCompact: {
-    fontWeight: '500',
+    fontWeight: Typography.weight.regular,
   },
   valueSubtitle: {
     fontSize: 12,
     color: Colors.text.secondary,
   },
   placeholderText: {
-    fontSize: 14,
+    fontSize: 15,
+    fontWeight: Typography.weight.regular,
     color: Colors.text.tertiary,
   },
   trailingIcon: {
@@ -562,8 +568,8 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.surface.border,
   },
   modalTitle: {
-    fontSize: Typography.size.lg,
-    fontWeight: Typography.weight.bold,
+    fontSize: Typography.size.md,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   modalSubtitle: {
@@ -636,12 +642,12 @@ const styles = StyleSheet.create({
   },
   optionLabel: {
     fontSize: Typography.size.base,
-    fontWeight: Typography.weight.semibold,
+    fontWeight: Typography.weight.medium,
     color: Colors.text.primary,
   },
   optionLabelSelected: {
     color: Colors.brand.primaryDark,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
   },
   optionLabelDisabled: {
     color: Colors.text.tertiary,
@@ -657,7 +663,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 10,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.medium,
     color: Colors.text.secondary,
   },
   badgeTextSelected: {
@@ -694,7 +700,7 @@ const styles = StyleSheet.create({
   },
   emptyListTitle: {
     fontSize: Typography.size.base,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
     textAlign: 'center',
   },
@@ -713,7 +719,7 @@ const styles = StyleSheet.create({
   },
   modalEmptyActionBtnText: {
     fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
     color: '#FFFFFF',
   },
   modalFooter: {

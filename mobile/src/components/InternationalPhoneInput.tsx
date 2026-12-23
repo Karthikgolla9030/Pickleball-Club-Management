@@ -37,6 +37,12 @@ import { ChevronDown, Search, X } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
 import { SearchInput } from './SearchInput';
+import {
+  FormErrorText,
+  FormHelperText,
+  FormLabel,
+  stripTrailingRequiredMark,
+} from './FormPrimitives';
 
 /**
  * Validate an E.164 international phone string strictly against libphonenumber metadata
@@ -279,7 +285,7 @@ export function InternationalPhoneInput({
     );
   }, [searchQuery]);
 
-  const displayLabel = label ? (required ? `${label} *` : label) : undefined;
+  const cleanLabel = label ? stripTrailingRequiredMark(label) : undefined;
 
   // Placeholder based on country
   const defaultPlaceholder = useMemo(() => {
@@ -303,7 +309,13 @@ export function InternationalPhoneInput({
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={[styles.label, isLg && styles.labelLg]}>{displayLabel}</Text>}
+      {cleanLabel ? (
+        <FormLabel
+          label={cleanLabel}
+          required={required}
+          size={isLg ? 'lg' : 'md'}
+        />
+      ) : null}
 
       <View
         style={[
@@ -362,9 +374,9 @@ export function InternationalPhoneInput({
       </View>
 
       {error ? (
-        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
+        <FormErrorText style={isLg ? styles.helperLg : undefined}>{error}</FormErrorText>
       ) : hint ? (
-        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
+        <FormHelperText style={isLg ? styles.helperLg : undefined}>{hint}</FormHelperText>
       ) : null}
 
       {/* Country Selection Modal */}
@@ -503,7 +515,7 @@ const styles = StyleSheet.create({
   },
   dialCodeText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: Typography.weight.medium,
     color: Colors.text.primary,
   },
   dialCodeTextLg: {
@@ -582,8 +594,8 @@ const styles = StyleSheet.create({
     marginBottom: Spacing[3],
   },
   modalTitle: {
-    fontSize: Typography.size.lg,
-    fontWeight: Typography.weight.bold,
+    fontSize: Typography.size.md,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   closeBtn: {
@@ -628,12 +640,12 @@ const styles = StyleSheet.create({
     color: Colors.text.primary,
   },
   itemNameSelected: {
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
     color: Colors.brand.primary,
   },
   itemDialCode: {
     fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.semibold,
+    fontWeight: Typography.weight.medium,
     color: Colors.text.secondary,
     marginLeft: Spacing[2],
   },

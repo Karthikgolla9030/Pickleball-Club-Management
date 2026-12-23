@@ -104,10 +104,11 @@ export function AddTeamModal({
         )}
 
         <Input
-          label="Team Name *"
+          label="Team Name"
+          required
           value={teamName}
           onChangeText={setTeamName}
-          placeholder="e.g. Team 9"
+          placeholder="Team 9"
         />
 
         {/* Assigned Pool */}
@@ -139,13 +140,15 @@ export function AddTeamModal({
             PLAYER 1
           </AppText>
           <Input
-            label="Full Name *"
+            label="Full Name"
+            required
             value={p1Name}
             onChangeText={setP1Name}
-            placeholder="e.g. Jordan Smith"
+            placeholder="Jordan Smith"
           />
           <Input
-            label="Skill Rating (1.00 - 6.50) *"
+            label="Skill Rating (1.00 - 6.50)"
+            required
             value={p1Rating}
             onChangeText={setP1Rating}
             keyboardType="decimal-pad"
@@ -159,13 +162,15 @@ export function AddTeamModal({
             PLAYER 2
           </AppText>
           <Input
-            label="Full Name *"
+            label="Full Name"
+            required
             value={p2Name}
             onChangeText={setP2Name}
-            placeholder="e.g. Sam Taylor"
+            placeholder="Sam Taylor"
           />
           <Input
-            label="Skill Rating (1.00 - 6.50) *"
+            label="Skill Rating (1.00 - 6.50)"
+            required
             value={p2Rating}
             onChangeText={setP2Rating}
             keyboardType="decimal-pad"

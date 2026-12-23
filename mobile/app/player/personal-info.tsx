@@ -544,7 +544,8 @@ export default function PlayerPersonalInfoScreen() {
                 <View style={styles.formRow}>
                   <View style={styles.formCol}>
                     <Input
-                      label="First Name *"
+                      label="First Name"
+                      required
                       value={editFirstName}
                       onChangeText={(val) => {
                         setEditFirstName(val);
@@ -559,7 +560,8 @@ export default function PlayerPersonalInfoScreen() {
                   </View>
                   <View style={styles.formCol}>
                     <Input
-                      label="Last Name *"
+                      label="Last Name"
+                      required
                       value={editLastName}
                       onChangeText={(val) => {
                         setEditLastName(val);
@@ -575,7 +577,8 @@ export default function PlayerPersonalInfoScreen() {
                 </View>
 
                 <Input
-                  label="Full Name *"
+                  label="Full Name"
+                  required
                   value={editFullName}
                   onChangeText={(val) => {
                     setFullNameTouched(true);
@@ -587,7 +590,8 @@ export default function PlayerPersonalInfoScreen() {
                 />
 
                 <Input
-                  label="Display Name *"
+                  label="Display Name"
+                  required
                   value={editDisplayName}
                   onChangeText={(val) => {
                     setEditDisplayName(val);

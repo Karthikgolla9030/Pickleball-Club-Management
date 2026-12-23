@@ -248,19 +248,21 @@ export default function RegisterClubScreen() {
             </View>
 
             <FormField
-              label="Club Name *"
+              label="Club Name"
+              required
               value={name}
               onChangeText={handleNameChange}
-              placeholder="e.g. Austin Pickleball Center"
+              placeholder="Austin Pickleball Center"
               error={errors.name}
             />
 
             <FormField
-              label="URL Slug *"
+              label="URL Slug"
+              required
               value={slug}
               onChangeText={handleSlugChange}
               placeholder="austin-pickleball-center"
-              hint="Unique platform address for your club"
+              hint="Unique address for your club"
               error={errors.slug}
               autoCapitalize="none"
             />

@@ -52,6 +52,7 @@ import {
   CreateLeagueModal,
   EmptyState,
   ErrorState,
+  FormLabel,
   Input,
   DatePickerInput,
   DateRangePickerInput,
@@ -2659,7 +2660,7 @@ export default function ClubLeagueDetailsScreen() {
           ) : null}
 
           {/* Court Selection */}
-          <AppText style={styles.selectLabel}>Select Court *</AppText>
+          <FormLabel label="Select Court" required style={styles.selectLabel} />
           <View style={styles.courtChipsRow}>
             {clubCourts && clubCourts.length > 0 ? (
               clubCourts.map((c) => (
@@ -2688,13 +2689,15 @@ export default function ClubLeagueDetailsScreen() {
 
           {/* Date & Time Inputs */}
           <DatePickerInput
-            label="Date *"
+            label="Date"
+            required
             value={scheduleDate}
             onChange={setScheduleDate}
           />
 
           <TimePickerInput
-            label="Start Time *"
+            label="Start Time"
+            required
             value={scheduleTime}
             onChange={setScheduleTime}
           />
@@ -2796,13 +2799,14 @@ export default function ClubLeagueDetailsScreen() {
           ) : null}
 
           <Input
-            label="Team / Entry Name *"
-            placeholder="e.g. Dink Dynasty"
+            label="Team / Entry Name"
+            required
+            placeholder="Dink Dynasty"
             value={teamName}
             onChangeText={setTeamName}
           />
 
-          <AppText style={styles.selectLabel}>Player 1 *</AppText>
+          <FormLabel label="Player 1" required style={styles.selectLabel} />
           <ScrollView style={styles.playerSelectList} nestedScrollEnabled>
             {clubPlayers?.map((pm) => (
               <TouchableOpacity
@@ -2827,9 +2831,11 @@ export default function ClubLeagueDetailsScreen() {
 
           {(league.team_size ?? 2) === 2 && (
             <>
-              <AppText style={[styles.selectLabel, { marginTop: Spacing[2] }]}>
-                Player 2 *
-              </AppText>
+              <FormLabel
+                label="Player 2"
+                required
+                style={[styles.selectLabel, { marginTop: Spacing[2] }]}
+              />
               <ScrollView style={styles.playerSelectList} nestedScrollEnabled>
                 {clubPlayers?.map((pm) => (
                   <TouchableOpacity

@@ -13,7 +13,12 @@ import {
 import { Building2, Lock } from 'lucide-react-native';
 
 import { AppText } from '@/components/AppText';
-import { Colors, Radius } from '@/theme';
+import {
+  FormErrorText,
+  FormHelperText,
+  FormLabel,
+} from '@/components/FormPrimitives';
+import { Colors, Radius, Typography } from '@/theme';
 
 export interface SupportFormFieldProps {
   label: string;
@@ -40,24 +45,19 @@ export function SupportFormField({
 }: SupportFormFieldProps) {
   return (
     <View style={styles.fieldGroup}>
-      <View style={styles.labelRow}>
-        <View style={styles.labelLeft}>
-          <AppText style={styles.labelText}>{label}</AppText>
-          {required ? <AppText style={styles.requiredMark}>*</AppText> : null}
-        </View>
-        {rightMeta ? (
-          <AppText style={styles.rightMetaText}>{rightMeta}</AppText>
-        ) : optionalTag ? (
-          <AppText style={styles.optionalTagText}>{optionalTag}</AppText>
-        ) : null}
-      </View>
+      <FormLabel
+        label={label}
+        required={required}
+        optional={optionalTag}
+        rightMeta={rightMeta}
+      />
 
       {children}
 
       {error ? (
-        <AppText style={styles.errorText}>{error}</AppText>
+        <FormErrorText>{error}</FormErrorText>
       ) : caption ? (
-        <AppText style={styles.captionText}>{caption}</AppText>
+        <FormHelperText>{caption}</FormHelperText>
       ) : null}
     </View>
   );
@@ -202,53 +202,6 @@ export function SupportFacilityReadonly({ clubName }: SupportFacilityReadonlyPro
 const styles = StyleSheet.create({
   fieldGroup: {
     gap: 6,
-  },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  labelLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    flexShrink: 1,
-  },
-  labelText: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: Colors.text.primary,
-    letterSpacing: 0.1,
-  },
-  requiredMark: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    color: Colors.status.error,
-  },
-  optionalTagText: {
-    fontSize: 12,
-    fontWeight: '400',
-    color: Colors.text.secondary,
-  },
-  rightMetaText: {
-    fontSize: 11.5,
-    fontWeight: '400',
-    color: Colors.text.tertiary,
-  },
-  captionText: {
-    fontSize: 12,
-    fontWeight: '400',
-    color: Colors.text.secondary,
-    lineHeight: 16.5,
-    marginTop: 1,
-  },
-  errorText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: Colors.status.error,
-    lineHeight: 16.5,
-    marginTop: 1,
   },
   priorityGrid: {
     flexDirection: 'row',

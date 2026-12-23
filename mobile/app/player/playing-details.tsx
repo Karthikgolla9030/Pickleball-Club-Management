@@ -26,6 +26,7 @@ import {
   Badge,
   Button,
   Card,
+  FormLabel,
   LoadingState,
   Screen,
 } from '@/components';
@@ -351,7 +352,7 @@ export default function PlayerPlayingDetailsScreen() {
                 </View>
 
                 <View style={styles.fieldGroup}>
-                  <AppText style={styles.modalSectionLabel}>Play Style *</AppText>
+                  <FormLabel label="Play Style" required style={styles.modalSectionLabel} />
                   <View style={styles.pillSelectionGrid}>
                     {PLAY_STYLE_OPTIONS.map((styleOpt) => {
                       const isSelected = editPlayStyle === styleOpt;

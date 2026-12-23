@@ -306,10 +306,10 @@ const styles = StyleSheet.create({
     marginBottom: Spacing[1],
   },
   sectionLabel: {
-    fontSize: 11,
-    letterSpacing: 0.5,
+    fontSize: 12,
+    letterSpacing: 0.3,
     marginBottom: Spacing[2],
-    fontWeight: '700',
+    fontWeight: '600',
   },
   formatChips: {
     flexDirection: 'row',

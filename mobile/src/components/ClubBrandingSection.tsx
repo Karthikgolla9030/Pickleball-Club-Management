@@ -49,6 +49,7 @@ import {
 
 import { AppText } from './AppText';
 import { Badge } from './Badge';
+import { FormLabel } from './FormPrimitives';
 import { ClubResponsiveContainer, ClubSectionCard } from './club-details/ClubDetailsUI';
 import {
   useClubBranding,
@@ -1142,7 +1143,7 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
               )}
 
               {/* Image Picker */}
-              <AppText style={styles.inputLabel}>Ad Image *</AppText>
+              <FormLabel label="Ad Image" required style={styles.inputLabel} />
               <View style={styles.slideImagePickerBox}>
                 {slideFormImageUrl ? (
                   <Image
@@ -1207,7 +1208,7 @@ export function ClubBrandingSection({ clubId, isOwner }: ClubBrandingSectionProp
               />
 
               {/* Advertisement Destination */}
-              <AppText style={styles.inputLabel}>Advertisement Destination *</AppText>
+              <FormLabel label="Advertisement Destination" required style={styles.inputLabel} />
               {editingSlide && editingSlide.needs_destination_update && (
                 <View style={styles.legacyWarnBox}>
                   <Info size={14} color="#B45309" />
@@ -1939,9 +1940,9 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E2E8F0',
   },
   modalTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#102B2A',
   },
   modalBody: {
     padding: Spacing[4],

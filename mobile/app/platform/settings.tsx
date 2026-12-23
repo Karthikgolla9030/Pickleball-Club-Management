@@ -1152,10 +1152,10 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   sectionTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F172A',
-    letterSpacing: -0.2,
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: '#102B2A',
+    letterSpacing: -0.1,
   },
   sectionSubtitle: {
     fontSize: 12.5,

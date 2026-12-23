@@ -271,11 +271,6 @@ export function CreateEventModal({
       visible={visible}
       onClose={onClose}
       title={eventToEdit ? 'Edit Event' : 'Create New Event'}
-      subtitle={
-        eventToEdit
-          ? 'Update event details, custom picture, and schedule.'
-          : 'Set up a new social, clinic, or community event.'
-      }
       actions={[
         {
           label: 'Cancel',
@@ -299,8 +294,9 @@ export function CreateEventModal({
       <View style={styles.formContainer}>
         {/* Event Title */}
         <Input
-          label="Event Title *"
-          placeholder="e.g. Summer Pickleball Social"
+          label="Event Title"
+          required
+          placeholder="Summer Pickleball Social"
           value={title}
           onChangeText={setTitle}
         />
@@ -438,14 +434,16 @@ export function CreateEventModal({
 
         {/* Schedule: Start Date & Time */}
         <DateTimePickerInput
-          label="Event Start Date & Time *"
+          label="Event Start Date & Time"
+          required
           value={startAt}
           onChange={setStartAt}
         />
 
         {/* Schedule: End Date & Time */}
         <DateTimePickerInput
-          label="Event End Date & Time *"
+          label="Event End Date & Time"
+          required
           value={endAt}
           onChange={setEndAt}
         />

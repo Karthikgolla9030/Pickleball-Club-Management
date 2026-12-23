@@ -24,6 +24,12 @@ import {
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
 
 import { Colors, Dimensions, Radius, Spacing, Typography } from '@/theme';
+import {
+  FormErrorText,
+  FormHelperText,
+  FormLabel,
+  stripTrailingRequiredMark,
+} from './FormPrimitives';
 
 interface DatePickerInputProps {
   label?: string;
@@ -99,7 +105,7 @@ export function DatePickerInput({
     }
   }, [value]);
 
-  const displayLabel = label ? (required ? `${label} *` : label) : undefined;
+  const cleanLabel = label ? stripTrailingRequiredMark(label) : undefined;
 
   const currentYear = viewDate.getFullYear();
   const currentMonth = viewDate.getMonth();
@@ -171,7 +177,13 @@ export function DatePickerInput({
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={[styles.label, isLg && styles.labelLg]}>{displayLabel}</Text>}
+      {cleanLabel ? (
+        <FormLabel
+          label={cleanLabel}
+          required={required}
+          size={isLg ? 'lg' : 'md'}
+        />
+      ) : null}
 
       <TouchableOpacity
         testID={testID}
@@ -226,9 +238,9 @@ export function DatePickerInput({
       </TouchableOpacity>
 
       {error ? (
-        <Text style={[styles.errorText, isLg && styles.helperLg]}>{error}</Text>
+        <FormErrorText style={isLg ? styles.helperLg : undefined}>{error}</FormErrorText>
       ) : hint ? (
-        <Text style={[styles.hintText, isLg && styles.helperLg]}>{hint}</Text>
+        <FormHelperText style={isLg ? styles.helperLg : undefined}>{hint}</FormHelperText>
       ) : null}
 
       {/* Date Picker Modal */}
@@ -245,7 +257,7 @@ export function DatePickerInput({
                 {/* Modal Header */}
                 <View style={styles.modalHeader}>
                   <View>
-                    <Text style={styles.modalTitle}>{label || 'Select Date'}</Text>
+                    <Text style={styles.modalTitle}>{cleanLabel || 'Select Date'}</Text>
                     {value ? (
                       <Text style={styles.modalSubtitle}>{displayText}</Text>
                     ) : null}
@@ -466,7 +478,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     color: Colors.text.primary,
-    fontWeight: Typography.weight.medium,
+    fontWeight: Typography.weight.regular,
   },
   valueTextLg: {
     fontSize: 15,
@@ -522,14 +534,14 @@ const styles = StyleSheet.create({
     marginBottom: Spacing[3],
   },
   modalTitle: {
-    fontSize: Typography.size.lg,
-    fontWeight: Typography.weight.bold,
+    fontSize: Typography.size.md,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   modalSubtitle: {
     fontSize: Typography.size.xs,
     color: Colors.brand.primary,
-    fontWeight: Typography.weight.semibold,
+    fontWeight: Typography.weight.medium,
     marginTop: 2,
   },
   closeBtn: {
@@ -555,7 +567,7 @@ const styles = StyleSheet.create({
   },
   monthYearText: {
     fontSize: Typography.size.sm,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   weekdaysRow: {
@@ -597,11 +609,11 @@ const styles = StyleSheet.create({
   },
   dayTextSelected: {
     color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
   },
   dayTextToday: {
     color: Colors.brand.primary,
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
   },
   dayTextDisabled: {
     color: Colors.text.tertiary,
@@ -688,6 +700,6 @@ const styles = StyleSheet.create({
   actionBtnPrimaryText: {
     fontSize: Typography.size.sm,
     color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
   },
 });

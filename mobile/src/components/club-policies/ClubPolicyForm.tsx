@@ -38,6 +38,7 @@ import {
 
 import { AppText } from '@/components/AppText';
 import { DateCalendar } from '@/components/DateCalendar';
+import { FormErrorBanner, FormLabel } from '@/components/FormPrimitives';
 import { Input } from '@/components/Input';
 import { LegalMarkdownBody } from '@/components/legal/LegalMarkdownBody';
 import { ModalSheet } from '@/components/ModalSheet';
@@ -168,21 +169,16 @@ export function ClubPolicyForm({
 
   return (
     <View style={styles.formRoot}>
-      {errorText ? (
-        <View style={styles.errorBanner} accessibilityRole="alert">
-          <AlertCircle size={16} color={Colors.status.error} strokeWidth={2} />
-          <AppText style={styles.errorText}>{errorText}</AppText>
-        </View>
-      ) : null}
+      <FormErrorBanner message={errorText} />
 
       {/* SECTION A: POLICY INFORMATION */}
       <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
         <AppText style={styles.sectionTitle}>Policy Information</AppText>
 
         <View style={styles.fieldsStack}>
-          {/* 1. Category * */}
+          {/* 1. Category */}
           <View style={styles.fieldGroup}>
-            <AppText style={styles.fieldLabel}>Category *</AppText>
+            <FormLabel label="Category" required style={styles.fieldLabel} />
             <TouchableOpacity
               style={[styles.selectButton, disabled && styles.controlDisabled]}
               onPress={() => !disabled && setCategoryModalVisible(true)}
@@ -203,7 +199,8 @@ export function ClubPolicyForm({
 
           {form.category === 'custom' ? (
             <Input
-              label="Custom Category Name *"
+              label="Custom Category Name"
+              required
               labelStyle={styles.fieldLabel}
               value={form.custom_category_name}
               onChangeText={(t) =>
@@ -217,9 +214,10 @@ export function ClubPolicyForm({
             />
           ) : null}
 
-          {/* 2. Policy Title * */}
+          {/* 2. Policy Title */}
           <Input
-            label="Policy Title *"
+            label="Policy Title"
+            required
             labelStyle={styles.fieldLabel}
             value={form.title}
             onChangeText={(t) => onChangeForm((p) => ({ ...p, title: t }))}
@@ -298,7 +296,7 @@ export function ClubPolicyForm({
 
       {/* SECTION B: POLICY CONTENT */}
       <View style={[styles.sectionCard, isNarrowPhone && styles.sectionCardNarrow]}>
-        <AppText style={styles.sectionTitle}>Policy Content *</AppText>
+        <FormLabel label="Policy Content" required style={styles.sectionTitle} />
 
         {/* Write / Preview Compact Tabs */}
         <View style={styles.tabsRow}>

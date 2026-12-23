@@ -484,8 +484,8 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: '600',
+    color: '#102B2A',
   },
   sectionDesc: {
     fontSize: 12,

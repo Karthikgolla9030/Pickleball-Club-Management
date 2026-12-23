@@ -2586,9 +2586,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   fieldLabel: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: '#2A4540',
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#102B2A',
   },
   selectControl: {
     height: 44,

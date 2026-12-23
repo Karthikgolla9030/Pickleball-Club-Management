@@ -31,6 +31,12 @@ import {
 } from '@/utils/timeUtils';
 import { DatePickerInput } from './DatePickerInput';
 import { TimePickerInput } from './TimePickerInput';
+import {
+  FormErrorText,
+  FormHelperText,
+  FormLabel,
+  stripTrailingRequiredMark,
+} from './FormPrimitives';
 
 export interface DateTimePickerInputProps {
   label?: string;
@@ -89,7 +95,7 @@ export function DateTimePickerInput({
     return formatDateTimeDisplay(value);
   }, [value]);
 
-  const displayLabel = label ? (required ? `${label} *` : label) : undefined;
+  const cleanLabel = label ? stripTrailingRequiredMark(label) : undefined;
 
   const triggerChange = (val: string) => {
     onChange?.(val);
@@ -171,7 +177,7 @@ export function DateTimePickerInput({
 
   return (
     <View style={[styles.container, containerStyle]}>
-      {displayLabel && <Text style={styles.label}>{displayLabel}</Text>}
+      {cleanLabel ? <FormLabel label={cleanLabel} required={required} /> : null}
 
       <TouchableOpacity
         testID={testID}
@@ -207,9 +213,9 @@ export function DateTimePickerInput({
       </TouchableOpacity>
 
       {error ? (
-        <Text style={styles.errorText}>{error}</Text>
+        <FormErrorText>{error}</FormErrorText>
       ) : hint ? (
-        <Text style={styles.hintText}>{hint}</Text>
+        <FormHelperText>{hint}</FormHelperText>
       ) : null}
 
       {/* Modal */}
@@ -226,7 +232,7 @@ export function DateTimePickerInput({
                 {/* Header */}
                 <View style={styles.modalHeader}>
                   <View>
-                    <Text style={styles.modalTitle}>{label || 'Select Date & Time'}</Text>
+                    <Text style={styles.modalTitle}>{cleanLabel || 'Select Date & Time'}</Text>
                     {modalSubtitleText ? (
                       <Text style={styles.modalSubtitle}>{modalSubtitleText}</Text>
                     ) : null}
@@ -329,14 +335,14 @@ const styles = StyleSheet.create({
   },
   valueText: {
     flex: 1,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 14.5,
+    lineHeight: 20,
     color: Colors.text.primary,
-    fontWeight: Typography.weight.medium,
+    fontWeight: Typography.weight.regular,
   },
   placeholderText: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 14.5,
+    lineHeight: 20,
     color: Colors.text.tertiary,
   },
   clearBtn: {
@@ -382,14 +388,14 @@ const styles = StyleSheet.create({
     marginBottom: Spacing[4],
   },
   modalTitle: {
-    fontSize: Typography.size.lg,
-    fontWeight: Typography.weight.bold,
+    fontSize: Typography.size.md,
+    fontWeight: Typography.weight.semibold,
     color: Colors.text.primary,
   },
   modalSubtitle: {
     fontSize: Typography.size.xs,
     color: Colors.brand.primary,
-    fontWeight: Typography.weight.semibold,
+    fontWeight: Typography.weight.medium,
     marginTop: 2,
   },
   closeBtn: {
@@ -427,6 +433,6 @@ const styles = StyleSheet.create({
   actionBtnPrimaryText: {
     fontSize: Typography.size.sm,
     color: '#FFFFFF',
-    fontWeight: Typography.weight.bold,
+    fontWeight: Typography.weight.semibold,
   },
 });

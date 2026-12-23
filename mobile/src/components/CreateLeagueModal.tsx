@@ -40,6 +40,7 @@ import {
 import { AppText } from './AppText';
 import { Card } from './Card';
 import { DatePickerInput } from './DatePickerInput';
+import { FormErrorBanner, FormLabel } from './FormPrimitives';
 import { Input } from './Input';
 import { ModalSheet } from './ModalSheet';
 import { clubAssetsApi } from '@/services/api/clubAssets';
@@ -282,7 +283,6 @@ export function CreateLeagueModal({
       visible={visible}
       onClose={onClose}
       title={leagueToEdit ? 'Edit League' : 'Create League'}
-      subtitle="League & Season Setup"
       actions={[
         {
           label: 'Cancel',
@@ -306,16 +306,11 @@ export function CreateLeagueModal({
       ]}
     >
       <View style={styles.formContainer}>
-        {formError ? (
-          <View style={styles.errorBanner}>
-            <AlertCircle size={16} color="#DC2626" />
-            <AppText style={styles.errorBannerText}>{formError}</AppText>
-          </View>
-        ) : null}
+        <FormErrorBanner message={formError} />
 
         {/* Competition Format Toggle */}
         <View style={styles.fieldWrapper}>
-          <AppText style={styles.fieldLabel}>Competition Format *</AppText>
+          <FormLabel label="Competition Format" required style={styles.fieldLabel} />
           <View style={styles.formatToggleRow}>
             <TouchableOpacity
               style={[
@@ -366,8 +361,9 @@ export function CreateLeagueModal({
         {/* League Name */}
         <View style={styles.fieldWrapper}>
           <Input
-            label="League Name *"
-            placeholder="e.g., Premier Doubles League"
+            label="League Name"
+            required
+            placeholder="Premier Doubles League"
             value={name}
             onChangeText={(val) => {
               setName(val);
@@ -467,7 +463,8 @@ export function CreateLeagueModal({
         {/* Capacity Input */}
         <View style={styles.fieldWrapper}>
           <Input
-            label={format === 'doubles' ? 'Number of Teams (Capacity) *' : 'Number of Players (Capacity) *'}
+            label={format === 'doubles' ? 'Number of Teams (Capacity)' : 'Number of Players (Capacity)'}
+            required
             placeholder="8"
             keyboardType="numeric"
             value={maxTeams}
@@ -505,7 +502,7 @@ export function CreateLeagueModal({
         {/* League Start Date */}
         <View style={styles.fieldWrapper}>
           <DatePickerInput
-            label="League Start Date (Optional)"
+            label="League Start Date"
             value={startDate}
             onChange={setStartDate}
             placeholder="Select start date"
@@ -515,7 +512,8 @@ export function CreateLeagueModal({
         {/* Planned Number of Weeks with Clean Dynamic Breakdown */}
         <View style={styles.fieldWrapper}>
           <Input
-            label="Planned Number of Weeks *"
+            label="Planned Number of Weeks"
+            required
             placeholder="8"
             keyboardType="numeric"
             value={numberOfWeeks}
@@ -583,7 +581,7 @@ export function CreateLeagueModal({
         {/* Playoff Qualifying Cutoff (Visible only when playoffs enabled) */}
         {hasPlayoffs && (
           <View style={styles.fieldWrapper}>
-            <AppText style={styles.fieldLabel}>Playoff Qualifying Cutoff *</AppText>
+            <FormLabel label="Playoff Qualifying Cutoff" required style={styles.fieldLabel} />
             <View style={styles.cutoffRow}>
               {(['2', '4', '8'] as const).map((count) => {
                 const isSelected = playoffTeamCount === count;
