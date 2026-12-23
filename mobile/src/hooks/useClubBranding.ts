@@ -25,7 +25,6 @@ export function useClubBranding(clubId?: string | null) {
     },
     enabled: Boolean(clubId),
     staleTime: 1000 * 60 * 5, // 5 minutes
-    retry: 1,
   });
 
   return {
@@ -126,7 +125,6 @@ export function useClubCarouselSlides(
     staleTime: 1000 * 30,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-    retry: 1,
   });
 
   return {

@@ -324,9 +324,8 @@ export default function PlayerHomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      refetchPlatformBanners();
       refetchUpcomingActivities();
-    }, [refetchPlatformBanners, refetchUpcomingActivities])
+    }, [refetchUpcomingActivities])
   );
 
   // ─── Compute Next Upcoming Booking ─────────────────────────────────────────

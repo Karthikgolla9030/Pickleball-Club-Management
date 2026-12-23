@@ -41,7 +41,6 @@ export function useUniversalPromotionalAds() {
     staleTime: 1000 * 30,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-    retry: 1,
   });
 
   return {

@@ -706,8 +706,6 @@ export function usePlayerMyRegistration(tournamentId: string | null) {
     staleTime: 10 * 1000,
     refetchOnMount: 'always',
     refetchOnWindowFocus: true,
-    retry: 2,
-    retryDelay: (attempt) => Math.min(1500 * (attempt + 1), 4000),
   });
 
   return {

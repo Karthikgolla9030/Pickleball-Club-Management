@@ -179,12 +179,6 @@ class PlatformBannerService:
         stmt = select(PlatformBanner).where(PlatformBanner.banner_type == clean_type)
         res = await self.db.execute(stmt)
         banner = res.scalar_one_or_none()
-        from app.services.platform_settings_service import PlatformSettingsService
-        try:
-            setting = await PlatformSettingsService(self.db).get_or_create_settings()
-            p_name = setting.platform_name
-        except Exception:
-            p_name = PRODUCT_NAME
 
         if not banner:
             defaults = DEFAULT_BANNER_CONFIGS.get(clean_type, {})
@@ -202,13 +196,18 @@ class PlatformBannerService:
             await self.db.refresh(banner)
         return banner
 
-    async def _to_banner_response(self, banner: PlatformBanner) -> PlatformBannerResponse:
+    async def _resolve_platform_name(self) -> str:
         from app.services.platform_settings_service import PlatformSettingsService
         try:
             setting = await PlatformSettingsService(self.db).get_or_create_settings()
-            p_name = setting.platform_name
+            return setting.platform_name
         except Exception:
-            p_name = PRODUCT_NAME
+            return PRODUCT_NAME
+
+    async def _to_banner_response(
+        self, banner: PlatformBanner, platform_name: str | None = None
+    ) -> PlatformBannerResponse:
+        p_name = platform_name if platform_name is not None else await self._resolve_platform_name()
         resp = PlatformBannerResponse.model_validate(banner)
         resp.platform_name = p_name
         builtin_url = BUILTIN_BANNER_URLS.get(banner.banner_type)
@@ -228,6 +227,9 @@ class PlatformBannerService:
 
     async def get_all_banners(self) -> dict[str, PlatformBannerResponse]:
         """Fetch all platform banners keyed by banner_type."""
+        # Resolve platform_name before loading banners so any commit on first-boot settings
+        # row creation never expires already-loaded PlatformBanner ORM instances.
+        platform_name = await self._resolve_platform_name()
         stmt = select(PlatformBanner)
         res = await self.db.execute(stmt)
         banners = list(res.scalars().all())
@@ -237,10 +239,14 @@ class PlatformBannerService:
         result: dict[str, PlatformBannerResponse] = {}
         for b_type in sorted(SUPPORTED_BANNER_TYPES):
             if b_type in existing_types:
-                banner_resp = await self._to_banner_response(existing_types[b_type])
+                banner_resp = await self._to_banner_response(
+                    existing_types[b_type], platform_name=platform_name
+                )
             else:
                 banner = await self.get_or_create_banner(b_type)
-                banner_resp = await self._to_banner_response(banner)
+                banner_resp = await self._to_banner_response(
+                    banner, platform_name=platform_name
+                )
             result[b_type] = banner_resp
             update_cached_platform_default(b_type, banner_resp.resolved_image_url)
 

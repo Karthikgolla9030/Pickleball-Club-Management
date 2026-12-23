@@ -98,7 +98,6 @@ export function PendingAcceptancesModal() {
     queryFn: () => legalApi.getPendingAcceptances(activeMembership?.club_id || null),
     enabled: Boolean(isAuthenticated && userId),
     staleTime: 15_000,
-    retry: 1,
   });
 
   const pendingDocs = useMemo(

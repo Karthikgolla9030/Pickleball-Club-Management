@@ -121,7 +121,6 @@ export default function ClubHomeScreen() {
   useFocusEffect(
     useCallback(() => {
       refetchDashboard();
-      refetchPlatformBanners();
       if (isTournamentDirector) {
         refetchTdTournaments();
         refetchTdLeagues();
@@ -129,7 +128,6 @@ export default function ClubHomeScreen() {
     }, [
       isTournamentDirector,
       refetchDashboard,
-      refetchPlatformBanners,
       refetchTdLeagues,
       refetchTdTournaments,
     ])
